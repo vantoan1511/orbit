@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { ref } from 'vue'
 import { kubernetesService } from '../../services/kubernetesService.ts'
 import { filesystem, os } from '../../services/nativeService.ts'
-import { useLogStream } from '../useLogStream.ts'
+import { filterAndPaginateLogLines, useLogStream } from '../useLogStream.ts'
 
 test('useLogStream initializes with isRefreshing false', () => {
   const selectedNamespace = ref('default')
@@ -676,4 +676,129 @@ test('logLines stays capped at maxLogLines after burst of single lines', () => {
     `logLines should be capped at maxLogLines + 100, got ${stream.logLines.value.length}`
   )
   assert.equal(stream.logLines.value[stream.logLines.value.length - 1].text, 'burst line 2999')
+})
+
+test('filterAndPaginateLogLines applies search filter before tailLines pagination', () => {
+  const lines = Array.from({ length: 10 }, (_, idx) => ({
+    pod: 'p1',
+    container: 'c1',
+    text: idx < 3 ? `ERROR line ${idx + 1}` : `INFO line ${idx + 1}`
+  }))
+
+  const result = filterAndPaginateLogLines(lines, {
+    query: 'error',
+    isRegex: false,
+    isExclude: false,
+    tailLines: 2
+  })
+
+  assert.deepEqual(
+    result.map((l) => l.text),
+    ['ERROR line 2', 'ERROR line 3']
+  )
+})
+
+test('filterAndPaginateLogLines excludes matching lines in plain-text and regex modes', () => {
+  const lines = [
+    { pod: 'p1', container: 'c1', text: 'INFO ok' },
+    { pod: 'p1', container: 'c1', text: 'ERROR fail' },
+    { pod: 'p1', container: 'c1', text: 'WARN 404' },
+    { pod: 'p1', container: 'c1', text: 'DEBUG trace' }
+  ]
+
+  const plainExcluded = filterAndPaginateLogLines(lines, {
+    query: 'error',
+    isRegex: false,
+    isExclude: true,
+    tailLines: -1
+  })
+  assert.deepEqual(
+    plainExcluded.map((l) => l.text),
+    ['INFO ok', 'WARN 404', 'DEBUG trace']
+  )
+
+  const regexExcluded = filterAndPaginateLogLines(lines, {
+    query: 'ERROR|WARN',
+    isRegex: true,
+    isExclude: true,
+    tailLines: -1
+  })
+  assert.deepEqual(
+    regexExcluded.map((l) => l.text),
+    ['INFO ok', 'DEBUG trace']
+  )
+})
+
+test('filterAndPaginateLogLines handles invalid regex safely without throwing', () => {
+  const lines = [
+    { pod: 'p1', container: 'c1', text: 'line 1' },
+    { pod: 'p1', container: 'c1', text: 'line 2' },
+    { pod: 'p1', container: 'c1', text: 'line 3' }
+  ]
+
+  const result = filterAndPaginateLogLines(lines, {
+    query: '[unclosed',
+    isRegex: true,
+    isExclude: false,
+    tailLines: 2
+  })
+
+  assert.deepEqual(
+    result.map((l) => l.text),
+    ['line 2', 'line 3']
+  )
+})
+
+test('useLogStream.refreshLogs and debounced filter watcher forward searchQuery, isRegex, and isExclude', async () => {
+  const originalStopLogs = kubernetesService.stopLogs
+  const originalStreamLogs = kubernetesService.streamLogs
+
+  const calls: Array<Parameters<typeof kubernetesService.streamLogs>[0]> = []
+  kubernetesService.stopLogs = async () => {}
+  kubernetesService.streamLogs = async (params) => {
+    calls.push(params)
+  }
+
+  try {
+    const stream = useLogStream(createMockOptions())
+    stream.searchQuery.value = 'ERROR|WARN'
+    stream.isRegex.value = true
+    stream.isExclude.value = true
+
+    await stream.refreshLogs()
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0], {
+      namespace: 'default',
+      workload: 'my-app',
+      kind: 'Deployment',
+      pod: undefined,
+      container: undefined,
+      tailLines: 100,
+      searchQuery: 'ERROR|WARN',
+      isRegex: true,
+      isExclude: true
+    })
+
+    // Trigger debounced filter watcher (350 ms)
+    stream.isExclude.value = false
+    await new Promise((resolve) => setTimeout(resolve, 420))
+
+    assert.ok(calls.length >= 2, 'Expected debounced watcher to restart stream')
+    assert.equal(calls[calls.length - 1]?.isExclude, false)
+    assert.equal(calls[calls.length - 1]?.searchQuery, 'ERROR|WARN')
+
+    // When paused, changing filter should not restart stream
+    const callsBeforePause = calls.length
+    stream.isPaused.value = true
+    stream.searchQuery.value = 'CRITICAL'
+    await new Promise((resolve) => setTimeout(resolve, 420))
+    assert.equal(
+      calls.length,
+      callsBeforePause,
+      'Paused stream should not restart on filter change'
+    )
+  } finally {
+    kubernetesService.stopLogs = originalStopLogs
+    kubernetesService.streamLogs = originalStreamLogs
+  }
 })

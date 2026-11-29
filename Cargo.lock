@@ -6547,6 +6547,7 @@ dependencies = [
  "kube",
  "orbit-core",
  "portable-pty",
+ "regex",
  "reqwest",
  "semver",
  "serde",

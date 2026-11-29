@@ -21,6 +21,44 @@ export interface LogLine {
   timestamp?: string
 }
 
+export interface FilterLogLinesOptions {
+  query: string
+  isRegex: boolean
+  isExclude: boolean
+  tailLines: number
+}
+
+export function filterAndPaginateLogLines(
+  lines: LogLine[],
+  options: FilterLogLinesOptions
+): LogLine[] {
+  const paginate = (items: LogLine[]) =>
+    options.tailLines > 0 && items.length > options.tailLines
+      ? items.slice(-options.tailLines)
+      : items
+
+  if (!options.query || options.query.trim().length === 0) {
+    return paginate(lines)
+  }
+
+  let regex: RegExp | null = null
+  if (options.isRegex) {
+    try {
+      regex = new RegExp(options.query, 'i')
+    } catch {
+      return paginate(lines)
+    }
+  }
+
+  const lower = options.query.toLowerCase()
+  const filtered = lines.filter((line) => {
+    const matched = regex ? regex.test(line.text) : line.text.toLowerCase().includes(lower)
+    return options.isExclude ? !matched : matched
+  })
+
+  return paginate(filtered)
+}
+
 export interface DownloadLogsResult {
   status: 'saved' | 'cancelled' | 'error'
   filePath?: string
@@ -45,12 +83,14 @@ export function useLogStream(options: {
 
   const searchQuery = ref<string>('')
   const isRegex = ref<boolean>(false)
+  const isExclude = ref<boolean>(false)
   const showTimestamps = ref<boolean>(true)
   const isPaused = ref<boolean>(false)
   const isFullscreen = ref<boolean>(false)
   const isFollowing = ref<boolean>(true)
   const isRefreshing = ref<boolean>(false)
   let refreshTimeout: ReturnType<typeof setTimeout> | null = null
+  let filterDebounceTimer: ReturnType<typeof setTimeout> | null = null
 
   const startStreaming = async () => {
     internalBuffer = []
@@ -59,6 +99,7 @@ export function useLogStream(options: {
 
     if (!options.selectedNamespace.value || !options.selectedWorkloadName.value) return
 
+    const hasFilter = searchQuery.value.trim().length > 0
     await kubernetesService.streamLogs({
       namespace: options.selectedNamespace.value,
       workload: options.selectedWorkloadName.value,
@@ -68,7 +109,14 @@ export function useLogStream(options: {
         options.selectedContainerName.value === 'All'
           ? undefined
           : options.selectedContainerName.value,
-      tailLines: options.tailLines.value
+      tailLines: options.tailLines.value,
+      ...(hasFilter
+        ? {
+            searchQuery: searchQuery.value,
+            isRegex: isRegex.value,
+            isExclude: isExclude.value
+          }
+        : {})
     })
   }
 
@@ -266,21 +314,14 @@ export function useLogStream(options: {
     }
   }
 
-  const filteredLogLines = computed(() => {
-    if (!searchQuery.value) return logLines.value
-    let regex: RegExp | null = null
-    if (isRegex.value) {
-      try {
-        regex = new RegExp(searchQuery.value, 'i')
-      } catch {
-        return logLines.value
-      }
-    }
-    const lower = searchQuery.value.toLowerCase()
-    return logLines.value.filter((line) => {
-      return regex ? regex.test(line.text) : line.text.toLowerCase().includes(lower)
+  const filteredLogLines = computed(() =>
+    filterAndPaginateLogLines(logLines.value, {
+      query: searchQuery.value,
+      isRegex: isRegex.value,
+      isExclude: isExclude.value,
+      tailLines: options.tailLines.value
     })
-  })
+  )
 
   const clearLogs = () => {
     internalBuffer = []
@@ -371,6 +412,10 @@ export function useLogStream(options: {
         clearTimeout(refreshTimeout)
         refreshTimeout = null
       }
+      if (filterDebounceTimer) {
+        clearTimeout(filterDebounceTimer)
+        filterDebounceTimer = null
+      }
       if (scrollRafId !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(scrollRafId)
         scrollRafId = null
@@ -396,12 +441,24 @@ export function useLogStream(options: {
     }
   )
 
+  watch([searchQuery, isRegex, isExclude], () => {
+    if (filterDebounceTimer) {
+      clearTimeout(filterDebounceTimer)
+    }
+    filterDebounceTimer = setTimeout(() => {
+      filterDebounceTimer = null
+      if (isPaused.value) return
+      void startStreaming()
+    }, 350)
+  })
+
   return {
     logLines,
     maxLogLines,
     virtualScrollerRef,
     searchQuery,
     isRegex,
+    isExclude,
     showTimestamps,
     isPaused,
     isFullscreen,

@@ -217,6 +217,9 @@ export const kubernetesService = {
     container?: string
     pod?: string
     tailLines?: number
+    searchQuery?: string
+    isRegex?: boolean
+    isExclude?: boolean
   }): Promise<void> {
     await coreEngine.dispatch('streamLogs', params)
   },

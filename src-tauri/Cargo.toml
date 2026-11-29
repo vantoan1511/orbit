@@ -39,6 +39,7 @@ base64.workspace = true
 serde_yaml_ng.workspace = true
 reqwest = { version = "0.13.4", default-features = false, features = ["native-tls", "json"] }
 semver = "1.0.28"
+regex = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

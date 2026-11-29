@@ -8,6 +8,8 @@ import { ArrowLeft } from '@lucide/vue'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
 import InputText from 'primevue/inputtext'
+import Menu from 'primevue/menu'
+import type { MenuItem } from 'primevue/menuitem'
 import Select from 'primevue/select'
 import ToggleSwitch from 'primevue/toggleswitch'
 import { useToast } from 'primevue/usetoast'
@@ -81,9 +83,9 @@ const logHighlighting = useLogHighlighting()
 const { showRulesDialog, loadRules, getLogLevelColor } = logHighlighting
 
 const {
-  logLines,
   searchQuery,
   isRegex,
+  isExclude,
   showTimestamps,
   isPaused,
   isFullscreen,
@@ -121,6 +123,44 @@ const handleDownloadLogs = async () => {
   const result = await downloadLogs()
   handleDownloadLogsNotification(result, toast)
 }
+
+const copyDownloadMenuRef = ref<InstanceType<typeof Menu> | null>(null)
+const moreMenuRef = ref<InstanceType<typeof Menu> | null>(null)
+
+const copyDownloadMenuItems = computed<MenuItem[]>(() => [
+  {
+    label: isCopied.value ? 'Copied' : 'Copy Logs',
+    icon: isCopied.value ? 'pi pi-check' : 'pi pi-copy',
+    command: () => void copyLogs()
+  },
+  {
+    label: 'Download Logs',
+    icon: 'pi pi-download',
+    command: () => void handleDownloadLogs()
+  }
+])
+
+const moreMenuItems = computed<MenuItem[]>(() => [
+  {
+    label: 'Clear Logs',
+    icon: 'pi pi-trash',
+    command: () => clearLogs()
+  },
+  {
+    label: 'Highlight Rules',
+    icon: 'pi pi-palette',
+    command: () => {
+      showRulesDialog.value = true
+    }
+  },
+  {
+    label: isFullscreen.value ? 'Exit Fullscreen' : 'Fullscreen',
+    icon: isFullscreen.value ? 'pi pi-window-minimize' : 'pi pi-window-maximize',
+    command: () => {
+      isFullscreen.value = !isFullscreen.value
+    }
+  }
+])
 
 watch(isFullscreen, async () => {
   await nextTick()
@@ -258,52 +298,34 @@ const LOG_ITEM_HEIGHT = 28
           />
           <Button
             severity="secondary"
-            icon="pi pi-trash"
-            size="small"
             variant="text"
-            class="p-1 w-7 h-7"
-            v-tooltip.bottom="'Clear Logs'"
-            @click="clearLogs"
-          />
-          <div class="w-px h-3.5 bg-(--border) mx-1"></div>
-          <Button
-            severity="secondary"
-            icon="pi pi-palette"
             size="small"
-            variant="text"
             class="p-1 w-7 h-7"
-            v-tooltip.bottom="'Highlight Rules'"
-            @click="showRulesDialog = true"
-          />
-          <Button
-            severity="secondary"
             :icon="isCopied ? 'pi pi-check' : 'pi pi-copy'"
-            size="small"
-            variant="text"
-            class="p-1 w-7 h-7"
-            :disabled="logLines.length <= 0"
-            v-tooltip.bottom="'Copy Logs'"
-            @click="copyLogs"
+            :disabled="filteredLogLines.length === 0"
+            aria-haspopup="true"
+            aria-controls="logs-copy-download-menu"
+            v-tooltip.bottom="'Copy & Download'"
+            @click="copyDownloadMenuRef?.toggle($event)"
+          />
+          <Menu
+            id="logs-copy-download-menu"
+            ref="copyDownloadMenuRef"
+            :model="copyDownloadMenuItems"
+            popup
           />
           <Button
             severity="secondary"
-            icon="pi pi-download"
-            size="small"
             variant="text"
-            class="p-1 w-7 h-7"
-            :disabled="logLines.length <= 0"
-            v-tooltip.bottom="'Download Logs'"
-            @click="handleDownloadLogs"
-          />
-          <Button
-            severity="secondary"
             size="small"
-            variant="text"
             class="p-1 w-7 h-7"
-            :icon="isFullscreen ? 'pi pi-window-minimize' : 'pi pi-window-maximize'"
-            v-tooltip.bottom="isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'"
-            @click="isFullscreen = !isFullscreen"
+            icon="pi pi-ellipsis-v"
+            aria-haspopup="true"
+            aria-controls="logs-more-menu"
+            v-tooltip.bottom="'More'"
+            @click="moreMenuRef?.toggle($event)"
           />
+          <Menu id="logs-more-menu" ref="moreMenuRef" :model="moreMenuItems" popup />
         </div>
       </div>
 
@@ -330,6 +352,12 @@ const LOG_ITEM_HEIGHT = 28
             <Checkbox v-model="isRegex" inputId="is-regex" binary />
             <label for="is-regex" class="text-xs text-muted-color cursor-pointer select-none"
               >Regex</label
+            >
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <Checkbox v-model="isExclude" inputId="is-exclude" binary />
+            <label for="is-exclude" class="text-xs text-muted-color cursor-pointer select-none"
+              >Exclude</label
             >
           </div>
         </div>
@@ -385,7 +413,11 @@ const LOG_ITEM_HEIGHT = 28
 
             <!-- Log Content -->
             <span class="flex-1" :class="getLogLevelColor(line.text)">
-              <HighlightedText :text="line.text" :query="searchQuery" :is-regex="isRegex" />
+              <HighlightedText
+                :text="line.text"
+                :query="isExclude ? '' : searchQuery"
+                :is-regex="isRegex"
+              />
             </span>
           </div>
         </template>
