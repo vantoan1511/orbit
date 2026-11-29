@@ -410,6 +410,13 @@ impl OrbitConfig {
         Some(path)
     }
 
+    /// Returns the path to the Orbit user-data cache directory (`~/.orbit/cache`).
+    pub fn cache_dir() -> Option<PathBuf> {
+        let mut path = Self::config_dir()?;
+        path.push("cache");
+        Some(path)
+    }
+
     /// Returns the path to the Orbit configuration file (`~/.orbit/config.json`).
     pub fn file_path() -> Option<PathBuf> {
         let mut path = Self::config_dir()?;
@@ -1102,6 +1109,12 @@ impl Drop for TestConfigDirGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_dir_is_under_config_dir() {
+        let expected = OrbitConfig::config_dir().map(|dir| dir.join("cache"));
+        assert_eq!(OrbitConfig::cache_dir(), expected);
+    }
 
     #[test]
     fn test_orbit_config_default_and_getters() {
