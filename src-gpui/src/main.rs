@@ -16,10 +16,10 @@ use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, FocusHandle, FontWeight,
-    KeyDownEvent, MouseButton, MouseMoveEvent, PathPromptOptions, Pixels, Point, Rgba,
-    SharedString, Window, WindowAppearance, WindowBounds, WindowDecorations, WindowOptions,
-    anchored, deferred, div, point, prelude::*, px, size,
+    Anchor, AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DismissEvent,
+    FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseMoveEvent,
+    PathPromptOptions, Pixels, Point, Rgba, SharedString, Window, WindowAppearance, WindowBounds,
+    WindowDecorations, WindowOptions, anchored, deferred, div, point, prelude::*, px, size,
 };
 use lucide_icons::Icon;
 use orbit_core::config::OrbitConfig;
@@ -31,14 +31,15 @@ use crate::bridge::{ClusterBridge, start_cluster_bridge};
 use crate::components::{
     ActionToastKind, ActionToastState, ActiveShellDrawer, AddClusterModalCallbacks,
     CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteState, ConfirmDialogCallbacks,
-    ConfirmDialogKeyResult, ConfirmDialogState, ContextMenuEntry, ContextMenuKeyAction,
-    ContextMenuState, MACOS_TRAFFIC_LIGHT_Y, NotificationCenterState, NotificationDrawerCallbacks,
+    ConfirmDialogKeyResult, ConfirmDialogState, ContextMenuEntry, ContextMenuState,
+    MACOS_TRAFFIC_LIGHT_Y, NotificationCenterState, NotificationDrawerCallbacks,
     NotificationSeverity, PortForwardInputs, PortForwardModalCallbacks, PortForwardModalField,
     PortForwardModalKeyResult, PortForwardModalState, PortForwardResourceOption,
     ProfileDrawerCallbacks, ResourceDrawerState, TITLEBAR_CONTROL_HEIGHT, TabBarCallbacks,
     TabContextMenuCallbacks, TabPickerCallbacks, TextTooltip, TitlebarSlots,
     WorkloadActionDialogState, WorkloadActionModalCallbacks, WorkloadActionModalKeyResult,
-    WorkloadActionModalState, build_command_palette_items, build_tab_context_menu_entries,
+    WorkloadActionModalState, build_command_palette_items, build_popup_menu,
+    build_tab_context_menu_entries,
     extract_ports_from_deployment, extract_ports_from_pod, extract_ports_from_replicaset,
     extract_ports_from_service, extract_ports_from_statefulset, notifications_tooltip,
     parse_hex_color, render_action_toast_overlay, render_add_cluster_modal,
@@ -1705,17 +1706,36 @@ impl OrbitShell {
         &mut self,
         anchor: Point<Pixels>,
         entries: Vec<ContextMenuEntry>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.state.close_dropdown();
         self.resources.namespaces.close_dropdown();
         self.settings_dropdown.close();
-        self.context_menu.open(anchor, entries);
+        let previous_focus = window.focused(cx).or_else(|| Some(self.focus_handle.clone()));
+        let menu = build_popup_menu(&entries, previous_focus.clone(), window, cx);
+        let menu_focus = menu.focus_handle(cx);
+        let subscription =
+            cx.subscribe_in(&menu, window, |shell, _, _: &DismissEvent, window, cx| {
+                shell.dismiss_context_menu_and_restore_focus(window, cx);
+                cx.notify();
+            });
+        menu_focus.focus(window, cx);
+        self.context_menu
+            .open_with_menu(anchor, menu, previous_focus, subscription);
         cx.notify();
     }
 
     fn dismiss_context_menu(&mut self) {
         self.context_menu.close();
+    }
+
+    fn dismiss_context_menu_and_restore_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu.close_and_restore_focus(window, cx);
     }
 
     fn filter_by_namespace(&mut self, ns: &str, cx: &mut Context<Self>) {
@@ -3770,7 +3790,7 @@ impl OrbitShell {
                     }))
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(move |this, event: &gpui::MouseDownEvent, _window, cx| {
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                             cx.stop_propagation();
                             let connect_entity = cx.entity().clone();
                             let connect_id = menu_cluster_id.clone();
@@ -3795,7 +3815,7 @@ impl OrbitShell {
                                     });
                                 },
                             );
-                            this.open_context_menu(event.position, entries, cx);
+                            this.open_context_menu(event.position, entries, window, cx);
                         }),
                     )
                     .child(
@@ -5454,7 +5474,7 @@ impl OrbitShell {
                     shell.close_tab(view, cx);
                 });
             }),
-            on_context_menu: std::rc::Rc::new(move |view, index, position, _window, cx| {
+            on_context_menu: std::rc::Rc::new(move |view, index, position, window, cx| {
                 menu_entity.update(cx, |shell, cx| {
                     shell.dismiss_overlays();
                     let entries = build_tab_context_menu_entries(
@@ -5463,7 +5483,7 @@ impl OrbitShell {
                         total,
                         &Self::build_tab_context_menu_callbacks(cx),
                     );
-                    shell.open_context_menu(position, entries, cx);
+                    shell.open_context_menu(position, entries, window, cx);
                 });
             }),
             on_drag_start: std::rc::Rc::new(move |idx, _window, cx| {
@@ -5765,35 +5785,13 @@ impl Render for OrbitShell {
         let theme = OrbitTheme::get(cx).clone();
         let viewport = window.viewport_size();
         let dismiss_entity = cx.entity().clone();
-        let hover_entity = cx.entity().clone();
-        let activate_entity = cx.entity().clone();
-        let context_menu_overlay = render_context_menu_overlay(
-            &self.context_menu,
-            viewport,
-            &theme,
-            move |_window, cx| {
+        let context_menu_overlay =
+            render_context_menu_overlay(&self.context_menu, viewport, move |window, cx| {
                 dismiss_entity.update(cx, |shell, cx| {
-                    shell.dismiss_context_menu();
+                    shell.dismiss_context_menu_and_restore_focus(window, cx);
                     cx.notify();
                 });
-            },
-            move |idx, _window, cx| {
-                hover_entity.update(cx, |shell, cx| {
-                    shell.context_menu.set_highlight(idx);
-                    cx.notify();
-                });
-            },
-            move |idx, window, cx| {
-                let callback = activate_entity.update(cx, |shell, cx| {
-                    let cb = shell.context_menu.activate_at(idx);
-                    cx.notify();
-                    cb
-                });
-                if let Some(cb) = callback {
-                    cb(window, cx);
-                }
-            },
-        );
+            });
 
         let is_window_active = window.is_window_active();
         let is_maximized = window.is_maximized();
@@ -5986,14 +5984,11 @@ impl Render for OrbitShell {
                 }
                 if this.context_menu.is_open {
                     let key = event.keystroke.key.to_ascii_lowercase();
-                    let (action, callback) = this.context_menu.handle_key(&key);
-                    if action != ContextMenuKeyAction::Ignored {
-                        if let Some(cb) = callback {
-                            cb(window, cx);
-                        }
+                    if key == "escape" {
+                        this.dismiss_context_menu_and_restore_focus(window, cx);
                         cx.notify();
-                        return;
                     }
+                    return;
                 }
                 if this.is_settings_dropdown_visible() {
                     let key = event.keystroke.key.to_ascii_lowercase();

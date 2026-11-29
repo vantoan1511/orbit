@@ -29,10 +29,9 @@ pub use confirm_dialog::{
     ConfirmDialogState, format_dialog_target, render_confirm_dialog,
 };
 pub use context_menu::{
-    CONTEXT_MENU_ITEM_HEIGHT, CONTEXT_MENU_PADDING_Y, CONTEXT_MENU_SEPARATOR_HEIGHT,
-    CONTEXT_MENU_VIEWPORT_MARGIN, CONTEXT_MENU_WIDTH, ContextMenuCallback, ContextMenuEntry,
-    ContextMenuItem, ContextMenuKeyAction, ContextMenuState, clamp_context_menu_position,
-    estimate_context_menu_size, render_context_menu_overlay,
+    CONTEXT_MENU_OVERLAY_PRIORITY, CONTEXT_MENU_VIEWPORT_MARGIN, CONTEXT_MENU_WIDTH,
+    ContextMenuCallback, ContextMenuEntry, ContextMenuItem, ContextMenuState, build_popup_menu,
+    render_context_menu_overlay,
 };
 
 pub use data_table::{
