@@ -70,6 +70,7 @@ Orbit delegates detailed guidelines to specialized workspace rules and skills:
 - [`orbit-frontend-engineering.md`](.agents/rules/orbit-frontend-engineering.md): Component reuse guidelines, PrimeVue component/v-tooltip enforcement, and settings partitioning.
 - [`orbit-configuration-system.md`](.agents/rules/orbit-configuration-system.md): Centralized system-defined configuration model across Rust and Vue.
 - [`rust-testing-organization.md`](.agents/rules/rust-testing-organization.md): Rust unit test placement in `src/tests/`, `#[path = ...]` linking, and shared `test-utils` conventions.
+- [`rust-module-organization.md`](.agents/rules/rust-module-organization.md): Rust file size thresholds (< 800–1,000 lines), directory module splitting, and `impl` decomposition.
 
 ### Domain Skills (`.agents/skills/`)
 - `orbit-resource-page`: Standard pattern for adding/editing Kubernetes resource pages (Deployments, Pods, Services, etc.).
