@@ -10,6 +10,7 @@ use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -111,6 +112,8 @@ pub struct DiskEnvelope {
 struct MemEntry {
     value: serde_json::Value,
     expires_at_unix_ms: i64,
+    /// Monotonic per-cache stamp; a background write persists only if it is still current.
+    revision: u64,
 }
 
 /// Counts background writes so `flush` can wait for them without blocking on the runtime.
@@ -156,23 +159,26 @@ pub struct HybridCache {
     config: Arc<CacheConfig>,
     memory: Arc<Mutex<HashMap<CacheKey, MemEntry>>>,
     in_flight: Arc<InFlight>,
+    /// Serializes disk mutations. Always acquired before `memory`, never after.
+    disk_lock: Arc<Mutex<()>>,
+    revisions: Arc<AtomicU64>,
 }
 
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// Percent-encodes everything outside `[A-Za-z0-9._-]` (and a leading `.`) so a segment
-/// can never escape its directory. Empty segments map to `%`, which encoding never emits alone.
+/// Encodes a key segment into a filesystem-safe directory/file name.
+///
+/// Only `[a-z0-9_-]` pass through; everything else (including uppercase and `.`) is
+/// percent-encoded, so segments cannot traverse directories, cannot collide on
+/// case-insensitive filesystems, and cannot end in `.`. The `_` prefix keeps names
+/// clear of Windows reserved devices (`con`, `nul`, ...) and gives empty segments a name.
 fn sanitize(segment: &str) -> String {
-    if segment.is_empty() {
-        return "%".to_string();
-    }
-    let mut out = String::with_capacity(segment.len());
-    for (i, byte) in segment.bytes().enumerate() {
-        let safe =
-            byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-' || (byte == b'.' && i > 0);
-        if safe {
+    let mut out = String::with_capacity(segment.len() + 1);
+    out.push('_');
+    for byte in segment.bytes() {
+        if byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-' {
             out.push(char::from(byte));
         } else {
             out.push_str(&format!("%{byte:02X}"));
@@ -222,7 +228,17 @@ impl HybridCache {
             config: Arc::new(config),
             memory: Arc::default(),
             in_flight: Arc::default(),
+            disk_lock: Arc::default(),
+            revisions: Arc::default(),
         }
+    }
+
+    fn next_revision(&self) -> u64 {
+        self.revisions.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn lock_disk(&self) -> MutexGuard<'_, ()> {
+        self.disk_lock.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn lock_memory(&self) -> MutexGuard<'_, HashMap<CacheKey, MemEntry>> {
@@ -261,7 +277,11 @@ impl HybridCache {
                 }
                 memory.remove(key);
                 drop(memory);
-                remove_file_if_exists(&self.path_for(key));
+                // Lock order is disk -> memory; re-check so a concurrent `set` keeps its file.
+                let _disk = self.lock_disk();
+                if !self.lock_memory().contains_key(key) {
+                    remove_file_if_exists(&self.path_for(key));
+                }
                 return None;
             }
         }
@@ -303,6 +323,7 @@ impl HybridCache {
             MemEntry {
                 value: envelope.value.clone(),
                 expires_at_unix_ms: envelope.expires_at_unix_ms,
+                revision: self.next_revision(),
             },
         );
         Some(envelope.value)
@@ -332,11 +353,13 @@ impl HybridCache {
             expires_at_unix_ms,
             value: value.clone(),
         })?;
+        let revision = self.next_revision();
         self.lock_memory().insert(
             key.clone(),
             MemEntry {
                 value,
                 expires_at_unix_ms,
+                revision,
             },
         );
 
@@ -344,25 +367,54 @@ impl HybridCache {
         match tokio::runtime::Handle::try_current() {
             Ok(handle) => {
                 let guard = self.in_flight.begin();
+                let cache = self.clone();
+                let key = key.clone();
                 handle.spawn_blocking(move || {
                     let _guard = guard;
-                    if let Err(err) = write_atomic(&path, &bytes) {
+                    if let Err(err) = cache.persist(&key, revision, &path, &bytes) {
                         tracing::warn!(path = ?path, error = %err, "failed to persist cache entry");
                     }
                 });
                 Ok(())
             }
-            Err(_) => write_atomic(&path, &bytes),
+            Err(_) => self.persist(key, revision, &path, &bytes),
         }
     }
 
-    /// Blocks until all background writes have finished.
+    /// Writes `bytes` only if `revision` is still the live memory revision for `key`.
+    ///
+    /// Holding `disk_lock` across the check and the rename guarantees a superseded
+    /// (or invalidated) write can never land after a newer one.
+    fn persist(
+        &self,
+        key: &CacheKey,
+        revision: u64,
+        path: &Path,
+        bytes: &[u8],
+    ) -> Result<(), CacheError> {
+        let _disk = self.lock_disk();
+        let is_current = self
+            .lock_memory()
+            .get(key)
+            .is_some_and(|entry| entry.revision == revision);
+        if !is_current {
+            return Ok(());
+        }
+        write_atomic(path, bytes)
+    }
+
+    /// Blocks the calling thread until all background writes have finished.
+    ///
+    /// This is a synchronous wait: from async code, call it (and `invalidate`/`clear*`,
+    /// which flush first) inside `spawn_blocking` to avoid stalling a runtime worker.
     pub fn flush(&self) {
         self.in_flight.wait_idle();
     }
 
+    /// Removes `key` from memory and disk. Blocks like [`Self::flush`].
     pub fn invalidate(&self, key: &CacheKey) -> Result<(), CacheError> {
         self.flush();
+        let _disk = self.lock_disk();
         self.lock_memory().remove(key);
         match fs::remove_file(self.path_for(key)) {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
@@ -370,14 +422,18 @@ impl HybridCache {
         }
     }
 
+    /// Removes every entry for `cluster`. Blocks like [`Self::flush`].
     pub fn clear_cluster(&self, cluster: &str) -> Result<(), CacheError> {
         self.flush();
+        let _disk = self.lock_disk();
         self.lock_memory().retain(|key, _| key.cluster != cluster);
         remove_dir_if_exists(&self.cluster_dir(cluster))
     }
 
+    /// Removes every entry. Blocks like [`Self::flush`].
     pub fn clear(&self) -> Result<(), CacheError> {
         self.flush();
+        let _disk = self.lock_disk();
         self.lock_memory().clear();
         remove_dir_if_exists(&self.config.root)
     }

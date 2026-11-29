@@ -73,6 +73,40 @@ fn path_for_sanitizes_traversal() {
 }
 
 #[test]
+fn path_segments_are_case_and_reserved_name_safe() {
+    assert_ne!(
+        sanitize("Prod").to_lowercase(),
+        sanitize("prod").to_lowercase()
+    );
+    for reserved in ["con", "nul", "aux", "com1", "a.", ".."] {
+        let seg = sanitize(reserved);
+        let stem = seg.split('.').next().unwrap_or_default();
+        assert_ne!(stem.to_lowercase(), reserved.trim_end_matches('.'));
+        assert!(!seg.ends_with('.'));
+    }
+}
+
+#[test]
+fn last_write_wins_on_disk_in_runtime() {
+    let root = TempRoot::new();
+    let cache = root.cache();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(8)
+        .enable_all()
+        .build()
+        .unwrap();
+    {
+        let _enter = rt.enter();
+        for i in 0..200u32 {
+            cache.set(&key("a"), &i).unwrap();
+        }
+    }
+    cache.flush();
+    assert_eq!(root.cache().get::<u32>(&key("a")), Some(199));
+}
+
+#[test]
 fn set_then_get_hits_memory() {
     let root = TempRoot::new();
     let cache = root.cache();
