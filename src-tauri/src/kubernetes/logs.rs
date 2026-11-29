@@ -12,6 +12,58 @@ const HTTP_STATUS_BAD_REQUEST: u16 = 400;
 const CONTAINER_WAITING_TO_START_SUBSTRING: &str = "waiting to start";
 const LOG_LINE_SYSTEM_PREFIX: &str = "[Orbit]";
 
+#[derive(Clone)]
+enum LogMatcher {
+    Plain(String),
+    Regex(regex::Regex),
+}
+
+#[derive(Clone)]
+pub struct LogFilter {
+    matcher: LogMatcher,
+    exclude: bool,
+}
+
+impl LogFilter {
+    pub fn from_params(query: Option<String>, is_regex: bool, is_exclude: bool) -> Option<Self> {
+        let q = query?;
+        if q.trim().is_empty() {
+            return None;
+        }
+        let matcher = if is_regex {
+            let re = regex::RegexBuilder::new(&q)
+                .case_insensitive(true)
+                .build()
+                .ok()?;
+            LogMatcher::Regex(re)
+        } else {
+            LogMatcher::Plain(q.to_lowercase())
+        };
+        Some(Self {
+            matcher,
+            exclude: is_exclude,
+        })
+    }
+
+    pub fn matches(&self, raw_line: &str) -> bool {
+        let body = strip_rfc3339_prefix(raw_line);
+        let matched = match &self.matcher {
+            LogMatcher::Plain(needle) => body.to_lowercase().contains(needle.as_str()),
+            LogMatcher::Regex(re) => re.is_match(body),
+        };
+        if self.exclude { !matched } else { matched }
+    }
+}
+
+fn strip_rfc3339_prefix(line: &str) -> &str {
+    if let Some((prefix, rest)) = line.split_once(' ')
+        && chrono::DateTime::parse_from_rfc3339(prefix).is_ok()
+    {
+        return rest;
+    }
+    line
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn stream_pod_logs(
     client: Client,
@@ -21,13 +73,15 @@ pub async fn stream_pod_logs(
     pod_name: String,
     container: Option<String>,
     tail_lines: Option<i64>,
+    filter: Option<LogFilter>,
     mut cancel_rx: tokio::sync::oneshot::Receiver<()>,
 ) {
     let pods: Api<Pod> = Api::namespaced(client, &namespace);
+    let effective_tail_lines = if filter.is_some() { None } else { tail_lines };
     let lp = LogParams {
         follow: true,
         container: container.clone(),
-        tail_lines,
+        tail_lines: effective_tail_lines,
         timestamps: true,
         ..Default::default()
     };
@@ -86,6 +140,11 @@ pub async fn stream_pod_logs(
             res = lines.next() => {
                 match res {
                     Some(Ok(line)) => {
+                        if let Some(ref f) = filter
+                            && !f.matches(&line)
+                        {
+                            continue;
+                        }
                         buffer.push(line);
                         if buffer.len() >= 500 {
                             let chunk = std::mem::take(&mut buffer);
@@ -217,41 +276,5 @@ pub fn extract_waiting_container_message(err: &kube::Error) -> Option<&str> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use kube::error::ErrorResponse;
-
-    #[test]
-    fn test_extract_waiting_container_message_matches() {
-        let err = kube::Error::Api(ErrorResponse {
-            status: "Failure".to_string(),
-            message: "container \"guestbook\" in pod \"test-pod\" is waiting to start: trying and failing to pull image".to_string(),
-            reason: "BadRequest".to_string(),
-            code: 400,
-        });
-
-        let extracted = extract_waiting_container_message(&err);
-        assert_eq!(
-            extracted,
-            Some("container \"guestbook\" in pod \"test-pod\" is waiting to start: trying and failing to pull image")
-        );
-    }
-
-    #[test]
-    fn test_extract_waiting_container_message_ignores_other_api_errors() {
-        let err = kube::Error::Api(ErrorResponse {
-            status: "Failure".to_string(),
-            message: "pods \"test-pod\" not found".to_string(),
-            reason: "NotFound".to_string(),
-            code: 404,
-        });
-
-        assert_eq!(extract_waiting_container_message(&err), None);
-    }
-
-    #[test]
-    fn test_extract_waiting_container_message_ignores_non_api_errors() {
-        let err = kube::Error::Discovery(kube::error::DiscoveryError::MissingKind("Foo".into()));
-        assert_eq!(extract_waiting_container_message(&err), None);
-    }
-}
+#[path = "../tests/logs.rs"]
+mod tests;

@@ -4,7 +4,7 @@ use tokio::sync::{Mutex, RwLock};
 use crate::ipc::bridge::{Bridge, WsWriter};
 use crate::ipc::events::OrbitEvent;
 use crate::kubernetes::manager::KubeManager;
-use super::utils::{get_i64, get_string};
+use super::utils::{get_bool, get_i64, get_string};
 
 pub fn stream_logs(
     data: Option<Value>,
@@ -25,6 +25,14 @@ pub fn stream_logs(
             Some(v) if v > 0 => Some(v),
             _ => None,
         };
+        let search_query = get_string(&data, "searchQuery");
+        let is_regex = get_bool(&data, "isRegex").unwrap_or(false);
+        let is_exclude = get_bool(&data, "isExclude").unwrap_or(false);
+        let log_filter = crate::kubernetes::logs::LogFilter::from_params(
+            search_query,
+            is_regex,
+            is_exclude,
+        );
 
         let mut w_manager = manager.write().await;
         for cancel in w_manager.log_cancel.drain(..) {
@@ -72,6 +80,7 @@ pub fn stream_logs(
             let token_clone = token.clone();
             let ns_clone = namespace.clone();
             let container_clone = container.clone();
+            let filter_clone = log_filter.clone();
 
             tokio::spawn(async move {
                 crate::kubernetes::stream_pod_logs(
@@ -82,6 +91,7 @@ pub fn stream_logs(
                     pod,
                     container_clone,
                     tail_lines,
+                    filter_clone,
                     cancel_rx,
                 ).await;
             });
