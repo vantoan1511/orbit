@@ -1709,56 +1709,125 @@ fn test_cluster_connected_on_events_view_triggers_load_events_and_disconnect_res
     assert!(resources.events.events.is_empty());
 }
 
-#[test]
-fn test_context_menu_key_handling_and_dropdown_mutual_exclusion() {
+#[gpui::test]
+fn test_context_menu_key_handling_and_dropdown_mutual_exclusion(cx: &mut gpui::TestAppContext) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use crate::components::ContextMenuItem;
 
-    let mut cluster_state = ClusterSwitcherState::new();
-    cluster_state.dropdown_open = true;
-    let mut ns_state = NamespaceFilterState {
-        dropdown_open: true,
-        ..Default::default()
-    };
-    let mut context_menu = ContextMenuState::new();
-
-    // Opening context menu closes active header dropdowns
-    cluster_state.close_dropdown();
-    ns_state.close_dropdown();
-    context_menu.open(
-        gpui::point(px(20.0), px(30.0)),
-        vec![
-            ContextMenuEntry::Item(ContextMenuItem::new("copy", "Copy").on_select(|_, _| {})),
-            ContextMenuEntry::Separator,
-            ContextMenuEntry::Item(ContextMenuItem::new("refresh", "Refresh").on_select(|_, _| {})),
-        ],
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
     );
+    let config_for_window = config.clone();
 
-    assert!(!cluster_state.dropdown_open);
-    assert!(!ns_state.dropdown_open);
-    assert!(context_menu.is_open);
-    assert_eq!(context_menu.highlighted_index, Some(0));
+    let (window, view) = cx
+        .update(|cx| {
+            gpui::init(cx);
+            gpui::open_window(options, cx, move |window, cx| {
+                let resolved_theme =
+                    OrbitTheme::from_config(&config_for_window, window.appearance());
+                apply_theme(resolved_theme, window, cx);
+                cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+            })
+        })
+        .expect("failed to open OrbitShell test window");
 
-    let (action, _) = context_menu.handle_key("arrowdown");
-    assert_eq!(action, ContextMenuKeyAction::Navigated);
-    assert_eq!(context_menu.highlighted_index, Some(2));
+    let activated = Rc::new(Cell::new(0u32));
+    let activated_copy = Rc::clone(&activated);
+    let activated_refresh = Rc::clone(&activated);
 
-    let (action, _) = context_menu.handle_key("arrowup");
-    assert_eq!(action, ContextMenuKeyAction::Navigated);
-    assert_eq!(context_menu.highlighted_index, Some(0));
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.state.dropdown_open = true;
+                    shell.resources.namespaces.dropdown_open = true;
+                    shell.settings_dropdown.toggle(
+                        views::settings::SettingsDropdownKind::ThemeMode,
+                        0,
+                    );
+                    shell.open_context_menu(
+                        gpui::point(px(20.0), px(30.0)),
+                        vec![
+                            ContextMenuEntry::Item(
+                                ContextMenuItem::new("copy", "Copy")
+                                    .on_select(move |_, _| activated_copy.set(1)),
+                            ),
+                            ContextMenuEntry::Separator,
+                            ContextMenuEntry::Item(
+                                ContextMenuItem::new("refresh", "Refresh")
+                                    .on_select(move |_, _| activated_refresh.set(2)),
+                            ),
+                        ],
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
 
-    let (action, cb) = context_menu.handle_key("enter");
-    assert_eq!(action, ContextMenuKeyAction::Activated);
-    assert!(cb.is_some());
-    assert!(!context_menu.is_open);
+    cx.update(|cx| {
+        let shell = view.read(cx);
+        assert!(!shell.state.dropdown_open);
+        assert!(!shell.resources.namespaces.dropdown_open);
+        assert!(!shell.settings_dropdown.is_any_open());
+        assert!(shell.context_menu.is_open);
+    });
 
-    context_menu.open(
-        gpui::point(px(20.0), px(30.0)),
-        vec![ContextMenuEntry::Item(ContextMenuItem::new("copy", "Copy"))],
-    );
-    let (action, cb) = context_menu.handle_key("escape");
-    assert_eq!(action, ContextMenuKeyAction::Closed);
-    assert!(cb.is_none());
-    assert!(!context_menu.is_open);
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                window.dispatch_keystroke(gpui::Keystroke::parse("down").expect("keystroke"), cx);
+                window.dispatch_keystroke(gpui::Keystroke::parse("down").expect("keystroke"), cx);
+                window.dispatch_keystroke(gpui::Keystroke::parse("up").expect("keystroke"), cx);
+                window.dispatch_keystroke(gpui::Keystroke::parse("enter").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    assert_eq!(activated.get(), 1);
+    cx.update(|cx| {
+        assert!(!view.read(cx).context_menu.is_open);
+    });
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.open_context_menu(
+                        gpui::point(px(20.0), px(30.0)),
+                        vec![ContextMenuEntry::Item(ContextMenuItem::new("copy", "Copy"))],
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert!(!view.read(cx).context_menu.is_open);
+    });
 }
 
 #[test]
@@ -4843,7 +4912,7 @@ fn test_workspace_drawer_overlay_stacking_and_escape_dismissal() {
         "render_workspace must mount drawer as an overlay sibling"
     );
 
-    use crate::components::{ContextMenuItem, ResourceDrawerTabId};
+    use crate::components::ResourceDrawerTabId;
 
     let mut drawer = ResourceDrawerState::default();
     let target = ResourceDrawerTarget::Deployment {
@@ -4851,18 +4920,6 @@ fn test_workspace_drawer_overlay_stacking_and_escape_dismissal() {
         namespace: "default".to_string(),
     };
     let _ = drawer.open_or_switch(Some("ctx-a"), target, ResourceDrawerTabId::Overview);
-    assert!(drawer.is_open);
-
-    let mut context_menu = ContextMenuState::default();
-    context_menu.open(
-        gpui::point(px(10.0), px(10.0)),
-        vec![ContextMenuEntry::Item(ContextMenuItem::new(
-            "inspect", "Inspect",
-        ))],
-    );
-    let (ctx_action, _) = context_menu.handle_key("escape");
-    assert_eq!(ctx_action, ContextMenuKeyAction::Closed);
-    assert!(!context_menu.is_open);
     assert!(drawer.is_open);
 
     let mut tabs = WorkspaceTabsState::default();
@@ -6411,4 +6468,155 @@ fn test_gpui_kit_assets_provides_table_sort_icons() {
             .expect("table sort icon SVG should exist in gpui::assets::Assets");
         assert!(!bytes.is_empty());
     }
+}
+
+#[gpui::test]
+fn test_shell_open_context_menu_blocks_background_clicks_scroll_and_preserves_drawer(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::components::{ContextMenuItem, ResourceDrawerTabId};
+
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let (window, view) = cx
+        .update(|cx| {
+            gpui::init(cx);
+            gpui::open_window(options, cx, move |window, cx| {
+                let resolved_theme =
+                    OrbitTheme::from_config(&config_for_window, window.appearance());
+                apply_theme(resolved_theme, window, cx);
+                cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+            })
+        })
+        .expect("failed to open OrbitShell test window");
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    let _ = shell.drawer.open_or_switch(
+                        Some("test-ctx"),
+                        ResourceDrawerTarget::Deployment {
+                            name: "api".to_string(),
+                            namespace: "default".to_string(),
+                        },
+                        ResourceDrawerTabId::Overview,
+                    );
+                    shell.open_context_menu(
+                        gpui::point(px(120.0), px(120.0)),
+                        vec![ContextMenuEntry::Item(ContextMenuItem::new(
+                            "inspect", "Inspect",
+                        ))],
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    let outside_point = gpui::point(px(700.0), px(20.0));
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                let move_res = window.dispatch_event(
+                    gpui::PlatformInput::MouseMove(MouseMoveEvent {
+                        position: outside_point,
+                        pressed_button: None,
+                        modifiers: gpui::Modifiers::default(),
+                    }),
+                    cx,
+                );
+                assert!(!move_res.propagate);
+
+                let scroll_res = window.dispatch_event(
+                    gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                        position: outside_point,
+                        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-80.0))),
+                        modifiers: gpui::Modifiers::default(),
+                        touch_phase: gpui::TouchPhase::Moved,
+                        source: gpui::ScrollSource::default(),
+                    }),
+                    cx,
+                );
+                assert!(!scroll_res.propagate);
+
+                let left_down = window.dispatch_event(
+                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                        position: outside_point,
+                        button: MouseButton::Left,
+                        modifiers: gpui::Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                assert!(!left_down.propagate);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let shell = view.read(cx);
+        assert!(!shell.context_menu.is_open);
+        assert!(shell.drawer.is_open);
+        assert!(!shell.state.dropdown_open);
+        assert!(!shell.resources.namespaces.dropdown_open);
+        assert!(!shell.settings_dropdown.is_any_open());
+    });
+
+    // Re-open context menu and verify Right-click outside dismisses without closing drawer
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.open_context_menu(
+                        gpui::point(px(120.0), px(120.0)),
+                        vec![ContextMenuEntry::Item(ContextMenuItem::new(
+                            "inspect", "Inspect",
+                        ))],
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                let right_down = window.dispatch_event(
+                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                        position: outside_point,
+                        button: MouseButton::Right,
+                        modifiers: gpui::Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                assert!(!right_down.propagate);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let shell = view.read(cx);
+        assert!(!shell.context_menu.is_open);
+        assert!(shell.drawer.is_open);
+    });
 }

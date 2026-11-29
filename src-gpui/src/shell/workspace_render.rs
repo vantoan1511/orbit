@@ -201,7 +201,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           deployment: &orbit_core::kubernetes::models::DeploymentInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = deployment.name.clone();
                         let namespace = deployment.namespace.clone();
@@ -356,7 +356,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.deployments.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -443,7 +443,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           statefulset: &orbit_core::kubernetes::models::StatefulSetInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = statefulset.name.clone();
                         let namespace = statefulset.namespace.clone();
@@ -598,7 +598,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.statefulsets.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -684,7 +684,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           replicaset: &orbit_core::kubernetes::models::ReplicaSetInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = replicaset.name.clone();
                         let namespace = replicaset.namespace.clone();
@@ -821,7 +821,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.replicasets.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -907,7 +907,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           daemonset: &orbit_core::kubernetes::models::DaemonSetInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = daemonset.name.clone();
                         let namespace = daemonset.namespace.clone();
@@ -1023,7 +1023,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.daemonsets.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -1104,7 +1104,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           job: &orbit_core::kubernetes::models::JobInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = job.name.clone();
                         let namespace = job.namespace.clone();
@@ -1201,7 +1201,7 @@ impl OrbitShell {
                         );
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.jobs.table.selected_row_key = Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -1281,7 +1281,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           cj: &orbit_core::kubernetes::models::CronJobInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = cj.name.clone();
                         let namespace = cj.namespace.clone();
@@ -1379,7 +1379,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.cronjobs.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -1462,7 +1462,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           pod: &orbit_core::kubernetes::models::PodInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = pod.name.clone();
                         let namespace = pod.namespace.clone();
@@ -1592,7 +1592,7 @@ impl OrbitShell {
                         );
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.pods.table.selected_row_key = Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -1701,7 +1701,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           hpa: &orbit_core::kubernetes::models::HpaInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = hpa.name.clone();
                         let namespace = hpa.namespace.clone();
@@ -1771,7 +1771,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.list_views.hpas.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -1842,7 +1842,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           svc: &orbit_core::kubernetes::models::ServiceInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = svc.name.clone();
                         let namespace = svc.namespace.clone();
@@ -1944,7 +1944,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.services.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -2047,7 +2047,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           ing: &orbit_core::kubernetes::models::IngressInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = ing.name.clone();
                         let namespace = ing.namespace.clone();
@@ -2134,7 +2134,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.ingresses.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -2226,7 +2226,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           pf: &orbit_core::kubernetes::port_forward::PersistedPortForward,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let local_port = pf.local_port;
                         let pf_id = pf.id.clone();
@@ -2261,7 +2261,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.port_forwards.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     },
                 );
@@ -2450,7 +2450,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           policy: &orbit_core::kubernetes::models::PolicyInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = policy.name.clone();
                         let namespace = policy.namespace.clone();
@@ -2537,7 +2537,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.network_policies.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -2633,7 +2633,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           cm: &orbit_core::kubernetes::models::ConfigMapInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = cm.name.clone();
                         let namespace = cm.namespace.clone();
@@ -2720,7 +2720,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.configmaps.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -2816,7 +2816,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           sec: &orbit_core::kubernetes::models::SecretInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = sec.name.clone();
                         let namespace = sec.namespace.clone();
@@ -2903,7 +2903,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.secrets.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -3003,7 +3003,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           pv: &orbit_core::kubernetes::models::PersistentVolumeInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = pv.name.clone();
                         let drawer_target = ResourceDrawerTarget::PersistentVolume {
@@ -3080,7 +3080,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.persistent_volumes.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -3163,7 +3163,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           pvc: &orbit_core::kubernetes::models::PersistentVolumeClaimInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = pvc.name.clone();
                         let namespace = pvc.namespace.clone();
@@ -3253,7 +3253,7 @@ impl OrbitShell {
                                 .persistent_volume_claims
                                 .table
                                 .selected_row_key = Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -3363,7 +3363,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           sc: &orbit_core::kubernetes::models::StorageClassInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = sc.name.clone();
                         let drawer_target = ResourceDrawerTarget::StorageClass {
@@ -3427,7 +3427,7 @@ impl OrbitShell {
                                 .storage_classes
                                 .table
                                 .selected_row_key = Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -3500,7 +3500,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           policy: &orbit_core::kubernetes::models::PolicyInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = policy.name.clone();
                         let namespace = policy.namespace.clone();
@@ -3570,7 +3570,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.pod_security.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -3675,7 +3675,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           policy: &orbit_core::kubernetes::models::PolicyInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = policy.name.clone();
                         let namespace = policy.namespace.clone();
@@ -3770,7 +3770,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.resource_quotas.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -3900,7 +3900,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           policy: &orbit_core::kubernetes::models::PolicyInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = policy.name.clone();
                         let drawer_target = ResourceDrawerTarget::AdmissionWebhook {
@@ -3967,7 +3967,7 @@ impl OrbitShell {
                                 .admission_webhooks
                                 .table
                                 .selected_row_key = Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -4069,7 +4069,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           policy: &orbit_core::kubernetes::models::PolicyInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = policy.name.clone();
                         let namespace = policy.namespace.clone();
@@ -4148,7 +4148,7 @@ impl OrbitShell {
                                 .security_overview
                                 .table
                                 .selected_row_key = Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -4241,7 +4241,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           ev: &orbit_core::kubernetes::models::EventInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let object_name = ev.object_name.clone();
                         let message = ev.message.clone();
@@ -4322,7 +4322,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.events.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -4382,7 +4382,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           ns: &orbit_core::kubernetes::models::NamespaceInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = ns.name.clone();
                         let filter_name = ns.name.clone();
@@ -4467,7 +4467,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.namespaces_view.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
@@ -4538,7 +4538,7 @@ impl OrbitShell {
                     move |row_key: SharedString,
                           node: &orbit_core::kubernetes::models::NodeInfo,
                           event: &MouseDownEvent,
-                          _window: &mut Window,
+                          window: &mut Window,
                           cx: &mut App| {
                         let name = node.name.clone();
                         let drawer_target = ResourceDrawerTarget::Node {
@@ -4610,7 +4610,7 @@ impl OrbitShell {
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.nodes.table.selected_row_key =
                                 Some(row_key.to_string());
-                            shell.open_context_menu(anchor, entries, cx);
+                            shell.open_context_menu(anchor, entries, window, cx);
                         });
                     };
 
