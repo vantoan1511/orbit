@@ -4,8 +4,7 @@ use std::rc::Rc;
 use gpui::{
     AnyWindowHandle, Context, DismissEvent, FocusHandle, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, ScrollEvent,
-    ScrollHandle, ScrollSource, StatefulInteractiveElement, Styled, Window, div, point, prelude::*,
-    px, size,
+    ScrollHandle, ScrollSource, StatefulInteractiveElement, Styled, Window, div, point, px, size,
 };
 
 use super::*;
