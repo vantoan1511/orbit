@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use k8s_openapi::api::core::v1::{Node, Pod};
@@ -109,6 +110,10 @@ fn map_node_resources(
 
 /// Maps a raw Kubernetes `Node` into a `models::NodeInfo` representation.
 pub fn map_node(node: &Node) -> models::NodeInfo {
+    map_node_with_capacity(node).0
+}
+
+fn map_node_with_capacity(node: &Node) -> (models::NodeInfo, f64, f64) {
     let name = node.metadata.name.clone().unwrap_or_default();
 
     let status = if let Some(status_ref) = &node.status {
@@ -229,7 +234,7 @@ pub fn map_node(node: &Node) -> models::NodeInfo {
         .map(|imgs| imgs.len())
         .unwrap_or(0);
 
-    models::NodeInfo {
+    let info = models::NodeInfo {
         name,
         status,
         role,
@@ -255,107 +260,82 @@ pub fn map_node(node: &Node) -> models::NodeInfo {
         capacity,
         allocatable,
         images_count,
-    }
+    };
+
+    (info, cpu_total_val, mem_total_val)
 }
 
-pub async fn list_nodes(client: &Client) -> Result<Vec<models::NodeInfo>, kube::Error> {
-    let nodes_api: Api<Node> = Api::all(client.clone());
-    let pods_api: Api<Pod> = Api::all(client.clone());
+#[derive(Default)]
+struct NodePodAggregate {
+    pods_count: i32,
+    requested_cpu_cores: f64,
+    requested_mem_gib: f64,
+}
 
-    let nodes = nodes_api.list(&ListParams::default()).await?;
-    let pods = match pods_api.list(&ListParams::default()).await {
-        Ok(list) => list.items,
-        Err(e) => {
-            tracing::warn!(error = %e, "Could not list pods for node metrics calculation (RBAC?)");
-            Vec::new()
-        }
-    };
-
-    let gvk = GroupVersionKind::gvk("metrics.k8s.io", "v1beta1", "NodeMetrics");
-    let ar = ApiResource::from_gvk(&gvk);
-    let metrics_api: Api<DynamicObject> = Api::all_with(client.clone(), &ar);
-    let node_metrics = match metrics_api.list(&ListParams::default()).await {
-        Ok(list) => Some(list.items),
-        Err(e) => {
-            tracing::warn!(error = %e, "Could not fetch node metrics (Metrics Server installed?)");
-            None
-        }
-    };
-
-    let mut pods_by_node: std::collections::HashMap<String, Vec<Pod>> =
-        std::collections::HashMap::new();
+/// Aggregates Kubernetes `Node`, `Pod`, and optional `NodeMetrics` lists in O(N + P + M)
+/// using indexed lookups without cloning per-node pod vectors.
+pub fn aggregate_nodes(
+    nodes: &[Node],
+    pods: &[Pod],
+    node_metrics: Option<&[DynamicObject]>,
+) -> Vec<models::NodeInfo> {
+    let mut pods_by_node: HashMap<&str, NodePodAggregate> = HashMap::new();
     for pod in pods {
-        if let Some(node_name) = pod.spec.as_ref().and_then(|spec| spec.node_name.as_ref()) {
-            pods_by_node.entry(node_name.clone()).or_default().push(pod);
-        }
-    }
-
-    let mut list = Vec::new();
-    for node in nodes {
-        let name = node.metadata.name.clone().unwrap_or_default();
-        let mut info = map_node(&node);
-
-        let node_pods = pods_by_node.get(&name).cloned().unwrap_or_default();
-        let pods_count = node_pods.len() as i32;
-
-        let cpu_total_str = node
-            .status
-            .as_ref()
-            .and_then(|s| s.capacity.as_ref())
-            .and_then(|c| c.get("cpu"))
-            .map(|q| q.0.clone())
-            .unwrap_or_else(|| "0".to_string());
-        let cpu_total_val = parse_cpu_quantity(&cpu_total_str);
-
-        let mem_total_str = node
-            .status
-            .as_ref()
-            .and_then(|s| s.capacity.as_ref())
-            .and_then(|c| c.get("memory"))
-            .map(|q| q.0.clone())
-            .unwrap_or_else(|| "0".to_string());
-        let mem_total_val = parse_memory_quantity(&mem_total_str);
-
-        let mut actual_cpu_cores = 0.0;
-        let mut actual_mem_gib = 0.0;
-        let mut has_metrics = false;
-
-        // Usage calculation precedence:
-        // 1. Real NodeMetrics from Metrics Server (metrics.k8s.io/v1beta1 schema: { "usage": { "cpu": "...", "memory": "..." } })
-        // 2. Sum of Pod resource requests (fallback when Metrics Server is not installed or returns an error)
-        // 3. 0.0 default when no metrics or pods exist for this node
-        if let Some(usage) = node_metrics.as_ref().and_then(|list| {
-            list.iter()
-                .find(|m| m.metadata.name.as_deref() == Some(&name))
-                .and_then(|metric| metric.data.get("usage"))
-        }) {
-            has_metrics = true;
-            if let Some(cpu) = usage.get("cpu").and_then(|v| v.as_str()) {
-                actual_cpu_cores = parse_cpu_quantity(cpu);
-            }
-            if let Some(mem) = usage.get("memory").and_then(|v| v.as_str()) {
-                actual_mem_gib = parse_memory_quantity(mem);
-            }
-        }
-
-        if !has_metrics {
-            for pod in &node_pods {
-                if let Some(spec) = &pod.spec {
-                    for container in &spec.containers {
-                        if let Some(requests) =
-                            container.resources.as_ref().and_then(|r| r.requests.as_ref())
-                        {
-                            if let Some(cpu) = requests.get("cpu") {
-                                actual_cpu_cores += parse_cpu_quantity(&cpu.0);
-                            }
-                            if let Some(mem) = requests.get("memory") {
-                                actual_mem_gib += parse_memory_quantity(&mem.0);
-                            }
-                        }
-                    }
+        let Some(spec) = pod.spec.as_ref() else {
+            continue;
+        };
+        let Some(node_name) = spec.node_name.as_deref() else {
+            continue;
+        };
+        let entry = pods_by_node.entry(node_name).or_default();
+        entry.pods_count += 1;
+        for container in &spec.containers {
+            if let Some(requests) = container.resources.as_ref().and_then(|r| r.requests.as_ref()) {
+                if let Some(cpu) = requests.get("cpu") {
+                    entry.requested_cpu_cores += parse_cpu_quantity(&cpu.0);
+                }
+                if let Some(mem) = requests.get("memory") {
+                    entry.requested_mem_gib += parse_memory_quantity(&mem.0);
                 }
             }
         }
+    }
+
+    let metrics_by_node: HashMap<&str, (f64, f64)> = node_metrics
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|metric| {
+            let node_name = metric.metadata.name.as_deref()?;
+            let usage = metric.data.get("usage")?;
+            let cpu = usage
+                .get("cpu")
+                .and_then(|v| v.as_str())
+                .map(parse_cpu_quantity)
+                .unwrap_or(0.0);
+            let mem = usage
+                .get("memory")
+                .and_then(|v| v.as_str())
+                .map(parse_memory_quantity)
+                .unwrap_or(0.0);
+            Some((node_name, (cpu, mem)))
+        })
+        .collect();
+
+    let mut list = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let (mut info, cpu_total_val, mem_total_val) = map_node_with_capacity(node);
+        let pod_agg = pods_by_node.get(info.name.as_str());
+        let pods_count = pod_agg.map(|agg| agg.pods_count).unwrap_or(0);
+
+        // Usage calculation precedence:
+        // 1. Real NodeMetrics from Metrics Server
+        // 2. Sum of Pod resource requests (fallback when Metrics Server is unavailable)
+        // 3. 0.0 default when neither metrics nor scheduled pods exist for this node
+        let (actual_cpu_cores, actual_mem_gib) = metrics_by_node
+            .get(info.name.as_str())
+            .copied()
+            .or_else(|| pod_agg.map(|agg| (agg.requested_cpu_cores, agg.requested_mem_gib)))
+            .unwrap_or((0.0, 0.0));
 
         let cpu_pct = if cpu_total_val > 0.0 {
             ((actual_cpu_cores / cpu_total_val) * 1000.0).round() / 10.0
@@ -377,7 +357,40 @@ pub async fn list_nodes(client: &Client) -> Result<Vec<models::NodeInfo>, kube::
         list.push(info);
     }
 
-    Ok(list)
+    list
+}
+
+pub async fn list_nodes(client: &Client) -> Result<Vec<models::NodeInfo>, kube::Error> {
+    let nodes_api: Api<Node> = Api::all(client.clone());
+    let pods_api: Api<Pod> = Api::all(client.clone());
+    let gvk = GroupVersionKind::gvk("metrics.k8s.io", "v1beta1", "NodeMetrics");
+    let ar = ApiResource::from_gvk(&gvk);
+    let metrics_api: Api<DynamicObject> = Api::all_with(client.clone(), &ar);
+
+    let lp = ListParams::default();
+    let (nodes_res, pods_res, metrics_res) = tokio::join!(
+        nodes_api.list(&lp),
+        pods_api.list(&lp),
+        metrics_api.list(&lp),
+    );
+
+    let nodes = nodes_res?;
+    let pods = match pods_res {
+        Ok(list) => list.items,
+        Err(e) => {
+            tracing::warn!(error = %e, "Could not list pods for node metrics calculation (RBAC?)");
+            Vec::new()
+        }
+    };
+    let node_metrics = match metrics_res {
+        Ok(list) => Some(list.items),
+        Err(e) => {
+            tracing::warn!(error = %e, "Could not fetch node metrics (Metrics Server installed?)");
+            None
+        }
+    };
+
+    Ok(aggregate_nodes(&nodes.items, &pods, node_metrics.as_deref()))
 }
 
 pub async fn fetch_nodes(client: &Client) -> Result<Vec<models::NodeInfo>, String> {
@@ -390,122 +403,5 @@ pub async fn fetch_nodes(client: &Client) -> Result<Vec<models::NodeInfo>, Strin
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use k8s_openapi::api::core::v1::{NodeCondition, NodeSpec, NodeStatus, NodeSystemInfo};
-    use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
-    use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn test_parse_cpu_quantity() {
-        assert_eq!(parse_cpu_quantity("2"), 2.0);
-        assert_eq!(parse_cpu_quantity("250m"), 0.25);
-        assert_eq!(parse_cpu_quantity("500u"), 0.0005);
-        assert_eq!(parse_cpu_quantity("3141592n"), 0.003141592);
-        assert_eq!(parse_cpu_quantity("0"), 0.0);
-        assert_eq!(parse_cpu_quantity(""), 0.0);
-        assert_eq!(parse_cpu_quantity("invalid"), 0.0);
-    }
-
-    #[test]
-    fn test_parse_memory_quantity() {
-        assert_eq!(parse_memory_quantity("1Gi"), 1.0);
-        assert_eq!(parse_memory_quantity("1024Mi"), 1.0);
-        assert_eq!(parse_memory_quantity("1048576Ki"), 1.0);
-        assert_eq!(parse_memory_quantity(""), 0.0);
-    }
-
-    #[test]
-    fn test_format_decimal_trimming() {
-        assert_eq!(format_decimal(300.254, 2), "300.25");
-        assert_eq!(format_decimal(300.200, 2), "300.2");
-        assert_eq!(format_decimal(300.000, 2), "300");
-        assert_eq!(format_decimal(0.0, 2), "0");
-        assert_eq!(format_decimal(-0.0, 2), "0");
-        assert_eq!(format_decimal(-0.0001, 2), "0");
-        assert_eq!(format_decimal(2.25, 2), "2.25");
-    }
-
-    #[test]
-    fn test_map_node_extracts_status_role_capacity_and_cordoned_state() {
-        let mut labels = BTreeMap::new();
-        labels.insert("node-role.kubernetes.io/control-plane".to_string(), "".to_string());
-        labels.insert("kubernetes.io/os".to_string(), "linux".to_string());
-
-        let mut capacity = BTreeMap::new();
-        capacity.insert("cpu".to_string(), Quantity("8".to_string()));
-        capacity.insert("memory".to_string(), Quantity("32Gi".to_string()));
-        capacity.insert("pods".to_string(), Quantity("110".to_string()));
-
-        let mut allocatable = BTreeMap::new();
-        allocatable.insert("cpu".to_string(), Quantity("7800m".to_string()));
-        allocatable.insert("memory".to_string(), Quantity("30Gi".to_string()));
-        allocatable.insert("pods".to_string(), Quantity("110".to_string()));
-
-        let node1 = Node {
-            metadata: ObjectMeta {
-                name: Some("node-1".to_string()),
-                labels: Some(labels),
-                ..Default::default()
-            },
-            spec: Some(NodeSpec {
-                unschedulable: Some(true),
-                ..Default::default()
-            }),
-            status: Some(NodeStatus {
-                conditions: Some(vec![NodeCondition {
-                    type_: "Ready".to_string(),
-                    status: "True".to_string(),
-                    ..Default::default()
-                }]),
-                capacity: Some(capacity),
-                allocatable: Some(allocatable),
-                node_info: Some(NodeSystemInfo {
-                    kubelet_version: "v1.30.2".to_string(),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }),
-        };
-
-        let mapped1 = map_node(&node1);
-        assert_eq!(mapped1.name, "node-1");
-        assert_eq!(mapped1.status, "Ready");
-        assert_eq!(mapped1.role, "control-plane");
-        assert_eq!(mapped1.version, "v1.30.2");
-        assert_eq!(mapped1.cpu_total, "8");
-        assert_eq!(mapped1.mem_total, "32");
-        assert_eq!(mapped1.pods_limit, 110);
-        assert!(mapped1.is_cordoned);
-        assert!(mapped1.labels.contains(&"kubernetes.io/os=linux".to_string()));
-        assert_eq!(mapped1.capacity.as_ref().map(|c| c.cpu.as_str()), Some("8"));
-        assert_eq!(mapped1.allocatable.as_ref().map(|a| a.cpu.as_str()), Some("7800m"));
-
-        let node2 = Node {
-            metadata: ObjectMeta {
-                name: Some("node-2".to_string()),
-                ..Default::default()
-            },
-            spec: Some(NodeSpec {
-                unschedulable: None,
-                ..Default::default()
-            }),
-            status: Some(NodeStatus {
-                conditions: Some(vec![NodeCondition {
-                    type_: "Ready".to_string(),
-                    status: "False".to_string(),
-                    ..Default::default()
-                }]),
-                ..Default::default()
-            }),
-        };
-
-        let mapped2 = map_node(&node2);
-        assert_eq!(mapped2.name, "node-2");
-        assert_eq!(mapped2.status, "NotReady");
-        assert_eq!(mapped2.role, "worker");
-        assert_eq!(mapped2.version, "Unknown");
-        assert!(!mapped2.is_cordoned);
-    }
-}
+#[path = "../tests/nodes.rs"]
+mod tests;

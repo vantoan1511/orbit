@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, ReplicaSet, StatefulSet};
@@ -367,6 +368,37 @@ pub fn map_pod(p: &Pod) -> models::PodInfo {
     }
 }
 
+/// Maps Kubernetes `Pod` objects and attaches `PodMetrics` in O(P + M)
+/// using borrowed `(name, namespace)` keys.
+pub fn aggregate_pods_with_metrics(
+    pods: &[Pod],
+    metric_items: Option<&[DynamicObject]>,
+) -> Vec<models::PodInfo> {
+    let metrics_map: HashMap<(&str, &str), models::PodMetricItem> = metric_items
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|obj| {
+            let name = obj.metadata.name.as_deref()?;
+            let namespace = obj.metadata.namespace.as_deref().unwrap_or_default();
+            let item = crate::kubernetes::metrics::parse_pod_metric_obj(obj)?;
+            Some(((name, namespace), item))
+        })
+        .collect();
+
+    pods.iter()
+        .map(|p| {
+            let mut info = map_pod(p);
+            if let Some(metric) = metrics_map.get(&(info.name.as_str(), info.namespace.as_str())) {
+                info.cpu = Some(metric.cpu.clone());
+                info.memory = Some(metric.memory.clone());
+                info.cpu_cores = metric.cpu_cores;
+                info.memory_bytes = metric.memory_bytes;
+            }
+            info
+        })
+        .collect()
+}
+
 pub async fn list_pods(
     client: &Client,
     namespace: Option<String>,
@@ -389,31 +421,21 @@ pub async fn list_pods(
     let (pods_res, metrics_res) = tokio::join!(pods.list(&lp), metrics_api.list(&lp));
 
     let pod_items = pods_res?;
-
-    let metrics_map = match metrics_res {
-        Ok(metric_list) => crate::kubernetes::metrics::parse_pod_metrics_map(&metric_list.items),
+    let metric_items = match metrics_res {
+        Ok(metric_list) => Some(metric_list.items),
         Err(e) => {
             tracing::debug!(
                 error = ?e,
                 "Could not fetch pod metrics on list (Metrics Server not installed?)"
             );
-            std::collections::HashMap::new()
+            None
         }
     };
 
-    let mut pod_list = Vec::new();
-    for p in pod_items {
-        let mut info = map_pod(&p);
-        if let Some(metric) = metrics_map.get(&(info.name.clone(), info.namespace.clone())) {
-            info.cpu = Some(metric.cpu.clone());
-            info.memory = Some(metric.memory.clone());
-            info.cpu_cores = metric.cpu_cores;
-            info.memory_bytes = metric.memory_bytes;
-        }
-        pod_list.push(info);
-    }
-
-    Ok(pod_list)
+    Ok(aggregate_pods_with_metrics(
+        &pod_items.items,
+        metric_items.as_deref(),
+    ))
 }
 
 pub async fn fetch_pods(
@@ -465,12 +487,12 @@ pub fn map_deployment(d: &Deployment) -> models::DeploymentInfo {
     let mut containers = Vec::new();
     let mut ports = Vec::new();
     if let Some(spec) = d.spec.as_ref() {
-        for c in &spec
+        for c in spec
             .template
             .spec
             .as_ref()
-            .map(|s| s.containers.clone())
-            .unwrap_or_default()
+            .map(|s| s.containers.as_slice())
+            .unwrap_or(&[])
         {
             if let Some(img) = &c.image {
                 images.push(img.clone());
@@ -580,12 +602,12 @@ pub fn map_statefulset(ss: &StatefulSet) -> models::StatefulSetInfo {
     let mut images = Vec::new();
     let mut containers = Vec::new();
     if let Some(spec) = ss.spec.as_ref() {
-        for c in &spec
+        for c in spec
             .template
             .spec
             .as_ref()
-            .map(|s| s.containers.clone())
-            .unwrap_or_default()
+            .map(|s| s.containers.as_slice())
+            .unwrap_or(&[])
         {
             if let Some(img) = &c.image {
                 images.push(img.clone());
@@ -680,12 +702,12 @@ pub fn map_daemonset(ds: &DaemonSet) -> models::DaemonSetInfo {
     let mut images = Vec::new();
     let mut containers = Vec::new();
     if let Some(spec) = ds.spec.as_ref() {
-        for c in &spec
+        for c in spec
             .template
             .spec
             .as_ref()
-            .map(|s| s.containers.clone())
-            .unwrap_or_default()
+            .map(|s| s.containers.as_slice())
+            .unwrap_or(&[])
         {
             if let Some(img) = &c.image {
                 images.push(img.clone());
@@ -763,11 +785,11 @@ pub fn map_replicaset(rs: &ReplicaSet) -> models::ReplicaSetInfo {
     let mut images = Vec::new();
     let mut containers = Vec::new();
     if let Some(template) = rs.spec.as_ref().and_then(|spec| spec.template.as_ref()) {
-        for c in &template
+        for c in template
             .spec
             .as_ref()
-            .map(|s| s.containers.clone())
-            .unwrap_or_default()
+            .map(|s| s.containers.as_slice())
+            .unwrap_or(&[])
         {
             if let Some(img) = &c.image {
                 images.push(img.clone());
@@ -1578,5 +1600,55 @@ mod tests {
             kind_err,
             kube::Error::Api(ref e) if e.code == 400 && e.reason == "BadRequest"
         ));
+    }
+
+    #[test]
+    fn test_aggregate_pods_with_metrics_handles_120_pods_and_missing_metrics() {
+        let gvk = GroupVersionKind::gvk("metrics.k8s.io", "v1beta1", "PodMetrics");
+        let ar = ApiResource::from_gvk(&gvk);
+        let namespaces = ["ns-a", "ns-b"];
+
+        let pods: Vec<Pod> = (0..120)
+            .map(|i| Pod {
+                metadata: ObjectMeta {
+                    name: Some(format!("pod-{}", i / 2)),
+                    namespace: Some(namespaces[i % 2].to_string()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .collect();
+
+        let metric_items: Vec<DynamicObject> = (0..60)
+            .map(|i| {
+                let mut obj = DynamicObject::new(&format!("pod-{}", i / 2), &ar);
+                obj.metadata.namespace = Some(namespaces[i % 2].to_string());
+                obj.data = serde_json::json!({
+                    "containers": [{
+                        "name": "app",
+                        "usage": { "cpu": "100m", "memory": "128Mi" }
+                    }]
+                });
+                obj
+            })
+            .collect();
+
+        let aggregated = aggregate_pods_with_metrics(&pods, Some(&metric_items));
+        assert_eq!(aggregated.len(), 120);
+        for (i, pod) in aggregated.iter().enumerate() {
+            if i < 60 {
+                assert_eq!(pod.cpu.as_deref(), Some("100m"));
+                assert_eq!(pod.memory.as_deref(), Some("128Mi"));
+                assert!(pod.cpu_cores.is_some());
+                assert!(pod.memory_bytes.is_some());
+            } else {
+                assert_eq!(pod.cpu, None);
+                assert_eq!(pod.memory, None);
+            }
+        }
+
+        let no_metrics = aggregate_pods_with_metrics(&pods[..2], None);
+        assert_eq!(no_metrics.len(), 2);
+        assert!(no_metrics.iter().all(|p| p.cpu.is_none() && p.memory.is_none()));
     }
 }

@@ -246,39 +246,40 @@ pub async fn get_resource_raw(
         "Policy" => {
             let ns = namespace.map(str::trim).filter(|s| !s.is_empty());
             if let Some(ns) = ns {
-                if let Ok(res) =
-                    get_namespaced_raw::<NetworkPolicy>(client, ns, "NetworkPolicy", name).await
-                {
+                let (np, rq, lr, vwc, mwc) = tokio::join!(
+                    get_namespaced_raw::<NetworkPolicy>(client, ns, "NetworkPolicy", name),
+                    get_namespaced_raw::<ResourceQuota>(client, ns, "ResourceQuota", name),
+                    get_namespaced_raw::<LimitRange>(client, ns, "LimitRange", name),
+                    get_cluster_raw::<ValidatingWebhookConfiguration>(
+                        client,
+                        "ValidatingWebhookConfiguration",
+                        name,
+                    ),
+                    get_cluster_raw::<MutatingWebhookConfiguration>(
+                        client,
+                        "MutatingWebhookConfiguration",
+                        name,
+                    ),
+                );
+                if let Some(res) = [np, rq, lr, vwc, mwc].into_iter().find_map(Result::ok) {
                     return Ok(res);
                 }
-                if let Ok(res) =
-                    get_namespaced_raw::<ResourceQuota>(client, ns, "ResourceQuota", name).await
-                {
+            } else {
+                let (vwc, mwc) = tokio::join!(
+                    get_cluster_raw::<ValidatingWebhookConfiguration>(
+                        client,
+                        "ValidatingWebhookConfiguration",
+                        name,
+                    ),
+                    get_cluster_raw::<MutatingWebhookConfiguration>(
+                        client,
+                        "MutatingWebhookConfiguration",
+                        name,
+                    ),
+                );
+                if let Some(res) = [vwc, mwc].into_iter().find_map(Result::ok) {
                     return Ok(res);
                 }
-                if let Ok(res) =
-                    get_namespaced_raw::<LimitRange>(client, ns, "LimitRange", name).await
-                {
-                    return Ok(res);
-                }
-            }
-            if let Ok(res) = get_cluster_raw::<ValidatingWebhookConfiguration>(
-                client,
-                "ValidatingWebhookConfiguration",
-                name,
-            )
-            .await
-            {
-                return Ok(res);
-            }
-            if let Ok(res) = get_cluster_raw::<MutatingWebhookConfiguration>(
-                client,
-                "MutatingWebhookConfiguration",
-                name,
-            )
-            .await
-            {
-                return Ok(res);
             }
             Err(api_error(
                 "Failure",

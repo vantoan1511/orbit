@@ -265,7 +265,13 @@ pub async fn list_configmaps(
     let (cm_res, pod_res) = tokio::join!(cm_api.list(&lp), pod_api.list(&lp));
 
     let cms = cm_res?;
-    let pods = pod_res.map(|l| l.items).unwrap_or_default();
+    let pods = match pod_res {
+        Ok(l) => l.items,
+        Err(e) => {
+            tracing::warn!(error = %e, "Could not list pods for ConfigMap usage resolution");
+            Vec::new()
+        }
+    };
     let usage_map = resolve_configmap_pod_usage(&pods);
 
     let mut list = Vec::new();

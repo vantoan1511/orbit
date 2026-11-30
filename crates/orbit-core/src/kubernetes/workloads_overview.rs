@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
 use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, ReplicaSet, StatefulSet};
@@ -56,9 +57,13 @@ pub struct WorkloadKindSnapshot {
 
 impl WorkloadKindSnapshot {
     pub fn counts_for_namespaces(&self, selected: &[String]) -> WorkloadHealthCounts {
+        let selected_set: Option<HashSet<&str>> =
+            (!selected.is_empty()).then(|| selected.iter().map(String::as_str).collect());
         let mut counts = WorkloadHealthCounts::default();
         for item in &self.items {
-            if !selected.is_empty() && !selected.iter().any(|ns| ns == &item.namespace) {
+            if let Some(ref allowed) = selected_set
+                && !allowed.contains(item.namespace.as_str())
+            {
                 continue;
             }
             counts.total += 1;
