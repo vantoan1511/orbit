@@ -271,7 +271,13 @@ pub async fn list_secrets(
     let (sec_res, pod_res) = tokio::join!(sec_api.list(&lp), pod_api.list(&lp));
 
     let secrets = sec_res?;
-    let pods = pod_res.map(|l| l.items).unwrap_or_default();
+    let pods = match pod_res {
+        Ok(l) => l.items,
+        Err(e) => {
+            tracing::warn!(error = %e, "Could not list pods for Secret usage resolution");
+            Vec::new()
+        }
+    };
     let usage_map = resolve_secret_pod_usage(&pods);
 
     let mut list = Vec::new();

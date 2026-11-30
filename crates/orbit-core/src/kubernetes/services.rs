@@ -180,6 +180,37 @@ pub fn apply_endpoints_to_service(service: &mut models::ServiceInfo, endpoints: 
     service.endpoints_list = snapshot.endpoints_list;
 }
 
+/// Maps Kubernetes `Service` objects and attaches ready `Endpoints` snapshots in O(S + E)
+/// using borrowed `(namespace, name)` keys.
+pub fn aggregate_services_with_endpoints(
+    services: &[Service],
+    endpoints: Option<&[Endpoints]>,
+) -> Vec<models::ServiceInfo> {
+    let ep_map: HashMap<(&str, &str), &Endpoints> = endpoints
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|ep| {
+            let name = ep.metadata.name.as_deref()?;
+            let ns = ep.metadata.namespace.as_deref().unwrap_or_default();
+            Some(((ns, name), ep))
+        })
+        .collect();
+
+    services
+        .iter()
+        .map(|s| {
+            let mut info = map_service(s);
+            if let Some(ep) = ep_map
+                .get(&(info.namespace.as_str(), info.name.as_str()))
+                .copied()
+            {
+                apply_endpoints_to_service(&mut info, ep);
+            }
+            info
+        })
+        .collect()
+}
+
 pub async fn list_services(
     client: &Client,
     namespace: Option<String>,
@@ -189,39 +220,28 @@ pub async fn list_services(
     } else {
         Api::all(client.clone())
     };
-
-    let mut list: Vec<models::ServiceInfo> = api
-        .list(&ListParams::default())
-        .await?
-        .iter()
-        .map(map_service)
-        .collect();
-
     let ep_api: Api<Endpoints> = if let Some(ref ns) = namespace {
         Api::namespaced(client.clone(), ns)
     } else {
         Api::all(client.clone())
     };
 
-    if let Ok(ep_list) = ep_api.list(&ListParams::default()).await {
-        let ep_map: HashMap<(String, String), Endpoints> = ep_list
-            .items
-            .into_iter()
-            .filter_map(|ep| {
-                let name = ep.metadata.name.clone()?;
-                let ns = ep.metadata.namespace.clone().unwrap_or_default();
-                Some(((ns, name), ep))
-            })
-            .collect();
+    let lp = ListParams::default();
+    let (svc_res, ep_res) = tokio::join!(api.list(&lp), ep_api.list(&lp));
 
-        for svc in &mut list {
-            if let Some(ep) = ep_map.get(&(svc.namespace.clone(), svc.name.clone())) {
-                apply_endpoints_to_service(svc, ep);
-            }
+    let services = svc_res?;
+    let endpoints = match ep_res {
+        Ok(ep_list) => Some(ep_list.items),
+        Err(e) => {
+            tracing::warn!(error = %e, "Could not list endpoints for services");
+            None
         }
-    }
+    };
 
-    Ok(list)
+    Ok(aggregate_services_with_endpoints(
+        &services.items,
+        endpoints.as_deref(),
+    ))
 }
 
 pub async fn fetch_services(
@@ -237,215 +257,5 @@ pub async fn fetch_services(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use k8s_openapi::api::core::v1::{
-        EndpointAddress, EndpointPort, EndpointSubset, LoadBalancerIngress, LoadBalancerStatus,
-        ServicePort, ServiceSpec, ServiceStatus,
-    };
-    use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn test_map_service_handles_clusterip_nodeport_loadbalancer_externalname() {
-        let mut selector = BTreeMap::new();
-        selector.insert("app".to_string(), "api".to_string());
-        let mut labels = BTreeMap::new();
-        labels.insert("tier".to_string(), "backend".to_string());
-
-        let cluster_ip_svc = Service {
-            metadata: ObjectMeta {
-                name: Some("api-svc".to_string()),
-                namespace: Some("prod".to_string()),
-                uid: Some("uid-1".to_string()),
-                labels: Some(labels.clone()),
-                ..Default::default()
-            },
-            spec: Some(ServiceSpec {
-                type_: Some("ClusterIP".to_string()),
-                cluster_ip: Some("10.96.0.10".to_string()),
-                selector: Some(selector.clone()),
-                ports: Some(vec![ServicePort {
-                    port: 80,
-                    protocol: Some("TCP".to_string()),
-                    ..Default::default()
-                }]),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-
-        let mapped = map_service(&cluster_ip_svc);
-        assert_eq!(mapped.name, "api-svc");
-        assert_eq!(mapped.namespace, "prod");
-        assert_eq!(mapped.r#type, "ClusterIP");
-        assert_eq!(mapped.cluster_ip, "10.96.0.10");
-        assert_eq!(mapped.external_ip, "-");
-        assert_eq!(mapped.ports, "80/TCP");
-        assert_eq!(mapped.endpoints, "-");
-        assert_eq!(mapped.selector, selector);
-        assert_eq!(mapped.labels, labels);
-        assert_eq!(mapped.ports_list.len(), 1);
-
-        let nodeport_svc = Service {
-            metadata: ObjectMeta {
-                name: Some("np-svc".to_string()),
-                namespace: Some("default".to_string()),
-                ..Default::default()
-            },
-            spec: Some(ServiceSpec {
-                type_: Some("NodePort".to_string()),
-                cluster_ip: Some("10.96.0.20".to_string()),
-                ports: Some(vec![ServicePort {
-                    port: 443,
-                    node_port: Some(30443),
-                    protocol: Some("TCP".to_string()),
-                    ..Default::default()
-                }]),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let np_mapped = map_service(&nodeport_svc);
-        assert_eq!(np_mapped.r#type, "NodePort");
-        assert_eq!(np_mapped.ports, "443:30443/TCP");
-
-        let lb_ready_svc = Service {
-            metadata: ObjectMeta {
-                name: Some("lb-ready".to_string()),
-                namespace: Some("default".to_string()),
-                ..Default::default()
-            },
-            spec: Some(ServiceSpec {
-                type_: Some("LoadBalancer".to_string()),
-                cluster_ip: Some("10.96.0.30".to_string()),
-                ..Default::default()
-            }),
-            status: Some(ServiceStatus {
-                load_balancer: Some(LoadBalancerStatus {
-                    ingress: Some(vec![LoadBalancerIngress {
-                        ip: Some("34.120.0.1".to_string()),
-                        ..Default::default()
-                    }]),
-                }),
-                ..Default::default()
-            }),
-        };
-        assert_eq!(map_service(&lb_ready_svc).external_ip, "34.120.0.1");
-
-        let lb_pending_svc = Service {
-            metadata: ObjectMeta {
-                name: Some("lb-pending".to_string()),
-                namespace: Some("default".to_string()),
-                ..Default::default()
-            },
-            spec: Some(ServiceSpec {
-                type_: Some("LoadBalancer".to_string()),
-                cluster_ip: Some("10.96.0.31".to_string()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        assert_eq!(map_service(&lb_pending_svc).external_ip, "<pending>");
-
-        let ext_name_svc = Service {
-            metadata: ObjectMeta {
-                name: Some("ext-svc".to_string()),
-                namespace: Some("default".to_string()),
-                ..Default::default()
-            },
-            spec: Some(ServiceSpec {
-                type_: Some("ExternalName".to_string()),
-                external_name: Some("db.example.com".to_string()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let ext_mapped = map_service(&ext_name_svc);
-        assert_eq!(ext_mapped.r#type, "ExternalName");
-        assert_eq!(ext_mapped.external_ip, "db.example.com");
-    }
-
-    #[test]
-    fn test_apply_endpoints_to_service_formats_ready_addresses_and_summary() {
-        let mut svc = map_service(&Service {
-            metadata: ObjectMeta {
-                name: Some("api-svc".to_string()),
-                namespace: Some("prod".to_string()),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-
-        let endpoints = Endpoints {
-            metadata: ObjectMeta {
-                name: Some("api-svc".to_string()),
-                namespace: Some("prod".to_string()),
-                ..Default::default()
-            },
-            subsets: Some(vec![EndpointSubset {
-                addresses: Some(vec![
-                    EndpointAddress {
-                        ip: "10.244.0.5".to_string(),
-                        ..Default::default()
-                    },
-                    EndpointAddress {
-                        ip: "10.244.0.6".to_string(),
-                        ..Default::default()
-                    },
-                ]),
-                ports: Some(vec![EndpointPort {
-                    port: 8080,
-                    ..Default::default()
-                }]),
-                ..Default::default()
-            }]),
-        };
-
-        apply_endpoints_to_service(&mut svc, &endpoints);
-        assert_eq!(
-            svc.endpoints_list,
-            vec!["10.244.0.5:8080".to_string(), "10.244.0.6:8080".to_string()]
-        );
-        assert_eq!(svc.endpoints, "2 ready");
-
-        let empty_endpoints = Endpoints::default();
-        apply_endpoints_to_service(&mut svc, &empty_endpoints);
-        assert!(svc.endpoints_list.is_empty());
-        assert_eq!(svc.endpoints, "-");
-    }
-
-    #[test]
-    fn extract_endpoints_summary_formats_ready_count_and_addresses() {
-        let empty = extract_endpoints_summary(&Endpoints::default());
-        assert_eq!(empty.endpoints, "-");
-        assert!(empty.endpoints_list.is_empty());
-
-        let endpoints = Endpoints {
-            subsets: Some(vec![EndpointSubset {
-                addresses: Some(vec![
-                    EndpointAddress {
-                        ip: "10.0.0.1".to_string(),
-                        ..Default::default()
-                    },
-                    EndpointAddress {
-                        ip: "10.0.0.2".to_string(),
-                        ..Default::default()
-                    },
-                ]),
-                ports: Some(vec![EndpointPort {
-                    port: 80,
-                    ..Default::default()
-                }]),
-                ..Default::default()
-            }]),
-            ..Default::default()
-        };
-        let snapshot = extract_endpoints_summary(&endpoints);
-        assert_eq!(snapshot.endpoints, "2 ready");
-        assert_eq!(
-            snapshot.endpoints_list,
-            vec!["10.0.0.1:80".to_string(), "10.0.0.2:80".to_string()]
-        );
-    }
-}
+#[path = "../tests/services.rs"]
+mod tests;
