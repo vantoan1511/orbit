@@ -2385,6 +2385,7 @@ impl RenderOnce for KitDataTableSync {
 
             if needs_refresh {
                 table.refresh(cx);
+                cx.notify();
             }
         });
 
