@@ -2659,6 +2659,9 @@ pub struct PortForwardsState {
     pub search_focused: bool,
     pub table: DataTableState,
     pub error_message: Option<String>,
+    pending_load_generation: Option<u64>,
+    pending_load_cleared: bool,
+    pending_load_changes: HashMap<String, Option<PersistedPortForward>>,
 }
 
 impl PortForwardsState {
@@ -2670,6 +2673,9 @@ impl PortForwardsState {
     pub fn begin_load_for_cluster(&mut self, cluster_id: &str) -> ClusterBridgeCommand {
         let switching_cluster = self.cluster_id.as_deref() != Some(cluster_id);
         self.generation += 1;
+        self.pending_load_generation = Some(self.generation);
+        self.pending_load_cleared = false;
+        self.pending_load_changes.clear();
         self.cluster_id = Some(cluster_id.to_string());
         self.status = PortForwardsLoadStatus::Loading;
         self.error_message = None;
@@ -2693,6 +2699,9 @@ impl PortForwardsState {
     pub fn begin_refresh(&mut self) -> Option<ClusterBridgeCommand> {
         let cluster_id = self.cluster_id.clone()?;
         self.generation += 1;
+        self.pending_load_generation = Some(self.generation);
+        self.pending_load_cleared = false;
+        self.pending_load_changes.clear();
         self.status = PortForwardsLoadStatus::Loading;
         self.error_message = None;
         self.table.loading = self.port_forwards.is_empty();
@@ -2705,6 +2714,9 @@ impl PortForwardsState {
 
     pub fn reset_for_cluster(&mut self, cluster_id: &str) {
         self.generation += 1;
+        self.pending_load_generation = None;
+        self.pending_load_cleared = false;
+        self.pending_load_changes.clear();
         self.cluster_id = Some(cluster_id.to_string());
         self.status = PortForwardsLoadStatus::Idle;
         self.port_forwards.clear();
@@ -2721,6 +2733,9 @@ impl PortForwardsState {
 
     pub fn reset_for_disconnected(&mut self) {
         self.generation += 1;
+        self.pending_load_generation = None;
+        self.pending_load_cleared = false;
+        self.pending_load_changes.clear();
         self.cluster_id = None;
         self.status = PortForwardsLoadStatus::Idle;
         self.port_forwards.clear();
@@ -2739,10 +2754,23 @@ impl PortForwardsState {
         &mut self,
         cluster_id: &str,
         generation: u64,
-        port_forwards: Vec<PersistedPortForward>,
+        mut port_forwards: Vec<PersistedPortForward>,
     ) -> bool {
         if self.cluster_id.as_deref() == Some(cluster_id) && self.generation == generation {
             self.status = PortForwardsLoadStatus::Loaded;
+            if self.pending_load_generation == Some(generation) {
+                if self.pending_load_cleared {
+                    port_forwards.clear();
+                }
+                for (id, changed) in std::mem::take(&mut self.pending_load_changes) {
+                    port_forwards.retain(|pf| pf.id != id);
+                    if let Some(port_forward) = changed {
+                        port_forwards.push(port_forward);
+                    }
+                }
+                self.pending_load_generation = None;
+                self.pending_load_cleared = false;
+            }
             self.port_forwards = port_forwards;
             let active_ids: HashSet<&str> =
                 self.port_forwards.iter().map(|pf| pf.id.as_str()).collect();
@@ -2763,6 +2791,10 @@ impl PortForwardsState {
         if self.cluster_id.as_deref() != Some(cluster_id) {
             return false;
         }
+        if self.pending_load_generation.is_some() {
+            self.pending_load_changes
+                .insert(port_forward.id.clone(), Some(port_forward.clone()));
+        }
         self.stopping_ids.remove(&port_forward.id);
         self.port_forwards.retain(|pf| pf.id != port_forward.id);
         self.port_forwards.push(port_forward);
@@ -2777,6 +2809,9 @@ impl PortForwardsState {
         if self.cluster_id.as_deref() != Some(cluster_id) {
             return false;
         }
+        if self.pending_load_generation.is_some() {
+            self.pending_load_changes.insert(id.to_string(), None);
+        }
         self.stopping_ids.remove(id);
         self.selected_ids.remove(id);
         self.port_forwards.retain(|pf| pf.id != id);
@@ -2789,6 +2824,10 @@ impl PortForwardsState {
     pub fn apply_cleared(&mut self, cluster_id: &str) -> bool {
         if self.cluster_id.as_deref() != Some(cluster_id) {
             return false;
+        }
+        if self.pending_load_generation.is_some() {
+            self.pending_load_cleared = true;
+            self.pending_load_changes.clear();
         }
         self.stopping_ids.clear();
         self.selected_ids.clear();

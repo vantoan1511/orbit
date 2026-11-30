@@ -797,6 +797,7 @@ mod tests {
             all_sorted.iter().map(|p| p.local_port).collect::<Vec<_>>(),
             vec![3000, 8080, 9090]
         );
+        assert_eq!(all_sorted[0].kind, "Deployment");
 
         let svc_only = filter_and_sort_port_forwards(
             &forwards,

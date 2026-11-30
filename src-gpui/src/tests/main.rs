@@ -5746,7 +5746,7 @@ fn test_port_forward_events_update_shell_state_and_toast() {
         "prod",
         "prod",
         "default",
-        "Service",
+        "Deployment",
         "api",
         vec![8080],
         Vec::new(),
@@ -5754,13 +5754,13 @@ fn test_port_forward_events_update_shell_state_and_toast() {
     let mut toast = ActionToastState::default();
 
     let pf = orbit_core::kubernetes::port_forward::PersistedPortForward {
-        id: "default/Service/api:8080:8080".to_string(),
+        id: "default/Deployment/api:8080:80".to_string(),
         cluster_id: "prod".to_string(),
         namespace: "default".to_string(),
-        kind: "Service".to_string(),
+        kind: "Deployment".to_string(),
         name: "api".to_string(),
         local_port: 8080,
-        remote_port: 8080,
+        remote_port: 80,
     };
 
     let started = apply_port_forward_event(
@@ -5775,6 +5775,11 @@ fn test_port_forward_events_update_shell_state_and_toast() {
     assert!(started.is_some());
     assert!(modal.is_none());
     assert_eq!(pf_state.port_forwards, vec![pf.clone()]);
+    let shown = &pf_state.port_forwards[0];
+    assert_eq!(shown.kind, "Deployment");
+    assert_eq!(shown.namespace, "default");
+    assert_eq!(shown.local_port, 8080);
+    assert_eq!(shown.remote_port, 80);
     assert!(toast.current().is_some());
 
     let _ = apply_port_forward_event(
