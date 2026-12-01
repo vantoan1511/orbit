@@ -10,6 +10,7 @@ pub mod resource_kind;
 pub mod shell_drawers;
 pub mod status_badge;
 pub mod tab_bar;
+pub mod text_input;
 pub mod titlebar;
 pub mod tooltip;
 pub mod workload_action_modal;
@@ -80,6 +81,10 @@ pub use tab_bar::{
     TabItemPresentation, TabPickerCallbacks, build_tab_context_menu_entries,
     render_tab_resource_picker_overlay, render_workspace_tab_bar, tab_icon_color,
     tab_item_presentation,
+};
+pub use text_input::{
+    TextInputProps, clear_text_input, create_text_input_state, focus_text_input,
+    render_text_input, text_input_focus_handle,
 };
 pub use titlebar::{
     MACOS_TRAFFIC_LIGHT_INSET, MACOS_TRAFFIC_LIGHT_Y, TITLEBAR_CONTROL_HEIGHT, TITLEBAR_HEIGHT,

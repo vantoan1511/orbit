@@ -36,17 +36,18 @@ use crate::components::{
     NotificationSeverity, PortForwardInputs, PortForwardModalCallbacks, PortForwardModalField,
     PortForwardModalKeyResult, PortForwardModalState, PortForwardResourceOption,
     ProfileDrawerCallbacks, ResourceDrawerState, TITLEBAR_CONTROL_HEIGHT, TabBarCallbacks,
-    TabContextMenuCallbacks, TabPickerCallbacks, TextTooltip, TitlebarSlots,
+    TabContextMenuCallbacks, TabPickerCallbacks, TextInputProps, TextTooltip, TitlebarSlots,
     WorkloadActionDialogState, WorkloadActionModalCallbacks, WorkloadActionModalKeyResult,
     WorkloadActionModalState, build_command_palette_items, build_popup_menu,
-    build_tab_context_menu_entries,
+    build_tab_context_menu_entries, clear_text_input, create_text_input_state,
     extract_ports_from_deployment, extract_ports_from_pod, extract_ports_from_replicaset,
     extract_ports_from_service, extract_ports_from_statefulset, notifications_tooltip,
     parse_hex_color, render_action_toast_overlay, render_add_cluster_modal,
     render_command_palette_overlay, render_confirm_dialog, render_context_menu_overlay,
     render_custom_titlebar, render_notification_drawer, render_port_forward_modal,
-    render_profile_drawer, render_tab_resource_picker_overlay, render_workload_action_modal,
-    render_workspace_tab_bar, resolve_window_chrome_style,
+    render_profile_drawer, render_tab_resource_picker_overlay, render_text_input,
+    render_workload_action_modal, render_workspace_tab_bar, resolve_window_chrome_style,
+    text_input_focus_handle,
 };
 use crate::icons::{render_icon, theme_mode_icon, theme_mode_tooltip};
 use crate::navigation::{
@@ -57,7 +58,7 @@ use crate::shell::coordinator::*;
 use crate::state::{
     AddClusterKeyResult, AddClusterModalState, ClusterBridgeCommand, ClusterBridgeEvent,
     ClusterConnectionState, ClusterSwitcherState, EventsLoadStatus, NamespaceFilterState,
-    NamespaceLoadStatus, PickerKeyAction, PortForwardsLoadStatus, TabDropPosition,
+    NamespaceLoadStatus, PortForwardsLoadStatus, TabDropPosition,
     WorkloadActionKind, WorkspaceResourcesState, WorkspaceTabsState,
 };
 use crate::theme::{OrbitTheme, ThemeMode, apply_text_step, sync_native_titlebar_appearance};
@@ -159,11 +160,22 @@ pub fn resolve_global_workspace_shortcut(
 pub enum ShellFocusTarget {
     ShellRoot,
     PickerSearch,
+    NamespaceSearch,
 }
 
 pub const fn focus_target_for_picker_transition(picker_open: bool) -> ShellFocusTarget {
     if picker_open {
         ShellFocusTarget::PickerSearch
+    } else {
+        ShellFocusTarget::ShellRoot
+    }
+}
+
+pub const fn focus_target_for_namespace_dropdown_transition(
+    dropdown_open: bool,
+) -> ShellFocusTarget {
+    if dropdown_open {
+        ShellFocusTarget::NamespaceSearch
     } else {
         ShellFocusTarget::ShellRoot
     }
@@ -514,9 +526,10 @@ pub struct OrbitShell {
     next_edit_request_id: u64,
     pending_edit_close: Option<(views::edit::PendingCloseTabsAction, ConfirmDialogState)>,
     focus_handle: FocusHandle,
-    namespace_search_focus: FocusHandle,
-    picker_search_focus: FocusHandle,
+    namespace_search_input: gpui::Entity<gpui::component::input::InputState>,
+    picker_search_input: gpui::Entity<gpui::component::input::InputState>,
     log_search_focus: FocusHandle,
+    _search_input_subscriptions: Vec<gpui::Subscription>,
     command_palette: CommandPaletteState,
     command_palette_focus: FocusHandle,
     command_tx: mpsc::UnboundedSender<ClusterBridgeCommand>,
@@ -753,6 +766,54 @@ impl OrbitShell {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
+        let namespace_search_input =
+            create_text_input_state("Filter namespaces...", window, cx);
+        let namespace_sub = {
+            use gpui::component::input::InputEvent;
+            cx.subscribe_in(
+                &namespace_search_input,
+                window,
+                |shell, input, event: &InputEvent, _window, cx| {
+                    if let InputEvent::Change = event {
+                        let query = input.read(cx).value().to_string();
+                        shell.resources.namespaces.set_search_query(query);
+                        cx.notify();
+                    }
+                },
+            )
+        };
+        let picker_search_input = create_text_input_state(
+            "Search views (e.g. Pods, Deployments, Nodes)...",
+            window,
+            cx,
+        );
+        let picker_sub = {
+            use gpui::component::input::InputEvent;
+            cx.subscribe_in(
+                &picker_search_input,
+                window,
+                |shell, input, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        let query = input.read(cx).value().to_string();
+                        shell.tabs.set_picker_query(query);
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        if let Some(view) = shell.tabs.confirm_picker_selection() {
+                            clear_text_input(&shell.picker_search_input, window, cx);
+                            shell.apply_focus_target(
+                                focus_target_for_picker_transition(false),
+                                window,
+                                cx,
+                            );
+                            shell.select_workspace_view(view, cx);
+                        }
+                    }
+                    InputEvent::Focus | InputEvent::Blur => {}
+                },
+            )
+        };
+
         let mut shell = Self {
             state: ClusterSwitcherState::new(),
             sidebar: SidebarLayoutState::new(),
@@ -765,9 +826,10 @@ impl OrbitShell {
             next_edit_request_id: 1,
             pending_edit_close: None,
             focus_handle,
-            namespace_search_focus: cx.focus_handle(),
-            picker_search_focus: cx.focus_handle(),
+            namespace_search_input,
+            picker_search_input,
             log_search_focus: cx.focus_handle(),
+            _search_input_subscriptions: vec![namespace_sub, picker_sub],
             command_palette: CommandPaletteState::default(),
             command_palette_focus: cx.focus_handle(),
             command_tx,
@@ -3995,7 +4057,7 @@ impl OrbitShell {
     fn render_dropdown_backdrop(
         &self,
         id: &'static str,
-        on_close: impl Fn(&mut Self) + Copy + 'static,
+        on_close: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + Copy + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         div()
@@ -4004,17 +4066,17 @@ impl OrbitShell {
             .inset_0()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _event, _window, cx| {
+                cx.listener(move |this, _event, window, cx| {
                     cx.stop_propagation();
-                    on_close(this);
+                    on_close(this, window, cx);
                     cx.notify();
                 }),
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, _event, _window, cx| {
+                cx.listener(move |this, _event, window, cx| {
                     cx.stop_propagation();
-                    on_close(this);
+                    on_close(this, window, cx);
                     cx.notify();
                 }),
             )
@@ -4050,11 +4112,7 @@ impl OrbitShell {
                     this.dismiss_context_menu();
                     this.state.close_dropdown();
                     this.settings_dropdown.close();
-                    this.resources.namespaces.toggle_dropdown();
-                    if this.resources.namespaces.dropdown_open {
-                        this.namespace_search_focus.focus(window, cx);
-                    }
-                    cx.notify();
+                    this.toggle_namespace_dropdown(window, cx);
                 }),
             )
             .child(render_icon(Icon::Layers, px(13.0), ns_pres.indicator_color))
@@ -4589,60 +4647,19 @@ impl OrbitShell {
     fn render_namespace_search_input(
         &self,
         theme: &OrbitTheme,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> AnyElement {
-        let control_hover = theme.surface.control_hover;
-        let has_query = !self.resources.namespaces.search_query.is_empty();
-        let search_text = if has_query {
-            self.resources.namespaces.search_query.clone()
-        } else {
-            "Filter namespaces...".to_string()
-        };
-
         div()
-            .id("namespace-search-input")
-            .track_focus(&self.namespace_search_focus)
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
             .px_3()
             .py_2()
             .border_b_1()
             .border_color(theme.border.default)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(render_icon(Icon::Search, px(13.0), theme.text.muted))
-                    .child(
-                        apply_text_step(div(), theme.typography.size_xs)
-                            .text_color(if has_query {
-                                theme.text.primary
-                            } else {
-                                theme.text.muted
-                            })
-                            .child(search_text),
-                    ),
-            )
-            .when(has_query, |el| {
-                el.child(
-                    div()
-                        .id("namespace-search-clear-btn")
-                        .cursor_pointer()
-                        .p_0p5()
-                        .rounded(theme.style.radius_control)
-                        .hover(move |style| style.bg(control_hover))
-                        .on_click(cx.listener(|this, _event, _window, cx| {
-                            this.resources.namespaces.search_query.clear();
-                            cx.notify();
-                        }))
-                        .child(render_icon(Icon::X, px(12.0), theme.text.muted)),
-                )
-            })
+            .child(render_text_input(
+                TextInputProps::new("namespace-search-input", &self.namespace_search_input)
+                    .prefix_icon(Icon::Search)
+                    .cleanable(true),
+                theme,
+            ))
             .into_any_element()
     }
 
@@ -4923,6 +4940,13 @@ impl OrbitShell {
         theme
             .style_overlay(div().id("namespace-dropdown-menu"))
             .w(px(320.0))
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key.eq_ignore_ascii_case("escape") {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.close_namespace_dropdown(window, cx);
+                }
+            }))
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                 cx.stop_propagation();
             })
@@ -5365,13 +5389,41 @@ impl OrbitShell {
     fn apply_focus_target(&self, target: ShellFocusTarget, window: &mut Window, cx: &mut App) {
         match target {
             ShellFocusTarget::ShellRoot => self.focus_handle.focus(window, cx),
-            ShellFocusTarget::PickerSearch => self.picker_search_focus.focus(window, cx),
+            ShellFocusTarget::PickerSearch => {
+                text_input_focus_handle(&self.picker_search_input, cx).focus(window, cx)
+            }
+            ShellFocusTarget::NamespaceSearch => {
+                text_input_focus_handle(&self.namespace_search_input, cx).focus(window, cx)
+            }
         }
+    }
+
+    fn toggle_namespace_dropdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        clear_text_input(&self.namespace_search_input, window, cx);
+        self.resources.namespaces.toggle_dropdown();
+        self.apply_focus_target(
+            focus_target_for_namespace_dropdown_transition(self.resources.namespaces.dropdown_open),
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn close_namespace_dropdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.resources.namespaces.close_dropdown();
+        clear_text_input(&self.namespace_search_input, window, cx);
+        self.apply_focus_target(
+            focus_target_for_namespace_dropdown_transition(false),
+            window,
+            cx,
+        );
+        cx.notify();
     }
 
     fn open_or_toggle_picker(&mut self, toggle: bool, window: &mut Window, cx: &mut Context<Self>) {
         let should_open = if toggle { !self.tabs.picker_open } else { true };
         self.dismiss_overlays();
+        clear_text_input(&self.picker_search_input, window, cx);
         if should_open {
             self.tabs.open_picker();
         }
@@ -5973,35 +6025,6 @@ impl Render for OrbitShell {
                     }
                 }
                 if this.tabs.picker_open {
-                    let has_shortcut_modifier = event.keystroke.modifiers.control
-                        || event.keystroke.modifiers.alt
-                        || event.keystroke.modifiers.platform;
-                    match this.tabs.handle_picker_key(
-                        &event.keystroke.key,
-                        event.keystroke.key_char.as_deref(),
-                        has_shortcut_modifier,
-                    ) {
-                        PickerKeyAction::Selected(view) => {
-                            this.apply_focus_target(
-                                focus_target_for_picker_transition(false),
-                                window,
-                                cx,
-                            );
-                            this.select_workspace_view(view, cx);
-                        }
-                        PickerKeyAction::Closed => {
-                            this.apply_focus_target(
-                                focus_target_for_picker_transition(false),
-                                window,
-                                cx,
-                            );
-                            cx.notify();
-                        }
-                        PickerKeyAction::Updated => {
-                            cx.notify();
-                        }
-                        PickerKeyAction::Ignored => {}
-                    }
                     return;
                 }
                 if this.sidebar.active_view == WorkspaceView::PortForward
@@ -6018,15 +6041,6 @@ impl Render for OrbitShell {
                     return;
                 }
                 if this.handle_exemplar_table_key(event, cx) {
-                    return;
-                }
-                if this.resources.namespaces.dropdown_open
-                    && this.resources.namespaces.handle_search_key(
-                        &event.keystroke.key,
-                        event.keystroke.key_char.as_deref(),
-                    )
-                {
-                    cx.notify();
                     return;
                 }
                 if dismiss_cluster_dropdown_on_escape(&event.keystroke.key, &mut this.state) {
@@ -6295,21 +6309,21 @@ impl Render for OrbitShell {
             .when(self.state.dropdown_open, |el| {
                 el.child(self.render_dropdown_backdrop(
                     "cluster-dropdown-backdrop",
-                    |this| this.state.close_dropdown(),
+                    |this, _window, _cx| this.state.close_dropdown(),
                     cx,
                 ))
             })
             .when(self.resources.namespaces.dropdown_open, |el| {
                 el.child(self.render_dropdown_backdrop(
                     "namespace-dropdown-backdrop",
-                    |this| this.resources.namespaces.close_dropdown(),
+                    |this, window, cx| this.close_namespace_dropdown(window, cx),
                     cx,
                 ))
             })
             .when(self.is_settings_dropdown_visible(), |el| {
                 el.child(self.render_dropdown_backdrop(
                     "settings-dropdown-backdrop",
-                    |this| this.settings_dropdown.close(),
+                    |this, _window, _cx| this.settings_dropdown.close(),
                     cx,
                 ))
             })
@@ -6331,18 +6345,18 @@ impl Render for OrbitShell {
             })
             .when(self.tabs.picker_open, |el| {
                 let select_entity = cx.entity().clone();
-                let clear_entity = cx.entity().clone();
+                let move_entity = cx.entity().clone();
                 let close_entity = cx.entity().clone();
                 el.child(render_tab_resource_picker_overlay(
                     &self.tabs,
                     &theme,
-                    &self.picker_search_focus,
-                    self.picker_search_focus.is_focused(window),
+                    &self.picker_search_input,
                     px(Self::tab_picker_top_offset()),
                     TabPickerCallbacks {
                         on_select_view: std::rc::Rc::new(move |view, window, cx| {
                             select_entity.update(cx, |shell, cx| {
                                 shell.tabs.close_picker();
+                                clear_text_input(&shell.picker_search_input, window, cx);
                                 shell.apply_focus_target(
                                     focus_target_for_picker_transition(false),
                                     window,
@@ -6351,20 +6365,16 @@ impl Render for OrbitShell {
                                 shell.select_workspace_view(view, cx);
                             });
                         }),
-                        on_clear_query: std::rc::Rc::new(move |window, cx| {
-                            clear_entity.update(cx, |shell, cx| {
-                                shell.tabs.clear_picker_query();
-                                shell.apply_focus_target(
-                                    focus_target_for_picker_transition(true),
-                                    window,
-                                    cx,
-                                );
+                        on_move_selection: std::rc::Rc::new(move |delta, _window, cx| {
+                            move_entity.update(cx, |shell, cx| {
+                                shell.tabs.move_picker_selection(delta);
                                 cx.notify();
                             });
                         }),
                         on_close: std::rc::Rc::new(move |window, cx| {
                             close_entity.update(cx, |shell, cx| {
                                 shell.tabs.close_picker();
+                                clear_text_input(&shell.picker_search_input, window, cx);
                                 shell.apply_focus_target(
                                     focus_target_for_picker_transition(false),
                                     window,

@@ -4922,6 +4922,7 @@ fn test_workspace_drawer_overlay_stacking_and_escape_dismissal() {
     let _ = drawer.open_or_switch(Some("ctx-a"), target, ResourceDrawerTabId::Overview);
     assert!(drawer.is_open);
 
+    use crate::state::PickerKeyAction;
     let mut tabs = WorkspaceTabsState::default();
     tabs.open_picker();
     let picker_action = tabs.handle_picker_key("escape", None, false);
@@ -7174,5 +7175,190 @@ fn test_kit_table_hydration_clamps_persisted_widths_in_narrow_window(
             persisted.column_widths.get(&cols[1].id.to_string()).copied(),
             Some(orbit_core::config::MAX_TABLE_COLUMN_WIDTH)
         );
+    });
+}
+
+#[gpui::test]
+fn test_tab_picker_auto_focuses_text_input_filters_on_type_and_closes_on_escape(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::components::text_input_focus_handle;
+    use gpui::test::{TestEventExt as _, TestWindowExt as _};
+
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.open_or_toggle_picker(false, window, cx);
+            });
+            window.render_frame(cx);
+
+            let picker_input = view.read(cx).picker_search_input.clone();
+            assert!(view.read(cx).tabs.picker_open);
+            assert!(text_input_focus_handle(&picker_input, cx).is_focused(window));
+
+            window.input("deploy", cx);
+            assert_eq!(picker_input.read(cx).value().as_ref(), "deploy");
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).tabs.filtered_picker_views(),
+            vec![WorkspaceView::Deployments]
+        );
+        let _ = window.update(cx, |_, window, cx| {
+            window.key_down("escape", false, cx);
+            window.render_frame(cx);
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            let picker_input = view.read(cx).picker_search_input.clone();
+            assert!(!view.read(cx).tabs.picker_open);
+            assert_eq!(picker_input.read(cx).value().as_ref(), "");
+            assert!(view.read(cx).focus_handle.is_focused(window));
+        });
+    });
+}
+
+#[test]
+fn test_focus_target_for_namespace_dropdown_transition() {
+    assert_eq!(
+        focus_target_for_namespace_dropdown_transition(true),
+        ShellFocusTarget::NamespaceSearch
+    );
+    assert_eq!(
+        focus_target_for_namespace_dropdown_transition(false),
+        ShellFocusTarget::ShellRoot
+    );
+}
+
+#[gpui::test]
+fn test_namespace_dropdown_auto_focuses_text_input_filters_and_closes_on_escape(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::components::text_input_focus_handle;
+    use gpui::test::{TestEventExt as _, TestWindowExt as _};
+
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.state.clusters = vec![ClusterInfo {
+                    id: "test-ctx".to_string(),
+                    name: "test-ctx".to_string(),
+                    status: "connected".to_string(),
+                    alias: None,
+                    tags: Vec::new(),
+                    color: None,
+                    description: None,
+                    server_url: Some("https://127.0.0.1:6443".to_string()),
+                }];
+                shell.state.active_cluster_id = Some("test-ctx".to_string());
+                shell.state.connection_state = ClusterConnectionState::Connected {
+                    cluster_id: "test-ctx".to_string(),
+                    display_name: "test-ctx".to_string(),
+                    k8s_version: Some("v1.31.0".to_string()),
+                };
+                shell.resources.namespaces.namespaces = ["default", "kube-system", "prod-api"]
+                    .into_iter()
+                    .map(|name| orbit_core::kubernetes::models::NamespaceInfo {
+                        name: name.to_string(),
+                        status: "Active".to_string(),
+                        is_system: name == "kube-system",
+                        age: "1d".to_string(),
+                        labels: Default::default(),
+                        annotations: Default::default(),
+                        uid: format!("uid-{name}"),
+                        created: "2026-01-01T00:00:00Z".to_string(),
+                    })
+                    .collect();
+                shell.toggle_namespace_dropdown(window, cx);
+            });
+            window.render_frame(cx);
+
+            let ns_input = view.read(cx).namespace_search_input.clone();
+            assert!(view.read(cx).resources.namespaces.dropdown_open);
+            assert!(text_input_focus_handle(&ns_input, cx).is_focused(window));
+
+            window.input("prod", cx);
+            assert_eq!(ns_input.read(cx).value().as_ref(), "prod");
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let filtered_names: Vec<&str> = view
+            .read(cx)
+            .resources
+            .namespaces
+            .filtered_namespaces()
+            .into_iter()
+            .map(|ns| ns.name.as_str())
+            .collect();
+        assert_eq!(filtered_names, vec!["prod-api"]);
+        let _ = window.update(cx, |_, window, cx| {
+            window.key_down("escape", false, cx);
+            window.render_frame(cx);
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            let ns_input = view.read(cx).namespace_search_input.clone();
+            assert!(!view.read(cx).resources.namespaces.dropdown_open);
+            assert_eq!(view.read(cx).resources.namespaces.search_query, "");
+            assert_eq!(ns_input.read(cx).value().as_ref(), "");
+            assert!(view.read(cx).focus_handle.is_focused(window));
+        });
     });
 }
