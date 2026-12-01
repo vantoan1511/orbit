@@ -5884,14 +5884,19 @@ fn test_table_container_width_accounts_for_sidebar_state() {
         crate::components::TableColumn::new("age", "Age").fixed_width(px(80.0)),
     ];
     let mut table = crate::components::DataTableState::new();
-    assert!(finish_table_column_resize("pods", &mut table).is_none());
+    table.column_widths.insert("name".to_string(), 1100.0);
+    table.column_widths.insert("age".to_string(), 80.0);
 
-    assert!(table.start_column_resize("name", 300.0, &cols, 680.0));
-    assert!(table.update_column_resize(340.0));
-    let (id, cfg) = finish_table_column_resize("pods", &mut table).expect("should finish");
-    assert_eq!(id, "pods");
-    assert!(table.active_resize.is_none());
-    assert_eq!(cfg.column_widths.get("name").copied(), Some(640));
+    let container_width = table_container_width(800.0, &sidebar);
+    assert!(table.clamp_column_widths_for_viewport(&cols, container_width));
+    assert_eq!(
+        table.column_widths.get("name").copied(),
+        Some(crate::components::hydrated_column_max_width(
+            140.0,
+            container_width
+        ))
+    );
+    assert_eq!(table.column_widths.get("age").copied(), Some(80.0));
 }
 
 #[test]
@@ -6888,4 +6893,286 @@ fn test_port_forward_view_renders_deployment_tunnel_with_nonzero_table_height(
     });
 
     cx.run_until_parked();
+}
+
+#[gpui::test]
+fn test_kit_table_column_resize_release_persists_once_and_allows_immediate_sort_and_row_select(
+    cx: &mut gpui::TestAppContext,
+) {
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    let table_entity = cx
+        .update(|cx| {
+            window.update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.ensure_kit_table_for_view(
+                        WorkspaceView::Pods,
+                        &initial_theme,
+                        window,
+                        cx,
+                    );
+                    shell.resources.pods.table.kit_table.clone()
+                })
+            })
+        })
+        .expect("window update should succeed")
+        .expect("pods kit_table should be created");
+
+    type SortSpy = std::rc::Rc<
+        std::cell::RefCell<Option<(String, Option<crate::components::SortDirection>)>>,
+    >;
+    let sort_spy: SortSpy = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let sort_spy_cb = sort_spy.clone();
+    let shell_entity = view.clone();
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, _window, cx| {
+            let cols = views::pods::pod_columns();
+            table_entity.update(cx, |table, cx| {
+                let kit_cols = cols
+                    .iter()
+                    .map(|c| {
+                        crate::components::data_table::to_kit_column(
+                            c,
+                            &crate::components::DataTableState::new(),
+                        )
+                    })
+                    .collect();
+                let delegate = table.delegate_mut();
+                delegate.sync_from(
+                    cols,
+                    1,
+                    0,
+                    std::rc::Rc::new(|_| "default/nginx-abc".to_string()),
+                    std::rc::Rc::new(|_, _, _| div().into_any_element()),
+                    None,
+                    None,
+                    kit_cols,
+                    initial_theme.clone(),
+                );
+                delegate.on_sort = Some(std::rc::Rc::new(move |col_id, dir, _window, _cx| {
+                    *sort_spy_cb.borrow_mut() = Some((col_id.to_string(), dir));
+                }));
+                let target_shell = shell_entity.clone();
+                delegate.on_row_click = Some(std::rc::Rc::new(
+                    move |_row_idx, row_key, _event, _window, cx| {
+                        target_shell.update(cx, |shell, cx| {
+                            shell.resources.pods.table.selected_row_key = Some(row_key.to_string());
+                            if let Some((ns, name)) = row_key.as_ref().split_once('/') {
+                                shell.open_resource_drawer(
+                                    ResourceDrawerTarget::Pod {
+                                        name: name.to_string(),
+                                        namespace: ns.to_string(),
+                                    },
+                                    ResourceDrawerTabId::Overview,
+                                    cx,
+                                );
+                            }
+                            cx.notify();
+                        });
+                    },
+                ));
+                // Simulate mouse-up release after resize
+                cx.emit(gpui::component::table::TableEvent::ColumnWidthsChanged(
+                    vec![px(260.0), px(120.0)],
+                ));
+            });
+        });
+    });
+
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let shell = view.read(cx);
+        assert_eq!(
+            shell
+                .table_preferences
+                .tables
+                .get("pods")
+                .and_then(|c| c.column_widths.get("name"))
+                .copied(),
+            Some(260)
+        );
+    });
+
+    // Emit identical ColumnWidthsChanged again -> no redundant mutation, and immediate sort + row select work
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            table_entity.update(cx, |table, cx| {
+                cx.emit(gpui::component::table::TableEvent::ColumnWidthsChanged(
+                    vec![px(260.0), px(120.0)],
+                ));
+                use gpui::component::table::TableDelegate;
+                table.delegate_mut().perform_sort(
+                    0,
+                    gpui::component::table::ColumnSort::Ascending,
+                    window,
+                    cx,
+                );
+                cx.emit(gpui::component::table::TableEvent::SelectRow(0));
+            });
+        });
+    });
+
+    cx.run_until_parked();
+
+    assert_eq!(
+        *sort_spy.borrow(),
+        Some(("name".to_string(), Some(crate::components::SortDirection::Asc)))
+    );
+    cx.update(|cx| {
+        let shell = view.read(cx);
+        assert_eq!(
+            shell.resources.pods.table.selected_row_key.as_deref(),
+            Some("default/nginx-abc")
+        );
+        assert!(shell.drawer.is_open);
+    });
+}
+
+#[gpui::test]
+fn test_kit_table_hydration_clamps_persisted_widths_in_narrow_window(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut config = OrbitConfig::default();
+    let mut widths = std::collections::HashMap::new();
+    widths.insert("name".to_string(), 1150);
+    config.update_table_config(
+        "pods",
+        orbit_core::config::PersistedTableConfig {
+            column_widths: widths,
+            ..Default::default()
+        },
+    );
+
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(760.0), px(640.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    let (table_entity, expected_cap, min_w) = cx
+        .update(|cx| {
+            window.update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.ensure_kit_table_for_view(
+                        WorkspaceView::Pods,
+                        &initial_theme,
+                        window,
+                        cx,
+                    );
+                    let cols = views::pods::pod_columns();
+                    let min_w = cols[0].min_resize_width();
+                    let container_w = table_container_width(760.0, &shell.sidebar);
+                    let cap = crate::components::hydrated_column_max_width(min_w, container_w);
+                    (shell.resources.pods.table.kit_table.clone(), cap, min_w)
+                })
+            })
+        })
+        .expect("window update should succeed");
+    let table_entity = table_entity.expect("pods kit_table should be created");
+
+    cx.update(|cx| {
+        let shell = view.read(cx);
+        let hydrated = shell
+            .resources
+            .pods
+            .table
+            .column_widths
+            .get("name")
+            .copied()
+            .expect("name width should be hydrated");
+        assert!(hydrated < 1150.0);
+        assert!(hydrated >= min_w);
+        assert_eq!(hydrated, expected_cap);
+    });
+
+    // Out-of-bounds ColumnWidthsChanged clamps persisted config to [min_w, MAX_TABLE_COLUMN_WIDTH]
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, _window, cx| {
+            let cols = views::pods::pod_columns();
+            table_entity.update(cx, |table, cx| {
+                let kit_cols = cols
+                    .iter()
+                    .map(|c| {
+                        crate::components::data_table::to_kit_column(
+                            c,
+                            &crate::components::DataTableState::new(),
+                        )
+                    })
+                    .collect();
+                table.delegate_mut().sync_from(
+                    cols,
+                    0,
+                    0,
+                    std::rc::Rc::new(|_| String::new()),
+                    std::rc::Rc::new(|_, _, _| div().into_any_element()),
+                    None,
+                    None,
+                    kit_cols,
+                    initial_theme.clone(),
+                );
+                cx.emit(gpui::component::table::TableEvent::ColumnWidthsChanged(
+                    vec![px(10.0), px(5000.0)],
+                ));
+            });
+        });
+    });
+
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let shell = view.read(cx);
+        let cols = views::pods::pod_columns();
+        let persisted = shell
+            .table_preferences
+            .tables
+            .get("pods")
+            .expect("pods config should be persisted");
+        assert_eq!(
+            persisted.column_widths.get("name").copied(),
+            Some(cols[0].min_resize_width().round() as u32)
+        );
+        assert_eq!(
+            persisted.column_widths.get(&cols[1].id.to_string()).copied(),
+            Some(orbit_core::config::MAX_TABLE_COLUMN_WIDTH)
+        );
+    });
 }
