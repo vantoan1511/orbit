@@ -976,7 +976,11 @@ pub fn apply_port_forward_event(
     event: &ClusterBridgeEvent,
 ) -> Option<PortForwardEventOutcome> {
     match event {
-        ClusterBridgeEvent::ClusterConnected { outcome, .. } => {
+        ClusterBridgeEvent::ClusterConnected { outcome, .. }
+        | ClusterBridgeEvent::ClusterAdded {
+            switch_outcome: Some(outcome),
+            ..
+        } => {
             if outcome.healthy {
                 let cmd = port_forwards.begin_load_for_cluster(&outcome.context_name);
                 Some((vec![cmd], None))
@@ -1005,7 +1009,9 @@ pub fn apply_port_forward_event(
             cluster_id,
             port_forward,
         } => {
-            port_forwards.apply_started(cluster_id, port_forward.clone());
+            if !port_forwards.apply_started(cluster_id, port_forward.clone()) {
+                return Some((Vec::new(), None));
+            }
             if let Some(m) = modal.as_ref()
                 && m.cluster_id == *cluster_id
                 && m.namespace == port_forward.namespace

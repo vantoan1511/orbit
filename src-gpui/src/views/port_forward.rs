@@ -301,12 +301,22 @@ pub fn render_port_forward_view(
         .size_full()
         .flex()
         .flex_col()
+        .min_h(px(0.0))
         .bg(theme.surface.bg_app)
         .child(header)
         .when_some(error_banner, |el, banner| {
             el.child(div().px_4().pb_2().flex_shrink_0().child(banner))
         })
-        .child(div().flex_1().min_h(px(0.0)).px_4().pb_4().child(table))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .px_4()
+                .pb_4()
+                .child(table),
+        )
         .into_any_element()
 }
 

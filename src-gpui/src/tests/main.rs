@@ -6625,3 +6625,267 @@ fn test_shell_open_context_menu_blocks_background_clicks_scroll_and_preserves_dr
         assert!(shell.drawer.is_open);
     });
 }
+
+#[test]
+fn test_cluster_added_initializes_port_forwards_and_preserves_started_deployment() {
+    use orbit_core::kubernetes::manager::ClusterSwitchOutcome;
+    use orbit_core::kubernetes::models::UserProfileInfo;
+
+    let mut pf_state = PortForwardsState::default();
+    let mut modal = None;
+    let mut toast = ActionToastState::default();
+
+    let added_event = ClusterBridgeEvent::ClusterAdded {
+        added_contexts: vec!["prod".to_string()],
+        switch_outcome: Some(ClusterSwitchOutcome {
+            context_name: "prod".to_string(),
+            healthy: true,
+            k8s_version: Some("v1.31.0".to_string()),
+            error_message: None,
+        }),
+        clusters: vec![],
+        profile: Some(UserProfileInfo {
+            active_context: Some("prod".to_string()),
+            cluster_name: Some("prod".to_string()),
+            server_url: Some("https://k8s.example.com".to_string()),
+            user_name: Some("admin".to_string()),
+            auth_type: "client-certificate".to_string(),
+            kubeconfig_paths: vec![],
+            k8s_version: Some("v1.31.0".to_string()),
+        }),
+    };
+
+    let (cmds, _) = apply_port_forward_event(&mut pf_state, &mut modal, &mut toast, &added_event)
+        .expect("ClusterAdded with healthy switch_outcome should initialize port_forwards");
+    assert_eq!(
+        cmds,
+        vec![ClusterBridgeCommand::LoadPortForwards {
+            cluster_id: "prod".to_string(),
+            generation: 1,
+        }]
+    );
+
+    let pf = orbit_core::kubernetes::port_forward::PersistedPortForward {
+        id: "default/Deployment/api:8080:80".to_string(),
+        cluster_id: "prod".to_string(),
+        namespace: "default".to_string(),
+        kind: "Deployment".to_string(),
+        name: "api".to_string(),
+        local_port: 8080,
+        remote_port: 80,
+    };
+
+    let (_, toast_info) = apply_port_forward_event(
+        &mut pf_state,
+        &mut modal,
+        &mut toast,
+        &ClusterBridgeEvent::PortForwardStarted {
+            cluster_id: "prod".to_string(),
+            port_forward: pf.clone(),
+        },
+    )
+    .expect("PortForwardStarted should be handled");
+    assert!(toast_info.is_some());
+    assert_eq!(pf_state.port_forwards, vec![pf]);
+}
+
+#[test]
+fn test_load_command_for_active_view_includes_port_forward() {
+    use orbit_core::kubernetes::manager::ClusterSwitchOutcome;
+    use orbit_core::kubernetes::models::UserProfileInfo;
+
+    let mut state = ClusterSwitcherState::default();
+    let mut resources = WorkspaceResourcesState::default();
+    state.apply_event(ClusterBridgeEvent::ClusterConnected {
+        outcome: ClusterSwitchOutcome {
+            context_name: "prod".to_string(),
+            healthy: true,
+            k8s_version: Some("v1.31.0".to_string()),
+            error_message: None,
+        },
+        clusters: vec![],
+        profile: UserProfileInfo {
+            active_context: Some("prod".to_string()),
+            cluster_name: Some("prod".to_string()),
+            server_url: Some("https://k8s.example.com".to_string()),
+            user_name: Some("admin".to_string()),
+            auth_type: "client-certificate".to_string(),
+            kubeconfig_paths: vec![],
+            k8s_version: Some("v1.31.0".to_string()),
+        },
+    });
+    resources.port_forwards.reset_for_cluster("prod");
+
+    let cmd = load_command_for_active_view(&state, &mut resources, Some(WorkspaceView::PortForward));
+    assert_eq!(
+        cmd,
+        Some(ClusterBridgeCommand::LoadPortForwards {
+            cluster_id: "prod".to_string(),
+            generation: 2,
+        })
+    );
+}
+
+#[gpui::test]
+fn test_port_forward_view_renders_deployment_tunnel_with_nonzero_table_height(
+    cx: &mut gpui::TestAppContext,
+) {
+    use orbit_core::kubernetes::manager::ClusterSwitchOutcome;
+    use orbit_core::kubernetes::models::UserProfileInfo;
+
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    let pf = orbit_core::kubernetes::port_forward::PersistedPortForward {
+        id: "default/Deployment/api:8080:80".to_string(),
+        cluster_id: "prod".to_string(),
+        namespace: "default".to_string(),
+        kind: "Deployment".to_string(),
+        name: "api".to_string(),
+        local_port: 8080,
+        remote_port: 80,
+    };
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, _window, cx| {
+                view.update(cx, |shell, cx| {
+                    let connect = ClusterBridgeEvent::ClusterConnected {
+                        outcome: ClusterSwitchOutcome {
+                            context_name: "prod".to_string(),
+                            healthy: true,
+                            k8s_version: Some("v1.31.0".to_string()),
+                            error_message: None,
+                        },
+                        clusters: vec![],
+                        profile: UserProfileInfo {
+                            active_context: Some("prod".to_string()),
+                            cluster_name: Some("prod".to_string()),
+                            server_url: Some("https://k8s.example.com".to_string()),
+                            user_name: Some("admin".to_string()),
+                            auth_type: "client-certificate".to_string(),
+                            kubeconfig_paths: vec![],
+                            k8s_version: Some("v1.31.0".to_string()),
+                        },
+                    };
+                    let _ = apply_port_forward_event(
+                        &mut shell.resources.port_forwards,
+                        &mut shell.port_forward_modal,
+                        &mut shell.action_toast,
+                        &connect,
+                    );
+                    let _ = apply_cluster_event_with_tabs(
+                        &mut shell.state,
+                        &mut shell.sidebar,
+                        &mut shell.resources,
+                        &mut shell.tabs,
+                        connect,
+                    );
+                    // Visit PortForward while empty first, then switch to Deployments
+                    shell.select_workspace_view(WorkspaceView::PortForward, cx);
+                });
+            })
+            .expect("window update");
+    });
+
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, _window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.select_workspace_view(WorkspaceView::Deployments, cx);
+                    let _ = apply_port_forward_event(
+                        &mut shell.resources.port_forwards,
+                        &mut shell.port_forward_modal,
+                        &mut shell.action_toast,
+                        &ClusterBridgeEvent::PortForwardStarted {
+                            cluster_id: "prod".to_string(),
+                            port_forward: pf.clone(),
+                        },
+                    );
+                    // Simulate stale empty PortForwardsLoaded arriving after Started
+                    let _ = apply_port_forward_event(
+                        &mut shell.resources.port_forwards,
+                        &mut shell.port_forward_modal,
+                        &mut shell.action_toast,
+                        &ClusterBridgeEvent::PortForwardsLoaded {
+                            cluster_id: "prod".to_string(),
+                            generation: 1,
+                            port_forwards: Vec::new(),
+                        },
+                    );
+                    shell.select_workspace_view(WorkspaceView::PortForward, cx);
+                });
+            })
+            .expect("window update");
+    });
+
+    cx.run_until_parked();
+
+    let (rows_count, cols_count, first_row_key, body_height) = cx.update(|cx| {
+        let shell = view.read(cx);
+        let kit_table = shell
+            .resources
+            .port_forwards
+            .table
+            .kit_table
+            .clone()
+            .expect("port_forwards kit_table should be initialized");
+        let table = kit_table.read(cx);
+        let rows = table.delegate().row_count;
+        let cols = table.delegate().kit_columns.len();
+        let key = table.delegate().row_key_at(0).map(|(_, k)| k.to_string());
+        let height = table
+            .vertical_scroll_handle
+            .0
+            .borrow()
+            .base_handle
+            .bounds()
+            .size
+            .height;
+        (rows, cols, key, height)
+    });
+
+    assert_eq!(rows_count, 1);
+    assert_eq!(cols_count, 8);
+    assert_eq!(first_row_key.as_deref(), Some("default/Deployment/api:8080:80"));
+    assert!(
+        body_height > px(60.0),
+        "Port Forward DataTable body collapsed to height {body_height:?} — rows would be invisible!"
+    );
+
+    // Mutate row state without changing row_count and verify render converges cleanly
+    cx.update(|cx| {
+        window
+            .update(cx, |_, _window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.resources.port_forwards.mark_stopping(&pf.id);
+                    cx.notify();
+                });
+            })
+            .expect("window update");
+    });
+
+    cx.run_until_parked();
+}

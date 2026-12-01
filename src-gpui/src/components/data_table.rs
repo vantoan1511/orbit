@@ -2344,12 +2344,7 @@ impl RenderOnce for KitDataTableSync {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let entity = self.entity.clone();
         entity.update(cx, |table, cx| {
-            let needs_refresh = kit_table_rows_changed(
-                table.delegate().row_count,
-                table.delegate().row_offset,
-                self.row_count,
-                self.row_offset,
-            ) || table.delegate().kit_columns.len() != self.kit_columns.len()
+            let columns_changed = table.delegate().kit_columns.len() != self.kit_columns.len()
                 || table
                     .delegate()
                     .kit_columns
@@ -2383,27 +2378,20 @@ impl RenderOnce for KitDataTableSync {
             delegate.on_row_context_menu = self.on_row_context_menu;
             delegate.on_row_quick_yaml = self.on_row_quick_yaml;
 
-            if needs_refresh {
+            if columns_changed {
                 table.refresh(cx);
-                cx.notify();
             }
+            cx.notify();
         });
 
         div()
+            .flex()
+            .flex_col()
             .flex_1()
             .w_full()
             .min_h(px(0.0))
             .child(KitDataTable::new(&entity).stripe(false).bordered(true))
     }
-}
-
-fn kit_table_rows_changed(
-    current_row_count: usize,
-    current_row_offset: usize,
-    next_row_count: usize,
-    next_row_offset: usize,
-) -> bool {
-    current_row_count != next_row_count || current_row_offset != next_row_offset
 }
 
 pub fn render_data_table<K, C>(
@@ -2782,13 +2770,6 @@ mod tests {
         id: usize,
         name: &'static str,
         restarts: u32,
-    }
-
-    #[test]
-    fn test_kit_table_refreshes_when_visible_rows_change() {
-        assert!(kit_table_rows_changed(0, 0, 1, 0));
-        assert!(kit_table_rows_changed(1, 0, 1, 25));
-        assert!(!kit_table_rows_changed(1, 25, 1, 25));
     }
 
     #[test]

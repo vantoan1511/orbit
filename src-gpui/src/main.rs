@@ -2283,21 +2283,6 @@ impl OrbitShell {
         ) {
             self.dispatch_command(cmd);
         }
-        if view == WorkspaceView::PortForward
-            && let ClusterConnectionState::Connected { cluster_id, .. } =
-                &self.state.connection_state
-            && self
-                .resources
-                .port_forwards
-                .needs_load_for_cluster(cluster_id)
-        {
-            let cluster_id = cluster_id.clone();
-            let cmd = self
-                .resources
-                .port_forwards
-                .begin_load_for_cluster(&cluster_id);
-            self.dispatch_command(cmd);
-        }
         cx.notify();
     }
 

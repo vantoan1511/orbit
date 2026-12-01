@@ -4063,6 +4063,9 @@ impl WorkspaceResourcesState {
             WorkspaceView::Ingresses if self.ingresses.needs_load_for_cluster(cluster_id) => {
                 Some(self.ingresses.begin_load_for_cluster(cluster_id))
             }
+            WorkspaceView::PortForward if self.port_forwards.needs_load_for_cluster(cluster_id) => {
+                Some(self.port_forwards.begin_load_for_cluster(cluster_id))
+            }
             WorkspaceView::ConfigMaps if self.configmaps.needs_load_for_cluster(cluster_id) => {
                 Some(self.configmaps.begin_load_for_cluster(cluster_id))
             }
