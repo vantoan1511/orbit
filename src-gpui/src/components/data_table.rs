@@ -2344,7 +2344,7 @@ impl RenderOnce for KitDataTableSync {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let entity = self.entity.clone();
         entity.update(cx, |table, cx| {
-            let needs_refresh = table.delegate().kit_columns.len() != self.kit_columns.len()
+            let columns_changed = table.delegate().kit_columns.len() != self.kit_columns.len()
                 || table
                     .delegate()
                     .kit_columns
@@ -2378,12 +2378,15 @@ impl RenderOnce for KitDataTableSync {
             delegate.on_row_context_menu = self.on_row_context_menu;
             delegate.on_row_quick_yaml = self.on_row_quick_yaml;
 
-            if needs_refresh {
+            if columns_changed {
                 table.refresh(cx);
             }
+            cx.notify();
         });
 
         div()
+            .flex()
+            .flex_col()
             .flex_1()
             .w_full()
             .min_h(px(0.0))

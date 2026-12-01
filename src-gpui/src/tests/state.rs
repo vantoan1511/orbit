@@ -3067,6 +3067,88 @@ fn test_port_forwards_state_load_start_stop_and_clear_lifecycle() {
 }
 
 #[test]
+fn test_port_forwards_state_started_event_survives_pending_load() {
+    let mut state = PortForwardsState::default();
+    let load = state.begin_load_for_cluster("ctx-a");
+    let pf = PersistedPortForward {
+        id: "default/Deployment/api:8080:80".to_string(),
+        cluster_id: "ctx-a".to_string(),
+        namespace: "default".to_string(),
+        kind: "Deployment".to_string(),
+        name: "api".to_string(),
+        local_port: 8080,
+        remote_port: 80,
+    };
+
+    assert!(!state.apply_started("ctx-b", pf.clone()));
+    assert!(state.apply_started("ctx-a", pf.clone()));
+    assert!(state.apply_loaded("ctx-a", 1, Vec::new()));
+
+    assert_eq!(state.port_forwards, vec![pf]);
+    assert_eq!(state.status, PortForwardsLoadStatus::Loaded);
+    assert_eq!(
+        load,
+        ClusterBridgeCommand::LoadPortForwards {
+            cluster_id: "ctx-a".to_string(),
+            generation: 1,
+        }
+    );
+}
+
+#[test]
+fn test_port_forwards_state_operation_failure_does_not_cancel_pending_load_changes() {
+    let mut state = PortForwardsState::default();
+    let _ = state.begin_load_for_cluster("ctx-a");
+    let pf = PersistedPortForward {
+        id: "default/Deployment/api:8080:80".to_string(),
+        cluster_id: "ctx-a".to_string(),
+        namespace: "default".to_string(),
+        kind: "Deployment".to_string(),
+        name: "api".to_string(),
+        local_port: 8080,
+        remote_port: 80,
+    };
+
+    assert!(state.apply_started("ctx-a", pf.clone()));
+    assert!(state.apply_failed("ctx-a", None, "another tunnel failed".to_string()));
+    assert!(state.apply_loaded("ctx-a", 1, Vec::new()));
+
+    assert_eq!(state.port_forwards, vec![pf]);
+}
+
+#[test]
+fn test_port_forwards_state_pending_load_does_not_resurrect_stopped_or_cleared_entries() {
+    let mut state = PortForwardsState::default();
+    let _ = state.begin_load_for_cluster("ctx-a");
+    let stopped = PersistedPortForward {
+        id: "default/Service/stopped:8080:80".to_string(),
+        cluster_id: "ctx-a".to_string(),
+        namespace: "default".to_string(),
+        kind: "Service".to_string(),
+        name: "stopped".to_string(),
+        local_port: 8080,
+        remote_port: 80,
+    };
+    assert!(state.apply_stopped("ctx-a", &stopped.id));
+    assert!(state.apply_loaded("ctx-a", 1, vec![stopped]));
+    assert!(state.port_forwards.is_empty());
+
+    let _ = state.begin_refresh();
+    let stale = PersistedPortForward {
+        id: "default/Service/cleared:8081:81".to_string(),
+        cluster_id: "ctx-a".to_string(),
+        namespace: "default".to_string(),
+        kind: "Service".to_string(),
+        name: "cleared".to_string(),
+        local_port: 8081,
+        remote_port: 81,
+    };
+    assert!(state.apply_cleared("ctx-a"));
+    assert!(state.apply_loaded("ctx-a", 2, vec![stale]));
+    assert!(state.port_forwards.is_empty());
+}
+
+#[test]
 fn test_port_forwards_state_selection_and_local_port_collision() {
     let mut state = PortForwardsState::default();
     let _ = state.begin_load_for_cluster("ctx-a");
