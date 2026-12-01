@@ -5690,6 +5690,93 @@ fn test_apply_log_bridge_events_updates_tab_state_and_ignores_stale_stream_id() 
 }
 
 #[test]
+fn test_apply_log_bridge_event_handles_log_lines_batch_and_returns_target() {
+    use crate::state::LogLineChunk;
+
+    let mut tabs = WorkspaceTabsState::new();
+    tabs.activate_cluster("prod");
+    let mut log_tabs = HashMap::new();
+    let mut next_id = 10_u64;
+    let _ = open_logs_tab_in_state(
+        &mut tabs,
+        &mut log_tabs,
+        &mut next_id,
+        Some("prod"),
+        "Deployment",
+        "default",
+        "api",
+    );
+    let target = LogsTabTarget {
+        kind: "Deployment".to_string(),
+        namespace: "default".to_string(),
+        name: "api".to_string(),
+    };
+
+    let outcome = apply_log_bridge_event(
+        &mut log_tabs,
+        Some("prod"),
+        &ClusterBridgeEvent::LogLinesBatch {
+            cluster_id: "prod".to_string(),
+            stream_id: 10,
+            chunks: vec![
+                LogLineChunk {
+                    pod: "api-1".to_string(),
+                    container: "app".to_string(),
+                    lines: vec!["line 1".to_string()],
+                },
+                LogLineChunk {
+                    pod: "api-2".to_string(),
+                    container: "app".to_string(),
+                    lines: vec!["line 2".to_string()],
+                },
+            ],
+        },
+    );
+
+    assert_eq!(
+        outcome,
+        LogBridgeApplyOutcome {
+            updated_target: Some(target.clone()),
+            is_streaming_lines: true,
+        }
+    );
+    assert_eq!(log_tabs[&target].entries.len(), 2);
+}
+
+#[test]
+fn test_log_lines_batch_pacing_and_active_tab_notification_gating() {
+    let target_a = LogsTabTarget {
+        kind: "Pod".to_string(),
+        namespace: "default".to_string(),
+        name: "web-0".to_string(),
+    };
+    let target_b = LogsTabTarget {
+        kind: "Pod".to_string(),
+        namespace: "default".to_string(),
+        name: "web-1".to_string(),
+    };
+    let active_tab = WorkspaceTab::Logs(target_a.clone());
+
+    let active_outcome = LogBridgeApplyOutcome {
+        updated_target: Some(target_a),
+        is_streaming_lines: true,
+    };
+    assert!(log_event_affects_active_tab(
+        Some(&active_tab),
+        &active_outcome
+    ));
+
+    let background_outcome = LogBridgeApplyOutcome {
+        updated_target: Some(target_b),
+        is_streaming_lines: true,
+    };
+    assert!(!log_event_affects_active_tab(
+        Some(&active_tab),
+        &background_outcome
+    ));
+}
+
+#[test]
 fn test_disconnect_cluster_clears_log_tabs_and_stops_streams() {
     let mut tabs = WorkspaceTabsState::new();
     tabs.activate_cluster("prod");

@@ -72,6 +72,16 @@ pub struct BatchApplySummary {
     pub pure_watch_batch: bool,
 }
 
+pub(crate) fn log_event_affects_active_tab(
+    active_tab: Option<&WorkspaceTab>,
+    outcome: &LogBridgeApplyOutcome,
+) -> bool {
+    let Some(ref target) = outcome.updated_target else {
+        return false;
+    };
+    matches!(active_tab, Some(WorkspaceTab::Logs(active)) if active == target)
+}
+
 /// Drains `first` plus up to `max_batch - 1` immediately ready events from `event_rx`
 /// so bursts are applied inside a single GPUI entity update and render pass.
 pub fn drain_ready_events(
@@ -614,6 +624,25 @@ impl OrbitShell {
                                     shell.dispatch_command(cmd);
                                 }
                                 if outcome.affects_active_ui {
+                                    summary.should_notify = true;
+                                }
+                                continue;
+                            }
+
+                            if matches!(
+                                event,
+                                ClusterBridgeEvent::LogLinesBatch { .. }
+                                    | ClusterBridgeEvent::LogLinesReceived { .. }
+                            ) {
+                                let outcome = apply_log_bridge_event(
+                                    &mut shell.log_tabs,
+                                    shell.state.active_cluster_id.as_deref(),
+                                    &event,
+                                );
+                                if log_event_affects_active_tab(
+                                    shell.tabs.active_tab().as_ref(),
+                                    &outcome,
+                                ) {
                                     summary.should_notify = true;
                                 }
                                 continue;

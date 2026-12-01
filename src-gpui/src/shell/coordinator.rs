@@ -953,6 +953,7 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::WorkloadActionFailed { .. }
         | ClusterBridgeEvent::LogTargetsResolved { .. }
         | ClusterBridgeEvent::LogLinesReceived { .. }
+        | ClusterBridgeEvent::LogLinesBatch { .. }
         | ClusterBridgeEvent::LogStreamStatus { .. }
         | ClusterBridgeEvent::LogStreamEnded { .. }
         | ClusterBridgeEvent::PortForwardsLoaded { .. }
@@ -1507,11 +1508,17 @@ pub fn apply_edit_bridge_event(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LogBridgeApplyOutcome {
+    pub updated_target: Option<LogsTabTarget>,
+    pub is_streaming_lines: bool,
+}
+
 pub fn apply_log_bridge_event(
     log_tabs: &mut HashMap<LogsTabTarget, views::logs::LogViewerState>,
     active_cluster_id: Option<&str>,
     event: &ClusterBridgeEvent,
-) {
+) -> LogBridgeApplyOutcome {
     match event {
         ClusterBridgeEvent::LogTargetsResolved {
             cluster_id,
@@ -1521,11 +1528,17 @@ pub fn apply_log_bridge_event(
             ..
         } => {
             if active_cluster_id != Some(cluster_id.as_str()) {
-                return;
+                return LogBridgeApplyOutcome::default();
             }
-            if let Some(state) = log_tabs.values_mut().find(|s| s.stream_id == *stream_id) {
+            if let Some((target, state)) =
+                log_tabs.iter_mut().find(|(_, s)| s.stream_id == *stream_id)
+            {
                 state.pods = pods.clone();
                 state.excluded_unavailable_count = *excluded_unavailable_count;
+                return LogBridgeApplyOutcome {
+                    updated_target: Some(target.clone()),
+                    is_streaming_lines: false,
+                };
             }
         }
         ClusterBridgeEvent::LogLinesReceived {
@@ -1536,10 +1549,34 @@ pub fn apply_log_bridge_event(
             lines,
         } => {
             if active_cluster_id != Some(cluster_id.as_str()) {
-                return;
+                return LogBridgeApplyOutcome::default();
             }
-            if let Some(state) = log_tabs.values_mut().find(|s| s.stream_id == *stream_id) {
+            if let Some((target, state)) =
+                log_tabs.iter_mut().find(|(_, s)| s.stream_id == *stream_id)
+            {
                 state.push_lines(pod, container, lines.clone());
+                return LogBridgeApplyOutcome {
+                    updated_target: Some(target.clone()),
+                    is_streaming_lines: true,
+                };
+            }
+        }
+        ClusterBridgeEvent::LogLinesBatch {
+            cluster_id,
+            stream_id,
+            chunks,
+        } => {
+            if active_cluster_id != Some(cluster_id.as_str()) {
+                return LogBridgeApplyOutcome::default();
+            }
+            if let Some((target, state)) =
+                log_tabs.iter_mut().find(|(_, s)| s.stream_id == *stream_id)
+            {
+                state.push_chunks(chunks.clone());
+                return LogBridgeApplyOutcome {
+                    updated_target: Some(target.clone()),
+                    is_streaming_lines: true,
+                };
             }
         }
         ClusterBridgeEvent::LogStreamStatus {
@@ -1549,11 +1586,17 @@ pub fn apply_log_bridge_event(
             is_error,
         } => {
             if active_cluster_id != Some(cluster_id.as_str()) {
-                return;
+                return LogBridgeApplyOutcome::default();
             }
-            if let Some(state) = log_tabs.values_mut().find(|s| s.stream_id == *stream_id) {
+            if let Some((target, state)) =
+                log_tabs.iter_mut().find(|(_, s)| s.stream_id == *stream_id)
+            {
                 state.status_message = Some(message.clone());
                 state.status_is_error = *is_error;
+                return LogBridgeApplyOutcome {
+                    updated_target: Some(target.clone()),
+                    is_streaming_lines: false,
+                };
             }
         }
         ClusterBridgeEvent::LogStreamEnded {
@@ -1561,14 +1604,21 @@ pub fn apply_log_bridge_event(
             stream_id,
         } => {
             if active_cluster_id != Some(cluster_id.as_str()) {
-                return;
+                return LogBridgeApplyOutcome::default();
             }
-            if let Some(state) = log_tabs.values_mut().find(|s| s.stream_id == *stream_id) {
+            if let Some((target, state)) =
+                log_tabs.iter_mut().find(|(_, s)| s.stream_id == *stream_id)
+            {
                 state.is_streaming = false;
+                return LogBridgeApplyOutcome {
+                    updated_target: Some(target.clone()),
+                    is_streaming_lines: false,
+                };
             }
         }
         _ => {}
     }
+    LogBridgeApplyOutcome::default()
 }
 
 pub fn apply_add_cluster_modal_event(modal: &mut AddClusterModalState, event: &ClusterBridgeEvent) {

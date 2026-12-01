@@ -1861,3 +1861,179 @@ async fn cluster_cancel_relay_cancels_per_watcher_channel_on_give_up() {
     );
     assert!(*kind_rx.borrow());
 }
+
+#[tokio::test]
+async fn test_forward_log_stream_messages_coalesces_adjacent_pod_chunks_within_interval() {
+    use orbit_core::kubernetes::logs::LogStreamMessage;
+
+    let (msg_tx, msg_rx) = mpsc::unbounded_channel();
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    let fwd = tokio::spawn(forward_log_stream_messages(
+        "ctx-a".to_string(),
+        42,
+        msg_rx,
+        event_tx,
+    ));
+
+    let _ = msg_tx.send(LogStreamMessage::Lines {
+        pod: "pod-a".to_string(),
+        container: "app".to_string(),
+        lines: vec!["a1".to_string()],
+    });
+    let _ = msg_tx.send(LogStreamMessage::Lines {
+        pod: "pod-a".to_string(),
+        container: "app".to_string(),
+        lines: vec!["a2".to_string()],
+    });
+    let _ = msg_tx.send(LogStreamMessage::Lines {
+        pod: "pod-b".to_string(),
+        container: "sidecar".to_string(),
+        lines: vec!["b1".to_string()],
+    });
+
+    let ev1 = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out waiting for batch")
+        .expect("expected LogLinesBatch");
+
+    match ev1 {
+        ClusterBridgeEvent::LogLinesBatch {
+            cluster_id,
+            stream_id,
+            chunks,
+        } => {
+            assert_eq!(cluster_id, "ctx-a");
+            assert_eq!(stream_id, 42);
+            assert_eq!(
+                chunks,
+                vec![
+                    LogLineChunk {
+                        pod: "pod-a".to_string(),
+                        container: "app".to_string(),
+                        lines: vec!["a1".to_string(), "a2".to_string()],
+                    },
+                    LogLineChunk {
+                        pod: "pod-b".to_string(),
+                        container: "sidecar".to_string(),
+                        lines: vec!["b1".to_string()],
+                    },
+                ]
+            );
+        }
+        other => panic!("expected LogLinesBatch, got {other:?}"),
+    }
+
+    drop(msg_tx);
+    let ev2 = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out waiting for ended")
+        .expect("expected LogStreamEnded");
+    assert!(matches!(
+        ev2,
+        ClusterBridgeEvent::LogStreamEnded {
+            cluster_id,
+            stream_id: 42,
+        } if cluster_id == "ctx-a"
+    ));
+    let _ = fwd.await;
+}
+
+#[tokio::test]
+async fn test_forward_log_stream_messages_flushes_immediately_at_max_batch_lines() {
+    use orbit_core::kubernetes::logs::LogStreamMessage;
+
+    let (msg_tx, msg_rx) = mpsc::unbounded_channel();
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    let fwd = tokio::spawn(forward_log_stream_messages(
+        "ctx-a".to_string(),
+        7,
+        msg_rx,
+        event_tx,
+    ));
+
+    let big_lines: Vec<String> = (0..LOG_BRIDGE_MAX_BATCH_LINES)
+        .map(|i| format!("line-{i}"))
+        .collect();
+    let _ = msg_tx.send(LogStreamMessage::Lines {
+        pod: "pod-a".to_string(),
+        container: "app".to_string(),
+        lines: big_lines,
+    });
+
+    let ev = tokio::time::timeout(Duration::from_millis(100), event_rx.recv())
+        .await
+        .expect("should flush immediately at max batch lines")
+        .expect("expected LogLinesBatch");
+
+    match ev {
+        ClusterBridgeEvent::LogLinesBatch { chunks, .. } => {
+            let total: usize = chunks.iter().map(|c| c.lines.len()).sum();
+            assert_eq!(total, LOG_BRIDGE_MAX_BATCH_LINES);
+        }
+        other => panic!("expected LogLinesBatch, got {other:?}"),
+    }
+
+    drop(msg_tx);
+    let _ = fwd.await;
+}
+
+#[tokio::test]
+async fn test_forward_log_stream_messages_flushes_pending_before_error_and_ended() {
+    use orbit_core::kubernetes::logs::LogStreamMessage;
+
+    let (msg_tx, msg_rx) = mpsc::unbounded_channel();
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    let fwd = tokio::spawn(forward_log_stream_messages(
+        "ctx-a".to_string(),
+        9,
+        msg_rx,
+        event_tx,
+    ));
+
+    let _ = msg_tx.send(LogStreamMessage::SystemNotice {
+        pod: "pod-a".to_string(),
+        container: "app".to_string(),
+        message: "notice".to_string(),
+    });
+    let _ = msg_tx.send(LogStreamMessage::Error {
+        pod: "pod-a".to_string(),
+        message: "boom".to_string(),
+    });
+    drop(msg_tx);
+
+    let ev1 = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out")
+        .expect("ev1");
+    assert!(matches!(ev1, ClusterBridgeEvent::LogLinesBatch { .. }));
+
+    let ev2 = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out")
+        .expect("ev2");
+    assert!(matches!(
+        ev2,
+        ClusterBridgeEvent::LogStreamStatus {
+            cluster_id,
+            stream_id: 9,
+            message,
+            is_error: true,
+        } if cluster_id == "ctx-a" && message == "boom"
+    ));
+
+    let ev3 = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out")
+        .expect("ev3");
+    assert!(matches!(
+        ev3,
+        ClusterBridgeEvent::LogStreamEnded {
+            cluster_id,
+            stream_id: 9,
+        } if cluster_id == "ctx-a"
+    ));
+    let _ = fwd.await;
+}

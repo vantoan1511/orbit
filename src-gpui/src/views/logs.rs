@@ -1,20 +1,82 @@
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, prelude::*, px,
+    MouseButton, MouseDownEvent, SharedString, Styled, UniformListScrollHandle, Window, div,
+    prelude::*, px, uniform_list,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::logs::{LogExportRow, WorkloadPodTarget, parse_k8s_log_line};
 
 use crate::icons::render_icon;
 use crate::navigation::LogsTabTarget;
+use crate::state::LogLineChunk;
 use crate::theme::{OrbitTheme, apply_text_step};
 
 pub const LOG_LINE_LIMIT_OPTIONS: [i64; 5] = [50, 100, 200, 500, 1000];
 pub const DEFAULT_LOG_TAIL_LINES: i64 = 50;
 pub const LOG_BUFFER_CAP: usize = 10_000;
+pub const LOG_LINE_HEIGHT: f32 = 20.0;
+pub const DEFAULT_LOG_WRAP_CHARS: usize = 120;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisualLogRow {
+    pub entry_seq: u64,
+    pub visible_idx: usize,
+    pub byte_range: std::ops::Range<usize>,
+    pub is_continuation: bool,
+}
+
+pub fn wrap_log_message_slices(message: &str, max_chars: usize) -> Vec<std::ops::Range<usize>> {
+    let mut slices = Vec::new();
+    let mut start_byte = 0usize;
+    let mut char_count = 0usize;
+    let mut last_space_byte: Option<usize> = None;
+    let mut last_space_next_byte = 0usize;
+
+    if !message.is_empty() && max_chars > 0 {
+        for (byte_idx, ch) in message.char_indices() {
+            if char_count == max_chars {
+                if let Some(space_idx) = last_space_byte
+                    && space_idx > start_byte
+                {
+                    slices.push(start_byte..space_idx);
+                    start_byte = last_space_next_byte;
+                    char_count = message[start_byte..byte_idx].chars().count();
+                    last_space_byte = None;
+                } else {
+                    slices.push(start_byte..byte_idx);
+                    start_byte = byte_idx;
+                    char_count = 0;
+                    last_space_byte = None;
+                }
+            }
+            if ch.is_whitespace() {
+                last_space_byte = Some(byte_idx);
+                last_space_next_byte = byte_idx + ch.len_utf8();
+            }
+            char_count += 1;
+        }
+    }
+
+    if start_byte < message.len() || slices.is_empty() {
+        slices.push(start_byte..message.len());
+    }
+    slices
+}
+
+pub fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogExportFormat {
@@ -24,49 +86,85 @@ pub enum LogExportFormat {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogEntry {
-    pub timestamp: Option<String>,
-    pub pod: String,
-    pub container: String,
-    pub message: String,
-    pub raw: String,
+    pub timestamp: Option<SharedString>,
+    pub pod: SharedString,
+    pub container: SharedString,
+    pub source_label: SharedString,
+    pub message: SharedString,
 }
 
 impl LogEntry {
     pub fn from_raw(pod: &str, container: &str, raw: String) -> Self {
-        let (ts, msg) = parse_k8s_log_line(&raw);
-        Self {
-            timestamp: ts.map(ToString::to_string),
-            pod: pod.to_string(),
-            container: container.to_string(),
-            message: msg.to_string(),
-            raw,
-        }
+        let pod_shared = SharedString::from(pod.to_string());
+        let container_shared = SharedString::from(container.to_string());
+        let source_label = if container.is_empty() {
+            pod_shared.clone()
+        } else {
+            SharedString::from(format!("{pod}/{container}"))
+        };
+        Self::from_parts(pod_shared, container_shared, source_label, raw)
     }
 
-    pub fn source_label(&self) -> String {
-        if self.container.is_empty() {
-            self.pod.clone()
-        } else {
-            format!("{}/{}", self.pod, self.container)
+    fn from_parts(
+        pod: SharedString,
+        container: SharedString,
+        source_label: SharedString,
+        raw: String,
+    ) -> Self {
+        let (ts, msg) = parse_k8s_log_line(&raw);
+        Self {
+            timestamp: ts.map(|s| SharedString::from(s.to_string())),
+            pod,
+            container,
+            source_label,
+            message: SharedString::from(msg.to_string()),
         }
     }
 
     pub fn format_line(&self) -> String {
-        let source = self.source_label();
         match &self.timestamp {
-            Some(ts) => format!("{ts}  {source}  {}", self.message),
-            None => format!("{source}  {}", self.message),
+            Some(ts) => format!("{ts}  {}  {}", self.source_label, self.message),
+            None => format!("{}  {}", self.source_label, self.message),
         }
     }
 
     pub fn to_export_row(&self) -> LogExportRow {
         LogExportRow {
-            timestamp: self.timestamp.clone(),
-            pod: self.pod.clone(),
-            container: self.container.clone(),
-            message: self.message.clone(),
+            timestamp: self.timestamp.as_ref().map(ToString::to_string),
+            pod: self.pod.to_string(),
+            container: self.container.to_string(),
+            message: self.message.to_string(),
         }
     }
+}
+
+fn push_wrapped_visual_rows(
+    visual_rows: &mut VecDeque<VisualLogRow>,
+    entry_seq: u64,
+    visible_idx: usize,
+    message: &str,
+) {
+    for (sub_idx, byte_range) in wrap_log_message_slices(message, DEFAULT_LOG_WRAP_CHARS)
+        .into_iter()
+        .enumerate()
+    {
+        visual_rows.push_back(VisualLogRow {
+            entry_seq,
+            visible_idx,
+            byte_range,
+            is_continuation: sub_idx > 0,
+        });
+    }
+}
+
+fn entry_matches_query(entry: &LogEntry, query: &str) -> bool {
+    contains_ignore_ascii_case(&entry.message, query)
+        || contains_ignore_ascii_case(&entry.pod, query)
+        || contains_ignore_ascii_case(&entry.container, query)
+        || entry
+            .timestamp
+            .as_deref()
+            .is_some_and(|ts| contains_ignore_ascii_case(ts, query))
 }
 
 #[derive(Debug, Clone)]
@@ -83,8 +181,12 @@ pub struct LogViewerState {
     pub selected_pod: Option<String>,
     pub selected_container: Option<String>,
     pub excluded_unavailable_count: usize,
-    pub entries: Vec<LogEntry>,
-    pub paused_buffer: Vec<LogEntry>,
+    pub entries: Rc<VecDeque<LogEntry>>,
+    pub paused_buffer: VecDeque<LogEntry>,
+    pub base_seq: u64,
+    pub next_seq: u64,
+    pub filtered_seqs: Rc<VecDeque<u64>>,
+    pub visual_rows: Rc<VecDeque<VisualLogRow>>,
     pub status_message: Option<String>,
     pub status_is_error: bool,
     pub search_query: String,
@@ -93,7 +195,7 @@ pub struct LogViewerState {
     pub selected_anchor: Option<usize>,
     pub selected_range: Option<(usize, usize)>,
     pub is_dragging_selection: bool,
-    pub scroll_handle: ScrollHandle,
+    pub scroll_handle: UniformListScrollHandle,
     pub pending_scroll_to_bottom: bool,
     pub pending_scroll_to_match: bool,
 }
@@ -113,8 +215,12 @@ impl LogViewerState {
             selected_pod: None,
             selected_container: None,
             excluded_unavailable_count: 0,
-            entries: Vec::new(),
-            paused_buffer: Vec::new(),
+            entries: Rc::new(VecDeque::new()),
+            paused_buffer: VecDeque::new(),
+            base_seq: 0,
+            next_seq: 0,
+            filtered_seqs: Rc::new(VecDeque::new()),
+            visual_rows: Rc::new(VecDeque::new()),
             status_message: None,
             status_is_error: false,
             search_query: String::new(),
@@ -123,7 +229,7 @@ impl LogViewerState {
             selected_anchor: None,
             selected_range: None,
             is_dragging_selection: false,
-            scroll_handle: ScrollHandle::new(),
+            scroll_handle: UniformListScrollHandle::new(),
             pending_scroll_to_bottom: false,
             pending_scroll_to_match: false,
         }
@@ -132,8 +238,12 @@ impl LogViewerState {
     pub fn reset_for_restart(&mut self, new_stream_id: u64) {
         self.stream_id = new_stream_id;
         self.is_streaming = true;
-        self.entries.clear();
+        Rc::make_mut(&mut self.entries).clear();
         self.paused_buffer.clear();
+        self.base_seq = 0;
+        self.next_seq = 0;
+        Rc::make_mut(&mut self.filtered_seqs).clear();
+        Rc::make_mut(&mut self.visual_rows).clear();
         self.status_message = None;
         self.status_is_error = false;
         self.active_match_pos = None;
@@ -142,16 +252,50 @@ impl LogViewerState {
     }
 
     pub fn push_lines(&mut self, pod: &str, container: &str, lines: Vec<String>) {
-        let converted: Vec<LogEntry> = lines
-            .into_iter()
-            .map(|raw| LogEntry::from_raw(pod, container, raw))
-            .collect();
+        if lines.is_empty() {
+            return;
+        }
+        self.push_chunks(vec![LogLineChunk {
+            pod: pod.to_string(),
+            container: container.to_string(),
+            lines,
+        }]);
+    }
 
+    pub fn push_chunks(&mut self, chunks: Vec<LogLineChunk>) {
+        if chunks.is_empty() {
+            return;
+        }
+        let total_lines: usize = chunks.iter().map(|c| c.lines.len()).sum();
+        if total_lines == 0 {
+            return;
+        }
+        let mut converted = Vec::with_capacity(total_lines);
+        for chunk in chunks {
+            let pod_shared = SharedString::from(chunk.pod);
+            let container_shared = SharedString::from(chunk.container);
+            let source_label = if container_shared.is_empty() {
+                pod_shared.clone()
+            } else {
+                SharedString::from(format!("{pod_shared}/{container_shared}"))
+            };
+            for raw in chunk.lines {
+                converted.push(LogEntry::from_parts(
+                    pod_shared.clone(),
+                    container_shared.clone(),
+                    source_label.clone(),
+                    raw,
+                ));
+            }
+        }
+        self.ingest_entries(converted);
+    }
+
+    fn ingest_entries(&mut self, converted: Vec<LogEntry>) {
         if self.is_paused {
             self.paused_buffer.extend(converted);
-            if self.paused_buffer.len() > LOG_BUFFER_CAP {
-                let overflow = self.paused_buffer.len() - LOG_BUFFER_CAP;
-                self.paused_buffer.drain(0..overflow);
+            while self.paused_buffer.len() > LOG_BUFFER_CAP {
+                self.paused_buffer.pop_front();
             }
             return;
         }
@@ -163,10 +307,67 @@ impl LogViewerState {
     }
 
     fn append_entries_capped(&mut self, items: Vec<LogEntry>) {
-        self.entries.extend(items);
-        if self.entries.len() > LOG_BUFFER_CAP {
-            let overflow = self.entries.len() - LOG_BUFFER_CAP;
-            self.entries.drain(0..overflow);
+        let query = self.search_query.trim().to_string();
+        let has_filter = !query.is_empty();
+        let wrap_lines = self.wrap_lines;
+        let entries = Rc::make_mut(&mut self.entries);
+        let filtered = Rc::make_mut(&mut self.filtered_seqs);
+        let visual_rows = Rc::make_mut(&mut self.visual_rows);
+
+        for entry in items {
+            let seq = self.next_seq;
+            self.next_seq += 1;
+            let is_visible = if has_filter {
+                if entry_matches_query(&entry, &query) {
+                    filtered.push_back(seq);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                true
+            };
+
+            if wrap_lines && is_visible {
+                let visible_idx = if has_filter {
+                    filtered.len() - 1
+                } else {
+                    entries.len()
+                };
+                push_wrapped_visual_rows(visual_rows, seq, visible_idx, &entry.message);
+            }
+
+            entries.push_back(entry);
+        }
+
+        if entries.len() > LOG_BUFFER_CAP {
+            let overflow = entries.len() - LOG_BUFFER_CAP;
+            for _ in 0..overflow {
+                entries.pop_front();
+            }
+            self.base_seq += overflow as u64;
+            let mut evicted_visible = 0usize;
+            if has_filter {
+                while filtered.front().is_some_and(|&seq| seq < self.base_seq) {
+                    filtered.pop_front();
+                    evicted_visible += 1;
+                }
+            } else {
+                evicted_visible = overflow;
+            }
+            if wrap_lines {
+                while visual_rows
+                    .front()
+                    .is_some_and(|row| row.entry_seq < self.base_seq)
+                {
+                    visual_rows.pop_front();
+                }
+                if evicted_visible > 0 {
+                    for row in visual_rows.iter_mut() {
+                        row.visible_idx = row.visible_idx.saturating_sub(evicted_visible);
+                    }
+                }
+            }
             self.clear_selection();
         }
         self.reconcile_match_pos();
@@ -175,7 +376,7 @@ impl LogViewerState {
     pub fn toggle_pause(&mut self) {
         self.is_paused = !self.is_paused;
         if !self.is_paused && !self.paused_buffer.is_empty() {
-            let buffered = std::mem::take(&mut self.paused_buffer);
+            let buffered: Vec<LogEntry> = std::mem::take(&mut self.paused_buffer).into_iter().collect();
             self.append_entries_capped(buffered);
             if self.is_following {
                 self.pending_scroll_to_bottom = true;
@@ -192,12 +393,15 @@ impl LogViewerState {
 
     pub fn toggle_wrap(&mut self) {
         self.wrap_lines = !self.wrap_lines;
+        self.rebuild_visual_rows();
     }
 
     pub fn set_search_query(&mut self, query: String) {
         self.search_query = query;
         self.clear_selection();
-        let visible_len = self.visible_indices().len();
+        self.rebuild_filtered_seqs();
+        self.rebuild_visual_rows();
+        let visible_len = self.visible_len();
         if self.search_query.trim().is_empty() || visible_len == 0 {
             self.active_match_pos = None;
         } else {
@@ -206,12 +410,70 @@ impl LogViewerState {
         }
     }
 
+    fn rebuild_visual_rows(&mut self) {
+        let visual_rows = Rc::make_mut(&mut self.visual_rows);
+        visual_rows.clear();
+        if !self.wrap_lines {
+            return;
+        }
+        let has_filter = !self.search_query.trim().is_empty();
+        if has_filter {
+            for (visible_idx, &seq) in self.filtered_seqs.iter().enumerate() {
+                if let Some(idx) = seq.checked_sub(self.base_seq)
+                    && let Some(entry) = self.entries.get(idx as usize)
+                {
+                    push_wrapped_visual_rows(visual_rows, seq, visible_idx, &entry.message);
+                }
+            }
+        } else {
+            for (visible_idx, entry) in self.entries.iter().enumerate() {
+                let seq = self.base_seq + visible_idx as u64;
+                push_wrapped_visual_rows(visual_rows, seq, visible_idx, &entry.message);
+            }
+        }
+    }
+
+    pub fn visual_row_count(&self) -> usize {
+        if self.wrap_lines {
+            self.visual_rows.len()
+        } else {
+            self.visible_len()
+        }
+    }
+
+    pub fn visual_row_for_visible_idx(&self, visible_idx: usize) -> Option<usize> {
+        if !self.wrap_lines {
+            return (visible_idx < self.visible_len()).then_some(visible_idx);
+        }
+        let pos = self
+            .visual_rows
+            .partition_point(|row| row.visible_idx < visible_idx);
+        self.visual_rows
+            .get(pos)
+            .filter(|row| row.visible_idx == visible_idx)
+            .map(|_| pos)
+    }
+
+    fn rebuild_filtered_seqs(&mut self) {
+        let query = self.search_query.trim().to_string();
+        let filtered = Rc::make_mut(&mut self.filtered_seqs);
+        filtered.clear();
+        if query.is_empty() {
+            return;
+        }
+        for (idx, entry) in self.entries.iter().enumerate() {
+            if entry_matches_query(entry, &query) {
+                filtered.push_back(self.base_seq + idx as u64);
+            }
+        }
+    }
+
     fn reconcile_match_pos(&mut self) {
         if self.search_query.trim().is_empty() {
             self.active_match_pos = None;
             return;
         }
-        let len = self.visible_indices().len();
+        let len = self.visible_len();
         if len == 0 {
             self.active_match_pos = None;
         } else if self.active_match_pos.is_none_or(|p| p >= len) {
@@ -219,29 +481,37 @@ impl LogViewerState {
         }
     }
 
+    pub fn visible_len(&self) -> usize {
+        if self.search_query.trim().is_empty() {
+            self.entries.len()
+        } else {
+            self.filtered_seqs.len()
+        }
+    }
+
+    pub fn visible_entry(&self, visible_idx: usize) -> Option<&LogEntry> {
+        if self.search_query.trim().is_empty() {
+            self.entries.get(visible_idx)
+        } else {
+            self.filtered_seqs
+                .get(visible_idx)
+                .and_then(|&seq| seq.checked_sub(self.base_seq))
+                .and_then(|idx| self.entries.get(idx as usize))
+        }
+    }
+
     pub fn visible_indices(&self) -> Vec<usize> {
-        let query = self.search_query.trim().to_ascii_lowercase();
-        if query.is_empty() {
+        if self.search_query.trim().is_empty() {
             return (0..self.entries.len()).collect();
         }
-        self.entries
+        self.filtered_seqs
             .iter()
-            .enumerate()
-            .filter_map(|(idx, entry)| {
-                let matches = entry.message.to_ascii_lowercase().contains(&query)
-                    || entry.pod.to_ascii_lowercase().contains(&query)
-                    || entry.container.to_ascii_lowercase().contains(&query)
-                    || entry
-                        .timestamp
-                        .as_deref()
-                        .is_some_and(|ts| ts.to_ascii_lowercase().contains(&query));
-                matches.then_some(idx)
-            })
+            .filter_map(|&seq| seq.checked_sub(self.base_seq).map(|idx| idx as usize))
             .collect()
     }
 
     pub fn next_match(&mut self) {
-        let len = self.visible_indices().len();
+        let len = self.visible_len();
         if len == 0 || self.search_query.trim().is_empty() {
             self.active_match_pos = None;
             return;
@@ -255,7 +525,7 @@ impl LogViewerState {
     }
 
     pub fn prev_match(&mut self) {
-        let len = self.visible_indices().len();
+        let len = self.visible_len();
         if len == 0 || self.search_query.trim().is_empty() {
             self.active_match_pos = None;
             return;
@@ -474,16 +744,21 @@ pub fn render_logs_view(
     search_focus: &FocusHandle,
     callbacks: LogViewerCallbacks,
 ) -> AnyElement {
-    let visible = state.visible_indices();
+    let visible_len = state.visible_len();
+    let row_count = state.visual_row_count();
 
-    if state.pending_scroll_to_bottom && !visible.is_empty() {
-        state.scroll_handle.scroll_to_item(visible.len() - 1);
+    if state.pending_scroll_to_bottom && row_count > 0 {
+        state
+            .scroll_handle
+            .scroll_to_item(row_count - 1, gpui::ScrollStrategy::Bottom);
         state.pending_scroll_to_bottom = false;
     } else if state.pending_scroll_to_match {
         if let Some(pos) = state.active_match_pos
-            && pos < visible.len()
+            && let Some(visual_idx) = state.visual_row_for_visible_idx(pos)
         {
-            state.scroll_handle.scroll_to_item(pos);
+            state
+                .scroll_handle
+                .scroll_to_item(visual_idx, gpui::ScrollStrategy::Center);
         }
         state.pending_scroll_to_match = false;
     }
@@ -526,8 +801,8 @@ pub fn render_logs_view(
     };
 
     let copy_label = match state.selected_range {
-        Some((start, end)) if start <= end && start < visible.len() => {
-            let count = end.min(visible.len() - 1) - start + 1;
+        Some((start, end)) if start <= end && start < visible_len => {
+            let count = end.min(visible_len - 1) - start + 1;
             format!("Copy ({count})")
         }
         _ => "Copy".to_string(),
@@ -547,11 +822,11 @@ pub fn render_logs_view(
 
     let match_badge = if state.search_query.trim().is_empty() {
         None
-    } else if visible.is_empty() {
+    } else if visible_len == 0 {
         Some("0/0".to_string())
     } else {
         let cur = state.active_match_pos.map_or(1, |p| p + 1);
-        Some(format!("{cur}/{}", visible.len()))
+        Some(format!("{cur}/{visible_len}"))
     };
 
     let on_focus_search = callbacks.on_focus_search.clone();
@@ -810,11 +1085,10 @@ pub fn render_logs_view(
         .min_h_0()
         .min_w_0()
         .p_2()
+        .flex()
+        .flex_col()
         .bg(theme.surface.bg_app)
         .font_family(theme.typography.mono_family.clone())
-        .overflow_y_scroll()
-        .when(!state.wrap_lines, |el| el.overflow_x_scroll())
-        .track_scroll(&scroll_handle)
         .on_scroll(move |event, window, cx| {
             let delta = event.delta.pixel_delta(px(16.0));
             if delta.y > px(0.0) {
@@ -822,7 +1096,7 @@ pub fn render_logs_view(
             }
         });
 
-    if visible.is_empty() {
+    if row_count == 0 {
         let empty_text = if state.is_streaming {
             "Waiting for log lines..."
         } else if !state.search_query.trim().is_empty() {
@@ -844,91 +1118,154 @@ pub fn render_logs_view(
                 ),
         );
     } else {
-        let mut lines_col = div().flex().flex_col().gap_px();
-        if state.wrap_lines {
-            lines_col = lines_col.w_full().min_w_0();
+        let entries_snap = Rc::clone(&state.entries);
+        let filtered_snap = Rc::clone(&state.filtered_seqs);
+        let visual_snap = Rc::clone(&state.visual_rows);
+        let base_seq = state.base_seq;
+        let has_filter = !state.search_query.trim().is_empty();
+        let wrap_lines = state.wrap_lines;
+        let selected_range = state.selected_range;
+        let active_match_pos = if has_filter {
+            state.active_match_pos
         } else {
-            lines_col = lines_col.min_w_full();
-        }
+            None
+        };
+        let theme_snap = theme.clone();
+        let on_down = callbacks.on_line_mouse_down.clone();
+        let on_move = callbacks.on_line_mouse_move.clone();
 
-        for (visible_idx, &entry_idx) in visible.iter().enumerate() {
-            let Some(entry) = state.entries.get(entry_idx) else {
-                continue;
-            };
-            let is_selected = state.is_visible_index_selected(visible_idx);
-            let is_active_match = state.active_match_pos == Some(visible_idx)
-                && !state.search_query.trim().is_empty();
+        let list = uniform_list(
+            ElementId::Name(SharedString::from("logs-uniform-list")),
+            row_count,
+            move |range: std::ops::Range<usize>, _window: &mut Window, _cx: &mut App| {
+                let mut items = Vec::with_capacity(range.len());
+                for row_idx in range {
+                    let (visible_idx, entry, msg_text, is_continuation) = if wrap_lines {
+                        let Some(vrow) = visual_snap.get(row_idx) else {
+                            continue;
+                        };
+                        let Some(entry_idx) = vrow.entry_seq.checked_sub(base_seq) else {
+                            continue;
+                        };
+                        let Some(entry) = entries_snap.get(entry_idx as usize) else {
+                            continue;
+                        };
+                        let msg_text = if vrow.byte_range == (0..entry.message.len()) {
+                            entry.message.clone()
+                        } else {
+                            SharedString::from(
+                                entry
+                                    .message
+                                    .get(vrow.byte_range.clone())
+                                    .unwrap_or("")
+                                    .to_string(),
+                            )
+                        };
+                        (vrow.visible_idx, entry, msg_text, vrow.is_continuation)
+                    } else {
+                        let visible_idx = row_idx;
+                        let entry_idx = if has_filter {
+                            let Some(idx) = filtered_snap
+                                .get(visible_idx)
+                                .and_then(|&seq| seq.checked_sub(base_seq))
+                            else {
+                                continue;
+                            };
+                            idx as usize
+                        } else {
+                            visible_idx
+                        };
+                        let Some(entry) = entries_snap.get(entry_idx) else {
+                            continue;
+                        };
+                        (visible_idx, entry, entry.message.clone(), false)
+                    };
 
-            let row_bg = if is_selected {
-                theme.accent.soft
-            } else if is_active_match {
-                theme.semantic.warning.soft
-            } else {
-                gpui::rgba(0x0000_0000)
-            };
+                    let is_selected = selected_range
+                        .is_some_and(|(start, end)| visible_idx >= start && visible_idx <= end);
+                    let is_active_match = active_match_pos == Some(visible_idx);
 
-            let on_down = callbacks.on_line_mouse_down.clone();
-            let on_move = callbacks.on_line_mouse_move.clone();
-            let line_id: SharedString = format!("log-line-{visible_idx}").into();
+                    let row_bg = if is_selected {
+                        theme_snap.accent.soft
+                    } else if is_active_match {
+                        theme_snap.semantic.warning.soft
+                    } else {
+                        gpui::rgba(0x0000_0000)
+                    };
 
-            let ts_text = entry.timestamp.clone().unwrap_or_default();
-            let source_text = entry.source_label();
-            let msg_text = entry.message.clone();
+                    let on_down = on_down.clone();
+                    let on_move = on_move.clone();
+                    let line_id: SharedString = format!("log-line-{row_idx}").into();
 
-            let mut row = div()
-                .id(line_id)
-                .px_2()
-                .py_0p5()
-                .rounded(px(2.0))
-                .bg(row_bg)
-                .hover(move |s| s.bg(hover_bg))
-                .flex()
-                .items_start()
-                .gap_2()
-                .cursor_text()
-                .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    on_down(visible_idx, event.modifiers.shift, window, cx);
-                })
-                .on_mouse_move(move |_event, window, cx| {
-                    on_move(visible_idx, window, cx);
-                });
-
-            if state.wrap_lines {
-                row = row.w_full().min_w_0();
-            } else {
-                row = row.whitespace_nowrap();
-            }
-
-            if !ts_text.is_empty() {
-                row = row.child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .flex_shrink_0()
-                        .text_color(theme.text.muted)
-                        .child(ts_text),
-                );
-            }
-
-            row = row
-                .child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .flex_shrink_0()
-                        .px_1()
+                    let mut row = div()
+                        .id(line_id)
+                        .h(px(LOG_LINE_HEIGHT))
+                        .px_2()
                         .rounded(px(2.0))
-                        .bg(theme.surface.bg_card)
-                        .text_color(theme.text.secondary)
-                        .child(source_text),
-                )
-                .child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .when(state.wrap_lines, |el| el.flex_1().min_w_0())
-                        .text_color(theme.text.primary)
-                        .child(msg_text),
-                );
+                        .bg(row_bg)
+                        .hover(move |s| s.bg(hover_bg))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .cursor_text()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            move |event: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                on_down(visible_idx, event.modifiers.shift, window, cx);
+                            },
+                        )
+                        .on_mouse_move(move |_event, window, cx| {
+                            on_move(visible_idx, window, cx);
+                        });
 
-            lines_col = lines_col.child(row);
-        }
-        viewport = viewport.child(lines_col);
+                    if wrap_lines {
+                        row = row.w_full().min_w_0();
+                    } else {
+                        row = row.min_w_full().whitespace_nowrap();
+                    }
+
+                    if !is_continuation {
+                        let ts_text = entry.timestamp.clone().unwrap_or_default();
+                        if !ts_text.is_empty() {
+                            row = row.child(
+                                apply_text_step(div(), theme_snap.typography.size_xs)
+                                    .flex_shrink_0()
+                                    .text_color(theme_snap.text.muted)
+                                    .child(ts_text),
+                            );
+                        }
+                        row = row.child(
+                            apply_text_step(div(), theme_snap.typography.size_xs)
+                                .flex_shrink_0()
+                                .px_1()
+                                .rounded(px(2.0))
+                                .bg(theme_snap.surface.bg_card)
+                                .text_color(theme_snap.text.secondary)
+                                .child(entry.source_label.clone()),
+                        );
+                    } else {
+                        row = row.pl_4();
+                    }
+
+                    row = row.child(
+                        apply_text_step(div(), theme_snap.typography.size_xs)
+                            .when(wrap_lines, |el| el.flex_1().min_w_0().truncate())
+                            .text_color(theme_snap.text.primary)
+                            .child(msg_text),
+                    );
+
+                    items.push(row);
+                }
+                items
+            },
+        )
+        .track_scroll(&scroll_handle)
+        .flex_1()
+        .w_full()
+        .min_h(px(0.0));
+
+        viewport = viewport.child(list);
     }
 
     div()
@@ -946,159 +1283,5 @@ pub fn render_logs_view(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sample_target() -> LogsTabTarget {
-        LogsTabTarget {
-            kind: "Deployment".to_string(),
-            namespace: "default".to_string(),
-            name: "api".to_string(),
-        }
-    }
-
-    #[test]
-    fn test_log_viewer_defaults() {
-        let state = LogViewerState::new(sample_target(), 1);
-        assert_eq!(state.tail_lines, 50);
-        assert!(!state.include_unavailable_pods);
-        assert!(state.is_following);
-        assert!(!state.is_paused);
-        assert!(state.wrap_lines);
-        assert_eq!(LOG_LINE_LIMIT_OPTIONS, [50, 100, 200, 500, 1000]);
-    }
-
-    #[test]
-    fn test_log_line_formatting_includes_timestamp_pod_container_and_message() {
-        let entry = LogEntry::from_raw(
-            "api-7f9b",
-            "app",
-            "2026-11-25T12:00:00Z started server".to_string(),
-        );
-        assert_eq!(entry.timestamp.as_deref(), Some("2026-11-25T12:00:00Z"));
-        assert_eq!(entry.pod, "api-7f9b");
-        assert_eq!(entry.container, "app");
-        assert_eq!(entry.message, "started server");
-        assert_eq!(
-            entry.format_line(),
-            "2026-11-25T12:00:00Z  api-7f9b/app  started server"
-        );
-    }
-
-    #[test]
-    fn test_pause_buffers_incoming_lines_and_resume_flushes() {
-        let mut state = LogViewerState::new(sample_target(), 1);
-        state.push_lines("pod-1", "app", vec!["line 1".to_string()]);
-        assert_eq!(state.entries.len(), 1);
-
-        state.toggle_pause();
-        assert!(state.is_paused);
-        state.push_lines("pod-1", "app", vec!["line 2".to_string(), "line 3".to_string()]);
-        assert_eq!(state.entries.len(), 1);
-        assert_eq!(state.paused_buffer.len(), 2);
-
-        state.toggle_pause();
-        assert!(!state.is_paused);
-        assert!(state.paused_buffer.is_empty());
-        assert_eq!(state.entries.len(), 3);
-        assert_eq!(state.entries[1].message, "line 2");
-        assert_eq!(state.entries[2].message, "line 3");
-    }
-
-    #[test]
-    fn test_search_filters_and_navigates_matches() {
-        let mut state = LogViewerState::new(sample_target(), 1);
-        state.push_lines(
-            "pod-1",
-            "app",
-            vec![
-                "INFO starting".to_string(),
-                "ERROR connection refused".to_string(),
-                "INFO healthy".to_string(),
-                "error timeout".to_string(),
-            ],
-        );
-
-        state.set_search_query("ERROR".to_string());
-        let visible = state.visible_indices();
-        assert_eq!(visible, vec![1, 3]);
-        assert_eq!(state.active_match_pos, Some(0));
-
-        state.next_match();
-        assert_eq!(state.active_match_pos, Some(1));
-        state.next_match();
-        assert_eq!(state.active_match_pos, Some(0));
-
-        state.prev_match();
-        assert_eq!(state.active_match_pos, Some(1));
-    }
-
-    #[test]
-    fn test_line_selection_click_shift_click_and_copy_selected_text() {
-        let mut state = LogViewerState::new(sample_target(), 1);
-        state.push_lines(
-            "pod-1",
-            "app",
-            vec![
-                "first".to_string(),
-                "second".to_string(),
-                "third".to_string(),
-            ],
-        );
-
-        // No selection -> copies all visible lines
-        assert_eq!(
-            state.copy_text(),
-            "pod-1/app  first\npod-1/app  second\npod-1/app  third"
-        );
-
-        // Single click on line 2
-        state.select_line(2, false);
-        assert_eq!(state.selected_range, Some((2, 2)));
-        assert_eq!(state.copy_text(), "pod-1/app  third");
-
-        // Shift+click backward to line 0
-        state.select_line(0, true);
-        assert_eq!(state.selected_range, Some((0, 2)));
-        assert_eq!(
-            state.copy_text(),
-            "pod-1/app  first\npod-1/app  second\npod-1/app  third"
-        );
-
-        // Drag selection from line 1 to line 2
-        state.select_line(1, false);
-        state.is_dragging_selection = true;
-        state.extend_drag_selection(2);
-        state.is_dragging_selection = false;
-        assert_eq!(state.selected_range, Some((1, 2)));
-        assert_eq!(state.copy_text(), "pod-1/app  second\npod-1/app  third");
-    }
-
-    #[test]
-    fn test_wrap_toggle_switches_between_wrap_and_no_wrap() {
-        let mut state = LogViewerState::new(sample_target(), 1);
-        assert!(state.wrap_lines);
-        state.toggle_wrap();
-        assert!(!state.wrap_lines);
-        state.toggle_wrap();
-        assert!(state.wrap_lines);
-    }
-
-    #[test]
-    fn test_export_rows_reflect_visible_filtered_logs() {
-        let mut state = LogViewerState::new(sample_target(), 1);
-        state.push_lines(
-            "pod-1",
-            "app",
-            vec![
-                "2026-11-25T12:00:00Z ok".to_string(),
-                "2026-11-25T12:00:01Z fail".to_string(),
-            ],
-        );
-        state.set_search_query("fail".to_string());
-        let rows = state.build_export_rows();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].message, "fail");
-        assert_eq!(rows[0].timestamp.as_deref(), Some("2026-11-25T12:00:01Z"));
-    }
-}
+#[path = "tests/logs.rs"]
+mod tests;
