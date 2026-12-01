@@ -1890,6 +1890,35 @@ fn test_workspace_tabs_picker_clear_query_resets_text_and_selection() {
 }
 
 #[test]
+fn test_workspace_tabs_set_picker_query_filters_and_resets_selection() {
+    let mut tabs = WorkspaceTabsState::new();
+    tabs.open_picker();
+    tabs.picker_selected_index = 2;
+
+    tabs.set_picker_query("pod".to_string());
+    assert_eq!(tabs.picker_query, "pod");
+    assert_eq!(tabs.picker_selected_index, 0);
+    assert_eq!(
+        tabs.filtered_picker_views(),
+        vec![WorkspaceView::Pods, WorkspaceView::PodSecurity]
+    );
+}
+
+#[test]
+fn test_workspace_tabs_move_picker_selection_wraps_cyclically() {
+    let mut tabs = WorkspaceTabsState::new();
+    tabs.open_picker();
+    let count = tabs.filtered_picker_views().len();
+    assert!(count > 1);
+
+    tabs.move_picker_selection(-1);
+    assert_eq!(tabs.picker_selected_index, count - 1);
+
+    tabs.move_picker_selection(1);
+    assert_eq!(tabs.picker_selected_index, 0);
+}
+
+#[test]
 fn test_services_state_lifecycle_and_generation_guard() {
     let mut state = ServicesState::default();
     assert_eq!(state.status, ServicesLoadStatus::Idle);

@@ -954,6 +954,11 @@ impl NamespaceFilterState {
         self.search_query.clear();
     }
 
+    pub fn set_search_query(&mut self, query: String) {
+        self.search_query = query;
+    }
+
+    #[cfg(test)]
     pub fn handle_search_key(&mut self, key: &str, key_char: Option<&str>) -> bool {
         if key == "backspace" {
             self.search_query.pop();
@@ -3306,6 +3311,7 @@ pub struct ClusterTabsState {
     pub active_tab: Option<WorkspaceTab>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerKeyAction {
     Ignored,
@@ -3773,6 +3779,33 @@ impl WorkspaceTabsState {
         self.picker_selected_index = 0;
     }
 
+    pub fn set_picker_query(&mut self, query: String) {
+        self.picker_query = query;
+        self.picker_selected_index = 0;
+    }
+
+    pub fn move_picker_selection(&mut self, delta: isize) {
+        let len = self.filtered_picker_views().len();
+        if len == 0 {
+            self.picker_selected_index = 0;
+            return;
+        }
+        let current = self.picker_selected_index.min(len - 1) as isize;
+        self.picker_selected_index = (current + delta).rem_euclid(len as isize) as usize;
+    }
+
+    pub fn confirm_picker_selection(&mut self) -> Option<WorkspaceView> {
+        let filtered = self.filtered_picker_views();
+        let selected = filtered
+            .get(self.picker_selected_index)
+            .copied()
+            .or_else(|| filtered.first().copied());
+        if selected.is_some() {
+            self.close_picker();
+        }
+        selected
+    }
+
     pub fn toggle_picker(&mut self) {
         if self.picker_open {
             self.close_picker();
@@ -3781,6 +3814,7 @@ impl WorkspaceTabsState {
         }
     }
 
+    #[cfg(test)]
     pub fn handle_picker_key(
         &mut self,
         key: &str,
@@ -3805,31 +3839,15 @@ impl WorkspaceTabsState {
                 PickerKeyAction::Updated
             }
             "down" => {
-                let len = self.filtered_picker_views().len();
-                if len > 0 {
-                    self.picker_selected_index = (self.picker_selected_index + 1) % len;
-                }
+                self.move_picker_selection(1);
                 PickerKeyAction::Updated
             }
             "up" => {
-                let len = self.filtered_picker_views().len();
-                if len > 0 {
-                    self.picker_selected_index = if self.picker_selected_index == 0 {
-                        len - 1
-                    } else {
-                        self.picker_selected_index - 1
-                    };
-                }
+                self.move_picker_selection(-1);
                 PickerKeyAction::Updated
             }
             "enter" | "return" => {
-                let filtered = self.filtered_picker_views();
-                let selected = filtered
-                    .get(self.picker_selected_index)
-                    .copied()
-                    .or_else(|| filtered.first().copied());
-                if let Some(view) = selected {
-                    self.close_picker();
+                if let Some(view) = self.confirm_picker_selection() {
                     PickerKeyAction::Selected(view)
                 } else {
                     PickerKeyAction::Updated
@@ -3858,6 +3876,7 @@ impl WorkspaceTabsState {
         }
     }
 
+    #[cfg(test)]
     pub fn handle_picker_search_key(&mut self, key: &str, key_char: Option<&str>) -> bool {
         !matches!(
             self.handle_picker_key(key, key_char, false),

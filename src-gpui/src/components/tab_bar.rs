@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, ScrollEvent, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, Pixels, Point, Render, Rgba, ScrollEvent, SharedString,
+    StatefulInteractiveElement, Styled, Window, component::input::InputState, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 
 use crate::components::context_menu::{ContextMenuEntry, ContextMenuItem};
+use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::icons::render_icon;
 use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::state::{TabDropPosition, WorkspaceTabsState};
@@ -490,101 +491,32 @@ fn render_tab_item(
     tab_el.into_any_element()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PickerInputPresentation {
-    pub show_placeholder: bool,
-    pub show_caret: bool,
-    pub show_clear_button: bool,
-    pub display_text: String,
-}
-
-pub fn picker_input_presentation(query: &str, is_focused: bool) -> PickerInputPresentation {
-    const PLACEHOLDER: &str = "Search views (e.g. Pods, Deployments, Nodes)...";
-    let is_empty = query.is_empty();
-    PickerInputPresentation {
-        show_placeholder: is_empty,
-        show_caret: is_focused,
-        show_clear_button: !is_empty,
-        display_text: if is_empty {
-            PLACEHOLDER.to_string()
-        } else {
-            query.to_string()
-        },
-    }
-}
-
 pub const fn picker_popover_top_offset(top_offset: Pixels) -> Pixels {
     top_offset
 }
 
+pub type TabPickerMoveCallback = Rc<dyn Fn(isize, &mut Window, &mut App)>;
+
 pub struct TabPickerCallbacks {
     pub on_select_view: TabViewCallback,
-    pub on_clear_query: TabActionCallback,
+    pub on_move_selection: TabPickerMoveCallback,
     pub on_close: TabActionCallback,
 }
 
 pub fn render_tab_resource_picker_overlay(
     tabs: &WorkspaceTabsState,
     theme: &OrbitTheme,
-    search_focus: &FocusHandle,
-    is_search_focused: bool,
+    search_input: &Entity<InputState>,
     top_offset: Pixels,
     callbacks: TabPickerCallbacks,
 ) -> AnyElement {
     let TabPickerCallbacks {
         on_select_view,
-        on_clear_query,
+        on_move_selection,
         on_close,
     } = callbacks;
     let views = tabs.filtered_picker_views();
-    let input_pres = picker_input_presentation(&tabs.picker_query, is_search_focused);
-    let caret = || {
-        div()
-            .w(px(1.5))
-            .h(px(14.0))
-            .flex_shrink_0()
-            .bg(theme.accent.accent)
-    };
-
-    let search_text = if input_pres.show_placeholder {
-        div()
-            .flex()
-            .items_center()
-            .gap_0p5()
-            .min_w_0()
-            .when(input_pres.show_caret, |el| el.child(caret()))
-            .child(
-                apply_text_step(div(), theme.typography.size_xs)
-                    .text_color(theme.text.muted)
-                    .truncate()
-                    .child(input_pres.display_text),
-            )
-    } else {
-        div()
-            .flex()
-            .items_center()
-            .min_w_0()
-            .child(
-                apply_text_step(div(), theme.typography.size_xs)
-                    .text_color(theme.text.primary)
-                    .truncate()
-                    .child(input_pres.display_text),
-            )
-            .when(input_pres.show_caret, |el| el.child(caret()))
-    };
-
-    let popover_focus = search_focus.clone();
-    let input_focus = search_focus.clone();
-    let input_border_color = if is_search_focused {
-        theme.accent.accent
-    } else {
-        theme.border.default
-    };
-    let search_icon_color = if is_search_focused {
-        theme.accent.accent
-    } else {
-        theme.text.muted
-    };
+    let on_close_key = on_close.clone();
 
     let popover = theme
         .style_card(div())
@@ -596,51 +528,45 @@ pub fn render_tab_resource_picker_overlay(
         .shadow_lg()
         .flex()
         .flex_col()
-        .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-            window.prevent_default();
+        .capture_key_down(move |event, window, cx| {
+            let has_shortcut_modifier = event.keystroke.modifiers.control
+                || event.keystroke.modifiers.alt
+                || event.keystroke.modifiers.platform;
+            match event.keystroke.key.to_ascii_lowercase().as_str() {
+                "escape" => {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    on_close_key(window, cx);
+                }
+                "down" if !has_shortcut_modifier => {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    on_move_selection(1, window, cx);
+                }
+                "up" if !has_shortcut_modifier => {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    on_move_selection(-1, window, cx);
+                }
+                _ => {}
+            }
+        })
+        .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
+            // Stop propagation to the backdrop without preventing default Input mouse focus/selection.
             cx.stop_propagation();
-            popover_focus.focus(window, cx);
         })
         .child(
             div()
-                .id("tab-resource-picker-search-input")
-                .track_focus(search_focus)
                 .px_3()
                 .py_2()
                 .border_b_1()
-                .border_color(input_border_color)
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_text()
-                .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    input_focus.focus(window, cx);
-                })
-                .child(render_icon(Icon::Search, px(14.0), search_icon_color))
-                .child(div().flex_1().min_w_0().child(search_text))
-                .when(input_pres.show_clear_button, |el| {
-                    let on_clear = on_clear_query.clone();
-                    el.child(
-                        div()
-                            .id("tab-resource-picker-clear-btn")
-                            .w(px(18.0))
-                            .h(px(18.0))
-                            .rounded(theme.style.radius_control)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.surface.bg_hover))
-                            .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                on_clear(window, cx);
-                            })
-                            .child(render_icon(Icon::X, px(12.0), theme.text.muted)),
-                    )
-                }),
+                .border_color(theme.border.default)
+                .child(render_text_input(
+                    TextInputProps::new("tab-resource-picker-search-input", search_input)
+                        .prefix_icon(Icon::Search)
+                        .cleanable(true),
+                    theme,
+                )),
         )
         .child(render_picker_list(
             &views,
@@ -829,33 +755,6 @@ mod tests {
         assert!(find_item(&single, "move-right").disabled);
         assert!(find_item(&single, "close-others").disabled);
         assert!(find_item(&single, "close-right").disabled);
-    }
-
-    #[test]
-    fn test_picker_input_presentation_tracks_placeholder_caret_and_clear_button() {
-        let empty_unfocused = picker_input_presentation("", false);
-        assert!(empty_unfocused.show_placeholder);
-        assert!(!empty_unfocused.show_caret);
-        assert!(!empty_unfocused.show_clear_button);
-        assert_eq!(
-            empty_unfocused.display_text,
-            "Search views (e.g. Pods, Deployments, Nodes)..."
-        );
-
-        let empty_focused = picker_input_presentation("", true);
-        assert!(empty_focused.show_placeholder);
-        assert!(empty_focused.show_caret);
-        assert!(!empty_focused.show_clear_button);
-        assert_eq!(
-            empty_focused.display_text,
-            "Search views (e.g. Pods, Deployments, Nodes)..."
-        );
-
-        let populated_focused = picker_input_presentation("pod ", true);
-        assert!(!populated_focused.show_placeholder);
-        assert!(populated_focused.show_caret);
-        assert!(populated_focused.show_clear_button);
-        assert_eq!(populated_focused.display_text, "pod ");
     }
 
     #[test]
