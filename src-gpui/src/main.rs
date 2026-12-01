@@ -2018,32 +2018,8 @@ impl OrbitShell {
                 });
             });
 
-        let resize_entity = cx.entity().clone();
-        let on_column_resize_start: crate::components::ColumnResizeStartCallback =
-            Rc::new(move |col_id, pointer_x, window, cx| {
-                resize_entity.update(cx, |shell, cx| {
-                    let container_width = table_container_width(
-                        f32::from(window.viewport_size().width),
-                        &shell.sidebar,
-                    );
-                    if let Some((_, table, cols)) = shell.exemplar_table_mut(view) {
-                        let visible_cols = table.resolved_visible_columns(&cols);
-                        if table.start_column_resize(
-                            col_id.as_ref(),
-                            pointer_x,
-                            &visible_cols,
-                            container_width,
-                        ) {
-                            table.config_popover_open = false;
-                            cx.notify();
-                        }
-                    }
-                });
-            });
-
         crate::components::DataTableEnhancementCallbacks {
             on_page_change,
-            on_column_resize_start,
             toolbar: crate::components::TableToolbarCallbacks {
                 on_focus_search,
                 on_clear_search: self.table_action_cb(view, cx, |shell, table_id, table, _| {
@@ -2156,11 +2132,17 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let container_width =
+            table_container_width(f32::from(window.viewport_size().width), &self.sidebar);
+        let view_columns = self.exemplar_table_mut(view).map(|(_, _, cols)| cols);
         let Some((table_id, table)) = self.table_mut_for_view(view) else {
             return;
         };
         if table.kit_table.is_some() {
             return;
+        }
+        if let Some(cols) = view_columns.as_deref() {
+            table.clamp_column_widths_for_viewport(cols, container_width);
         }
 
         let delegate = crate::components::data_table::OrbitTableDelegate::new(
@@ -6558,18 +6540,6 @@ fn table_container_width(viewport_width: f32, sidebar: &SidebarLayoutState) -> f
         ACTIVITY_BAR_WIDTH + sidebar.panel_width
     };
     (viewport_width - sidebar_width).max(320.0)
-}
-
-#[cfg(test)]
-fn finish_table_column_resize(
-    table_id: &'static str,
-    table: &mut crate::components::DataTableState,
-) -> Option<(&'static str, orbit_core::config::PersistedTableConfig)> {
-    if table.end_column_resize() {
-        Some((table_id, table.to_persisted_config()))
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]
