@@ -102,9 +102,10 @@ pub fn filter_and_sort_secrets<'a>(
     namespaces: &NamespaceFilterState,
     sort: Option<&SortState>,
 ) -> Vec<&'a SecretInfo> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Secrets);
     let mut rows: Vec<&'a SecretInfo> = secrets
         .iter()
-        .filter(|sec| namespaces.matches_resource_namespace(Some(&sec.namespace)))
+        .filter(|sec| ns_filter.matches_resource_namespace(Some(&sec.namespace)))
         .collect();
     sort_rows_stable(&mut rows, sort, |a, b, col_id| {
         compare_secrets_by_col(a, b, col_id)
@@ -291,9 +292,10 @@ pub fn render_secrets_view(
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
 ) -> AnyElement {
     let columns = secret_columns();
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Secrets);
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         0,
     );
@@ -308,13 +310,13 @@ pub fn render_secrets_view(
     let is_loading = state.status == SecretsLoadStatus::Loading;
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let count_label = if namespaces.is_all_namespaces() {
+    let count_label = if ns_filter.is_all_namespaces() {
         format!("{total_count} secrets")
     } else {
         format!("{visible_count} of {total_count} secrets")
     };
 
-    let header = render_resource_view_header(count_label, Some(namespaces), None, theme);
+    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
 
     let error_banner = state.error_message.as_ref().map(|message| {
         render_resource_error_banner(
@@ -747,7 +749,7 @@ mod tests {
                 },
             ],
         );
-        ns.toggle_namespace("prod");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::Secrets, "prod");
         ns
     }
 

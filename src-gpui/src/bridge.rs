@@ -1580,15 +1580,17 @@ pub async fn handle_bridge_command_with_tracker(
         }
         ClusterBridgeCommand::SaveNamespaceSelection {
             cluster_id,
+            view_id,
             namespaces,
         } => {
             let mut guard = manager.write().await;
             if let Err(err) = guard
                 .config
-                .set_selected_namespaces_for_cluster(&cluster_id, namespaces)
+                .set_selected_namespaces_for_cluster_view(&cluster_id, &view_id, namespaces)
             {
                 tracing::warn!(
                     cluster_id = %cluster_id,
+                    view_id = %view_id,
                     error = %err,
                     "Failed to persist selected namespaces"
                 );

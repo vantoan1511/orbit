@@ -102,11 +102,12 @@ pub fn filter_and_sort_pod_security_policies<'a>(
     namespaces: &NamespaceFilterState,
     sort: Option<&SortState>,
 ) -> Vec<&'a PolicyInfo> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::PodSecurity);
     let mut rows: Vec<&'a PolicyInfo> = policies
         .iter()
         .filter(|policy| {
             is_pod_security_policy(policy)
-                && namespaces.matches_resource_namespace(Some(&policy.namespace))
+                && ns_filter.matches_resource_namespace(Some(&policy.namespace))
         })
         .collect();
     if sort.is_some() {
@@ -275,9 +276,10 @@ pub fn render_pod_security_view(
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
 ) -> AnyElement {
     let columns = pod_security_columns();
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::PodSecurity);
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         0,
     );
@@ -297,13 +299,13 @@ pub fn render_pod_security_view(
     let presentation_mode = pod_security_presentation_mode(state);
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let count_label = if namespaces.is_all_namespaces() {
+    let count_label = if ns_filter.is_all_namespaces() {
         format!("{total_count} pod security policies")
     } else {
         format!("{visible_count} of {total_count} pod security policies")
     };
 
-    let header = render_resource_view_header(count_label, Some(namespaces), None, theme);
+    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
 
     let error_banner = if presentation_mode == PodSecurityPresentationMode::Table {
         state.error_message.as_ref().map(|message| {
@@ -594,17 +596,17 @@ mod tests {
         assert_eq!(names, vec!["psa-dev", "psa-prod", "psa-staging"]);
 
         // Single & multi-namespace filter
-        ns.toggle_namespace("prod");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::PodSecurity, "prod");
         let prod_only = filter_and_sort_pod_security_policies(&policies, &ns, None);
         assert_eq!(prod_only.len(), 1);
         assert_eq!(prod_only[0].namespace, "prod");
 
-        ns.toggle_namespace("staging");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::PodSecurity, "staging");
         let multi = filter_and_sort_pod_security_policies(&policies, &ns, None);
         let multi_ns: Vec<&str> = multi.iter().map(|p| p.namespace.as_str()).collect();
         assert_eq!(multi_ns, vec!["prod", "staging"]);
 
-        ns.select_all_namespaces();
+        ns.select_all_namespaces_for_view(crate::navigation::WorkspaceView::PodSecurity);
 
         // Sort by violations desc
         let by_violations = filter_and_sort_pod_security_policies(

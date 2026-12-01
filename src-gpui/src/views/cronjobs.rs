@@ -116,9 +116,10 @@ pub fn filter_and_sort_cronjobs<'a>(
     namespaces: &NamespaceFilterState,
     sort: Option<&SortState>,
 ) -> Vec<&'a CronJobInfo> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::CronJobs);
     let mut rows: Vec<&'a CronJobInfo> = cronjobs
         .iter()
-        .filter(|cj| namespaces.matches_resource_namespace(Some(&cj.namespace)))
+        .filter(|cj| ns_filter.matches_resource_namespace(Some(&cj.namespace)))
         .collect();
     sort_rows_stable(&mut rows, sort, |a, b, col_id| {
         compare_cronjobs_by_col(a, b, col_id)
@@ -289,9 +290,10 @@ pub fn render_cronjobs_view(
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
 ) -> AnyElement {
     let columns = cronjob_columns();
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::CronJobs);
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         0,
     );
@@ -306,13 +308,13 @@ pub fn render_cronjobs_view(
     let is_loading = state.status == CronJobsLoadStatus::Loading;
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let count_label = if namespaces.is_all_namespaces() {
+    let count_label = if ns_filter.is_all_namespaces() {
         format!("{total_count} cronjobs")
     } else {
         format!("{visible_count} of {total_count} cronjobs")
     };
 
-    let header = render_resource_view_header(count_label, Some(namespaces), None, theme);
+    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
 
     let error_banner = state.error_message.as_ref().map(|message| {
         render_resource_error_banner(
@@ -656,7 +658,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        ns_filter.toggle_namespace("prod");
+        ns_filter.toggle_namespace_for_view(crate::navigation::WorkspaceView::CronJobs, "prod");
         let prod_only = filter_and_sort_cronjobs(&cronjobs, &ns_filter, None);
         assert_eq!(prod_only.len(), 2);
         assert!(prod_only.iter().all(|c| c.namespace == "prod"));

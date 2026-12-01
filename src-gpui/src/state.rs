@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::ScrollHandle;
-use orbit_core::config::{OrbitConfig, SelectedNamespacesMap};
+use orbit_core::config::{OrbitConfig, SelectedNamespacesByViewMap};
 use orbit_core::kubernetes::kubeconfig_import::AddClusterRequest;
 use orbit_core::kubernetes::logs::WorkloadPodTarget;
 use orbit_core::kubernetes::manager::ClusterSwitchOutcome;
@@ -185,6 +185,7 @@ pub enum ClusterBridgeCommand {
     },
     SaveNamespaceSelection {
         cluster_id: String,
+        view_id: String,
         namespaces: Vec<String>,
     },
     SaveWorkspaceTabs {
@@ -716,18 +717,54 @@ pub enum NamespaceLoadStatus {
     Error,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewNamespaceFilter<'a> {
+    pub selected: &'a [String],
+    pub selection_revision: u64,
+}
+
+impl<'a> ViewNamespaceFilter<'a> {
+    pub fn active_selection(&self) -> &'a [String] {
+        self.selected
+    }
+
+    pub fn is_all_namespaces(&self) -> bool {
+        self.selected.is_empty()
+    }
+
+    pub fn matches_resource_namespace(&self, resource_namespace: Option<&str>) -> bool {
+        if self.selected.is_empty() {
+            return true;
+        }
+        match resource_namespace {
+            Some(ns) => self.selected.iter().any(|s| s == ns),
+            None => false,
+        }
+    }
+
+    pub fn summary_label(&self) -> String {
+        match self.selected.len() {
+            0 => "All Namespaces".to_string(),
+            1 => self.selected[0].clone(),
+            n => format!("{} +{}", self.selected[0], n - 1),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NamespaceFilterState {
     pub cluster_id: Option<String>,
     pub generation: u64,
     pub watch_generation: u64,
     pub data_revision: u64,
-    pub selection_revision: u64,
+    pub global_selection_revision: u64,
+    pub next_selection_revision: u64,
+    pub selection_revisions_by_view: HashMap<WorkspaceView, u64>,
     pub status: NamespaceLoadStatus,
     pub namespaces: Vec<NamespaceInfo>,
     pub key_index: KeyIndex,
     pub error_message: Option<String>,
-    pub selected_by_cluster: SelectedNamespacesMap,
+    pub selected_by_view: SelectedNamespacesByViewMap,
     pub dropdown_open: bool,
     pub search_query: String,
 }
@@ -735,9 +772,21 @@ pub struct NamespaceFilterState {
 impl NamespaceFilterState {
     pub fn from_config(config: &OrbitConfig) -> Self {
         Self {
-            selected_by_cluster: config.selected_namespaces_map(),
+            selected_by_view: config.selected_namespaces_by_view_map(),
             ..Default::default()
         }
+    }
+
+    fn bump_selection_revision_for_view(&mut self, view: WorkspaceView) {
+        self.next_selection_revision = self.next_selection_revision.wrapping_add(1).max(1);
+        self.selection_revisions_by_view
+            .insert(view, self.next_selection_revision);
+    }
+
+    fn bump_all_selection_revisions(&mut self) {
+        self.global_selection_revision = self.next_selection_revision.wrapping_add(1).max(1);
+        self.next_selection_revision = self.global_selection_revision;
+        self.selection_revisions_by_view.clear();
     }
 
     pub fn needs_load_for_cluster(&self, cluster_id: &str) -> bool {
@@ -751,7 +800,7 @@ impl NamespaceFilterState {
         self.namespaces.clear();
         self.key_index.clear();
         self.data_revision = self.data_revision.wrapping_add(1);
-        self.selection_revision = self.selection_revision.wrapping_add(1);
+        self.bump_all_selection_revisions();
         self.error_message = None;
         self.dropdown_open = false;
         self.search_query.clear();
@@ -780,32 +829,51 @@ impl NamespaceFilterState {
         self.namespaces.clear();
         self.key_index.clear();
         self.data_revision = self.data_revision.wrapping_add(1);
-        self.selection_revision = self.selection_revision.wrapping_add(1);
+        self.bump_all_selection_revisions();
         self.error_message = None;
         self.dropdown_open = false;
         self.search_query.clear();
     }
 
-    fn prune_selected_for_cluster(&mut self, cluster_id: &str) -> Option<Vec<String>> {
+    fn prune_selected_for_cluster(&mut self, cluster_id: &str) -> Vec<(String, Vec<String>)> {
         let valid_names: HashSet<&str> = self.namespaces.iter().map(|ns| ns.name.as_str()).collect();
-        let current = self.selected_by_cluster.get(cluster_id)?.clone();
-        let filtered: Vec<String> = current
-            .iter()
-            .filter(|name| valid_names.contains(name.as_str()))
-            .cloned()
-            .collect();
-        if filtered.len() != current.len() {
-            if filtered.is_empty() {
-                self.selected_by_cluster.remove(cluster_id);
-            } else {
-                self.selected_by_cluster
-                    .insert(cluster_id.to_string(), filtered.clone());
+        let Some(views) = self.selected_by_view.get_mut(cluster_id) else {
+            return Vec::new();
+        };
+
+        let mut pruned_updates = Vec::new();
+        let mut empty_views = Vec::new();
+        let mut bumped_views = Vec::new();
+
+        for (view_id, current) in views.iter_mut() {
+            let filtered: Vec<String> = current
+                .iter()
+                .filter(|name| valid_names.contains(name.as_str()))
+                .cloned()
+                .collect();
+            if filtered.len() != current.len() {
+                if filtered.is_empty() {
+                    empty_views.push(view_id.clone());
+                } else {
+                    *current = filtered.clone();
+                }
+                pruned_updates.push((view_id.clone(), filtered));
+                if let Some(view) = WorkspaceView::from_id(view_id) {
+                    bumped_views.push(view);
+                }
             }
-            self.selection_revision = self.selection_revision.wrapping_add(1);
-            Some(filtered)
-        } else {
-            None
         }
+
+        for view_id in empty_views {
+            views.remove(&view_id);
+        }
+        if views.is_empty() {
+            self.selected_by_view.remove(cluster_id);
+        }
+        for view in bumped_views {
+            self.bump_selection_revision_for_view(view);
+        }
+        pruned_updates
     }
 
     pub fn apply_loaded(
@@ -813,17 +881,17 @@ impl NamespaceFilterState {
         cluster_id: &str,
         generation: u64,
         namespaces: Vec<NamespaceInfo>,
-    ) -> (bool, Option<Vec<String>>) {
+    ) -> (bool, Vec<(String, Vec<String>)>) {
         if self.cluster_id.as_deref() != Some(cluster_id) || self.generation != generation {
-            return (false, None);
+            return (false, Vec::new());
         }
         self.status = NamespaceLoadStatus::Loaded;
         self.error_message = None;
         self.namespaces = namespaces;
         self.key_index.rebuild(&self.namespaces);
         self.data_revision = self.data_revision.wrapping_add(1);
-        let pruned_selection = self.prune_selected_for_cluster(cluster_id);
-        (true, pruned_selection)
+        let pruned_selections = self.prune_selected_for_cluster(cluster_id);
+        (true, pruned_selections)
     }
 
     pub fn apply_watch_update(
@@ -831,11 +899,11 @@ impl NamespaceFilterState {
         cluster_id: &str,
         watch_generation: u64,
         update: WatchUpdate<NamespaceInfo>,
-    ) -> (bool, Option<Vec<String>>) {
+    ) -> (bool, Vec<(String, Vec<String>)>) {
         if self.cluster_id.as_deref() != Some(cluster_id)
             || self.watch_generation != watch_generation
         {
-            return (false, None);
+            return (false, Vec::new());
         }
         let mutated = apply_indexed_watch_update(
             &mut self.namespaces,
@@ -849,7 +917,7 @@ impl NamespaceFilterState {
         let pruned = if mutated {
             self.prune_selected_for_cluster(cluster_id)
         } else {
-            None
+            Vec::new()
         };
         (mutated, pruned)
     }
@@ -863,39 +931,69 @@ impl NamespaceFilterState {
         true
     }
 
-    pub fn active_selection(&self) -> &[String] {
-        self.cluster_id
+    pub fn selection_revision_for_view(&self, view: WorkspaceView) -> u64 {
+        if !view.supports_namespace_filter() {
+            return 0;
+        }
+        self.selection_revisions_by_view
+            .get(&view)
+            .copied()
+            .unwrap_or(self.global_selection_revision)
+    }
+
+    pub fn view_filter(&self, view: WorkspaceView) -> ViewNamespaceFilter<'_> {
+        if !view.supports_namespace_filter() {
+            return ViewNamespaceFilter {
+                selected: &[],
+                selection_revision: 0,
+            };
+        }
+        let selected = self
+            .cluster_id
             .as_deref()
-            .and_then(|id| self.selected_by_cluster.get(id))
+            .and_then(|id| self.selected_by_view.get(id))
+            .and_then(|views| views.get(view.id()))
             .map(Vec::as_slice)
-            .unwrap_or(&[])
+            .unwrap_or(&[]);
+        ViewNamespaceFilter {
+            selected,
+            selection_revision: self.selection_revision_for_view(view),
+        }
     }
 
-    pub fn is_all_namespaces(&self) -> bool {
-        self.active_selection().is_empty()
-    }
-
-    pub fn select_all_namespaces(&mut self) -> Option<Vec<String>> {
+    pub fn select_all_namespaces_for_view(&mut self, view: WorkspaceView) -> Option<Vec<String>> {
+        if !view.supports_namespace_filter() {
+            return None;
+        }
         let cluster_id = self.cluster_id.as_deref()?;
-        if self.selected_by_cluster.remove(cluster_id).is_some() {
-            self.selection_revision = self.selection_revision.wrapping_add(1);
+        let views = self.selected_by_view.get_mut(cluster_id)?;
+        if views.remove(view.id()).is_some() {
+            if views.is_empty() {
+                self.selected_by_view.remove(cluster_id);
+            }
+            self.bump_selection_revision_for_view(view);
             Some(Vec::new())
         } else {
             None
         }
     }
 
-    pub fn toggle_namespace(&mut self, name: &str) -> Option<Vec<String>> {
+    pub fn toggle_namespace_for_view(
+        &mut self,
+        view: WorkspaceView,
+        name: &str,
+    ) -> Option<Vec<String>> {
+        if !view.supports_namespace_filter() {
+            return None;
+        }
         let cluster_id = self.cluster_id.clone()?;
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return None;
         }
 
-        let entry = self
-            .selected_by_cluster
-            .entry(cluster_id.clone())
-            .or_default();
+        let views = self.selected_by_view.entry(cluster_id.clone()).or_default();
+        let entry = views.entry(view.id().to_string()).or_default();
         if let Some(pos) = entry.iter().position(|n| n == trimmed) {
             entry.remove(pos);
         } else {
@@ -904,10 +1002,37 @@ impl NamespaceFilterState {
 
         let updated = entry.clone();
         if updated.is_empty() {
-            self.selected_by_cluster.remove(&cluster_id);
+            views.remove(view.id());
+            if views.is_empty() {
+                self.selected_by_view.remove(&cluster_id);
+            }
         }
-        self.selection_revision = self.selection_revision.wrapping_add(1);
+        self.bump_selection_revision_for_view(view);
         Some(updated)
+    }
+
+    pub fn set_single_namespace_for_view(
+        &mut self,
+        view: WorkspaceView,
+        name: &str,
+    ) -> Option<Vec<String>> {
+        if !view.supports_namespace_filter() {
+            return None;
+        }
+        let cluster_id = self.cluster_id.clone()?;
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+
+        let target = vec![trimmed.to_string()];
+        let views = self.selected_by_view.entry(cluster_id).or_default();
+        if views.get(view.id()) == Some(&target) {
+            return None;
+        }
+        views.insert(view.id().to_string(), target.clone());
+        self.bump_selection_revision_for_view(view);
+        Some(target)
     }
 
     pub fn filtered_namespaces(&self) -> Vec<&NamespaceInfo> {
@@ -919,26 +1044,6 @@ impl NamespaceFilterState {
                 .iter()
                 .filter(|ns| ns.name.to_lowercase().contains(&query))
                 .collect()
-        }
-    }
-
-    pub fn matches_resource_namespace(&self, resource_namespace: Option<&str>) -> bool {
-        let selected = self.active_selection();
-        if selected.is_empty() {
-            return true;
-        }
-        match resource_namespace {
-            Some(ns) => selected.iter().any(|s| s == ns),
-            None => false,
-        }
-    }
-
-    pub fn summary_label(&self) -> String {
-        let selected = self.active_selection();
-        match selected.len() {
-            0 => "All Namespaces".to_string(),
-            1 => selected[0].clone(),
-            n => format!("{} +{}", selected[0], n - 1),
         }
     }
 

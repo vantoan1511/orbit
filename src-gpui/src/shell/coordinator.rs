@@ -131,18 +131,19 @@ pub fn apply_resource_watch_update(
     payload: ResourceWatchPayload,
     active_view: WorkspaceView,
     drawer_target: Option<&ResourceDrawerTarget>,
-) -> (WatchApplyOutcome, Option<ClusterBridgeCommand>) {
+) -> (WatchApplyOutcome, Vec<ClusterBridgeCommand>) {
     let kind = payload.kind();
-    let mut follow_up = None;
+    let mut follow_ups = Vec::new();
     let mutated = match payload {
         ResourceWatchPayload::Namespaces(update) => {
             let (changed, pruned) =
                 resources
                     .namespaces
                     .apply_watch_update(cluster_id, generation, update);
-            if let Some(pruned_selection) = pruned {
-                follow_up = Some(ClusterBridgeCommand::SaveNamespaceSelection {
+            for (view_id, pruned_selection) in pruned {
+                follow_ups.push(ClusterBridgeCommand::SaveNamespaceSelection {
                     cluster_id: cluster_id.to_string(),
+                    view_id,
                     namespaces: pruned_selection,
                 });
             }
@@ -267,7 +268,7 @@ pub fn apply_resource_watch_update(
             mutated,
             affects_active_ui: mutated && visible,
         },
-        follow_up,
+        follow_ups,
     )
 }
 
@@ -533,9 +534,10 @@ pub fn apply_cluster_event_with_workspace(
                 resources
                     .namespaces
                     .apply_loaded(&cluster_id, generation, loaded_namespaces);
-            if let Some(pruned_selection) = pruned {
+            for (view_id, pruned_selection) in pruned {
                 commands.push(ClusterBridgeCommand::SaveNamespaceSelection {
-                    cluster_id,
+                    cluster_id: cluster_id.clone(),
+                    view_id,
                     namespaces: pruned_selection,
                 });
             }
@@ -929,7 +931,7 @@ pub fn apply_cluster_event_with_workspace(
             generation,
             payload,
         } => {
-            let (_outcome, follow_up) = apply_resource_watch_update(
+            let (_outcome, follow_ups) = apply_resource_watch_update(
                 resources,
                 &cluster_id,
                 generation,
@@ -937,9 +939,7 @@ pub fn apply_cluster_event_with_workspace(
                 sidebar.active_view,
                 None,
             );
-            if let Some(cmd) = follow_up {
-                commands.push(cmd);
-            }
+            commands.extend(follow_ups);
         }
         ClusterBridgeEvent::ResourceYamlLoaded { .. }
         | ClusterBridgeEvent::ResourceYamlLoadFailed { .. }
@@ -2226,6 +2226,72 @@ mod tests {
         assert!(!outcome.mutated);
         assert!(!outcome.affects_active_ui);
         assert!(resources.nodes.nodes.is_empty());
+    }
+
+    #[test]
+    fn namespace_watch_delete_prunes_all_affected_views_and_emits_save_commands() {
+        use orbit_core::kubernetes::models::NamespaceInfo;
+        use orbit_core::kubernetes::watchers::{WatchAction, WatchItem, WatchUpdate};
+
+        let make_ns = |name: &str| NamespaceInfo {
+            name: name.to_string(),
+            status: "Active".to_string(),
+            is_system: false,
+            age: "1d".to_string(),
+            labels: Default::default(),
+            annotations: Default::default(),
+            uid: format!("uid-{name}"),
+            created: String::new(),
+        };
+
+        let mut resources = WorkspaceResourcesState::default();
+        let _ = resources.namespaces.begin_load_for_cluster("ctx-a");
+        let watch_gen = resources.begin_watch_session();
+        let _ = resources.namespaces.apply_loaded(
+            "ctx-a",
+            1,
+            vec![make_ns("default"), make_ns("deleted-ns")],
+        );
+
+        resources
+            .namespaces
+            .toggle_namespace_for_view(WorkspaceView::Pods, "deleted-ns");
+        resources
+            .namespaces
+            .toggle_namespace_for_view(WorkspaceView::Deployments, "default");
+        resources
+            .namespaces
+            .toggle_namespace_for_view(WorkspaceView::Deployments, "deleted-ns");
+
+        let (outcome, mut follow_ups) = apply_resource_watch_update(
+            &mut resources,
+            "ctx-a",
+            watch_gen,
+            ResourceWatchPayload::Namespaces(WatchUpdate::Delta(vec![WatchItem {
+                key: "deleted-ns".to_string(),
+                action: WatchAction::Deleted,
+                item: make_ns("deleted-ns"),
+            }])),
+            WorkspaceView::Pods,
+            None,
+        );
+        assert!(outcome.mutated);
+        follow_ups.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
+        assert_eq!(
+            follow_ups,
+            vec![
+                ClusterBridgeCommand::SaveNamespaceSelection {
+                    cluster_id: "ctx-a".to_string(),
+                    view_id: WorkspaceView::Deployments.id().to_string(),
+                    namespaces: vec!["default".to_string()],
+                },
+                ClusterBridgeCommand::SaveNamespaceSelection {
+                    cluster_id: "ctx-a".to_string(),
+                    view_id: WorkspaceView::Pods.id().to_string(),
+                    namespaces: Vec::new(),
+                },
+            ]
+        );
     }
 
     #[test]

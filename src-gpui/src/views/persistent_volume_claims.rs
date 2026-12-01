@@ -122,9 +122,11 @@ pub fn filter_and_sort_persistent_volume_claims<'a>(
     namespaces: &NamespaceFilterState,
     sort: Option<&SortState>,
 ) -> Vec<&'a PersistentVolumeClaimInfo> {
+    let ns_filter =
+        namespaces.view_filter(crate::navigation::WorkspaceView::PersistentVolumeClaims);
     let mut rows: Vec<&'a PersistentVolumeClaimInfo> = pvcs
         .iter()
-        .filter(|pvc| namespaces.matches_resource_namespace(Some(&pvc.namespace)))
+        .filter(|pvc| ns_filter.matches_resource_namespace(Some(&pvc.namespace)))
         .collect();
     if sort.is_some() {
         sort_rows_stable(&mut rows, sort, |a, b, col_id| {
@@ -337,9 +339,11 @@ pub fn render_persistent_volume_claims_view(
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
 ) -> AnyElement {
     let columns = persistent_volume_claim_columns();
+    let ns_filter =
+        namespaces.view_filter(crate::navigation::WorkspaceView::PersistentVolumeClaims);
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         0,
     );
@@ -359,13 +363,13 @@ pub fn render_persistent_volume_claims_view(
     let presentation_mode = persistent_volume_claims_presentation_mode(state);
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let count_label = if namespaces.is_all_namespaces() {
+    let count_label = if ns_filter.is_all_namespaces() {
         format!("{total_count} claims")
     } else {
         format!("{visible_count} of {total_count} claims")
     };
 
-    let header = render_resource_view_header(count_label, Some(namespaces), None, theme);
+    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
 
     let error_banner = if presentation_mode == PersistentVolumeClaimsPresentationMode::Table {
         state.error_message.as_ref().map(|message| {
@@ -637,18 +641,26 @@ mod tests {
         );
 
         // Single namespace filter
-        ns_filter.toggle_namespace("prod");
+        ns_filter.toggle_namespace_for_view(
+            crate::navigation::WorkspaceView::PersistentVolumeClaims,
+            "prod",
+        );
         let prod_only = filter_and_sort_persistent_volume_claims(&pvcs, &ns_filter, None);
         let prod_names: Vec<&str> = prod_only.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(prod_names, vec!["beta-db", "delta-unset", "zeta-data"]);
 
         // Multi-namespace filter
-        ns_filter.toggle_namespace("staging");
+        ns_filter.toggle_namespace_for_view(
+            crate::navigation::WorkspaceView::PersistentVolumeClaims,
+            "staging",
+        );
         let multi_ns = filter_and_sort_persistent_volume_claims(&pvcs, &ns_filter, None);
         assert_eq!(multi_ns.len(), 4);
 
         // Reset to all namespaces for column sort checks
-        ns_filter.select_all_namespaces();
+        ns_filter.select_all_namespaces_for_view(
+            crate::navigation::WorkspaceView::PersistentVolumeClaims,
+        );
 
         // Numeric capacity sort ascending ("-" sorts after numeric values)
         let by_cap_asc = filter_and_sort_persistent_volume_claims(

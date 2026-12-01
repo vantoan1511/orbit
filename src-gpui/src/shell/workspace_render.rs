@@ -4385,19 +4385,12 @@ impl OrbitShell {
                           window: &mut Window,
                           cx: &mut App| {
                         let name = ns.name.clone();
-                        let filter_name = ns.name.clone();
                         let drawer_target = ResourceDrawerTarget::Namespace {
                             name: ns.name.clone(),
                         };
                         let anchor = event.position;
                         let copy_name = move |_w: &mut Window, cx: &mut App| {
                             cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));
-                        };
-                        let filter_entity = ctx_entity.clone();
-                        let filter_ns = move |_w: &mut Window, cx: &mut App| {
-                            filter_entity.update(cx, |shell, cx| {
-                                shell.filter_by_namespace(&filter_name, cx);
-                            });
                         };
                         let refresh_ctx_entity = ctx_entity.clone();
                         let refresh_cb = move |_w: &mut Window, cx: &mut App| {
@@ -4457,7 +4450,6 @@ impl OrbitShell {
                         let entries = views::namespaces::build_namespace_context_menu_entries(
                             ns,
                             copy_name,
-                            filter_ns,
                             refresh_cb,
                             view_details,
                             view_yaml,

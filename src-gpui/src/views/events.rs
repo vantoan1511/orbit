@@ -140,9 +140,10 @@ pub fn filter_and_sort_events_with_filters<'a>(
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty() && s != "all");
 
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Events);
     let mut rows: Vec<&'a EventInfo> = events
         .iter()
-        .filter(|ev| namespaces.matches_resource_namespace(Some(&ev.namespace)))
+        .filter(|ev| ns_filter.matches_resource_namespace(Some(&ev.namespace)))
         .filter(|ev| {
             type_filter.matches(&ev.r#type)
                 && extra_type
@@ -422,16 +423,17 @@ pub fn render_events_view(
     enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = event_columns();
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Events);
     let ns_filtered: Vec<&EventInfo> = state
         .events
         .iter()
-        .filter(|ev| namespaces.matches_resource_namespace(Some(&ev.namespace)))
+        .filter(|ev| ns_filter.matches_resource_namespace(Some(&ev.namespace)))
         .collect();
     let total_ns_count = ns_filtered.len();
 
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         state.type_filter as u64,
     );
@@ -460,7 +462,7 @@ pub fn render_events_view(
 
     let header = render_resource_view_header(
         count_label,
-        Some(namespaces),
+        Some(ns_filter),
         if enhancements.is_some() {
             None
         } else {
@@ -723,7 +725,7 @@ mod tests {
 
         let mut ns = NamespaceFilterState::default();
         ns.begin_load_for_cluster("ctx-a");
-        ns.toggle_namespace("prod");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::Events, "prod");
 
         // Default ordering: most recent first (30s before 2m).
         let all_prod = filter_and_sort_events(&events, &ns, EventTypeFilter::All, None);

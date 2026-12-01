@@ -146,9 +146,10 @@ pub fn filter_and_sort_deployments_with_filters<'a>(
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty() && s != "all");
 
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Deployments);
     let mut rows: Vec<&'a DeploymentInfo> = deployments
         .iter()
-        .filter(|dep| namespaces.matches_resource_namespace(Some(&dep.namespace)))
+        .filter(|dep| ns_filter.matches_resource_namespace(Some(&dep.namespace)))
         .filter(|dep| {
             if let Some(status) = status_filter.as_deref() {
                 dep.status.to_ascii_lowercase() == status
@@ -340,9 +341,10 @@ pub fn cached_filtered_deployments(
     state: &DeploymentsState,
     namespaces: &NamespaceFilterState,
 ) -> Rc<Vec<DeploymentInfo>> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Deployments);
     let key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         0,
     );
@@ -373,19 +375,20 @@ pub fn render_deployments_view(
     enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = deployment_columns();
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Deployments);
     let filtered_rows = cached_filtered_deployments(state, namespaces);
     let total_count = state.deployments.len();
     let visible_count = filtered_rows.len();
     let is_loading = state.status == DeploymentsLoadStatus::Loading;
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let count_label = if namespaces.is_all_namespaces() && visible_count == total_count {
+    let count_label = if ns_filter.is_all_namespaces() && visible_count == total_count {
         format!("{total_count} deployments")
     } else {
         format!("{visible_count} of {total_count} deployments")
     };
 
-    let header = render_resource_view_header(count_label, Some(namespaces), None, theme);
+    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
 
     let error_banner = state.error_message.as_ref().map(|message| {
         render_resource_error_banner(
@@ -924,9 +927,19 @@ mod tests {
         let rep_names: Vec<&str> = by_replicas.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(rep_names, vec!["coredns", "zeta", "alpha"]);
 
+        // Mutating another view's namespace filter does not filter Deployments
+        ns_state.toggle_namespace_for_view(crate::navigation::WorkspaceView::Pods, "kube-system");
+        assert_eq!(filter_and_sort_deployments(&rows, &ns_state, None).len(), 3);
+
         // Filter to payments + default
-        ns_state.toggle_namespace("payments");
-        ns_state.toggle_namespace("default");
+        ns_state.toggle_namespace_for_view(
+            crate::navigation::WorkspaceView::Deployments,
+            "payments",
+        );
+        ns_state.toggle_namespace_for_view(
+            crate::navigation::WorkspaceView::Deployments,
+            "default",
+        );
         let filtered = filter_and_sort_deployments(&rows, &ns_state, None);
         assert_eq!(filtered.len(), 2);
         assert!(filtered.iter().all(|d| d.namespace != "kube-system"));

@@ -44,7 +44,11 @@ pub fn resolve_workloads_overview_mode(
 ) -> WorkloadsOverviewPresentationMode {
     match state.snapshot.as_ref() {
         Some(snapshot) => {
-            let aggregate = snapshot.aggregate_counts(namespaces.active_selection());
+            let aggregate = snapshot.aggregate_counts(
+                namespaces
+                    .view_filter(WorkspaceView::WorkloadsOverview)
+                    .active_selection(),
+            );
             if aggregate.total == 0 && !snapshot.has_any_error() {
                 WorkloadsOverviewPresentationMode::Empty
             } else {
@@ -145,7 +149,9 @@ pub fn workload_summary_cards(
     namespaces: &NamespaceFilterState,
     theme: &OrbitTheme,
 ) -> [WorkloadSummaryCard; 8] {
-    let selected = namespaces.active_selection();
+    let selected = namespaces
+        .view_filter(WorkspaceView::WorkloadsOverview)
+        .active_selection();
     WorkloadControllerKind::ALL.map(|kind| build_card(kind, snapshot, selected, theme))
 }
 
@@ -268,10 +274,11 @@ fn render_summary_toolbar(
     is_loading: bool,
     theme: &OrbitTheme,
 ) -> AnyElement {
+    let ns_filter = namespaces.view_filter(WorkspaceView::WorkloadsOverview);
     let counts = state
         .snapshot
         .as_ref()
-        .map(|s| s.aggregate_counts(namespaces.active_selection()))
+        .map(|s| s.aggregate_counts(ns_filter.active_selection()))
         .unwrap_or_default();
     let has_errors = state
         .snapshot
@@ -329,7 +336,7 @@ fn render_summary_toolbar(
                     apply_text_step(div(), theme.typography.size_xs)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text.primary)
-                        .child(namespaces.summary_label())
+                        .child(ns_filter.summary_label())
                         .into_any_element(),
                     theme,
                 )),
@@ -401,7 +408,10 @@ fn render_error_state(
 }
 
 fn render_empty_state(namespaces: &NamespaceFilterState, theme: &OrbitTheme) -> AnyElement {
-    let message = if namespaces.is_all_namespaces() {
+    let message = if namespaces
+        .view_filter(WorkspaceView::WorkloadsOverview)
+        .is_all_namespaces()
+    {
         "No workloads found in this cluster."
     } else {
         "No workloads found in the selected namespace filter."
@@ -713,8 +723,13 @@ mod tests {
         let all_total: usize = all_cards.iter().map(|c| c.counts.total).sum();
         assert_eq!(all_total, 9);
 
+        // Mutating another view's namespace filter does not affect WorkloadsOverview
+        namespaces.toggle_namespace_for_view(WorkspaceView::Pods, "staging");
+        let after_pods_filter = workload_summary_cards(&snapshot, &namespaces, &theme);
+        assert_eq!(after_pods_filter.iter().map(|c| c.counts.total).sum::<usize>(), 9);
+
         // Single namespace: "prod" -> 1 pod, 2 deployments, 1 statefulset = 4
-        namespaces.toggle_namespace("prod");
+        namespaces.toggle_namespace_for_view(WorkspaceView::WorkloadsOverview, "prod");
         let prod_cards = workload_summary_cards(&snapshot, &namespaces, &theme);
         assert_eq!(prod_cards[0].counts.total, 1);
         assert_eq!(prod_cards[0].counts.degraded, 1);
@@ -726,7 +741,7 @@ mod tests {
         assert_eq!(prod_total, 4);
 
         // Multi-select: "prod" + "staging" -> adds 1 failed pod and 1 healthy job = 6
-        namespaces.toggle_namespace("staging");
+        namespaces.toggle_namespace_for_view(WorkspaceView::WorkloadsOverview, "staging");
         let multi_cards = workload_summary_cards(&snapshot, &namespaces, &theme);
         assert_eq!(multi_cards[0].counts.total, 2);
         assert_eq!(multi_cards[0].counts.failed, 1);
@@ -776,7 +791,7 @@ mod tests {
             },
             ..Default::default()
         });
-        namespaces.toggle_namespace("prod");
+        namespaces.toggle_namespace_for_view(WorkspaceView::WorkloadsOverview, "prod");
         assert_eq!(
             resolve_workloads_overview_mode(&state, &namespaces),
             WorkloadsOverviewPresentationMode::Empty

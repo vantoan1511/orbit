@@ -431,11 +431,15 @@ pub struct NamespaceTriggerPresentation {
 
 pub fn namespace_trigger_presentation(
     namespaces: &NamespaceFilterState,
+    active_view: Option<WorkspaceView>,
     theme: &OrbitTheme,
 ) -> NamespaceTriggerPresentation {
     let is_loading = namespaces.status == NamespaceLoadStatus::Loading;
     let is_error = namespaces.status == NamespaceLoadStatus::Error;
-    let is_filtered = !namespaces.is_all_namespaces();
+    let view_filter = active_view
+        .filter(|view| view.supports_namespace_filter())
+        .map(|view| namespaces.view_filter(view));
+    let is_filtered = view_filter.is_some_and(|filter| !filter.is_all_namespaces());
     let indicator_color = if is_error {
         theme.semantic.danger.solid
     } else if is_loading {
@@ -447,7 +451,9 @@ pub fn namespace_trigger_presentation(
     };
 
     NamespaceTriggerPresentation {
-        label: namespaces.summary_label(),
+        label: view_filter
+            .map(|filter| filter.summary_label())
+            .unwrap_or_else(|| "All Namespaces".to_string()),
         is_loading,
         is_error,
         is_filtered,
@@ -455,8 +461,12 @@ pub fn namespace_trigger_presentation(
     }
 }
 
-pub fn should_show_namespace_trigger(connection_state: &ClusterConnectionState) -> bool {
+pub fn should_show_namespace_trigger(
+    connection_state: &ClusterConnectionState,
+    active_tab: Option<&navigation::WorkspaceTab>,
+) -> bool {
     matches!(connection_state, ClusterConnectionState::Connected { .. })
+        && active_tab.is_some_and(navigation::WorkspaceTab::supports_namespace_filter)
 }
 
 pub fn dismiss_cluster_dropdown_on_escape(key: &str, state: &mut ClusterSwitcherState) -> bool {
@@ -592,7 +602,7 @@ impl OrbitShell {
                                 payload,
                             } = event
                             {
-                                let (outcome, follow_up) = apply_resource_watch_update(
+                                let (outcome, follow_ups) = apply_resource_watch_update(
                                     &mut shell.resources,
                                     &cluster_id,
                                     generation,
@@ -600,7 +610,7 @@ impl OrbitShell {
                                     shell.sidebar.active_view,
                                     shell.drawer.target.as_ref(),
                                 );
-                                if let Some(cmd) = follow_up {
+                                for cmd in follow_ups {
                                     shell.dispatch_command(cmd);
                                 }
                                 if outcome.affects_active_ui {
@@ -1800,21 +1810,53 @@ impl OrbitShell {
         self.context_menu.close_and_restore_focus(window, cx);
     }
 
-    fn filter_by_namespace(&mut self, ns: &str, cx: &mut Context<Self>) {
-        if ns.is_empty() {
-            return;
+    fn active_namespaced_view(&self) -> Option<WorkspaceView> {
+        self.tabs
+            .active_view()
+            .filter(|view| view.supports_namespace_filter())
+    }
+
+    fn reset_page_for_view(&mut self, view: WorkspaceView) {
+        match view {
+            WorkspaceView::Pods => self.resources.pods.table.reset_page(),
+            WorkspaceView::Deployments => self.resources.deployments.table.reset_page(),
+            WorkspaceView::Services => self.resources.services.table.reset_page(),
+            WorkspaceView::Events => self.resources.events.table.reset_page(),
+            _ => {}
         }
-        self.resources.namespaces.select_all_namespaces();
-        if let Some(updated) = self.resources.namespaces.toggle_namespace(ns)
+    }
+
+    fn apply_namespace_selection_change(
+        &mut self,
+        view: WorkspaceView,
+        updated: Option<Vec<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(namespaces) = updated
             && let Some(cluster_id) = self.resources.namespaces.cluster_id.clone()
         {
             self.dispatch_command(ClusterBridgeCommand::SaveNamespaceSelection {
                 cluster_id,
-                namespaces: updated,
+                view_id: view.id().to_string(),
+                namespaces,
             });
         }
-        self.reset_exemplar_pages();
+        self.reset_page_for_view(view);
         cx.notify();
+    }
+
+    fn filter_by_namespace(&mut self, ns: &str, cx: &mut Context<Self>) {
+        if ns.is_empty() {
+            return;
+        }
+        let Some(view) = self.active_namespaced_view() else {
+            return;
+        };
+        let updated = self
+            .resources
+            .namespaces
+            .set_single_namespace_for_view(view, ns);
+        self.apply_namespace_selection_change(view, updated, cx);
     }
 
     fn hydrate_exemplar_tables(&mut self) {
@@ -1839,13 +1881,6 @@ impl OrbitShell {
             &self.table_preferences,
             &views::events::event_columns(),
         );
-    }
-
-    fn reset_exemplar_pages(&mut self) {
-        self.resources.pods.table.reset_page();
-        self.resources.deployments.table.reset_page();
-        self.resources.services.table.reset_page();
-        self.resources.events.table.reset_page();
     }
 
     fn exemplar_table_mut(
@@ -2315,6 +2350,7 @@ impl OrbitShell {
 
     fn select_workspace_view(&mut self, view: WorkspaceView, cx: &mut Context<Self>) {
         self.settings_dropdown.close();
+        self.resources.namespaces.close_dropdown();
         if view != self.sidebar.active_view {
             self.drawer.reset_for_context_change();
         }
@@ -2338,6 +2374,7 @@ impl OrbitShell {
 
     fn sync_active_tab_view(&mut self, prev_view: WorkspaceView) {
         self.settings_dropdown.close();
+        self.resources.namespaces.close_dropdown();
         let active = self.tabs.active_view();
         self.sidebar.sync_for_view(active);
         if self.sidebar.active_view != prev_view {
@@ -4089,7 +4126,11 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let control_hover = theme.surface.control_hover;
-        let ns_pres = namespace_trigger_presentation(&self.resources.namespaces, theme);
+        let ns_pres = namespace_trigger_presentation(
+            &self.resources.namespaces,
+            self.tabs.active_view(),
+            theme,
+        );
         let ns_chevron = dropdown_chevron_icon(self.resources.namespaces.dropdown_open);
         let ns_trigger = theme
             .style_control(div().id("namespace-selector-btn"))
@@ -4239,7 +4280,10 @@ impl OrbitShell {
             .gap_1p5()
             .child(cluster_control)
             .when(
-                should_show_namespace_trigger(&self.state.connection_state),
+                should_show_namespace_trigger(
+                    &self.state.connection_state,
+                    self.tabs.active_tab().as_ref(),
+                ),
                 |el| el.child(self.render_namespace_trigger_control(&theme, cx)),
             )
             .into_any_element()
@@ -4669,7 +4713,9 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let control_hover = theme.surface.control_hover;
-        let is_all = self.resources.namespaces.is_all_namespaces();
+        let is_all = self
+            .active_namespaced_view()
+            .is_none_or(|view| self.resources.namespaces.view_filter(view).is_all_namespaces());
 
         div()
             .id("namespace-option-all")
@@ -4684,16 +4730,13 @@ impl OrbitShell {
             .when(is_all, |el| el.bg(theme.accent.soft))
             .hover(move |style| style.bg(control_hover))
             .on_click(cx.listener(|this, _event, _window, cx| {
-                if let Some(cleared) = this.resources.namespaces.select_all_namespaces()
-                    && let Some(cluster_id) = this.resources.namespaces.cluster_id.clone()
-                {
-                    this.dispatch_command(ClusterBridgeCommand::SaveNamespaceSelection {
-                        cluster_id,
-                        namespaces: cleared,
-                    });
+                if let Some(view) = this.active_namespaced_view() {
+                    let cleared = this
+                        .resources
+                        .namespaces
+                        .select_all_namespaces_for_view(view);
+                    this.apply_namespace_selection_change(view, cleared, cx);
                 }
-                this.reset_exemplar_pages();
-                cx.notify();
             }))
             .child(
                 div()
@@ -4731,14 +4774,15 @@ impl OrbitShell {
     ) -> AnyElement {
         let control_hover = theme.surface.control_hover;
         let ns_name = ns.name.clone();
-        let is_selected = self
-            .resources
-            .namespaces
-            .active_selection()
-            .iter()
-            .any(|s| s == &ns_name);
+        let is_selected = self.active_namespaced_view().is_some_and(|view| {
+            self.resources
+                .namespaces
+                .view_filter(view)
+                .active_selection()
+                .iter()
+                .any(|s| s == &ns_name)
+        });
         let non_active_status = (ns.status != "Active").then(|| ns.status.clone());
-        let cluster_id = self.resources.namespaces.cluster_id.clone();
 
         div()
             .id(("namespace-option-row", idx))
@@ -4753,16 +4797,13 @@ impl OrbitShell {
             .when(is_selected, |el| el.bg(theme.accent.soft))
             .hover(move |style| style.bg(control_hover))
             .on_click(cx.listener(move |this, _event, _window, cx| {
-                if let Some(updated) = this.resources.namespaces.toggle_namespace(&ns_name)
-                    && let Some(cid) = cluster_id.clone()
-                {
-                    this.dispatch_command(ClusterBridgeCommand::SaveNamespaceSelection {
-                        cluster_id: cid,
-                        namespaces: updated,
-                    });
+                if let Some(view) = this.active_namespaced_view() {
+                    let updated = this
+                        .resources
+                        .namespaces
+                        .toggle_namespace_for_view(view, &ns_name);
+                    this.apply_namespace_selection_change(view, updated, cx);
                 }
-                this.reset_exemplar_pages();
-                cx.notify();
             }))
             .child(
                 div()
@@ -5298,28 +5339,22 @@ impl OrbitShell {
             }
             CommandPaletteAction::SelectAllNamespaces
             | CommandPaletteAction::ClearNamespaceFilter => {
-                if let Some(cleared) = self.resources.namespaces.select_all_namespaces()
-                    && let Some(cluster_id) = self.resources.namespaces.cluster_id.clone()
-                {
-                    self.dispatch_command(ClusterBridgeCommand::SaveNamespaceSelection {
-                        cluster_id,
-                        namespaces: cleared,
-                    });
+                if let Some(view) = self.active_namespaced_view() {
+                    let cleared = self
+                        .resources
+                        .namespaces
+                        .select_all_namespaces_for_view(view);
+                    self.apply_namespace_selection_change(view, cleared, cx);
                 }
-                self.reset_exemplar_pages();
-                cx.notify();
             }
             CommandPaletteAction::ToggleNamespace(ns_name) => {
-                if let Some(updated) = self.resources.namespaces.toggle_namespace(&ns_name)
-                    && let Some(cluster_id) = self.resources.namespaces.cluster_id.clone()
-                {
-                    self.dispatch_command(ClusterBridgeCommand::SaveNamespaceSelection {
-                        cluster_id,
-                        namespaces: updated,
-                    });
+                if let Some(view) = self.active_namespaced_view() {
+                    let updated = self
+                        .resources
+                        .namespaces
+                        .toggle_namespace_for_view(view, &ns_name);
+                    self.apply_namespace_selection_change(view, updated, cx);
                 }
-                self.reset_exemplar_pages();
-                cx.notify();
             }
             CommandPaletteAction::RefreshWorkspace => {
                 self.refresh_workspace(cx);
@@ -5353,6 +5388,7 @@ impl OrbitShell {
             &self.state.clusters,
             self.state.active_cluster_id.as_deref(),
             &self.resources.namespaces,
+            self.tabs.active_view(),
         );
         let filtered = self.command_palette.filter_items(&catalog);
         let exec_entity = cx.entity().clone();
@@ -5973,6 +6009,7 @@ impl Render for OrbitShell {
                             &this.state.clusters,
                             this.state.active_cluster_id.as_deref(),
                             &this.resources.namespaces,
+                            this.tabs.active_view(),
                         );
                         let filtered = this.command_palette.filter_items(&catalog);
                         match this.command_palette.handle_key_input(

@@ -91,9 +91,10 @@ pub fn filter_and_sort_configmaps<'a>(
     namespaces: &NamespaceFilterState,
     sort: Option<&SortState>,
 ) -> Vec<&'a ConfigMapInfo> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::ConfigMaps);
     let mut rows: Vec<&'a ConfigMapInfo> = configmaps
         .iter()
-        .filter(|cm| namespaces.matches_resource_namespace(Some(&cm.namespace)))
+        .filter(|cm| ns_filter.matches_resource_namespace(Some(&cm.namespace)))
         .collect();
     sort_rows_stable(&mut rows, sort, |a, b, col_id| {
         compare_configmaps_by_col(a, b, col_id)
@@ -260,9 +261,10 @@ pub fn render_configmaps_view(
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
 ) -> AnyElement {
     let columns = configmap_columns();
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::ConfigMaps);
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         0,
     );
@@ -277,13 +279,13 @@ pub fn render_configmaps_view(
     let is_loading = state.status == ConfigMapsLoadStatus::Loading;
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let count_label = if namespaces.is_all_namespaces() {
+    let count_label = if ns_filter.is_all_namespaces() {
         format!("{total_count} configmaps")
     } else {
         format!("{visible_count} of {total_count} configmaps")
     };
 
-    let header = render_resource_view_header(count_label, Some(namespaces), None, theme);
+    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
 
     let error_banner = state.error_message.as_ref().map(|message| {
         render_resource_error_banner(
@@ -686,7 +688,7 @@ mod tests {
                 },
             ],
         );
-        ns.toggle_namespace("prod");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::ConfigMaps, "prod");
 
         let by_size = filter_and_sort_configmaps(
             &cms,
