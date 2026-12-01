@@ -291,6 +291,13 @@ pub enum WorkloadActionKind {
     Delete,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogLineChunk {
+    pub pod: String,
+    pub container: String,
+    pub lines: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub enum ClusterBridgeEvent {
     ContextsLoaded {
@@ -669,6 +676,11 @@ pub enum ClusterBridgeEvent {
         pod: String,
         container: String,
         lines: Vec<String>,
+    },
+    LogLinesBatch {
+        cluster_id: String,
+        stream_id: u64,
+        chunks: Vec<LogLineChunk>,
     },
     LogStreamStatus {
         cluster_id: String,
@@ -3272,6 +3284,7 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::WorkloadActionFailed { .. }
             | ClusterBridgeEvent::LogTargetsResolved { .. }
             | ClusterBridgeEvent::LogLinesReceived { .. }
+            | ClusterBridgeEvent::LogLinesBatch { .. }
             | ClusterBridgeEvent::LogStreamStatus { .. }
             | ClusterBridgeEvent::LogStreamEnded { .. } => {}
             ClusterBridgeEvent::ClusterAdded {

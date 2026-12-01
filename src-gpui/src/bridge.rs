@@ -61,12 +61,144 @@ use orbit_core::kubernetes::workloads_overview::fetch_workloads_overview;
 use tokio::sync::{RwLock, mpsc, watch};
 
 use crate::state::{
-    ClusterBridgeCommand, ClusterBridgeEvent, ResourceWatchPayload, WatchResourceKind,
-    WorkloadActionKind,
+    ClusterBridgeCommand, ClusterBridgeEvent, LogLineChunk, ResourceWatchPayload,
+    WatchResourceKind, WorkloadActionKind,
 };
 
 pub const WATCH_CHANNEL_CAPACITY: usize = 64;
 const WATCHER_GIVE_UP_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+pub const LOG_BRIDGE_FLUSH_INTERVAL: Duration = Duration::from_millis(16);
+pub const LOG_BRIDGE_MAX_BATCH_LINES: usize = 1_000;
+
+fn push_log_chunk(
+    pending: &mut Vec<LogLineChunk>,
+    pending_lines: &mut usize,
+    pod: String,
+    container: String,
+    lines: Vec<String>,
+) {
+    if lines.is_empty() {
+        return;
+    }
+    *pending_lines += lines.len();
+    if let Some(last) = pending.last_mut()
+        && last.pod == pod
+        && last.container == container
+    {
+        last.lines.extend(lines);
+        return;
+    }
+    pending.push(LogLineChunk {
+        pod,
+        container,
+        lines,
+    });
+}
+
+fn flush_pending_log_chunks(
+    pending: &mut Vec<LogLineChunk>,
+    pending_lines: &mut usize,
+    event_tx: &mpsc::UnboundedSender<ClusterBridgeEvent>,
+    cluster_id: &str,
+    stream_id: u64,
+) {
+    if pending.is_empty() {
+        return;
+    }
+    let chunks = std::mem::take(pending);
+    *pending_lines = 0;
+    let _ = event_tx.send(ClusterBridgeEvent::LogLinesBatch {
+        cluster_id: cluster_id.to_string(),
+        stream_id,
+        chunks,
+    });
+}
+
+pub async fn forward_log_stream_messages(
+    cluster_id: String,
+    stream_id: u64,
+    mut msg_rx: mpsc::UnboundedReceiver<LogStreamMessage>,
+    event_tx: mpsc::UnboundedSender<ClusterBridgeEvent>,
+) {
+    let mut pending: Vec<LogLineChunk> = Vec::new();
+    let mut pending_lines: usize = 0;
+    let mut flush_tick = tokio::time::interval(LOG_BRIDGE_FLUSH_INTERVAL);
+    flush_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    loop {
+        tokio::select! {
+            biased;
+            maybe_msg = msg_rx.recv() => {
+                let Some(msg) = maybe_msg else {
+                    break;
+                };
+                match msg {
+                    LogStreamMessage::Lines { pod, container, lines } => {
+                        push_log_chunk(&mut pending, &mut pending_lines, pod, container, lines);
+                        if pending_lines >= LOG_BRIDGE_MAX_BATCH_LINES {
+                            flush_pending_log_chunks(
+                                &mut pending,
+                                &mut pending_lines,
+                                &event_tx,
+                                &cluster_id,
+                                stream_id,
+                            );
+                        }
+                    }
+                    LogStreamMessage::SystemNotice { pod, container, message } => {
+                        push_log_chunk(&mut pending, &mut pending_lines, pod, container, vec![message]);
+                        if pending_lines >= LOG_BRIDGE_MAX_BATCH_LINES {
+                            flush_pending_log_chunks(
+                                &mut pending,
+                                &mut pending_lines,
+                                &event_tx,
+                                &cluster_id,
+                                stream_id,
+                            );
+                        }
+                    }
+                    LogStreamMessage::Error { message, .. } => {
+                        flush_pending_log_chunks(
+                            &mut pending,
+                            &mut pending_lines,
+                            &event_tx,
+                            &cluster_id,
+                            stream_id,
+                        );
+                        let _ = event_tx.send(ClusterBridgeEvent::LogStreamStatus {
+                            cluster_id: cluster_id.clone(),
+                            stream_id,
+                            message,
+                            is_error: true,
+                        });
+                    }
+                    LogStreamMessage::Ended { .. } => {}
+                }
+            }
+            _ = flush_tick.tick(), if !pending.is_empty() => {
+                flush_pending_log_chunks(
+                    &mut pending,
+                    &mut pending_lines,
+                    &event_tx,
+                    &cluster_id,
+                    stream_id,
+                );
+            }
+        }
+    }
+
+    flush_pending_log_chunks(
+        &mut pending,
+        &mut pending_lines,
+        &event_tx,
+        &cluster_id,
+        stream_id,
+    );
+    let _ = event_tx.send(ClusterBridgeEvent::LogStreamEnded {
+        cluster_id,
+        stream_id,
+    });
+}
 
 pub struct ClusterBridge {
     pub command_tx: mpsc::UnboundedSender<ClusterBridgeCommand>,
@@ -2012,7 +2144,7 @@ pub async fn handle_bridge_command_with_tracker(
                 .filter(|c| !c.is_empty() && c != "All" && c != "all");
             let normalized_tail = (tail_lines > 0).then_some(tail_lines);
 
-            let (msg_tx, mut msg_rx) = mpsc::unbounded_channel::<LogStreamMessage>();
+            let (msg_tx, msg_rx) = mpsc::unbounded_channel::<LogStreamMessage>();
             let mut cancel_txs = Vec::new();
             let mut abort_handles = Vec::new();
 
@@ -2051,51 +2183,12 @@ pub async fn handle_bridge_command_with_tracker(
 
             let fwd_tx = event_tx.clone();
             let fwd_cluster_id = cluster_id.clone();
-            let fwd_handle = tokio::spawn(async move {
-                while let Some(msg) = msg_rx.recv().await {
-                    match msg {
-                        LogStreamMessage::Lines {
-                            pod,
-                            container,
-                            lines,
-                        } => {
-                            let _ = fwd_tx.send(ClusterBridgeEvent::LogLinesReceived {
-                                cluster_id: fwd_cluster_id.clone(),
-                                stream_id,
-                                pod,
-                                container,
-                                lines,
-                            });
-                        }
-                        LogStreamMessage::SystemNotice {
-                            pod,
-                            container,
-                            message,
-                        } => {
-                            let _ = fwd_tx.send(ClusterBridgeEvent::LogLinesReceived {
-                                cluster_id: fwd_cluster_id.clone(),
-                                stream_id,
-                                pod,
-                                container,
-                                lines: vec![message],
-                            });
-                        }
-                        LogStreamMessage::Error { message, .. } => {
-                            let _ = fwd_tx.send(ClusterBridgeEvent::LogStreamStatus {
-                                cluster_id: fwd_cluster_id.clone(),
-                                stream_id,
-                                message,
-                                is_error: true,
-                            });
-                        }
-                        LogStreamMessage::Ended { .. } => {}
-                    }
-                }
-                let _ = fwd_tx.send(ClusterBridgeEvent::LogStreamEnded {
-                    cluster_id: fwd_cluster_id,
-                    stream_id,
-                });
-            })
+            let fwd_handle = tokio::spawn(forward_log_stream_messages(
+                fwd_cluster_id,
+                stream_id,
+                msg_rx,
+                fwd_tx,
+            ))
             .abort_handle();
             abort_handles.push(fwd_handle);
 
