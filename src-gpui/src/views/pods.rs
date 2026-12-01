@@ -166,9 +166,10 @@ pub fn filter_and_sort_pods_with_filters<'a>(
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty() && s != "all");
 
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Pods);
     let mut rows: Vec<&'a PodInfo> = pods
         .iter()
-        .filter(|pod| namespaces.matches_resource_namespace(Some(&pod.namespace)))
+        .filter(|pod| ns_filter.matches_resource_namespace(Some(&pod.namespace)))
         .filter(|pod| {
             if let Some(status) = status_filter.as_deref() {
                 let pod_status = pod.status.to_ascii_lowercase();
@@ -400,9 +401,10 @@ pub fn cached_filtered_pods(
     state: &PodsState,
     namespaces: &NamespaceFilterState,
 ) -> Rc<Vec<PodInfo>> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Pods);
     let key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         0,
     );
@@ -433,19 +435,20 @@ pub fn render_pods_view(
     enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = pod_columns();
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Pods);
     let filtered_rows = cached_filtered_pods(state, namespaces);
     let total_count = state.pods.len();
     let visible_count = filtered_rows.len();
     let is_loading = state.status == PodsLoadStatus::Loading;
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let count_label = if namespaces.is_all_namespaces() && visible_count == total_count {
+    let count_label = if ns_filter.is_all_namespaces() && visible_count == total_count {
         format!("{total_count} pods")
     } else {
         format!("{visible_count} of {total_count} pods")
     };
 
-    let header = render_resource_view_header(count_label, Some(namespaces), None, theme);
+    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
 
     let error_banner = state.error_message.as_ref().map(|message| {
         render_resource_error_banner(
@@ -905,7 +908,9 @@ mod tests {
         let mut ns_filter = NamespaceFilterState::default();
         ns_filter.begin_load_for_cluster("ctx-a");
         ns_filter.apply_loaded("ctx-a", 1, vec![make_ns("prod"), make_ns("staging")]);
-        ns_filter.toggle_namespace("prod");
+        ns_filter.toggle_namespace_for_view(crate::navigation::WorkspaceView::Deployments, "staging");
+        assert_eq!(filter_and_sort_pods(&pods, &ns_filter, None).len(), 3);
+        ns_filter.toggle_namespace_for_view(crate::navigation::WorkspaceView::Pods, "prod");
 
         let by_name = filter_and_sort_pods(
             &pods,

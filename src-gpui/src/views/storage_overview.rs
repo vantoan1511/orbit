@@ -52,9 +52,10 @@ pub fn resolve_storage_overview_mode(
             if snapshot.all_failed() {
                 return StorageOverviewPresentationMode::Error;
             }
+            let ns_filter = namespaces.view_filter(WorkspaceView::StorageOverview);
             let pv_total = snapshot.persistent_volumes.items.len();
             let pvc_total = snapshot
-                .pvc_status_counts_for_namespaces(namespaces.active_selection())
+                .pvc_status_counts_for_namespaces(ns_filter.active_selection())
                 .total;
             let sc_total = snapshot.storage_classes.items.len();
 
@@ -77,8 +78,9 @@ pub fn aggregate_storage_status(
     snapshot: &StorageOverviewSnapshot,
     namespaces: &NamespaceFilterState,
 ) -> (&'static str, SemanticStatus) {
+    let ns_filter = namespaces.view_filter(WorkspaceView::StorageOverview);
     let pv = snapshot.pv_status_counts();
-    let pvc = snapshot.pvc_status_counts_for_namespaces(namespaces.active_selection());
+    let pvc = snapshot.pvc_status_counts_for_namespaces(ns_filter.active_selection());
     let sc_total = snapshot.storage_classes.items.len();
 
     if pv.failed > 0 || pvc.lost > 0 {
@@ -96,8 +98,9 @@ pub fn storage_resource_cards(
     snapshot: &StorageOverviewSnapshot,
     namespaces: &NamespaceFilterState,
 ) -> [StorageResourceCard; 3] {
+    let ns_filter = namespaces.view_filter(WorkspaceView::StorageOverview);
     let pv = snapshot.pv_status_counts();
-    let pvc = snapshot.pvc_status_counts_for_namespaces(namespaces.active_selection());
+    let pvc = snapshot.pvc_status_counts_for_namespaces(ns_filter.active_selection());
     let sc_total = snapshot.storage_classes.items.len();
     let sc_expandable = snapshot.storage_classes_expandable_count();
 
@@ -171,10 +174,10 @@ pub fn storage_resource_cards(
             danger_label: "Lost",
             danger_count: pvc.lost,
             secondary_label: None,
-            detail_subtitle: if namespaces.is_all_namespaces() {
+            detail_subtitle: if ns_filter.is_all_namespaces() {
                 "All namespaces".to_string()
             } else {
-                format!("Namespace: {}", namespaces.summary_label())
+                format!("Namespace: {}", ns_filter.summary_label())
             },
             error: snapshot.persistent_volume_claims.error.clone(),
         },
@@ -329,12 +332,13 @@ fn render_summary_toolbar(
             )
         };
 
-    let scope_note = if namespaces.is_all_namespaces() {
+    let ns_filter = namespaces.view_filter(WorkspaceView::StorageOverview);
+    let scope_note = if ns_filter.is_all_namespaces() {
         "All Namespaces (PVs & Classes cluster-scoped)".to_string()
     } else {
         format!(
             "{} (PVCs filtered; PVs & Classes cluster-scoped)",
-            namespaces.summary_label()
+            ns_filter.summary_label()
         )
     };
 
@@ -759,7 +763,10 @@ fn render_loading_state(theme: &OrbitTheme) -> AnyElement {
 }
 
 fn render_empty_state(namespaces: &NamespaceFilterState, theme: &OrbitTheme) -> AnyElement {
-    let subtitle = if namespaces.is_all_namespaces() {
+    let subtitle = if namespaces
+        .view_filter(WorkspaceView::StorageOverview)
+        .is_all_namespaces()
+    {
         "No PersistentVolumes, PersistentVolumeClaims, or StorageClasses were found in this cluster."
     } else {
         "No storage resources were found for the active namespace filter."
@@ -986,7 +993,10 @@ mod tests {
             cluster_id: Some("ctx-a".to_string()),
             ..Default::default()
         };
-        ns.toggle_namespace("prod");
+        ns.toggle_namespace_for_view(WorkspaceView::Pods, "staging");
+        assert_eq!(storage_resource_cards(&snap, &ns)[1].total, 2);
+
+        ns.toggle_namespace_for_view(WorkspaceView::StorageOverview, "prod");
 
         let cards = storage_resource_cards(&snap, &ns);
         assert_eq!(cards[0].total, 2, "PVs remain cluster-scoped");

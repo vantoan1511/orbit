@@ -94,6 +94,7 @@ pub fn filter_and_sort_security_policies<'a>(
     namespaces: &NamespaceFilterState,
     sort: Option<&SortState>,
 ) -> Vec<&'a PolicyInfo> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::SecurityOverview);
     let mut rows: Vec<&'a PolicyInfo> = policies
         .iter()
         .filter(|policy| {
@@ -102,7 +103,7 @@ pub fn filter_and_sort_security_policies<'a>(
             } else {
                 Some(policy.namespace.as_str())
             };
-            namespaces.matches_resource_namespace(ns)
+            ns_filter.matches_resource_namespace(ns)
         })
         .collect();
 
@@ -278,9 +279,10 @@ pub fn render_security_overview_view(
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
 ) -> AnyElement {
     let columns = security_policy_columns();
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::SecurityOverview);
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         0,
     );
@@ -296,13 +298,13 @@ pub fn render_security_overview_view(
     let presentation_mode = security_overview_presentation_mode(state);
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let count_label = if namespaces.is_all_namespaces() {
+    let count_label = if ns_filter.is_all_namespaces() {
         format!("{total_count} policies")
     } else {
         format!("{visible_count} of {total_count} policies")
     };
 
-    let header = render_resource_view_header(count_label, Some(namespaces), None, theme);
+    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
 
     let error_banner = if presentation_mode == SecurityOverviewPresentationMode::Table {
         state.error_message.as_ref().map(|message| {
@@ -586,12 +588,12 @@ mod tests {
         let names: Vec<&str> = all.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, vec!["alpha", "beta", "zeta"]);
 
-        ns.toggle_namespace("prod");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::SecurityOverview, "prod");
         let prod = filter_and_sort_security_policies(&policies, &ns, None);
         assert_eq!(prod.len(), 1);
         assert_eq!(prod[0].name, "zeta");
 
-        ns.select_all_namespaces();
+        ns.select_all_namespaces_for_view(crate::navigation::WorkspaceView::SecurityOverview);
         let by_violations = filter_and_sort_security_policies(
             &policies,
             &ns,

@@ -258,6 +258,19 @@ impl Configuration {
                 last_updated_at: None,
             },
             Configuration {
+                key: "selectedNamespacesByView".to_string(),
+                name: "Selected Namespaces By View".to_string(),
+                description: "Per-cluster, per-view active namespace filter selections.".to_string(),
+                datatype: "string".to_string(),
+                default_value: Some(serde_json::json!({})),
+                value: None,
+                is_confidential: false,
+                cardinality: "0..1".to_string(),
+                enable: true,
+                created_at: Some(created.clone()),
+                last_updated_at: None,
+            },
+            Configuration {
                 key: "workspaceTabs".to_string(),
                 name: "Workspace Tabs".to_string(),
                 description: "Per-cluster open workspace tabs and active tab state.".to_string(),
@@ -301,6 +314,7 @@ impl Configuration {
 }
 
 pub type SelectedNamespacesMap = HashMap<String, Vec<String>>;
+pub type SelectedNamespacesByViewMap = HashMap<String, HashMap<String, Vec<String>>>;
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -742,6 +756,15 @@ impl OrbitConfig {
             .unwrap_or_default()
     }
 
+    fn normalize_namespace_list(namespaces: Vec<String>) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        namespaces
+            .into_iter()
+            .map(|ns| ns.trim().to_string())
+            .filter(|ns| !ns.is_empty() && seen.insert(ns.clone()))
+            .collect()
+    }
+
     /// Updates or clears the persisted namespace selection for a specific cluster ID in memory.
     pub fn update_selected_namespaces_for_cluster(
         &mut self,
@@ -749,12 +772,7 @@ impl OrbitConfig {
         namespaces: Vec<String>,
     ) {
         let mut map = self.selected_namespaces_map();
-        let mut seen = std::collections::HashSet::new();
-        let cleaned: Vec<String> = namespaces
-            .into_iter()
-            .map(|ns| ns.trim().to_string())
-            .filter(|ns| !ns.is_empty() && seen.insert(ns.clone()))
-            .collect();
+        let cleaned = Self::normalize_namespace_list(namespaces);
 
         if cleaned.is_empty() {
             map.remove(cluster_id);
@@ -776,6 +794,70 @@ impl OrbitConfig {
         namespaces: Vec<String>,
     ) -> Result<(), String> {
         self.update_selected_namespaces_for_cluster(cluster_id, namespaces);
+        self.save()
+    }
+
+    /// Returns the per-cluster, per-view selected namespaces map.
+    pub fn selected_namespaces_by_view_map(&self) -> SelectedNamespacesByViewMap {
+        self.values
+            .get("selectedNamespacesByView")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default()
+    }
+
+    /// Returns the persisted namespace selection for a specific cluster ID and view ID.
+    /// An empty vector represents "All Namespaces".
+    pub fn selected_namespaces_for_cluster_view(
+        &self,
+        cluster_id: &str,
+        view_id: &str,
+    ) -> Vec<String> {
+        self.selected_namespaces_by_view_map()
+            .get(cluster_id)
+            .and_then(|views| views.get(view_id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Updates or clears the persisted namespace selection for a specific cluster ID and view ID in memory.
+    pub fn update_selected_namespaces_for_cluster_view(
+        &mut self,
+        cluster_id: &str,
+        view_id: &str,
+        namespaces: Vec<String>,
+    ) {
+        let mut map = self.selected_namespaces_by_view_map();
+        let cleaned = Self::normalize_namespace_list(namespaces);
+
+        if cleaned.is_empty() {
+            if let Some(views) = map.get_mut(cluster_id) {
+                views.remove(view_id);
+                if views.is_empty() {
+                    map.remove(cluster_id);
+                }
+            }
+        } else {
+            map.entry(cluster_id.to_string())
+                .or_default()
+                .insert(view_id.to_string(), cleaned);
+        }
+
+        if map.is_empty() {
+            self.values.remove("selectedNamespacesByView");
+        } else if let Ok(v) = serde_json::to_value(map) {
+            self.values
+                .insert("selectedNamespacesByView".to_string(), v);
+        }
+    }
+
+    /// Updates and saves the persisted namespace selection for a specific cluster ID and view ID.
+    pub fn set_selected_namespaces_for_cluster_view(
+        &mut self,
+        cluster_id: &str,
+        view_id: &str,
+        namespaces: Vec<String>,
+    ) -> Result<(), String> {
+        self.update_selected_namespaces_for_cluster_view(cluster_id, view_id, namespaces);
         self.save()
     }
 
@@ -1676,6 +1758,81 @@ mod tests {
         assert!(!reloaded_after_clear
             .values
             .contains_key("selectedNamespaces"));
+    }
+
+    #[test]
+    fn test_selected_namespaces_by_view_in_system_definitions_and_roundtrip() {
+        let _guard = TestConfigDirGuard::new("selected_namespaces_by_view");
+        let defs = Configuration::system_definitions();
+        let cfg = defs
+            .iter()
+            .find(|c| c.key == "selectedNamespacesByView")
+            .expect("selectedNamespacesByView must exist");
+        assert!(cfg.enable);
+        assert_eq!(cfg.datatype, "string");
+        assert_eq!(cfg.cardinality, "0..1");
+        assert_eq!(cfg.default_value, Some(serde_json::json!({})));
+
+        let mut config = OrbitConfig::default();
+        config
+            .set_selected_namespaces_for_cluster_view(
+                "prod-ctx",
+                "workloads-pods",
+                vec![
+                    "default".to_string(),
+                    "prod".to_string(),
+                    "default".to_string(),
+                    "  ".to_string(),
+                ],
+            )
+            .expect("save pods should succeed");
+        config
+            .set_selected_namespaces_for_cluster_view(
+                "prod-ctx",
+                "workloads-deployments",
+                vec!["staging".to_string()],
+            )
+            .expect("save deployments should succeed");
+
+        let reloaded = OrbitConfig::load();
+        assert_eq!(
+            reloaded.selected_namespaces_for_cluster_view("prod-ctx", "workloads-pods"),
+            vec!["default".to_string(), "prod".to_string()]
+        );
+        assert_eq!(
+            reloaded.selected_namespaces_for_cluster_view("prod-ctx", "workloads-deployments"),
+            vec!["staging".to_string()]
+        );
+        assert!(reloaded
+            .selected_namespaces_for_cluster_view("dev-ctx", "workloads-pods")
+            .is_empty());
+
+        let mut cleared = reloaded;
+        cleared
+            .set_selected_namespaces_for_cluster_view("prod-ctx", "workloads-pods", Vec::new())
+            .expect("clear pods should succeed");
+        let reloaded_partial = OrbitConfig::load();
+        assert!(reloaded_partial
+            .selected_namespaces_for_cluster_view("prod-ctx", "workloads-pods")
+            .is_empty());
+        assert_eq!(
+            reloaded_partial
+                .selected_namespaces_for_cluster_view("prod-ctx", "workloads-deployments"),
+            vec!["staging".to_string()]
+        );
+
+        let mut cleared_all = reloaded_partial;
+        cleared_all
+            .set_selected_namespaces_for_cluster_view(
+                "prod-ctx",
+                "workloads-deployments",
+                Vec::new(),
+            )
+            .expect("clear deployments should succeed");
+        let reloaded_after_clear = OrbitConfig::load();
+        assert!(!reloaded_after_clear
+            .values
+            .contains_key("selectedNamespacesByView"));
     }
 
     #[test]

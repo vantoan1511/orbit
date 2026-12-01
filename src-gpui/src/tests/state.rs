@@ -376,19 +376,35 @@ fn sample_namespace(name: &str, is_system: bool) -> NamespaceInfo {
 #[test]
 fn test_namespace_filter_state_tracks_generation_persists_per_cluster_and_prunes_stale_names() {
     let mut config = OrbitConfig::default();
-    config.update_selected_namespaces_for_cluster(
+    config.update_selected_namespaces_for_cluster_view(
         "ctx-a",
+        WorkspaceView::Pods.id(),
         vec!["default".to_string(), "deleted-ns".to_string()],
     );
-    config.update_selected_namespaces_for_cluster("ctx-b", vec!["kube-system".to_string()]);
+    config.update_selected_namespaces_for_cluster_view(
+        "ctx-a",
+        WorkspaceView::Deployments.id(),
+        vec!["payments".to_string(), "deleted-ns".to_string()],
+    );
+    config.update_selected_namespaces_for_cluster_view(
+        "ctx-b",
+        WorkspaceView::Pods.id(),
+        vec!["kube-system".to_string()],
+    );
 
     let mut ns_state = NamespaceFilterState::from_config(&config);
     assert_eq!(
-        ns_state.selected_by_cluster.get("ctx-a"),
+        ns_state
+            .selected_by_view
+            .get("ctx-a")
+            .and_then(|views| views.get(WorkspaceView::Pods.id())),
         Some(&vec!["default".to_string(), "deleted-ns".to_string()])
     );
     assert_eq!(
-        ns_state.selected_by_cluster.get("ctx-b"),
+        ns_state
+            .selected_by_view
+            .get("ctx-b")
+            .and_then(|views| views.get(WorkspaceView::Pods.id())),
         Some(&vec!["kube-system".to_string()])
     );
 
@@ -407,10 +423,32 @@ fn test_namespace_filter_state_tracks_generation_persists_per_cluster_and_prunes
         sample_namespace("kube-system", true),
         sample_namespace("payments", false),
     ];
-    let (applied, pruned) = ns_state.apply_loaded("ctx-a", 1, ns_list.clone());
+    let (applied, mut pruned) = ns_state.apply_loaded("ctx-a", 1, ns_list.clone());
     assert!(applied);
-    assert_eq!(pruned, Some(vec!["default".to_string()]));
-    assert_eq!(ns_state.active_selection(), &["default".to_string()]);
+    pruned.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        pruned,
+        vec![
+            (
+                WorkspaceView::Deployments.id().to_string(),
+                vec!["payments".to_string()]
+            ),
+            (
+                WorkspaceView::Pods.id().to_string(),
+                vec!["default".to_string()]
+            ),
+        ]
+    );
+    assert_eq!(
+        ns_state.view_filter(WorkspaceView::Pods).active_selection(),
+        &["default".to_string()]
+    );
+    assert_eq!(
+        ns_state
+            .view_filter(WorkspaceView::Deployments)
+            .active_selection(),
+        &["payments".to_string()]
+    );
 
     let cmd_b = ns_state.begin_load_for_cluster("ctx-b");
     assert_eq!(
@@ -420,10 +458,16 @@ fn test_namespace_filter_state_tracks_generation_persists_per_cluster_and_prunes
             generation: 2,
         }
     );
-    assert_eq!(ns_state.apply_loaded("ctx-a", 1, ns_list), (false, None));
-    assert_eq!(ns_state.active_selection(), &["kube-system".to_string()]);
+    assert_eq!(ns_state.apply_loaded("ctx-a", 1, ns_list), (false, Vec::new()));
     assert_eq!(
-        ns_state.selected_by_cluster.get("ctx-a"),
+        ns_state.view_filter(WorkspaceView::Pods).active_selection(),
+        &["kube-system".to_string()]
+    );
+    assert_eq!(
+        ns_state
+            .selected_by_view
+            .get("ctx-a")
+            .and_then(|views| views.get(WorkspaceView::Pods.id())),
         Some(&vec!["default".to_string()])
     );
 }
@@ -440,31 +484,80 @@ fn test_namespace_filter_state_multi_select_search_and_resource_matching() {
     ];
     ns_state.apply_loaded("ctx-a", 1, ns_list);
 
-    assert!(ns_state.is_all_namespaces());
-    assert_eq!(ns_state.summary_label(), "All Namespaces");
-    assert!(ns_state.matches_resource_namespace(Some("payments")));
-    assert!(ns_state.matches_resource_namespace(None));
+    let initial_pods_rev = ns_state.selection_revision_for_view(WorkspaceView::Pods);
+    let initial_deployments_rev = ns_state.selection_revision_for_view(WorkspaceView::Deployments);
 
+    let pods_filter = ns_state.view_filter(WorkspaceView::Pods);
+    assert!(pods_filter.is_all_namespaces());
+    assert_eq!(pods_filter.summary_label(), "All Namespaces");
+    assert!(pods_filter.matches_resource_namespace(Some("payments")));
+    assert!(pods_filter.matches_resource_namespace(None));
+
+    // Mutating Pods does not affect Deployments or its revision
     assert_eq!(
-        ns_state.toggle_namespace("payments"),
+        ns_state.toggle_namespace_for_view(WorkspaceView::Pods, "payments"),
         Some(vec!["payments".to_string()])
     );
-    assert_eq!(ns_state.summary_label(), "payments");
-    assert!(ns_state.matches_resource_namespace(Some("payments")));
-    assert!(!ns_state.matches_resource_namespace(Some("default")));
-    assert!(!ns_state.matches_resource_namespace(None));
+    assert_ne!(
+        ns_state.selection_revision_for_view(WorkspaceView::Pods),
+        initial_pods_rev
+    );
+    assert_eq!(
+        ns_state.selection_revision_for_view(WorkspaceView::Deployments),
+        initial_deployments_rev
+    );
+    assert!(ns_state
+        .view_filter(WorkspaceView::Deployments)
+        .is_all_namespaces());
+
+    let pods_filter = ns_state.view_filter(WorkspaceView::Pods);
+    assert_eq!(pods_filter.summary_label(), "payments");
+    assert!(pods_filter.matches_resource_namespace(Some("payments")));
+    assert!(!pods_filter.matches_resource_namespace(Some("default")));
+    assert!(!pods_filter.matches_resource_namespace(None));
 
     assert_eq!(
-        ns_state.toggle_namespace("default"),
+        ns_state.toggle_namespace_for_view(WorkspaceView::Pods, "default"),
         Some(vec!["payments".to_string(), "default".to_string()])
     );
-    assert_eq!(ns_state.summary_label(), "payments +1");
-    assert!(ns_state.matches_resource_namespace(Some("payments")));
-    assert!(ns_state.matches_resource_namespace(Some("default")));
+    assert_eq!(
+        ns_state.view_filter(WorkspaceView::Pods).summary_label(),
+        "payments +1"
+    );
 
-    assert_eq!(ns_state.select_all_namespaces(), Some(Vec::new()));
-    assert!(ns_state.is_all_namespaces());
-    assert_eq!(ns_state.summary_label(), "All Namespaces");
+    assert_eq!(
+        ns_state.set_single_namespace_for_view(WorkspaceView::Deployments, "monitoring"),
+        Some(vec!["monitoring".to_string()])
+    );
+    assert_eq!(
+        ns_state
+            .view_filter(WorkspaceView::Deployments)
+            .active_selection(),
+        &["monitoring".to_string()]
+    );
+
+    // Non-namespaced views ignore mutations and always return empty filter
+    assert_eq!(
+        ns_state.toggle_namespace_for_view(WorkspaceView::Nodes, "default"),
+        None
+    );
+    assert!(ns_state.view_filter(WorkspaceView::Nodes).is_all_namespaces());
+    assert!(ns_state
+        .view_filter(WorkspaceView::Overview)
+        .is_all_namespaces());
+    assert_eq!(ns_state.selection_revision_for_view(WorkspaceView::Nodes), 0);
+
+    assert_eq!(
+        ns_state.select_all_namespaces_for_view(WorkspaceView::Pods),
+        Some(Vec::new())
+    );
+    assert!(ns_state.view_filter(WorkspaceView::Pods).is_all_namespaces());
+    assert_eq!(
+        ns_state
+            .view_filter(WorkspaceView::Deployments)
+            .active_selection(),
+        &["monitoring".to_string()]
+    );
 
     assert!(ns_state.handle_search_key("p", Some("P")));
     assert!(ns_state.handle_search_key("a", Some("a")));
@@ -479,6 +572,15 @@ fn test_namespace_filter_state_multi_select_search_and_resource_matching() {
         .map(|ns| ns.name.as_str())
         .collect();
     assert_eq!(filtered, vec!["payments"]);
+
+    // Disconnect invalidates revisions while preserving persisted selections
+    let rev_before_disconnect = ns_state.selection_revision_for_view(WorkspaceView::Deployments);
+    ns_state.reset_for_disconnected();
+    assert_ne!(
+        ns_state.selection_revision_for_view(WorkspaceView::Deployments),
+        rev_before_disconnect
+    );
+    assert!(ns_state.selected_by_view.contains_key("ctx-a"));
 }
 
 fn sample_deployment(name: &str, namespace: &str) -> DeploymentInfo {
@@ -3524,14 +3626,19 @@ fn macro_generated_list_states_preserve_generation_guard_and_reset() {
 #[test]
 fn workspace_resources_state_from_config_hydrates_namespace_selection() {
     let mut config = OrbitConfig::default();
-    config.update_selected_namespaces_for_cluster(
+    config.update_selected_namespaces_for_cluster_view(
         "ctx-prod",
+        WorkspaceView::Pods.id(),
         vec!["payments".to_string(), "checkout".to_string()],
     );
 
     let resources = WorkspaceResourcesState::from_config(&config);
     assert_eq!(
-        resources.namespaces.selected_by_cluster.get("ctx-prod"),
+        resources
+            .namespaces
+            .selected_by_view
+            .get("ctx-prod")
+            .and_then(|views| views.get(WorkspaceView::Pods.id())),
         Some(&vec!["payments".to_string(), "checkout".to_string()])
     );
     assert_eq!(resources.overview.status, OverviewLoadStatus::Idle);

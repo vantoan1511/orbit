@@ -44,7 +44,7 @@ use orbit_core::kubernetes::models::{ContainerImageInfo, EventInfo};
 use crate::components::status_badge::{StatusBadgeVariant, render_status_badge_from_str};
 use crate::components::tooltip::TextTooltip;
 use crate::icons::render_icon;
-use crate::state::NamespaceFilterState;
+use crate::state::ViewNamespaceFilter;
 use crate::theme::{OrbitTheme, apply_text_step};
 
 pub fn parse_age_seconds(age: &str) -> u64 {
@@ -183,20 +183,22 @@ pub fn render_images_cell(id: ElementId, images: &[String], theme: &OrbitTheme) 
 
 pub fn render_resource_view_header(
     count_label: impl Into<SharedString>,
-    namespaces: Option<&NamespaceFilterState>,
+    namespace_filter: Option<ViewNamespaceFilter<'_>>,
     extra_controls: Option<AnyElement>,
     theme: &OrbitTheme,
 ) -> AnyElement {
-    let namespace_chip = namespaces.filter(|ns| !ns.is_all_namespaces()).map(|ns| {
-        apply_text_step(div(), theme.typography.size_xs)
-            .px_2()
-            .py_0p5()
-            .rounded(theme.style.radius_control)
-            .bg(theme.accent.soft)
-            .text_color(theme.accent.accent)
-            .font_weight(FontWeight::MEDIUM)
-            .child(format!("Namespace: {}", ns.summary_label()))
-    });
+    let namespace_chip = namespace_filter
+        .filter(|ns| !ns.is_all_namespaces())
+        .map(|ns| {
+            apply_text_step(div(), theme.typography.size_xs)
+                .px_2()
+                .py_0p5()
+                .rounded(theme.style.radius_control)
+                .bg(theme.accent.soft)
+                .text_color(theme.accent.accent)
+                .font_weight(FontWeight::MEDIUM)
+                .child(format!("Namespace: {}", ns.summary_label()))
+        });
 
     div()
         .w_full()

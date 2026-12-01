@@ -271,6 +271,11 @@ impl WorkspaceTab {
     pub fn is_ephemeral(&self) -> bool {
         matches!(self, Self::Logs(_) | Self::Edit(_))
     }
+
+    pub fn supports_namespace_filter(&self) -> bool {
+        self.as_view()
+            .is_some_and(WorkspaceView::supports_namespace_filter)
+    }
 }
 
 impl From<WorkspaceView> for WorkspaceTab {
@@ -313,6 +318,39 @@ impl WorkspaceView {
 
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|view| view.id() == id)
+    }
+
+    pub const fn supports_namespace_filter(self) -> bool {
+        match self {
+            Self::Events
+            | Self::WorkloadsOverview
+            | Self::Pods
+            | Self::Deployments
+            | Self::StatefulSets
+            | Self::DaemonSets
+            | Self::ReplicaSets
+            | Self::Jobs
+            | Self::CronJobs
+            | Self::Hpas
+            | Self::Services
+            | Self::Ingresses
+            | Self::StorageOverview
+            | Self::PersistentVolumeClaims
+            | Self::ConfigMaps
+            | Self::Secrets
+            | Self::SecurityOverview
+            | Self::NetworkPolicies
+            | Self::PodSecurity
+            | Self::ResourceQuotas => true,
+            Self::Overview
+            | Self::Nodes
+            | Self::Namespaces
+            | Self::PortForward
+            | Self::PersistentVolumes
+            | Self::StorageClasses
+            | Self::AdmissionWebhooks
+            | Self::Settings => false,
+        }
     }
 
     pub const fn id(self) -> &'static str {
@@ -958,5 +996,64 @@ mod tests {
         settings.on_cluster_disconnected();
         assert_eq!(settings.active_view, WorkspaceView::Settings);
         assert_eq!(settings.active_category, SidebarCategory::Workloads);
+    }
+
+    #[test]
+    fn test_supports_namespace_filter_for_views_and_tabs() {
+        let namespaced = [
+            WorkspaceView::Events,
+            WorkspaceView::WorkloadsOverview,
+            WorkspaceView::Pods,
+            WorkspaceView::Deployments,
+            WorkspaceView::StatefulSets,
+            WorkspaceView::DaemonSets,
+            WorkspaceView::ReplicaSets,
+            WorkspaceView::Jobs,
+            WorkspaceView::CronJobs,
+            WorkspaceView::Hpas,
+            WorkspaceView::Services,
+            WorkspaceView::Ingresses,
+            WorkspaceView::StorageOverview,
+            WorkspaceView::PersistentVolumeClaims,
+            WorkspaceView::ConfigMaps,
+            WorkspaceView::Secrets,
+            WorkspaceView::SecurityOverview,
+            WorkspaceView::NetworkPolicies,
+            WorkspaceView::PodSecurity,
+            WorkspaceView::ResourceQuotas,
+        ];
+        let non_namespaced = [
+            WorkspaceView::Overview,
+            WorkspaceView::Nodes,
+            WorkspaceView::Namespaces,
+            WorkspaceView::PortForward,
+            WorkspaceView::PersistentVolumes,
+            WorkspaceView::StorageClasses,
+            WorkspaceView::AdmissionWebhooks,
+            WorkspaceView::Settings,
+        ];
+
+        assert_eq!(namespaced.len() + non_namespaced.len(), WorkspaceView::ALL.len());
+        for view in namespaced {
+            assert!(view.supports_namespace_filter(), "{:?} should support namespace filter", view);
+            assert!(WorkspaceTab::View(view).supports_namespace_filter());
+        }
+        for view in non_namespaced {
+            assert!(!view.supports_namespace_filter(), "{:?} should not support namespace filter", view);
+            assert!(!WorkspaceTab::View(view).supports_namespace_filter());
+        }
+
+        assert!(!WorkspaceTab::Logs(LogsTabTarget {
+            kind: "Pod".to_string(),
+            namespace: "default".to_string(),
+            name: "api-0".to_string(),
+        })
+        .supports_namespace_filter());
+        assert!(!WorkspaceTab::Edit(EditTabTarget {
+            kind: "Deployment".to_string(),
+            namespace: Some("default".to_string()),
+            name: "api".to_string(),
+        })
+        .supports_namespace_filter());
     }
 }

@@ -21,6 +21,7 @@ test('CONFIG_KEYS defines all well-known configuration keys', () => {
   assert.equal(CONFIG_KEYS.NOTIFICATION_PREFERENCES, 'notificationPreferences')
   assert.equal(CONFIG_KEYS.PROXY_SETTINGS, 'proxySettings')
   assert.equal(CONFIG_KEYS.SELECTED_NAMESPACES, 'selectedNamespaces')
+  assert.equal(CONFIG_KEYS.SELECTED_NAMESPACES_BY_VIEW, 'selectedNamespacesByView')
 })
 
 test('isGeneralConfigKey filters out specialized keys', async () => {
@@ -33,6 +34,7 @@ test('isGeneralConfigKey filters out specialized keys', async () => {
   assert.ok(SPECIALIZED_CONFIG_KEYS.includes('notificationPreferences'))
   assert.ok(SPECIALIZED_CONFIG_KEYS.includes('proxySettings'))
   assert.ok(SPECIALIZED_CONFIG_KEYS.includes('selectedNamespaces'))
+  assert.ok(SPECIALIZED_CONFIG_KEYS.includes('selectedNamespacesByView'))
 
   assert.equal(isGeneralConfigKey('maxLogFiles'), true)
   assert.equal(isGeneralConfigKey('customKubeconfigPaths'), true)
@@ -46,6 +48,7 @@ test('isGeneralConfigKey filters out specialized keys', async () => {
   assert.equal(isGeneralConfigKey('notificationPreferences'), false)
   assert.equal(isGeneralConfigKey('proxySettings'), false)
   assert.equal(isGeneralConfigKey('selectedNamespaces'), false)
+  assert.equal(isGeneralConfigKey('selectedNamespacesByView'), false)
 })
 
 test('DEFAULT_NOTIFICATION_PREFERENCES and DEFAULT_PROXY_SETTINGS define canonical defaults', () => {

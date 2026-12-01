@@ -159,6 +159,7 @@ async fn test_handle_bridge_command_save_namespace_selection_persists_to_config(
     handle_bridge_command(
         ClusterBridgeCommand::SaveNamespaceSelection {
             cluster_id: "ctx-a".to_string(),
+            view_id: "workloads-pods".to_string(),
             namespaces: vec!["payments".to_string()],
         },
         &manager,
@@ -168,7 +169,7 @@ async fn test_handle_bridge_command_save_namespace_selection_persists_to_config(
 
     let reloaded = OrbitConfig::load();
     assert_eq!(
-        reloaded.selected_namespaces_for_cluster("ctx-a"),
+        reloaded.selected_namespaces_for_cluster_view("ctx-a", "workloads-pods"),
         vec!["payments".to_string()]
     );
 }

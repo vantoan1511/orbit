@@ -248,8 +248,12 @@ pub fn build_command_palette_items(
     clusters: &[ClusterInfo],
     active_cluster_id: Option<&str>,
     namespaces: &NamespaceFilterState,
+    active_view: Option<WorkspaceView>,
 ) -> Vec<CommandPaletteItem> {
     let mut items = Vec::new();
+    let active_ns_filter = active_view
+        .filter(|view| view.supports_namespace_filter())
+        .map(|view| namespaces.view_filter(view));
     let sidebar_shortcut = if cfg!(target_os = "macos") {
         "⌘B"
     } else {
@@ -323,8 +327,10 @@ pub fn build_command_palette_items(
         });
     }
 
-    // 3. Namespaces (when connected)
-    if active_cluster_id.is_some() {
+    // 3. Namespaces (when connected and active view supports namespace filtering)
+    if active_cluster_id.is_some()
+        && let Some(ns_filter) = active_ns_filter
+    {
         items.push(CommandPaletteItem {
             id: SharedString::from("cmd-ns-all"),
             category: CommandPaletteCategory::Namespace,
@@ -333,11 +339,11 @@ pub fn build_command_palette_items(
             keywords: vec!["ns".to_string(), "namespace".to_string(), "all".to_string()],
             icon: Icon::FolderOpen,
             shortcut: None,
-            is_active: namespaces.is_all_namespaces(),
+            is_active: ns_filter.is_all_namespaces(),
             action: CommandPaletteAction::SelectAllNamespaces,
         });
 
-        let selected_ns = namespaces.active_selection();
+        let selected_ns = ns_filter.active_selection();
         for ns in &namespaces.namespaces {
             let is_selected = selected_ns.iter().any(|s| s == &ns.name);
             items.push(CommandPaletteItem {
@@ -416,7 +422,7 @@ pub fn build_command_palette_items(
             action: CommandPaletteAction::DisconnectCluster,
         });
     }
-    if !namespaces.is_all_namespaces() {
+    if active_ns_filter.is_some_and(|f| !f.is_all_namespaces()) {
         items.push(CommandPaletteItem {
             id: SharedString::from("cmd-action-clear-ns"),
             category: CommandPaletteCategory::Action,
@@ -777,7 +783,8 @@ mod tests {
             sample_cluster("prod-ctx", "Production"),
             sample_cluster("dev-ctx", "Development"),
         ];
-        let ns_state = NamespaceFilterState {
+        let mut ns_state = NamespaceFilterState {
+            cluster_id: Some("prod-ctx".to_string()),
             namespaces: vec![
                 sample_namespace("default"),
                 sample_namespace("kube-system"),
@@ -785,8 +792,14 @@ mod tests {
             ],
             ..Default::default()
         };
+        ns_state.toggle_namespace_for_view(WorkspaceView::Pods, "payments");
 
-        let catalog = build_command_palette_items(&clusters, Some("prod-ctx"), &ns_state);
+        let catalog = build_command_palette_items(
+            &clusters,
+            Some("prod-ctx"),
+            &ns_state,
+            Some(WorkspaceView::Pods),
+        );
         assert!(
             catalog
                 .iter()
@@ -828,11 +841,59 @@ mod tests {
                 .iter()
                 .any(|i| i.action == CommandPaletteAction::OpenSettings)
         );
+        assert!(
+            catalog
+                .iter()
+                .any(|i| i.action == CommandPaletteAction::ToggleNamespace("payments".to_string())
+                    && i.is_active)
+        );
+        assert!(
+            catalog
+                .iter()
+                .any(|i| i.action == CommandPaletteAction::ClearNamespaceFilter)
+        );
+
+        // Switching to Deployments reflects Deployments' independent selection (All Namespaces)
+        let deployments_catalog = build_command_palette_items(
+            &clusters,
+            Some("prod-ctx"),
+            &ns_state,
+            Some(WorkspaceView::Deployments),
+        );
+        assert!(
+            deployments_catalog
+                .iter()
+                .any(|i| i.action == CommandPaletteAction::SelectAllNamespaces && i.is_active)
+        );
+        assert!(
+            !deployments_catalog
+                .iter()
+                .any(|i| i.action == CommandPaletteAction::ClearNamespaceFilter)
+        );
+
+        // Non-namespaced views omit Namespace category items altogether
+        for view in [
+            Some(WorkspaceView::Nodes),
+            Some(WorkspaceView::Namespaces),
+            Some(WorkspaceView::Overview),
+            None,
+        ] {
+            let scoped_catalog =
+                build_command_palette_items(&clusters, Some("prod-ctx"), &ns_state, view);
+            assert!(
+                !scoped_catalog
+                    .iter()
+                    .any(|i| i.category == CommandPaletteCategory::Namespace),
+                "Namespace items must be omitted for {:?}",
+                view
+            );
+        }
     }
 
     #[test]
     fn test_command_palette_keyboard_navigation_and_filtering_transitions() {
-        let catalog = build_command_palette_items(&[], None, &NamespaceFilterState::default());
+        let catalog =
+            build_command_palette_items(&[], None, &NamespaceFilterState::default(), None);
         let mut state = CommandPaletteState::default();
         state.open();
         assert!(state.is_open);
@@ -897,7 +958,8 @@ mod tests {
             "Tab picker must not return standalone Logs view entries"
         );
 
-        let catalog = build_command_palette_items(&[], None, &NamespaceFilterState::default());
+        let catalog =
+            build_command_palette_items(&[], None, &NamespaceFilterState::default(), None);
         let mut palette = CommandPaletteState::default();
         palette.open();
         palette.query = "logs".to_string();

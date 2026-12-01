@@ -169,9 +169,10 @@ pub fn filter_and_sort_jobs<'a>(
     namespaces: &NamespaceFilterState,
     sort: Option<&SortState>,
 ) -> Vec<&'a JobInfo> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Jobs);
     let mut rows: Vec<&'a JobInfo> = jobs
         .iter()
-        .filter(|job| namespaces.matches_resource_namespace(Some(&job.namespace)))
+        .filter(|job| ns_filter.matches_resource_namespace(Some(&job.namespace)))
         .collect();
     sort_rows_stable(&mut rows, sort, |a, b, col_id| {
         compare_jobs_by_col(a, b, col_id)
@@ -321,9 +322,10 @@ pub fn render_jobs_view(
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
 ) -> AnyElement {
     let columns = job_columns();
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Jobs);
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         0,
     );
@@ -338,13 +340,13 @@ pub fn render_jobs_view(
     let is_loading = state.status == JobsLoadStatus::Loading;
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let count_label = if namespaces.is_all_namespaces() {
+    let count_label = if ns_filter.is_all_namespaces() {
         format!("{total_count} jobs")
     } else {
         format!("{visible_count} of {total_count} jobs")
     };
 
-    let header = render_resource_view_header(count_label, Some(namespaces), None, theme);
+    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
 
     let error_banner = state.error_message.as_ref().map(|message| {
         render_resource_error_banner(
@@ -674,7 +676,7 @@ mod tests {
         );
 
         // Single namespace filter
-        ns.toggle_namespace("prod");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::Jobs, "prod");
         let by_name_asc = SortState {
             column_id: "name".to_string(),
             direction: SortDirection::Asc,
@@ -686,7 +688,7 @@ mod tests {
         );
 
         // Multiple namespaces filter
-        ns.toggle_namespace("data");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::Jobs, "data");
         let multi = filter_and_sort_jobs(&items, &ns, Some(&by_name_asc));
         assert_eq!(multi.len(), 3);
 

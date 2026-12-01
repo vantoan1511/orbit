@@ -127,11 +127,12 @@ pub fn filter_and_sort_hpas<'a>(
     search: &str,
     sort: Option<&SortState>,
 ) -> Vec<&'a HpaInfo> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Hpas);
     let query = search.trim().to_ascii_lowercase();
     let mut rows: Vec<&'a HpaInfo> = hpas
         .iter()
         .filter(|hpa| {
-            if !namespaces.matches_resource_namespace(Some(&hpa.namespace)) {
+            if !ns_filter.matches_resource_namespace(Some(&hpa.namespace)) {
                 return false;
             }
             if query.is_empty() {
@@ -306,9 +307,10 @@ pub fn render_hpas_view(
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
 ) -> AnyElement {
     let columns = hpa_columns();
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Hpas);
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         0,
     );
@@ -324,13 +326,13 @@ pub fn render_hpas_view(
     let presentation_mode = hpas_presentation_mode(state);
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let count_label = if namespaces.is_all_namespaces() {
+    let count_label = if ns_filter.is_all_namespaces() {
         format!("{total_count} HPAs")
     } else {
         format!("{visible_count} of {total_count} HPAs")
     };
 
-    let header = render_resource_view_header(count_label, Some(namespaces), None, theme);
+    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
 
     let error_banner = if presentation_mode == HpasPresentationMode::Table {
         state.error_message.as_ref().map(|message| {
@@ -664,7 +666,7 @@ mod tests {
         let names: Vec<&str> = all.iter().map(|h| h.name.as_str()).collect();
         assert_eq!(names, vec!["api-hpa", "web-hpa", "worker-hpa"]);
 
-        ns.toggle_namespace("prod");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::Hpas, "prod");
         let prod_only = filter_and_sort_hpas(&hpas, &ns, "", None);
         assert_eq!(prod_only.len(), 2);
 

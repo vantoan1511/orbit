@@ -153,10 +153,11 @@ pub fn filter_and_sort_services_with_filters<'a>(
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty() && s != "all");
 
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Services);
     let mut rows: Vec<&'a ServiceInfo> = services
         .iter()
         .filter(|svc| {
-            namespaces.matches_resource_namespace(Some(&svc.namespace))
+            ns_filter.matches_resource_namespace(Some(&svc.namespace))
                 && type_filter.matches(&svc.r#type)
                 && extra_type
                     .as_deref()
@@ -398,9 +399,10 @@ pub fn cached_filtered_services(
     state: &ServicesState,
     namespaces: &NamespaceFilterState,
 ) -> Rc<Vec<ServiceInfo>> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Services);
     let key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         state.type_filter as u64,
     );
@@ -432,6 +434,7 @@ pub fn render_services_view(
     enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = service_columns();
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Services);
     let filtered_rows = cached_filtered_services(state, namespaces);
     let total_count = state.services.len();
     let visible_count = filtered_rows.len();
@@ -439,7 +442,7 @@ pub fn render_services_view(
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
     let on_type_filter_rc: super::ValueCallback<ServiceTypeFilter> = Rc::new(on_type_filter);
 
-    let count_label = if namespaces.is_all_namespaces() && state.type_filter == ServiceTypeFilter::All
+    let count_label = if ns_filter.is_all_namespaces() && state.type_filter == ServiceTypeFilter::All
     {
         format!("{total_count} services")
     } else {
@@ -489,7 +492,7 @@ pub fn render_services_view(
 
     let header = render_resource_view_header(
         count_label,
-        Some(namespaces),
+        Some(ns_filter),
         if enhancements.is_some() {
             None
         } else {
@@ -867,7 +870,12 @@ mod tests {
                 },
             ],
         );
-        ns.toggle_namespace("prod");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::Pods, "staging");
+        assert_eq!(
+            filter_and_sort_services(&services, &ns, ServiceTypeFilter::All, None).len(),
+            3
+        );
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::Services, "prod");
 
         let filtered = filter_and_sort_services(
             &services,

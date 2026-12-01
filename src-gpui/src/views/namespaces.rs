@@ -200,7 +200,6 @@ fn render_namespace_cell(
 pub fn build_namespace_context_menu_entries(
     _ns: &NamespaceInfo,
     on_copy_name: impl 'static + Fn(&mut Window, &mut App),
-    on_filter_namespace: impl 'static + Fn(&mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
     on_view_yaml: impl 'static + Fn(&mut Window, &mut App),
@@ -212,11 +211,6 @@ pub fn build_namespace_context_menu_entries(
             ContextMenuItem::new("copy-name", "Copy Name")
                 .icon(Icon::Copy)
                 .on_select(on_copy_name),
-        ),
-        ContextMenuEntry::Item(
-            ContextMenuItem::new("filter-namespace", "Filter by Namespace")
-                .icon(Icon::Filter)
-                .on_select(on_filter_namespace),
         ),
         ContextMenuEntry::Item(
             ContextMenuItem::new("refresh", "Refresh")
@@ -607,7 +601,13 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
-            |_, _| {},
+        );
+        assert!(
+            !entries.iter().any(|e| matches!(
+                e,
+                ContextMenuEntry::Item(item) if item.id.as_ref() == "filter-namespace"
+            )),
+            "filter-namespace must not appear on cluster-scoped Namespaces view"
         );
         let delete_item = entries
             .iter()

@@ -124,9 +124,10 @@ pub fn filter_and_sort_daemonsets<'a>(
     namespaces: &NamespaceFilterState,
     sort: Option<&SortState>,
 ) -> Vec<&'a DaemonSetInfo> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::DaemonSets);
     let mut rows: Vec<&'a DaemonSetInfo> = daemonsets
         .iter()
-        .filter(|ds| namespaces.matches_resource_namespace(Some(&ds.namespace)))
+        .filter(|ds| ns_filter.matches_resource_namespace(Some(&ds.namespace)))
         .collect();
     sort_rows_stable(&mut rows, sort, |a, b, col_id| {
         compare_daemonsets_by_col(a, b, col_id)
@@ -292,9 +293,10 @@ pub fn render_daemonsets_view(
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
 ) -> AnyElement {
     let columns = daemonset_columns();
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::DaemonSets);
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         0,
     );
@@ -309,13 +311,13 @@ pub fn render_daemonsets_view(
     let is_loading = state.status == DaemonSetsLoadStatus::Loading;
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let count_label = if namespaces.is_all_namespaces() {
+    let count_label = if ns_filter.is_all_namespaces() {
         format!("{total_count} daemonsets")
     } else {
         format!("{visible_count} of {total_count} daemonsets")
     };
 
-    let header = render_resource_view_header(count_label, Some(namespaces), None, theme);
+    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
 
     let error_banner = state.error_message.as_ref().map(|message| {
         render_resource_error_banner(
@@ -650,7 +652,7 @@ mod tests {
         );
 
         // Single namespace filter
-        ns.toggle_namespace("logging");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::DaemonSets, "logging");
         let by_name = SortState {
             column_id: "name".to_string(),
             direction: SortDirection::Asc,
@@ -662,7 +664,7 @@ mod tests {
         );
 
         // Multiple namespaces filter
-        ns.toggle_namespace("monitoring");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::DaemonSets, "monitoring");
         let multi = filter_and_sort_daemonsets(&items, &ns, Some(&by_name));
         assert_eq!(multi.len(), 3);
 

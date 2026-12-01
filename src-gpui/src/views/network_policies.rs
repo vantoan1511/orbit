@@ -104,11 +104,12 @@ pub fn filter_and_sort_network_policies<'a>(
     namespaces: &NamespaceFilterState,
     sort: Option<&SortState>,
 ) -> Vec<&'a PolicyInfo> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::NetworkPolicies);
     let mut rows: Vec<&'a PolicyInfo> = policies
         .iter()
         .filter(|policy| {
             is_network_policy(policy)
-                && namespaces.matches_resource_namespace(Some(&policy.namespace))
+                && ns_filter.matches_resource_namespace(Some(&policy.namespace))
         })
         .collect();
     if sort.is_some() {
@@ -288,9 +289,10 @@ pub fn render_network_policies_view(
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
 ) -> AnyElement {
     let columns = network_policy_columns();
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::NetworkPolicies);
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         0,
     );
@@ -314,13 +316,13 @@ pub fn render_network_policies_view(
     let presentation_mode = network_policies_presentation_mode(state);
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let count_label = if namespaces.is_all_namespaces() {
+    let count_label = if ns_filter.is_all_namespaces() {
         format!("{total_count} network policies")
     } else {
         format!("{visible_count} of {total_count} network policies")
     };
 
-    let header = render_resource_view_header(count_label, Some(namespaces), None, theme);
+    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
 
     let error_banner = if presentation_mode == NetworkPoliciesPresentationMode::Table {
         state.error_message.as_ref().map(|message| {
@@ -624,18 +626,21 @@ mod tests {
         assert_eq!(all_names, vec!["alpha-allow", "beta-egress", "zeta-deny"]);
 
         // Single namespace filter
-        ns_filter.toggle_namespace("prod");
+        ns_filter.toggle_namespace_for_view(crate::navigation::WorkspaceView::NetworkPolicies, "prod");
         let prod_only = filter_and_sort_network_policies(&policies, &ns_filter, None);
         let prod_names: Vec<&str> = prod_only.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(prod_names, vec!["beta-egress", "zeta-deny"]);
 
         // Multi-namespace filter
-        ns_filter.toggle_namespace("default");
+        ns_filter.toggle_namespace_for_view(
+            crate::navigation::WorkspaceView::NetworkPolicies,
+            "default",
+        );
         let multi = filter_and_sort_network_policies(&policies, &ns_filter, None);
         assert_eq!(multi.len(), 3);
 
         // Reset to all namespaces for column sort checks
-        ns_filter.select_all_namespaces();
+        ns_filter.select_all_namespaces_for_view(crate::navigation::WorkspaceView::NetworkPolicies);
 
         // Sort by age ascending: 45m < 3h < 2d
         let age_asc = filter_and_sort_network_policies(

@@ -120,11 +120,12 @@ pub fn filter_and_sort_resource_policies<'a>(
     kind_filter: ResourceQuotaKindFilter,
     sort: Option<&SortState>,
 ) -> Vec<&'a PolicyInfo> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::ResourceQuotas);
     let mut rows: Vec<&'a PolicyInfo> = policies
         .iter()
         .filter(|policy| {
             matches_kind_filter(policy, kind_filter)
-                && namespaces.matches_resource_namespace(Some(&policy.namespace))
+                && ns_filter.matches_resource_namespace(Some(&policy.namespace))
         })
         .collect();
     if sort.is_some() {
@@ -158,7 +159,10 @@ pub fn resource_quotas_empty_message(
             }
         };
     }
-    if !namespaces.is_all_namespaces() {
+    if !namespaces
+        .view_filter(crate::navigation::WorkspaceView::ResourceQuotas)
+        .is_all_namespaces()
+    {
         return "No resource policies found in the selected namespace(s).";
     }
     "No resource policies match the current filters."
@@ -323,9 +327,10 @@ pub fn render_resource_quotas_view(
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
 ) -> AnyElement {
     let columns = resource_quota_columns();
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::ResourceQuotas);
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
-        namespaces.selection_revision,
+        ns_filter.selection_revision,
         &state.table,
         state.kind_filter as u64,
     );
@@ -351,7 +356,7 @@ pub fn render_resource_quotas_view(
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
     let on_kind_filter_rc: KindFilterCallback = Rc::new(on_kind_filter);
 
-    let count_label = if namespaces.is_all_namespaces()
+    let count_label = if ns_filter.is_all_namespaces()
         && state.kind_filter == ResourceQuotaKindFilter::All
     {
         format!("{total_count} resource policies")
@@ -404,7 +409,7 @@ pub fn render_resource_quotas_view(
 
     let header = render_resource_view_header(
         count_label,
-        Some(namespaces),
+        Some(ns_filter),
         Some(kind_chips.into_any_element()),
         theme,
     );
@@ -731,7 +736,7 @@ mod tests {
         assert!(only_lr.iter().all(|p| p.kind == "LimitRange"));
 
         // Namespace filter
-        ns.toggle_namespace("prod");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::ResourceQuotas, "prod");
         let prod_lr = filter_and_sort_resource_policies(
             &policies,
             &ns,
@@ -741,7 +746,7 @@ mod tests {
         assert_eq!(prod_lr.len(), 1);
         assert_eq!(prod_lr[0].name, "empty-limits");
 
-        ns.select_all_namespaces();
+        ns.select_all_namespaces_for_view(crate::navigation::WorkspaceView::ResourceQuotas);
 
         // Sort by violations desc
         let by_viol = filter_and_sort_resource_policies(
@@ -800,7 +805,7 @@ mod tests {
         );
 
         state.set_kind_filter(ResourceQuotaKindFilter::All);
-        ns.toggle_namespace("staging");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::ResourceQuotas, "staging");
         assert_eq!(
             resource_quotas_empty_message(&state, &ns),
             "No resource policies found in the selected namespace(s)."

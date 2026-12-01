@@ -93,11 +93,12 @@ pub fn filter_and_sort_port_forwards<'a>(
     search_query: &str,
     sort: Option<&SortState>,
 ) -> Vec<&'a PersistedPortForward> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::PortForward);
     let query = search_query.trim().to_ascii_lowercase();
     let mut rows: Vec<&'a PersistedPortForward> = forwards
         .iter()
         .filter(|pf| {
-            namespaces.matches_resource_namespace(Some(&pf.namespace))
+            ns_filter.matches_resource_namespace(Some(&pf.namespace))
                 && kind_filter.matches_kind(&pf.kind)
                 && (query.is_empty()
                     || pf.name.to_ascii_lowercase().contains(&query)
@@ -190,8 +191,7 @@ pub fn render_port_forward_view(
     let visible_count = filtered_rows.len();
     let is_loading = state.status == PortForwardsLoadStatus::Loading;
 
-    let count_label = if namespaces.is_all_namespaces()
-        && state.kind_filter == PortForwardKindFilter::All
+    let count_label = if state.kind_filter == PortForwardKindFilter::All
         && state.search_query.trim().is_empty()
     {
         format!("{total_count} tunnels")
@@ -213,7 +213,7 @@ pub fn render_port_forward_view(
         &callbacks,
     );
 
-    let header = render_resource_view_header(count_label, Some(namespaces), Some(toolbar), theme);
+    let header = render_resource_view_header(count_label, None, Some(toolbar), theme);
 
     let on_refresh_rc = callbacks.on_refresh.clone();
     let error_banner = state.error_message.as_ref().map(|message| {
@@ -830,7 +830,7 @@ mod tests {
         assert_eq!(port_search[0].name, "worker-0");
 
         ns.cluster_id = Some("ctx-a".to_string());
-        ns.toggle_namespace("default");
+        ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::Pods, "default");
         let ns_filtered = filter_and_sort_port_forwards(
             &forwards,
             &ns,
@@ -838,7 +838,7 @@ mod tests {
             "",
             None,
         );
-        assert_eq!(ns_filtered.len(), 2);
+        assert_eq!(ns_filtered.len(), 3);
     }
 
     #[test]

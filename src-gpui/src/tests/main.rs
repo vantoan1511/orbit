@@ -203,16 +203,20 @@ fn test_cluster_and_namespace_dropdown_escape_dismissal() {
 
 #[test]
 fn test_namespace_trigger_visibility_and_indicators_preserved() {
+    use crate::navigation::{EditTabTarget, LogsTabTarget, WorkspaceTab};
     use orbit_core::kubernetes::models::NamespaceInfo;
 
+    let pods_tab = WorkspaceTab::View(WorkspaceView::Pods);
     assert!(!should_show_namespace_trigger(
-        &ClusterConnectionState::Disconnected
+        &ClusterConnectionState::Disconnected,
+        Some(&pods_tab),
     ));
     assert!(!should_show_namespace_trigger(
         &ClusterConnectionState::Connecting {
             cluster_id: "prod".to_string(),
             display_name: "Prod".to_string(),
-        }
+        },
+        Some(&pods_tab),
     ));
     assert!(!should_show_namespace_trigger(
         &ClusterConnectionState::Unreachable {
@@ -220,40 +224,70 @@ fn test_namespace_trigger_visibility_and_indicators_preserved() {
             display_name: "Prod".to_string(),
             server_url: None,
             error_message: "timeout".to_string(),
-        }
+        },
+        Some(&pods_tab),
     ));
     assert!(!should_show_namespace_trigger(
         &ClusterConnectionState::Error {
             cluster_id: Some("prod".to_string()),
             display_name: Some("Prod".to_string()),
             error_message: "auth failed".to_string(),
-        }
+        },
+        Some(&pods_tab),
     ));
-    assert!(should_show_namespace_trigger(
-        &ClusterConnectionState::Connected {
-            cluster_id: "prod".to_string(),
-            display_name: "Prod".to_string(),
-            k8s_version: Some("v1.31.1".to_string()),
-        }
+    let connected = ClusterConnectionState::Connected {
+        cluster_id: "prod".to_string(),
+        display_name: "Prod".to_string(),
+        k8s_version: Some("v1.31.1".to_string()),
+    };
+    assert!(should_show_namespace_trigger(&connected, Some(&pods_tab)));
+    assert!(!should_show_namespace_trigger(
+        &connected,
+        Some(&WorkspaceTab::View(WorkspaceView::Nodes)),
     ));
+    assert!(!should_show_namespace_trigger(
+        &connected,
+        Some(&WorkspaceTab::View(WorkspaceView::Namespaces)),
+    ));
+    assert!(!should_show_namespace_trigger(
+        &connected,
+        Some(&WorkspaceTab::View(WorkspaceView::Overview)),
+    ));
+    assert!(!should_show_namespace_trigger(
+        &connected,
+        Some(&WorkspaceTab::Logs(LogsTabTarget {
+            kind: "Pod".to_string(),
+            namespace: "default".to_string(),
+            name: "api-0".to_string(),
+        })),
+    ));
+    assert!(!should_show_namespace_trigger(
+        &connected,
+        Some(&WorkspaceTab::Edit(EditTabTarget {
+            kind: "Deployment".to_string(),
+            namespace: Some("default".to_string()),
+            name: "api".to_string(),
+        })),
+    ));
+    assert!(!should_show_namespace_trigger(&connected, None));
 
     let theme = OrbitTheme::from_config(&OrbitConfig::default(), WindowAppearance::Dark);
     let mut ns_state = NamespaceFilterState::default();
 
-    let idle = namespace_trigger_presentation(&ns_state, &theme);
+    let idle = namespace_trigger_presentation(&ns_state, Some(WorkspaceView::Pods), &theme);
     assert!(!idle.is_loading);
     assert!(!idle.is_error);
     assert!(!idle.is_filtered);
     assert_eq!(idle.indicator_color, theme.text.secondary);
 
     ns_state.begin_load_for_cluster("prod");
-    let loading = namespace_trigger_presentation(&ns_state, &theme);
+    let loading = namespace_trigger_presentation(&ns_state, Some(WorkspaceView::Pods), &theme);
     assert!(loading.is_loading);
     assert!(!loading.is_error);
     assert_eq!(loading.indicator_color, theme.semantic.warning.solid);
 
     ns_state.apply_failed("prod", 1, "denied".to_string());
-    let err = namespace_trigger_presentation(&ns_state, &theme);
+    let err = namespace_trigger_presentation(&ns_state, Some(WorkspaceView::Pods), &theme);
     assert!(!err.is_loading);
     assert!(err.is_error);
     assert_eq!(err.indicator_color, theme.semantic.danger.solid);
@@ -272,14 +306,15 @@ fn test_namespace_trigger_visibility_and_indicators_preserved() {
             created: "2026-01-01T00:00:00Z".to_string(),
         }],
     );
-    let loaded_all = namespace_trigger_presentation(&ns_state, &theme);
+    let loaded_all = namespace_trigger_presentation(&ns_state, Some(WorkspaceView::Pods), &theme);
     assert!(!loaded_all.is_loading);
     assert!(!loaded_all.is_error);
     assert!(!loaded_all.is_filtered);
     assert_eq!(loaded_all.indicator_color, theme.text.secondary);
 
-    ns_state.toggle_namespace("default");
-    let loaded_filtered = namespace_trigger_presentation(&ns_state, &theme);
+    ns_state.toggle_namespace_for_view(WorkspaceView::Pods, "default");
+    let loaded_filtered =
+        namespace_trigger_presentation(&ns_state, Some(WorkspaceView::Pods), &theme);
     assert!(loaded_filtered.is_filtered);
     assert_eq!(loaded_filtered.indicator_color, theme.accent.accent);
 }
@@ -769,8 +804,9 @@ fn test_apply_cluster_event_dispatches_overview_and_namespaces_on_connect_and_re
     let mut switcher = ClusterSwitcherState::new();
     let mut sidebar = SidebarLayoutState::new();
     let mut config = OrbitConfig::default();
-    config.update_selected_namespaces_for_cluster(
+    config.update_selected_namespaces_for_cluster_view(
         "prod-ctx",
+        WorkspaceView::Pods.id(),
         vec!["default".to_string(), "stale-ns".to_string()],
     );
     let mut resources = WorkspaceResourcesState::from_config(&config);
@@ -860,6 +896,7 @@ fn test_apply_cluster_event_dispatches_overview_and_namespaces_on_connect_and_re
         loaded_ns_cmds,
         vec![ClusterBridgeCommand::SaveNamespaceSelection {
             cluster_id: "prod-ctx".to_string(),
+            view_id: WorkspaceView::Pods.id().to_string(),
             namespaces: vec!["default".to_string()],
         }]
     );
@@ -897,7 +934,11 @@ fn test_apply_cluster_event_dispatches_overview_and_namespaces_on_connect_and_re
     assert!(resources.namespaces.namespaces.is_empty());
     assert_eq!(resources.namespaces.status, NamespaceLoadStatus::Idle);
     assert_eq!(
-        resources.namespaces.selected_by_cluster.get("prod-ctx"),
+        resources
+            .namespaces
+            .selected_by_view
+            .get("prod-ctx")
+            .and_then(|views| views.get(WorkspaceView::Pods.id())),
         Some(&vec!["default".to_string()])
     );
 }
@@ -910,14 +951,14 @@ fn test_namespace_trigger_presentation_covers_loading_error_and_selection_counts
     let mut ns_state = NamespaceFilterState::default();
 
     ns_state.begin_load_for_cluster("prod-ctx");
-    let loading_pres = namespace_trigger_presentation(&ns_state, &theme);
+    let loading_pres = namespace_trigger_presentation(&ns_state, Some(WorkspaceView::Pods), &theme);
     assert!(loading_pres.is_loading);
     assert!(!loading_pres.is_error);
     assert_eq!(loading_pres.label, "All Namespaces");
     assert_eq!(loading_pres.indicator_color, theme.semantic.warning.solid);
 
     ns_state.apply_failed("prod-ctx", 1, "forbidden".to_string());
-    let error_pres = namespace_trigger_presentation(&ns_state, &theme);
+    let error_pres = namespace_trigger_presentation(&ns_state, Some(WorkspaceView::Pods), &theme);
     assert!(error_pres.is_error);
     assert!(!error_pres.is_loading);
     assert_eq!(error_pres.indicator_color, theme.semantic.danger.solid);
@@ -940,20 +981,26 @@ fn test_namespace_trigger_presentation_covers_loading_error_and_selection_counts
             .collect(),
     );
 
-    let all_pres = namespace_trigger_presentation(&ns_state, &theme);
+    let all_pres = namespace_trigger_presentation(&ns_state, Some(WorkspaceView::Pods), &theme);
     assert_eq!(all_pres.label, "All Namespaces");
     assert!(!all_pres.is_filtered);
     assert_eq!(all_pres.indicator_color, theme.text.secondary);
 
-    ns_state.toggle_namespace("default");
-    let single_pres = namespace_trigger_presentation(&ns_state, &theme);
+    ns_state.toggle_namespace_for_view(WorkspaceView::Pods, "default");
+    let single_pres = namespace_trigger_presentation(&ns_state, Some(WorkspaceView::Pods), &theme);
     assert_eq!(single_pres.label, "default");
     assert!(single_pres.is_filtered);
     assert_eq!(single_pres.indicator_color, theme.accent.accent);
 
-    ns_state.toggle_namespace("payments");
-    ns_state.toggle_namespace("monitoring");
-    let multi_pres = namespace_trigger_presentation(&ns_state, &theme);
+    // Deployments remains All Namespaces while Pods is filtered
+    let deployments_pres =
+        namespace_trigger_presentation(&ns_state, Some(WorkspaceView::Deployments), &theme);
+    assert_eq!(deployments_pres.label, "All Namespaces");
+    assert!(!deployments_pres.is_filtered);
+
+    ns_state.toggle_namespace_for_view(WorkspaceView::Pods, "payments");
+    ns_state.toggle_namespace_for_view(WorkspaceView::Pods, "monitoring");
+    let multi_pres = namespace_trigger_presentation(&ns_state, Some(WorkspaceView::Pods), &theme);
     assert_eq!(multi_pres.label, "default +2");
     assert!(multi_pres.is_filtered);
     assert_eq!(multi_pres.indicator_color, theme.accent.accent);
@@ -1982,16 +2029,15 @@ fn test_resource_row_context_menu_builders_include_actions_separators_and_danger
         |_, _| {},
         |_, _| {},
         |_, _| {},
-        |_, _| {},
     );
     assert!(
         ns_entries
             .iter()
             .any(|e| matches!(e, ContextMenuEntry::Separator))
     );
-    assert!(ns_entries.iter().any(|e| matches!(
+    assert!(!ns_entries.iter().any(|e| matches!(
         e,
-        ContextMenuEntry::Item(item) if item.id.as_ref() == "filter-namespace" && !item.disabled
+        ContextMenuEntry::Item(item) if item.id.as_ref() == "filter-namespace"
     )));
     assert!(ns_entries.iter().any(|e| matches!(
         e,
@@ -2066,9 +2112,8 @@ fn test_resource_drawer_dismissal_preserves_table_selection_and_filters() {
     deployments.table.selected_row_key = Some("default/api".to_string());
     deployments.table.toggle_sort("name");
     let mut namespaces = NamespaceFilterState::default();
-    namespaces
-        .selected_by_cluster
-        .insert("c1".to_string(), vec!["default".to_string()]);
+    namespaces.begin_load_for_cluster("c1");
+    namespaces.toggle_namespace_for_view(WorkspaceView::Deployments, "default");
 
     let mut drawer = ResourceDrawerState::default();
     let _ = drawer.open_or_switch(
@@ -2089,8 +2134,10 @@ fn test_resource_drawer_dismissal_preserves_table_selection_and_filters() {
     );
     assert!(deployments.table.sort.is_some());
     assert_eq!(
-        namespaces.selected_by_cluster.get("c1"),
-        Some(&vec!["default".to_string()])
+        namespaces
+            .view_filter(WorkspaceView::Deployments)
+            .active_selection(),
+        &["default".to_string()]
     );
 }
 
@@ -6137,6 +6184,8 @@ fn test_shell_titlebar_interactive_controls_do_not_block_empty_drag_or_lose_clic
                 display_name: "test-ctx".to_string(),
                 k8s_version: Some("v1.31.0".to_string()),
             };
+            shell.tabs.activate_cluster("test-ctx");
+            shell.select_workspace_view(WorkspaceView::Pods, cx);
             cx.notify();
         });
     });
@@ -7321,6 +7370,8 @@ fn test_namespace_dropdown_auto_focuses_text_input_filters_and_closes_on_escape(
                         created: "2026-01-01T00:00:00Z".to_string(),
                     })
                     .collect();
+                shell.tabs.activate_cluster("test-ctx");
+                shell.select_workspace_view(WorkspaceView::Pods, cx);
                 shell.toggle_namespace_dropdown(window, cx);
             });
             window.render_frame(cx);
