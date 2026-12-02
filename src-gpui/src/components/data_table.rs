@@ -28,6 +28,12 @@ pub const TABLE_ROW_HEIGHT: f32 = 36.0;
 pub const TABLE_PAGINATOR_HEIGHT: f32 = 32.0;
 pub const TOOLBAR_CONTROL_HEIGHT: f32 = 28.0;
 pub const TOOLBAR_SEARCH_WIDTH: f32 = 220.0;
+/// Canonical horizontal inset (16px = `px_4()`) for resource view headers, toolbars, error banners, and paginators.
+pub const RESOURCE_VIEW_HORIZONTAL_PADDING: f32 = 16.0;
+/// Canonical vertical padding (8px = `py_2()`) for table toolbars, establishing the toolbar-to-table gap.
+pub const TOOLBAR_VERTICAL_PADDING: f32 = 8.0;
+/// Full-bleed DataTable outer padding/margin (0px): table frame sits flush edge-to-edge under header/toolbar.
+pub const TABLE_OUTER_PADDING: f32 = 0.0;
 pub const COLUMN_POPOVER_WIDTH: f32 = 240.0;
 pub const COLUMN_POPOVER_MAX_HEIGHT: f32 = 260.0;
 pub const DEFAULT_SKELETON_ROWS: usize = 6;
@@ -1528,8 +1534,8 @@ pub fn render_table_toolbar(
 
     div()
         .id(SharedString::from(format!("{table_id}-toolbar")))
-        .px_4()
-        .py_2()
+        .px(px(RESOURCE_VIEW_HORIZONTAL_PADDING))
+        .py(px(TOOLBAR_VERTICAL_PADDING))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -1992,7 +1998,7 @@ pub fn render_table_paginator(
     div()
         .id(SharedString::from(format!("{table_id}-paginator")))
         .h(px(TABLE_PAGINATOR_HEIGHT))
-        .px_4()
+        .px(px(RESOURCE_VIEW_HORIZONTAL_PADDING))
         .flex_shrink_0()
         .w_full()
         .bg(theme.surface.bg_panel)
@@ -3012,6 +3018,13 @@ mod tests {
         assert_eq!(TABLE_ROW_HEIGHT % 4.0, 0.0);
         assert_eq!(TABLE_HEADER_HEIGHT, 32.0);
         assert!((32.0..=36.0).contains(&TABLE_ROW_HEIGHT));
+        assert_eq!(RESOURCE_VIEW_HORIZONTAL_PADDING, 16.0);
+        assert_eq!(RESOURCE_VIEW_HORIZONTAL_PADDING % 4.0, 0.0);
+        assert_eq!(TOOLBAR_VERTICAL_PADDING, 8.0);
+        assert_eq!(TOOLBAR_VERTICAL_PADDING % 4.0, 0.0);
+        assert_eq!(TABLE_OUTER_PADDING, 0.0);
+        assert_eq!(TOOLBAR_CONTROL_HEIGHT, 28.0);
+        assert_eq!(TOOLBAR_CONTROL_HEIGHT % 4.0, 0.0);
     }
 
     #[test]

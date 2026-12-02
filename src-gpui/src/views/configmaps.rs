@@ -20,7 +20,7 @@ use crate::state::{ConfigMapsLoadStatus, ConfigMapsState, NamespaceFilterState};
 use crate::theme::{OrbitTheme, apply_text_step};
 pub use crate::views::{
     nonzero_metric_text_color, parse_age_seconds, render_action_button,
-    render_resource_error_banner, render_resource_error_state, render_resource_view_header,
+    render_resource_error_banner, render_resource_error_state, render_resource_table_layout, render_resource_view_header,
     render_truncated_cell,
 };
 
@@ -356,18 +356,13 @@ pub fn render_configmaps_view(
         }
     };
 
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.0))
-        .gap_0()
-        .child(header)
-        .when(mode == ConfigMapsPresentationMode::Table, |el| {
-            el.when_some(error_banner, |el, banner| el.child(banner))
-        })
-        .child(body)
-        .into_any_element()
+    let visible_error_banner = if mode == ConfigMapsPresentationMode::Table {
+        error_banner
+    } else {
+        None
+    };
+
+    render_resource_table_layout(header, None, visible_error_banner, body)
 }
 
 pub fn filter_events_for_configmap<'a>(

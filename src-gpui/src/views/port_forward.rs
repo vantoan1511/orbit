@@ -9,7 +9,8 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::port_forward::PersistedPortForward;
 
 use crate::components::data_table::{
-    DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
+    DataTableCallbacks, SortState, TOOLBAR_CONTROL_HEIGHT, TOOLBAR_SEARCH_WIDTH, TableColumn,
+    render_data_table, sort_rows_stable,
 };
 use crate::components::{
     ContextMenuEntry, ContextMenuItem, SemanticStatus, StatusBadgeVariant, TextTooltip,
@@ -21,8 +22,8 @@ use crate::state::{
 };
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
-    render_resource_error_banner, render_resource_view_header, render_truncated_cell,
-    table_numeric_font,
+    render_resource_error_banner, render_resource_table_layout, render_resource_view_header,
+    render_truncated_cell, table_numeric_font,
 };
 
 pub fn format_port_forward_url(local_port: u16) -> String {
@@ -213,7 +214,8 @@ pub fn render_port_forward_view(
         &callbacks,
     );
 
-    let header = render_resource_view_header(count_label, None, Some(toolbar), theme);
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::PortForward);
+    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
 
     let on_refresh_rc = callbacks.on_refresh.clone();
     let error_banner = state.error_message.as_ref().map(|message| {
@@ -297,27 +299,7 @@ pub fn render_port_forward_view(
         dt_callbacks,
     );
 
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .min_h(px(0.0))
-        .bg(theme.surface.bg_app)
-        .child(header)
-        .when_some(error_banner, |el, banner| {
-            el.child(div().px_4().pb_2().flex_shrink_0().child(banner))
-        })
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.0))
-                .px_4()
-                .pb_4()
-                .child(table),
-        )
-        .into_any_element()
+    render_resource_table_layout(header, Some(toolbar), error_banner, table)
 }
 
 fn render_port_forward_toolbar(
@@ -346,7 +328,7 @@ fn render_port_forward_toolbar(
             let hover_bg = theme.surface.control_hover;
             div()
                 .id(SharedString::from(format!("pf-kind-filter-{}", filter.label())))
-                .h(px(24.0))
+                .h(px(TOOLBAR_CONTROL_HEIGHT))
                 .px_2()
                 .rounded(theme.style.radius_control)
                 .border_1()
@@ -379,8 +361,8 @@ fn render_port_forward_toolbar(
 
     let search_box = div()
         .id("pf-search-input")
-        .h(px(26.0))
-        .w(px(200.0))
+        .h(px(TOOLBAR_CONTROL_HEIGHT))
+        .w(px(TOOLBAR_SEARCH_WIDTH))
         .px_2()
         .rounded(theme.style.radius_control)
         .bg(theme.surface.input_bg)
@@ -439,18 +421,24 @@ fn render_port_forward_toolbar(
 
     let selected_count = state.selected_ids.len();
 
-    div()
+    let left_group = div()
         .flex()
         .items_center()
         .flex_wrap()
         .gap_2()
-        .child(kind_chips)
         .child(search_box)
+        .child(kind_chips);
+
+    let right_group = div()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap_2()
         .when(!visible_ids.is_empty(), |el| {
             el.child(
                 div()
                     .id("pf-select-all-btn")
-                    .h(px(26.0))
+                    .h(px(TOOLBAR_CONTROL_HEIGHT))
                     .px_2()
                     .rounded(theme.style.radius_control)
                     .border_1()
@@ -480,7 +468,7 @@ fn render_port_forward_toolbar(
             el.child(
                 div()
                     .id("pf-stop-selected-btn")
-                    .h(px(26.0))
+                    .h(px(TOOLBAR_CONTROL_HEIGHT))
                     .px_2p5()
                     .rounded(theme.style.radius_control)
                     .bg(theme.semantic.danger.soft)
@@ -508,7 +496,7 @@ fn render_port_forward_toolbar(
             el.child(
                 div()
                     .id("pf-stop-all-btn")
-                    .h(px(26.0))
+                    .h(px(TOOLBAR_CONTROL_HEIGHT))
                     .px_2p5()
                     .rounded(theme.style.radius_control)
                     .bg(theme.semantic.danger.soft)
@@ -535,7 +523,7 @@ fn render_port_forward_toolbar(
         .child(
             div()
                 .id("pf-create-btn")
-                .h(px(26.0))
+                .h(px(TOOLBAR_CONTROL_HEIGHT))
                 .px_2p5()
                 .rounded(theme.style.radius_control)
                 .bg(theme.accent.accent)
@@ -552,7 +540,20 @@ fn render_port_forward_toolbar(
                         .text_color(gpui::white())
                         .child("Forward Port"),
                 ),
-        )
+        );
+
+    div()
+        .id("port-forward-table-toolbar")
+        .px_4()
+        .py_2()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .flex_wrap()
+        .child(left_group)
+        .child(right_group)
         .into_any_element()
 }
 
@@ -858,5 +859,34 @@ mod tests {
     #[test]
     fn test_port_forward_local_url_formatting() {
         assert_eq!(format_port_forward_url(8080), "http://127.0.0.1:8080");
+    }
+
+    #[test]
+    fn test_port_forward_view_uses_dedicated_toolbar_and_full_bleed_table_layout() {
+        let src = include_str!("port_forward.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
+
+        assert!(
+            prod.contains("render_resource_table_layout("),
+            "port_forward.rs must use render_resource_table_layout"
+        );
+        assert!(
+            prod.contains("port-forward-table-toolbar")
+                && prod.contains(".px_4()")
+                && prod.contains(".py_2()"),
+            "port_forward.rs must render a dedicated px_4()/py_2() toolbar row"
+        );
+        assert!(
+            prod.contains("TOOLBAR_CONTROL_HEIGHT") && prod.contains("TOOLBAR_SEARCH_WIDTH"),
+            "port_forward.rs must use canonical TOOLBAR_CONTROL_HEIGHT and TOOLBAR_SEARCH_WIDTH"
+        );
+        assert!(
+            !prod.contains(".px_4().pb_2()"),
+            "port_forward.rs must not wrap error_banner in .px_4().pb_2()"
+        );
+        assert!(
+            !prod.contains(".px_4()\n                .pb_4()") && !prod.contains(".px_4().pb_4()"),
+            "port_forward.rs must not wrap table in .px_4().pb_4()"
+        );
     }
 }

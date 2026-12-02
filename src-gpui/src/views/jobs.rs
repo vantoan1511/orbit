@@ -18,7 +18,7 @@ use crate::state::{JobsLoadStatus, JobsState, NamespaceFilterState};
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
     parse_age_seconds, render_images_cell, render_resource_error_banner,
-    render_resource_error_state, render_resource_view_header, render_truncated_cell,
+    render_resource_error_state, render_resource_table_layout, render_resource_view_header, render_truncated_cell,
     table_numeric_font,
 };
 
@@ -416,19 +416,13 @@ pub fn render_jobs_view(
         }
     };
 
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.0))
-        .gap_0()
-        .child(header)
-        .when(
-            jobs_presentation_mode(state) == JobsPresentationMode::Table,
-            |el| el.when_some(error_banner, |el, banner| el.child(banner)),
-        )
-        .child(body)
-        .into_any_element()
+    let visible_error_banner = if jobs_presentation_mode(state) == JobsPresentationMode::Table {
+        error_banner
+    } else {
+        None
+    };
+
+    render_resource_table_layout(header, None, visible_error_banner, body)
 }
 
 pub fn filter_events_for_job<'a>(events: &'a [EventInfo], job: &JobInfo) -> Vec<&'a EventInfo> {

@@ -23,7 +23,7 @@ use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::persistent_volumes::parse_storage_capacity_gib;
 use crate::views::{
     parse_age_seconds, render_drawer_events_list, render_drawer_key_values, render_drawer_section,
-    render_resource_error_banner, render_resource_error_state, render_resource_view_header,
+    render_resource_error_banner, render_resource_error_state, render_resource_table_layout, render_resource_view_header,
     render_truncated_cell,
 };
 
@@ -444,16 +444,7 @@ pub fn render_persistent_volume_claims_view(
         }
     };
 
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.0))
-        .gap_0()
-        .child(header)
-        .when_some(error_banner, |el, banner| el.child(banner))
-        .child(body)
-        .into_any_element()
+    render_resource_table_layout(header, None, error_banner, body)
 }
 
 pub fn filter_events_for_persistent_volume_claim<'a>(
