@@ -5407,6 +5407,89 @@ fn test_workload_action_failed_shows_error_and_clears_submitting_without_droppin
 }
 
 #[test]
+fn test_workload_action_update_image_toast_and_refresh() {
+    let mut modal = WorkloadActionModalState::default();
+    let mut toast = ActionToastState::default();
+    let mut targets = TestWorkloadActionTargets::with_cluster("prod-ctx");
+    targets.resources.deployments.deployments = vec![orbit_core::kubernetes::models::DeploymentInfo {
+        kind: "Deployment".to_string(),
+        name: "web".to_string(),
+        namespace: "default".to_string(),
+        status: "Running".to_string(),
+        replicas: orbit_core::kubernetes::models::Replicas {
+            current: 1,
+            desired: 1,
+        },
+        up_to_date: 1,
+        available: 1,
+        strategy: None,
+        images: vec!["nginx:1.25".to_string()],
+        containers: vec![orbit_core::kubernetes::models::ContainerImageInfo {
+            name: "app".to_string(),
+            image: "nginx:1.25".to_string(),
+        }],
+        age: "1m".to_string(),
+        conditions: None,
+        min_ready_seconds: 0,
+        revision_history: None,
+        labels: Default::default(),
+        annotations: Default::default(),
+        ports: Vec::new(),
+    }];
+
+    let ok_event = ClusterBridgeEvent::WorkloadActionSucceeded {
+        cluster_id: "prod-ctx".to_string(),
+        action: WorkloadActionKind::UpdateImage,
+        kind: "Deployment".to_string(),
+        namespace: "default".to_string(),
+        name: "web".to_string(),
+        message: "Updated Deployment 'default/web' container 'app' image to 'nginx:1.27'.".to_string(),
+    };
+    let ok_res = apply_workload_action_event(
+        Some("prod-ctx"),
+        &mut modal,
+        &mut toast,
+        &mut targets.drawer,
+        &mut targets.resources,
+        &ok_event,
+    )
+    .expect("should handle update image success");
+    assert_eq!(ok_res.1, ActionToastKind::Success);
+    assert_eq!(
+        toast.current().map(|t| t.title.as_str()),
+        Some("Updated Deployment Image")
+    );
+    assert!(matches!(
+        ok_res.2.as_slice(),
+        [ClusterBridgeCommand::LoadDeployments { cluster_id, .. }] if cluster_id == "prod-ctx"
+    ));
+
+    let err_event = ClusterBridgeEvent::WorkloadActionFailed {
+        cluster_id: "prod-ctx".to_string(),
+        action: WorkloadActionKind::UpdateImage,
+        kind: "Deployment".to_string(),
+        namespace: "default".to_string(),
+        name: "web".to_string(),
+        message: "Forbidden: RBAC denied".to_string(),
+    };
+    let err_res = apply_workload_action_event(
+        Some("prod-ctx"),
+        &mut modal,
+        &mut toast,
+        &mut targets.drawer,
+        &mut targets.resources,
+        &err_event,
+    )
+    .expect("should handle update image failure");
+    assert_eq!(err_res.1, ActionToastKind::Error);
+    assert_eq!(
+        toast.current().map(|t| t.title.as_str()),
+        Some("Update Deployment Image Failed")
+    );
+    assert!(err_res.2.is_empty());
+}
+
+#[test]
 fn test_disconnect_resets_workload_action_modal_and_toast() {
     let mut modal = WorkloadActionModalState::default();
     modal.open_confirm(
@@ -7497,6 +7580,316 @@ fn test_namespace_dropdown_auto_focuses_text_input_filters_and_closes_on_escape(
             assert_eq!(view.read(cx).resources.namespaces.search_query, "");
             assert_eq!(ns_input.read(cx).value().as_ref(), "");
             assert!(view.read(cx).focus_handle.is_focused(window));
+        });
+    });
+}
+
+fn open_inline_edit_test_shell(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    gpui::AnyWindowHandle,
+    gpui::Entity<OrbitShell>,
+    tokio::sync::mpsc::UnboundedReceiver<ClusterBridgeCommand>,
+) {
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, gpui::WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+    let tx_for_setup = tx.clone();
+    cx.update(|cx| {
+        view.update(cx, |shell, cx| {
+            shell.command_tx = tx_for_setup;
+            shell.state.clusters = vec![ClusterInfo {
+                id: "test-ctx".to_string(),
+                name: "test-ctx".to_string(),
+                status: "connected".to_string(),
+                alias: None,
+                tags: Vec::new(),
+                color: None,
+                description: None,
+                server_url: Some("https://127.0.0.1:6443".to_string()),
+            }];
+            shell.state.active_cluster_id = Some("test-ctx".to_string());
+            shell.state.connection_state = ClusterConnectionState::Connected {
+                cluster_id: "test-ctx".to_string(),
+                display_name: "test-ctx".to_string(),
+                k8s_version: Some("v1.31.0".to_string()),
+            };
+            shell.resources.deployments.deployments = vec![
+                orbit_core::kubernetes::models::DeploymentInfo {
+                    kind: "Deployment".to_string(),
+                    name: "web".to_string(),
+                    namespace: "default".to_string(),
+                    status: "Running".to_string(),
+                    replicas: orbit_core::kubernetes::models::Replicas {
+                        current: 2,
+                        desired: 2,
+                    },
+                    up_to_date: 2,
+                    available: 2,
+                    strategy: None,
+                    images: vec!["nginx:1.25".to_string()],
+                    containers: vec![orbit_core::kubernetes::models::ContainerImageInfo {
+                        name: "app".to_string(),
+                        image: "nginx:1.25".to_string(),
+                    }],
+                    age: "1d".to_string(),
+                    conditions: None,
+                    min_ready_seconds: 0,
+                    revision_history: None,
+                    labels: Default::default(),
+                    annotations: Default::default(),
+                    ports: Vec::new(),
+                },
+            ];
+            shell.resources.daemonsets.daemonsets = vec![
+                orbit_core::kubernetes::models::DaemonSetInfo {
+                    kind: "DaemonSet".to_string(),
+                    name: "fluentd".to_string(),
+                    namespace: "kube-system".to_string(),
+                    status: "Running".to_string(),
+                    replicas: orbit_core::kubernetes::models::DaemonSetReplicas {
+                        desired: 3,
+                        current: 3,
+                        ready: 3,
+                        up_to_date: 3,
+                        available: 3,
+                    },
+                    images: vec!["fluent/fluentd:v1.16".to_string()],
+                    containers: vec![orbit_core::kubernetes::models::ContainerImageInfo {
+                        name: "fluentd".to_string(),
+                        image: "fluent/fluentd:v1.16".to_string(),
+                    }],
+                    age: "1d".to_string(),
+                    labels: Default::default(),
+                    annotations: Default::default(),
+                },
+            ];
+            shell.tabs.activate_cluster("test-ctx");
+            shell.select_workspace_view(WorkspaceView::Deployments, cx);
+            cx.notify();
+        });
+    });
+    (window, view, rx)
+}
+
+#[gpui::test]
+fn test_inline_edit_escape_cancels_active_edit_without_closing_drawer(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.open_resource_drawer(
+                    ResourceDrawerTarget::Deployment {
+                        name: "web".to_string(),
+                        namespace: "default".to_string(),
+                    },
+                    ResourceDrawerTabId::Overview,
+                    cx,
+                );
+                shell.begin_inline_replicas_edit(
+                    "Deployment".to_string(),
+                    "default".to_string(),
+                    "web".to_string(),
+                    2,
+                    window,
+                    cx,
+                );
+                assert!(shell.inline_edit.is_active());
+                assert!(shell.drawer.is_open);
+                shell.cancel_inline_edit(window, cx);
+            });
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert!(!view.read(cx).inline_edit.is_active());
+        assert!(
+            view.read(cx).drawer.is_open,
+            "Canceling inline edit must not close the resource drawer"
+        );
+    });
+}
+
+#[gpui::test]
+fn test_inline_edit_commit_scale_dispatches_scale_workload_command(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (window, view, mut rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.begin_inline_replicas_edit(
+                    "Deployment".to_string(),
+                    "default".to_string(),
+                    "web".to_string(),
+                    2,
+                    window,
+                    cx,
+                );
+                shell.inline_edit.update_draft("5");
+                shell.commit_inline_edit(window, cx);
+            });
+        });
+    });
+    cx.run_until_parked();
+
+    let mut found = false;
+    while let Ok(cmd) = rx.try_recv() {
+        if let ClusterBridgeCommand::ScaleWorkload {
+            cluster_id,
+            namespace,
+            kind,
+            name,
+            replicas,
+        } = cmd
+        {
+            assert_eq!(cluster_id, "test-ctx");
+            assert_eq!(namespace, "default");
+            assert_eq!(kind, "Deployment");
+            assert_eq!(name, "web");
+            assert_eq!(replicas, 5);
+            found = true;
+        }
+    }
+    assert!(found, "expected ScaleWorkload command to be dispatched");
+    cx.update(|cx| {
+        assert!(!view.read(cx).inline_edit.is_active());
+    });
+}
+
+#[gpui::test]
+fn test_inline_edit_commit_image_dispatches_update_workload_image_command(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (window, view, mut rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.select_workspace_view(WorkspaceView::DaemonSets, cx);
+                shell.begin_inline_image_edit(
+                    "DaemonSet".to_string(),
+                    "kube-system".to_string(),
+                    "fluentd".to_string(),
+                    vec![orbit_core::kubernetes::models::ContainerImageInfo {
+                        name: "fluentd".to_string(),
+                        image: "fluent/fluentd:v1.16".to_string(),
+                    }],
+                    vec!["fluent/fluentd:v1.16".to_string()],
+                    window,
+                    cx,
+                );
+                shell.inline_edit.update_draft("fluent/fluentd:v1.17");
+                shell.commit_inline_edit(window, cx);
+            });
+        });
+    });
+    cx.run_until_parked();
+
+    let mut found = false;
+    while let Ok(cmd) = rx.try_recv() {
+        if let ClusterBridgeCommand::UpdateWorkloadImage {
+            cluster_id,
+            namespace,
+            kind,
+            name,
+            container_name,
+            image,
+        } = cmd
+        {
+            assert_eq!(cluster_id, "test-ctx");
+            assert_eq!(namespace, "kube-system");
+            assert_eq!(kind, "DaemonSet");
+            assert_eq!(name, "fluentd");
+            assert_eq!(container_name, "fluentd");
+            assert_eq!(image, "fluent/fluentd:v1.17");
+            found = true;
+        }
+    }
+    assert!(found, "expected UpdateWorkloadImage command to be dispatched");
+    cx.update(|cx| {
+        assert!(!view.read(cx).inline_edit.is_active());
+    });
+}
+
+#[gpui::test]
+fn test_inline_edit_invalid_input_does_not_dispatch_and_retains_error(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (window, view, mut rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.begin_inline_replicas_edit(
+                    "Deployment".to_string(),
+                    "default".to_string(),
+                    "web".to_string(),
+                    2,
+                    window,
+                    cx,
+                );
+                shell.inline_edit.update_draft("not-a-number");
+                shell.commit_inline_edit(window, cx);
+                assert!(shell.inline_edit.is_active());
+                assert!(shell.inline_edit.active_error().is_some());
+            });
+        });
+    });
+    cx.run_until_parked();
+
+    while let Ok(cmd) = rx.try_recv() {
+        assert!(
+            !matches!(cmd, ClusterBridgeCommand::ScaleWorkload { .. }),
+            "invalid input must not dispatch ScaleWorkload"
+        );
+    }
+}
+
+#[gpui::test]
+fn test_switching_view_cancels_active_inline_edit(cx: &mut gpui::TestAppContext) {
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.begin_inline_replicas_edit(
+                    "Deployment".to_string(),
+                    "default".to_string(),
+                    "web".to_string(),
+                    2,
+                    window,
+                    cx,
+                );
+                assert!(shell.inline_edit.is_active());
+                shell.select_workspace_view(WorkspaceView::Pods, cx);
+                assert!(!shell.inline_edit.is_active());
+            });
         });
     });
 }

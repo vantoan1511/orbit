@@ -1511,6 +1511,54 @@ async fn test_delete_cluster_scoped_resource_without_active_client_emits_empty_n
 }
 
 #[tokio::test]
+async fn test_update_workload_image_without_active_client_emits_failure() {
+    let manager = Arc::new(RwLock::new(KubeManager::new_from_kubeconfig(
+        Some(sample_kubeconfig()),
+        OrbitConfig::default(),
+    )));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let mut tracker = BridgeTaskTracker::default();
+
+    handle_bridge_command_with_tracker(
+        ClusterBridgeCommand::UpdateWorkloadImage {
+            cluster_id: "dev-ctx".to_string(),
+            namespace: "default".to_string(),
+            kind: "Deployment".to_string(),
+            name: "web".to_string(),
+            container_name: "app".to_string(),
+            image: "nginx:1.27".to_string(),
+        },
+        &manager,
+        &event_tx,
+        &mut tracker,
+    )
+    .await;
+
+    let ev = event_rx
+        .recv()
+        .await
+        .expect("WorkloadActionFailed expected");
+    match ev {
+        ClusterBridgeEvent::WorkloadActionFailed {
+            cluster_id,
+            action,
+            kind,
+            namespace,
+            name,
+            message,
+        } => {
+            assert_eq!(cluster_id, "dev-ctx");
+            assert_eq!(action, WorkloadActionKind::UpdateImage);
+            assert_eq!(kind, "Deployment");
+            assert_eq!(namespace, "default");
+            assert_eq!(name, "web");
+            assert!(message.contains("No active Kubernetes client"));
+        }
+        other => panic!("expected WorkloadActionFailed, got {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn test_log_stream_registry_stop_cancels_only_target_stream() {
     let mut registry = LogStreamRegistry::default();
     let (tx1, rx1) = tokio::sync::oneshot::channel::<()>();

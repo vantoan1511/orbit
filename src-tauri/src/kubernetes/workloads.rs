@@ -1,5 +1,4 @@
-use crate::kubernetes::models;
-use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, ReplicaSet, StatefulSet};
+use k8s_openapi::api::apps::v1::{Deployment, ReplicaSet};
 use k8s_openapi::api::batch::v1::CronJob;
 use kube::{
     Client,
@@ -12,71 +11,8 @@ pub use orbit_core::kubernetes::batch::{
 pub use orbit_core::kubernetes::workloads::{
     delete_pod, list_daemonsets, list_deployments, list_pods, list_replicasets, list_statefulsets,
     map_daemonset, map_deployment, map_pod, map_replicaset, map_statefulset, redeploy_resource,
-    scale_resource,
+    scale_resource, update_images_resource,
 };
-
-pub async fn update_images_resource(
-    client: &Client,
-    namespace: &str,
-    kind: &str,
-    name: &str,
-    containers: Vec<models::ContainerImageInfo>,
-) -> Result<(), kube::Error> {
-    tracing::info!(kind = %kind, namespace = %namespace, name = %name, "Sending request to Kubernetes: update container images");
-    let containers_patch: Vec<serde_json::Value> = containers
-        .into_iter()
-        .map(|c| {
-            serde_json::json!({
-                "name": c.name,
-                "image": c.image
-            })
-        })
-        .collect();
-
-    let patch = serde_json::json!({
-        "spec": {
-            "template": {
-                "spec": {
-                    "containers": containers_patch
-                }
-            }
-        }
-    });
-    let patch_params = PatchParams::default();
-
-    match kind {
-        "Deployment" => {
-            let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
-            api.patch(name, &patch_params, &Patch::Strategic(&patch))
-                .await?;
-        }
-        "StatefulSet" => {
-            let api: Api<StatefulSet> = Api::namespaced(client.clone(), namespace);
-            api.patch(name, &patch_params, &Patch::Strategic(&patch))
-                .await?;
-        }
-        "DaemonSet" => {
-            let api: Api<DaemonSet> = Api::namespaced(client.clone(), namespace);
-            api.patch(name, &patch_params, &Patch::Strategic(&patch))
-                .await?;
-        }
-        "ReplicaSet" => {
-            let api: Api<ReplicaSet> = Api::namespaced(client.clone(), namespace);
-            api.patch(name, &patch_params, &Patch::Strategic(&patch))
-                .await?;
-        }
-        _ => {
-            return Err(kube::Error::Api(kube::error::ErrorResponse {
-                status: "Failure".to_string(),
-                message: format!("Unsupported update images resource kind: {}", kind),
-                reason: "BadRequest".to_string(),
-                code: 400,
-            }));
-        }
-    }
-    tracing::info!(kind = %kind, namespace = %namespace, name = %name, "Kubernetes request completed: update container images");
-    Ok(())
-}
 
 pub async fn clone_deployment(
     client: &Client,

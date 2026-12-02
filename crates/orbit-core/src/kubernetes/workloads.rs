@@ -64,6 +64,59 @@ pub fn build_restart_patch(timestamp_rfc3339: &str) -> serde_json::Value {
     })
 }
 
+pub fn build_update_images_patch(containers: &[models::ContainerImageInfo]) -> serde_json::Value {
+    let containers_patch: Vec<serde_json::Value> = containers
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "name": c.name,
+                "image": c.image
+            })
+        })
+        .collect();
+
+    serde_json::json!({
+        "spec": {
+            "template": {
+                "spec": {
+                    "containers": containers_patch
+                }
+            }
+        }
+    })
+}
+
+pub fn validate_update_images_input(
+    kind: &str,
+    containers: &[models::ContainerImageInfo],
+) -> Result<(), kube::Error> {
+    if !matches!(
+        kind,
+        "Deployment" | "StatefulSet" | "DaemonSet" | "ReplicaSet"
+    ) {
+        return Err(bad_request_error(format!(
+            "Unsupported update images resource kind: {}",
+            kind
+        )));
+    }
+    if containers.is_empty() {
+        return Err(bad_request_error("At least one container image is required"));
+    }
+    for container in containers {
+        if container.name.trim().is_empty() {
+            return Err(bad_request_error("Container name cannot be empty"));
+        }
+        let trimmed_image = container.image.trim();
+        if trimmed_image.is_empty() || trimmed_image.chars().any(char::is_whitespace) {
+            return Err(bad_request_error(format!(
+                "Invalid container image for '{}': image cannot be empty or contain whitespace",
+                container.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_scale_input(kind: &str, replicas: i32) -> Result<(), kube::Error> {
     if replicas < 0 {
         return Err(bad_request_error(format!(
@@ -184,6 +237,81 @@ pub async fn delete_pod(client: &Client, namespace: &str, name: &str) -> Result<
     api.delete(name, &DeleteParams::default()).await?;
     tracing::info!(namespace = %namespace, name = %name, "Kubernetes request completed: delete pod");
     Ok(())
+}
+
+pub async fn update_images_resource(
+    client: &Client,
+    namespace: &str,
+    kind: &str,
+    name: &str,
+    containers: Vec<models::ContainerImageInfo>,
+) -> Result<(), kube::Error> {
+    validate_update_images_input(kind, &containers)?;
+    tracing::info!(
+        kind = %kind,
+        namespace = %namespace,
+        name = %name,
+        "Sending request to Kubernetes: update container images"
+    );
+    let patch = build_update_images_patch(&containers);
+    let patch_params = PatchParams::default();
+
+    match kind {
+        "Deployment" => {
+            let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
+            api.patch(name, &patch_params, &Patch::Strategic(&patch))
+                .await?;
+        }
+        "StatefulSet" => {
+            let api: Api<StatefulSet> = Api::namespaced(client.clone(), namespace);
+            api.patch(name, &patch_params, &Patch::Strategic(&patch))
+                .await?;
+        }
+        "DaemonSet" => {
+            let api: Api<DaemonSet> = Api::namespaced(client.clone(), namespace);
+            api.patch(name, &patch_params, &Patch::Strategic(&patch))
+                .await?;
+        }
+        "ReplicaSet" => {
+            let api: Api<ReplicaSet> = Api::namespaced(client.clone(), namespace);
+            api.patch(name, &patch_params, &Patch::Strategic(&patch))
+                .await?;
+        }
+        _ => {
+            return Err(bad_request_error(format!(
+                "Unsupported update images resource kind: {}",
+                kind
+            )));
+        }
+    }
+    tracing::info!(
+        kind = %kind,
+        namespace = %namespace,
+        name = %name,
+        "Kubernetes request completed: update container images"
+    );
+    Ok(())
+}
+
+pub async fn execute_update_images_resource(
+    client: &Client,
+    namespace: &str,
+    kind: &str,
+    name: &str,
+    containers: Vec<models::ContainerImageInfo>,
+) -> Result<(), String> {
+    let res = tokio::time::timeout(
+        WORKLOAD_MUTATION_TIMEOUT,
+        update_images_resource(client, namespace, kind, name, containers),
+    )
+    .await;
+    format_mutation_result(
+        res,
+        &format!(
+            "Timed out updating images for {} '{}/{}' after 15s",
+            kind, namespace, name
+        ),
+    )
 }
 
 pub async fn execute_scale_resource(
@@ -1650,5 +1778,88 @@ mod tests {
         let no_metrics = aggregate_pods_with_metrics(&pods[..2], None);
         assert_eq!(no_metrics.len(), 2);
         assert!(no_metrics.iter().all(|p| p.cpu.is_none() && p.memory.is_none()));
+    }
+
+    #[test]
+    fn test_build_update_images_patch_formats_strategic_container_patch() {
+        let containers = vec![models::ContainerImageInfo {
+            name: "app".to_string(),
+            image: "nginx:1.27".to_string(),
+        }];
+        assert_eq!(
+            build_update_images_patch(&containers),
+            serde_json::json!({
+                "spec": {
+                    "template": {
+                        "spec": {
+                            "containers": [{
+                                "name": "app",
+                                "image": "nginx:1.27"
+                            }]
+                        }
+                    }
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn test_validate_update_images_input_accepts_supported_workloads() {
+        let containers = vec![models::ContainerImageInfo {
+            name: "app".to_string(),
+            image: "nginx:1.27".to_string(),
+        }];
+        for kind in ["Deployment", "StatefulSet", "DaemonSet", "ReplicaSet"] {
+            assert!(
+                validate_update_images_input(kind, &containers).is_ok(),
+                "expected {kind} to be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_update_images_input_rejects_invalid_kind_empty_containers_or_blank_image() {
+        let valid_containers = vec![models::ContainerImageInfo {
+            name: "app".to_string(),
+            image: "nginx:1.27".to_string(),
+        }];
+        assert!(matches!(
+            validate_update_images_input("Job", &valid_containers),
+            Err(kube::Error::Api(ref e)) if e.code == 400 && e.reason == "BadRequest"
+        ));
+        assert!(matches!(
+            validate_update_images_input("Deployment", &[]),
+            Err(kube::Error::Api(ref e)) if e.code == 400 && e.reason == "BadRequest"
+        ));
+        assert!(matches!(
+            validate_update_images_input(
+                "Deployment",
+                &[models::ContainerImageInfo {
+                    name: "   ".to_string(),
+                    image: "nginx:1.27".to_string(),
+                }]
+            ),
+            Err(kube::Error::Api(ref e)) if e.code == 400 && e.reason == "BadRequest"
+        ));
+        assert!(matches!(
+            validate_update_images_input(
+                "Deployment",
+                &[models::ContainerImageInfo {
+                    name: "app".to_string(),
+                    image: "".to_string(),
+                }]
+            ),
+            Err(kube::Error::Api(ref e)) if e.code == 400 && e.reason == "BadRequest"
+        ));
+        assert!(matches!(
+            validate_update_images_input(
+                "Deployment",
+                &[models::ContainerImageInfo {
+                    name: "app".to_string(),
+                    image: "nginx 1.27".to_string(),
+                }]
+            ),
+            Err(kube::Error::Api(ref e)) if e.code == 400 && e.reason == "BadRequest"
+        ));
     }
 }

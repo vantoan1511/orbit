@@ -12,13 +12,14 @@ use crate::components::data_table::{
     DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
 };
 use crate::components::{
-    ContextMenuEntry, ContextMenuItem, StatusBadgeVariant, render_status_badge_from_str,
+    ContextMenuEntry, ContextMenuItem, InlineEditViewProps, StatusBadgeVariant,
+    render_editable_images_cell, render_editable_replicas_cell, render_status_badge_from_str,
 };
 use crate::state::{NamespaceFilterState, StatefulSetsLoadStatus, StatefulSetsState};
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
-    parse_age_seconds, render_images_cell, render_ratio_metric_cell, render_resource_error_banner,
-    render_resource_error_state, render_resource_view_header, render_truncated_cell,
+    parse_age_seconds, render_resource_error_banner, render_resource_error_state,
+    render_resource_view_header, render_truncated_cell,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,6 +135,7 @@ fn render_statefulset_cell(
     row_idx: usize,
     ss: &StatefulSetInfo,
     col: &TableColumn,
+    inline_edit: Option<&InlineEditViewProps>,
     theme: &OrbitTheme,
 ) -> AnyElement {
     match col.id.as_ref() {
@@ -156,14 +158,24 @@ fn render_statefulset_cell(
             theme,
         ),
         "status" => render_status_badge_from_str(&ss.status, StatusBadgeVariant::Inline, theme),
-        "replicas" => render_ratio_metric_cell(
-            ss.replicas.current.to_string(),
-            ss.replicas.desired.to_string(),
+        "replicas" => render_editable_replicas_cell(
+            ElementId::NamedInteger(SharedString::from("ss-rep"), row_idx as u64),
+            "StatefulSet",
+            &ss.namespace,
+            &ss.name,
+            ss.replicas.current,
+            ss.replicas.desired,
+            inline_edit,
             theme,
         ),
-        "images" => render_images_cell(
+        "images" => render_editable_images_cell(
             ElementId::NamedInteger(SharedString::from("ss-img"), row_idx as u64),
+            "StatefulSet",
+            &ss.namespace,
+            &ss.name,
+            &ss.containers,
             &ss.images,
+            inline_edit,
             theme,
         ),
         "age" => apply_text_step(div(), theme.typography.size_xs)
@@ -267,6 +279,7 @@ pub fn render_statefulsets_view(
     on_row_context_menu: impl 'static
     + Fn(SharedString, &StatefulSetInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    inline_edit: Option<InlineEditViewProps>,
 ) -> AnyElement {
     let columns = statefulset_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::StatefulSets);
@@ -339,7 +352,7 @@ pub fn render_statefulsets_view(
                 move |idx, col, col_theme| {
                     cell_rows
                         .get(idx)
-                        .map(|ss| render_statefulset_cell(idx, ss, col, col_theme))
+                        .map(|ss| render_statefulset_cell(idx, ss, col, inline_edit.as_ref(), col_theme))
                         .unwrap_or_else(|| div().into_any_element())
                 },
             )

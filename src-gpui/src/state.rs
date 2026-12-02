@@ -216,6 +216,14 @@ pub enum ClusterBridgeCommand {
         name: String,
         replicas: i32,
     },
+    UpdateWorkloadImage {
+        cluster_id: String,
+        namespace: String,
+        kind: String,
+        name: String,
+        container_name: String,
+        image: String,
+    },
     RestartWorkload {
         cluster_id: String,
         namespace: String,
@@ -285,6 +293,7 @@ pub enum ClusterBridgeCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkloadActionKind {
     Scale,
+    UpdateImage,
     Restart,
     RestartPod,
     TriggerCronJob,

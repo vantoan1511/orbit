@@ -33,7 +33,8 @@ use crate::components::{
     AddClusterModalCallbacks, CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteState,
     ConfirmDialogCallbacks,
     ConfirmDialogKeyResult, ConfirmDialogState, ContextMenuEntry, ContextMenuState,
-    MACOS_TRAFFIC_LIGHT_Y, NotificationCenterState, NotificationDrawerCallbacks,
+    InlineEditCommit, InlineEditState, InlineEditViewProps, MACOS_TRAFFIC_LIGHT_Y,
+    NotificationCenterState, NotificationDrawerCallbacks,
     NotificationSeverity, PortForwardInputs, PortForwardModalCallbacks, PortForwardModalField,
     PortForwardModalKeyResult, PortForwardModalState, PortForwardResourceOption,
     ProfileDrawerCallbacks, ResourceDrawerState, TITLEBAR_CONTROL_HEIGHT, TabBarCallbacks,
@@ -42,7 +43,8 @@ use crate::components::{
     WorkloadActionModalState, build_command_palette_items, build_popup_menu,
     build_tab_context_menu_entries, clear_text_input, create_text_input_state,
     extract_ports_from_deployment, extract_ports_from_pod, extract_ports_from_replicaset,
-    extract_ports_from_service, extract_ports_from_statefulset, notifications_tooltip,
+    extract_ports_from_service, extract_ports_from_statefulset, focus_and_select_all_text_input,
+    notifications_tooltip,
     parse_hex_color, render_action_toast_overlay, render_add_cluster_modal,
     render_command_palette_overlay, render_confirm_dialog, render_context_menu_overlay,
     render_custom_titlebar, render_notification_drawer, render_port_forward_modal,
@@ -550,6 +552,9 @@ pub struct OrbitShell {
     focus_handle: FocusHandle,
     namespace_search_input: gpui::Entity<gpui::component::input::InputState>,
     picker_search_input: gpui::Entity<gpui::component::input::InputState>,
+    inline_edit: InlineEditState,
+    inline_edit_input: gpui::Entity<gpui::component::input::InputState>,
+    suppress_inline_edit_blur: std::rc::Rc<std::cell::Cell<bool>>,
     log_search_focus: FocusHandle,
     _search_input_subscriptions: Vec<gpui::Subscription>,
     command_palette: CommandPaletteState,
@@ -860,6 +865,29 @@ impl OrbitShell {
                 },
             )
         };
+        let inline_edit_input = create_text_input_state("", window, cx);
+        let inline_edit_sub = {
+            use gpui::component::input::InputEvent;
+            cx.subscribe_in(
+                &inline_edit_input,
+                window,
+                |shell, input, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        shell
+                            .inline_edit
+                            .update_draft(input.read(cx).value().to_string());
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        shell.commit_inline_edit(window, cx);
+                    }
+                    InputEvent::Blur => {
+                        shell.cancel_inline_edit_on_blur(cx);
+                    }
+                    InputEvent::Focus => {}
+                },
+            )
+        };
 
         let mut shell = Self {
             state: ClusterSwitcherState::new(),
@@ -875,8 +903,11 @@ impl OrbitShell {
             focus_handle,
             namespace_search_input,
             picker_search_input,
+            inline_edit: InlineEditState::default(),
+            inline_edit_input,
+            suppress_inline_edit_blur: std::rc::Rc::new(std::cell::Cell::new(false)),
             log_search_focus: cx.focus_handle(),
-            _search_input_subscriptions: vec![namespace_sub, picker_sub],
+            _search_input_subscriptions: vec![namespace_sub, picker_sub, inline_edit_sub],
             command_palette: CommandPaletteState::default(),
             command_palette_focus: cx.focus_handle(),
             command_tx,
@@ -2459,6 +2490,7 @@ impl OrbitShell {
     }
 
     fn select_workspace_view(&mut self, view: WorkspaceView, cx: &mut Context<Self>) {
+        self.inline_edit.cancel();
         self.settings_dropdown.close();
         self.resources.namespaces.close_dropdown();
         if view != self.sidebar.active_view {
@@ -2483,6 +2515,7 @@ impl OrbitShell {
     }
 
     fn sync_active_tab_view(&mut self, prev_view: WorkspaceView) {
+        self.inline_edit.cancel();
         self.settings_dropdown.close();
         self.resources.namespaces.close_dropdown();
         let active = self.tabs.active_view();
@@ -3537,11 +3570,152 @@ impl OrbitShell {
     }
 
     fn select_cluster(&mut self, cluster_id: &str, cx: &mut Context<Self>) {
+        self.inline_edit.cancel();
         if let Some(cmd) = self.state.begin_switch(cluster_id) {
             self.dispatch_command(cmd);
         }
         self.resources.namespaces.close_dropdown();
         cx.notify();
+    }
+
+    pub(crate) fn begin_inline_replicas_edit(
+        &mut self,
+        kind: String,
+        namespace: String,
+        name: String,
+        current_desired: i32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.suppress_inline_edit_blur.set(true);
+        let draft = self
+            .inline_edit
+            .begin_replicas(kind, namespace, name, current_desired)
+            .to_string();
+        focus_and_select_all_text_input(&self.inline_edit_input, draft, window, cx);
+        self.suppress_inline_edit_blur.set(false);
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn begin_inline_image_edit(
+        &mut self,
+        kind: String,
+        namespace: String,
+        name: String,
+        containers: Vec<orbit_core::kubernetes::models::ContainerImageInfo>,
+        images: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = self
+            .inline_edit
+            .begin_image(kind, namespace, name, &containers, &images)
+            .map(str::to_string)
+        else {
+            return;
+        };
+        self.suppress_inline_edit_blur.set(true);
+        focus_and_select_all_text_input(&self.inline_edit_input, draft, window, cx);
+        self.suppress_inline_edit_blur.set(false);
+        cx.notify();
+    }
+
+    pub(crate) fn commit_inline_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.inline_edit.validate_and_commit() {
+            Ok(InlineEditCommit::NoChange) => {}
+            Ok(InlineEditCommit::Scale { target, replicas }) => {
+                if let Some(cluster_id) = self.state.active_cluster_id.clone() {
+                    self.dispatch_command(ClusterBridgeCommand::ScaleWorkload {
+                        cluster_id,
+                        namespace: target.namespace,
+                        kind: target.kind,
+                        name: target.name,
+                        replicas,
+                    });
+                }
+            }
+            Ok(InlineEditCommit::UpdateImage {
+                target,
+                container_name,
+                image,
+            }) => {
+                if let Some(cluster_id) = self.state.active_cluster_id.clone() {
+                    self.dispatch_command(ClusterBridgeCommand::UpdateWorkloadImage {
+                        cluster_id,
+                        namespace: target.namespace,
+                        kind: target.kind,
+                        name: target.name,
+                        container_name,
+                        image,
+                    });
+                }
+            }
+            Err(_) => {
+                cx.notify();
+                return;
+            }
+        }
+        self.finish_inline_edit(window, cx);
+    }
+
+    pub(crate) fn cancel_inline_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.inline_edit.cancel();
+        self.finish_inline_edit(window, cx);
+    }
+
+    fn finish_inline_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.suppress_inline_edit_blur.set(true);
+        clear_text_input(&self.inline_edit_input, window, cx);
+        self.focus_handle.focus(window, cx);
+        self.suppress_inline_edit_blur.set(false);
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_inline_edit_on_blur(&mut self, cx: &mut Context<Self>) {
+        if self.suppress_inline_edit_blur.get() || !self.inline_edit.is_active() {
+            return;
+        }
+        self.inline_edit.cancel();
+        cx.notify();
+    }
+
+    pub(crate) fn inline_edit_view_props(&self, cx: &Context<Self>) -> InlineEditViewProps {
+        let replicas_entity = cx.entity().clone();
+        let image_entity = cx.entity().clone();
+        InlineEditViewProps {
+            state: self.inline_edit.clone(),
+            input: self.inline_edit_input.clone(),
+            on_begin_replicas: std::rc::Rc::new(
+                move |kind, namespace, name, desired, window, cx| {
+                    replicas_entity.update(cx, |shell, cx| {
+                        shell.begin_inline_replicas_edit(
+                            kind,
+                            namespace,
+                            name,
+                            desired,
+                            window,
+                            cx,
+                        );
+                    });
+                },
+            ),
+            on_begin_image: std::rc::Rc::new(
+                move |kind, namespace, name, containers, images, window, cx| {
+                    image_entity.update(cx, |shell, cx| {
+                        shell.begin_inline_image_edit(
+                            kind,
+                            namespace,
+                            name,
+                            containers,
+                            images,
+                            window,
+                            cx,
+                        );
+                    });
+                },
+            ),
+        }
     }
 
     fn reconnect_cluster(&mut self, cx: &mut Context<Self>) {
@@ -5967,6 +6141,24 @@ impl Render for OrbitShell {
         div()
             .id("orbit-shell-root")
             .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if !this.inline_edit.is_active() {
+                    return;
+                }
+                let key = event.keystroke.key.to_ascii_lowercase();
+                let has_modifiers = event.keystroke.modifiers.control
+                    || event.keystroke.modifiers.alt
+                    || event.keystroke.modifiers.platform;
+                if key == "escape" {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.cancel_inline_edit(window, cx);
+                } else if !has_modifiers && key == "enter" {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.commit_inline_edit(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                 if !this.add_cluster.is_open
                     && this.port_forward_modal.is_none()
@@ -6182,6 +6374,12 @@ impl Render for OrbitShell {
                     )
                 {
                     cx.notify();
+                    return;
+                }
+                if this.inline_edit.is_active() {
+                    if event.keystroke.key.eq_ignore_ascii_case("escape") {
+                        this.cancel_inline_edit(window, cx);
+                    }
                     return;
                 }
                 if this.handle_exemplar_table_key(event, cx) {

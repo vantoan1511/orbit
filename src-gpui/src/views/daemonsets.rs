@@ -12,12 +12,13 @@ use crate::components::data_table::{
     DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
 };
 use crate::components::{
-    ContextMenuEntry, ContextMenuItem, StatusBadgeVariant, render_status_badge_from_str,
+    ContextMenuEntry, ContextMenuItem, InlineEditViewProps, StatusBadgeVariant,
+    render_editable_images_cell, render_status_badge_from_str,
 };
 use crate::state::{DaemonSetsLoadStatus, DaemonSetsState, NamespaceFilterState};
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
-    numeric_metric_text_color, parse_age_seconds, render_images_cell, render_ratio_metric_cell,
+    numeric_metric_text_color, parse_age_seconds, render_ratio_metric_cell,
     render_resource_error_banner, render_resource_error_state, render_resource_view_header,
     render_truncated_cell, table_numeric_font,
 };
@@ -155,6 +156,7 @@ fn render_daemonset_cell(
     row_idx: usize,
     ds: &DaemonSetInfo,
     col: &TableColumn,
+    inline_edit: Option<&InlineEditViewProps>,
     theme: &OrbitTheme,
 ) -> AnyElement {
     match col.id.as_ref() {
@@ -197,9 +199,14 @@ fn render_daemonset_cell(
             .text_color(numeric_metric_text_color(theme))
             .child(ds.replicas.available.to_string())
             .into_any_element(),
-        "images" => render_images_cell(
+        "images" => render_editable_images_cell(
             ElementId::NamedInteger(SharedString::from("ds-img"), row_idx as u64),
+            "DaemonSet",
+            &ds.namespace,
+            &ds.name,
+            &ds.containers,
             &ds.images,
+            inline_edit,
             theme,
         ),
         "age" => apply_text_step(div(), theme.typography.size_xs)
@@ -291,6 +298,7 @@ pub fn render_daemonsets_view(
     on_row_context_menu: impl 'static
     + Fn(SharedString, &DaemonSetInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    inline_edit: Option<InlineEditViewProps>,
 ) -> AnyElement {
     let columns = daemonset_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::DaemonSets);
@@ -363,7 +371,7 @@ pub fn render_daemonsets_view(
                 move |idx, col, col_theme| {
                     cell_rows
                         .get(idx)
-                        .map(|ds| render_daemonset_cell(idx, ds, col, col_theme))
+                        .map(|ds| render_daemonset_cell(idx, ds, col, inline_edit.as_ref(), col_theme))
                         .unwrap_or_else(|| div().into_any_element())
                 },
             )

@@ -4,6 +4,7 @@ pub mod command_palette;
 pub mod confirm_dialog;
 pub mod context_menu;
 pub mod data_table;
+pub mod inline_edit;
 pub mod port_forward_modal;
 pub mod resource_drawer;
 pub mod resource_kind;
@@ -37,6 +38,12 @@ pub use context_menu::{
     render_context_menu_overlay,
 };
 
+pub use inline_edit::{
+    ActiveInlineEdit, BeginImageEditCallback, BeginReplicasEditCallback, InlineEditColumn,
+    InlineEditCommit, InlineEditField, InlineEditState, InlineEditTarget, InlineEditViewProps,
+    render_editable_images_cell, render_editable_replicas_cell, validate_inline_image,
+    validate_inline_replicas,
+};
 pub use data_table::{
     ColumnAlign, ColumnConfigCallbacks, ColumnWidth, DEFAULT_MIN_COLUMN_WIDTH, DataTableCallbacks,
     DataTableEnhancementCallbacks, DataTableState, DataTableSurfaceStyle, EmptyStateAction,
@@ -85,8 +92,8 @@ pub use tab_bar::{
     tab_item_presentation,
 };
 pub use text_input::{
-    TextInputProps, clear_text_input, create_text_input_state, focus_text_input,
-    render_text_input, text_input_focus_handle,
+    TextInputProps, clear_text_input, create_text_input_state, focus_and_select_all_text_input,
+    focus_text_input, render_text_input, text_input_focus_handle,
 };
 pub use titlebar::{
     MACOS_TRAFFIC_LIGHT_INSET, MACOS_TRAFFIC_LIGHT_Y, TITLEBAR_CONTROL_HEIGHT, TITLEBAR_HEIGHT,

@@ -121,3 +121,61 @@ fn test_text_input_typing_backspace_cursor_clear_and_focus(cx: &mut gpui::TestAp
         });
     });
 }
+
+#[gpui::test]
+fn test_focus_and_select_all_text_input_sets_value_focuses_and_selects_all(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::test::TestWindowExt as _;
+
+    struct InputHarness {
+        state: Entity<InputState>,
+        theme: OrbitTheme,
+    }
+
+    impl gpui::Render for InputHarness {
+        fn render(
+            &mut self,
+            _window: &mut Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            gpui::div().size_full().child(render_text_input(
+                TextInputProps::new("select-all-harness-input", &self.state),
+                &self.theme,
+            ))
+        }
+    }
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        let theme = OrbitTheme::resolve(
+            crate::theme::ThemeMode::Dark,
+            crate::theme::UiStyle::Flat,
+            crate::theme::AccentColor::Blue,
+            crate::theme::SemanticColorsPreference::default(),
+            gpui::WindowAppearance::Dark,
+        );
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+            let state = create_text_input_state("", window, cx);
+            cx.new(|_| InputHarness { state, theme })
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            let state = view.read(cx).state.clone();
+            focus_and_select_all_text_input(&state, "nginx:1.27", window, cx);
+            window.render_frame(cx);
+            assert!(text_input_focus_handle(&state, cx).is_focused(window));
+            assert_eq!(state.read(cx).value().as_ref(), "nginx:1.27");
+
+            // Typing immediately after select-all should replace the entire existing value.
+            window.input("redis:7", cx);
+            assert_eq!(state.read(cx).value().as_ref(), "redis:7");
+        });
+    });
+}

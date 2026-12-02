@@ -27,7 +27,7 @@ use orbit_core::kubernetes::logs::{
 };
 use orbit_core::kubernetes::manager::KubeManager;
 use orbit_core::kubernetes::metrics::poll_pod_metrics_typed;
-use orbit_core::kubernetes::models::PolicyInfo;
+use orbit_core::kubernetes::models::{ContainerImageInfo, PolicyInfo};
 use orbit_core::kubernetes::namespaces::{fetch_namespaces, map_namespace};
 use orbit_core::kubernetes::nodes::{fetch_nodes, map_node};
 use orbit_core::kubernetes::overview::fetch_cluster_overview;
@@ -53,9 +53,10 @@ use orbit_core::kubernetes::watchers::{
     TypedWatcherContext, watch_resource_typed, watch_resource_typed_filtered,
 };
 use orbit_core::kubernetes::workloads::{
-    execute_restart_pod, execute_restart_resource, execute_scale_resource, fetch_daemonsets,
-    fetch_deployments, fetch_pods, fetch_replicasets, fetch_statefulsets, map_daemonset,
-    map_deployment, map_pod, map_replicaset, map_statefulset,
+    execute_restart_pod, execute_restart_resource, execute_scale_resource,
+    execute_update_images_resource, fetch_daemonsets, fetch_deployments, fetch_pods,
+    fetch_replicasets, fetch_statefulsets, map_daemonset, map_deployment, map_pod, map_replicaset,
+    map_statefulset,
 };
 use orbit_core::kubernetes::workloads_overview::fetch_workloads_overview;
 use tokio::sync::{RwLock, mpsc, watch};
@@ -1850,6 +1851,66 @@ pub async fn handle_bridge_command_with_tracker(
                 let _ = event_tx.send(ClusterBridgeEvent::WorkloadActionFailed {
                     cluster_id: cluster_id.clone(),
                     action: WorkloadActionKind::Scale,
+                    kind,
+                    namespace,
+                    name,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                });
+            }
+        }
+        ClusterBridgeCommand::UpdateWorkloadImage {
+            cluster_id,
+            namespace,
+            kind,
+            name,
+            container_name,
+            image,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    let containers = vec![ContainerImageInfo {
+                        name: container_name.clone(),
+                        image: image.clone(),
+                    }];
+                    match execute_update_images_resource(
+                        &client, &namespace, &kind, &name, containers,
+                    )
+                    .await
+                    {
+                        Ok(()) => {
+                            let _ = tx.send(ClusterBridgeEvent::WorkloadActionSucceeded {
+                                cluster_id,
+                                action: WorkloadActionKind::UpdateImage,
+                                kind: kind.clone(),
+                                namespace: namespace.clone(),
+                                name: name.clone(),
+                                message: format!(
+                                    "Updated {kind} '{namespace}/{name}' container '{container_name}' image to '{image}'."
+                                ),
+                            });
+                        }
+                        Err(message) => {
+                            let _ = tx.send(ClusterBridgeEvent::WorkloadActionFailed {
+                                cluster_id,
+                                action: WorkloadActionKind::UpdateImage,
+                                kind,
+                                namespace,
+                                name,
+                                message,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::WorkloadActionFailed {
+                    cluster_id: cluster_id.clone(),
+                    action: WorkloadActionKind::UpdateImage,
                     kind,
                     namespace,
                     name,
