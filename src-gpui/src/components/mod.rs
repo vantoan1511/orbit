@@ -19,7 +19,9 @@ pub mod yaml_viewer;
 pub use action_toast::{
     ActionToast, ActionToastKind, ActionToastState, render_action_toast_overlay,
 };
-pub use add_cluster_modal::{AddClusterModalCallbacks, parse_hex_color, render_add_cluster_modal};
+pub use add_cluster_modal::{
+    AddClusterInputs, AddClusterModalCallbacks, parse_hex_color, render_add_cluster_modal,
+};
 pub use command_palette::{
     CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteCategory, CommandPaletteItem,
     CommandPaletteKeyResult, CommandPaletteState, build_command_palette_items, fuzzy_match_score,

@@ -29,8 +29,9 @@ use tokio::sync::mpsc;
 
 use crate::bridge::{ClusterBridge, start_cluster_bridge};
 use crate::components::{
-    ActionToastKind, ActionToastState, ActiveShellDrawer, AddClusterModalCallbacks,
-    CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteState, ConfirmDialogCallbacks,
+    ActionToastKind, ActionToastState, ActiveShellDrawer, AddClusterInputs,
+    AddClusterModalCallbacks, CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteState,
+    ConfirmDialogCallbacks,
     ConfirmDialogKeyResult, ConfirmDialogState, ContextMenuEntry, ContextMenuState,
     MACOS_TRAFFIC_LIGHT_Y, NotificationCenterState, NotificationDrawerCallbacks,
     NotificationSeverity, PortForwardInputs, PortForwardModalCallbacks, PortForwardModalField,
@@ -56,7 +57,8 @@ use crate::navigation::{
 };
 use crate::shell::coordinator::*;
 use crate::state::{
-    AddClusterKeyResult, AddClusterModalState, ClusterBridgeCommand, ClusterBridgeEvent,
+    AddClusterFieldId, AddClusterKeyResult, AddClusterModalState, ClusterBridgeCommand,
+    ClusterBridgeEvent,
     ClusterConnectionState, ClusterSwitcherState, EventsLoadStatus, NamespaceFilterState,
     NamespaceLoadStatus, PortForwardsLoadStatus, TabDropPosition,
     WorkloadActionKind, WorkspaceResourcesState, WorkspaceTabsState,
@@ -559,6 +561,8 @@ pub struct OrbitShell {
     settings_dropdown: views::settings::SettingsDropdownState,
     context_menu: ContextMenuState,
     add_cluster: AddClusterModalState,
+    add_cluster_inputs: Option<AddClusterInputs>,
+    add_cluster_subscriptions: Vec<gpui::Subscription>,
     workload_action_modal: WorkloadActionModalState,
     port_forward_modal: Option<PortForwardModalState>,
     port_forward_inputs: Option<PortForwardInputs>,
@@ -660,6 +664,10 @@ impl OrbitShell {
                                 shell.record_notification(severity, title, message);
                             }
                             apply_add_cluster_modal_event(&mut shell.add_cluster, &event);
+                            if !shell.add_cluster.is_open && shell.add_cluster_inputs.is_some() {
+                                shell.add_cluster_inputs = None;
+                                shell.add_cluster_subscriptions.clear();
+                            }
                             apply_drawer_lifecycle_for_event(&mut shell.drawer, &event);
                             if let Some((toast_id, toast_kind, refresh_cmds)) =
                                 apply_workload_action_event(
@@ -878,6 +886,8 @@ impl OrbitShell {
             settings_dropdown: views::settings::SettingsDropdownState::default(),
             context_menu: ContextMenuState::new(),
             add_cluster: AddClusterModalState::default(),
+            add_cluster_inputs: None,
+            add_cluster_subscriptions: Vec::new(),
             workload_action_modal: WorkloadActionModalState::default(),
             port_forward_modal: None,
             port_forward_inputs: None,
@@ -898,6 +908,74 @@ impl OrbitShell {
         self.settings_dropdown.close();
         self.context_menu.close();
         self.add_cluster.open(&self.state.clusters);
+        self.init_add_cluster_inputs(window, cx);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn init_add_cluster_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui::component::input::InputEvent;
+
+        let inputs = AddClusterInputs::new(window, cx);
+        let mut subscriptions = Vec::with_capacity(12);
+
+        for (field, entity) in inputs.multi_line_fields() {
+            let sub = cx.subscribe_in(
+                entity,
+                window,
+                move |shell, input, event: &InputEvent, _window, cx| match event {
+                    InputEvent::Change => {
+                        let value = input.read(cx).value().to_string();
+                        shell.add_cluster.set_field_text(field, value);
+                        cx.notify();
+                    }
+                    InputEvent::Focus => {
+                        shell.add_cluster.focused_field = Some(field);
+                    }
+                    InputEvent::PressEnter { .. } | InputEvent::Blur => {}
+                },
+            );
+            subscriptions.push(sub);
+        }
+
+        for (field, entity) in inputs.single_line_fields() {
+            let sub = cx.subscribe_in(
+                entity,
+                window,
+                move |shell, input, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        let value = input.read(cx).value().to_string();
+                        shell.add_cluster.set_field_text(field, value);
+                        cx.notify();
+                    }
+                    InputEvent::Focus => {
+                        shell.add_cluster.focused_field = Some(field);
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        if field == AddClusterFieldId::TagInput {
+                            shell.add_cluster.commit_tag_input();
+                            if let Some(inputs) = &shell.add_cluster_inputs {
+                                inputs.clear_tag_input(window, cx);
+                            }
+                            cx.notify();
+                        } else if shell.add_cluster.can_submit() {
+                            shell.submit_add_cluster(cx);
+                        }
+                    }
+                    InputEvent::Blur => {}
+                },
+            );
+            subscriptions.push(sub);
+        }
+
+        self.add_cluster_inputs = Some(inputs);
+        self.add_cluster_subscriptions = subscriptions;
+    }
+
+    fn close_add_cluster_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.add_cluster.close();
+        self.add_cluster_inputs = None;
+        self.add_cluster_subscriptions.clear();
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
@@ -932,14 +1010,13 @@ impl OrbitShell {
         .detach();
     }
 
-    fn paste_into_add_cluster(&mut self, cx: &mut Context<Self>, target_yaml_tab: bool) {
+    fn paste_into_add_cluster(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
-        if target_yaml_tab {
-            self.add_cluster.set_yaml_content(text);
-        } else {
-            self.add_cluster.append_text_to_focused_field(&text);
+        self.add_cluster.set_yaml_content(text.clone());
+        if let Some(inputs) = &self.add_cluster_inputs {
+            inputs.sync_yaml_content(&text, window, cx);
         }
         cx.notify();
     }
@@ -966,24 +1043,31 @@ impl OrbitShell {
         if !self.add_cluster.is_open {
             return None;
         }
+        let inputs = self.add_cluster_inputs.as_ref()?;
         let theme = OrbitTheme::get(cx).clone();
         let entity = cx.entity().clone();
 
         let callbacks = AddClusterModalCallbacks {
             on_close: {
                 let e = entity.clone();
-                std::rc::Rc::new(move |_, cx| {
+                std::rc::Rc::new(move |window, cx| {
                     e.update(cx, |shell, cx| {
-                        shell.add_cluster.close();
-                        cx.notify();
+                        shell.close_add_cluster_modal(window, cx);
                     });
                 })
             },
             on_select_tab: {
                 let e = entity.clone();
-                std::rc::Rc::new(move |tab, _, cx| {
+                std::rc::Rc::new(move |tab, window, cx| {
                     e.update(cx, |shell, cx| {
                         shell.add_cluster.set_tab(tab);
+                        if let Some(field) = shell.add_cluster.focused_field {
+                            if let Some(inputs) = &shell.add_cluster_inputs {
+                                inputs.focus_field(field, window, cx);
+                            }
+                        } else {
+                            shell.focus_handle.focus(window, cx);
+                        }
                         cx.notify();
                     });
                 })
@@ -998,27 +1082,20 @@ impl OrbitShell {
             },
             on_paste_yaml: {
                 let e = entity.clone();
-                std::rc::Rc::new(move |_, cx| {
+                std::rc::Rc::new(move |window, cx| {
                     e.update(cx, |shell, cx| {
-                        shell.paste_into_add_cluster(cx, true);
+                        shell.paste_into_add_cluster(window, cx);
                     });
                 })
             },
             on_clear_yaml: {
                 let e = entity.clone();
-                std::rc::Rc::new(move |_, cx| {
+                std::rc::Rc::new(move |window, cx| {
                     e.update(cx, |shell, cx| {
                         shell.add_cluster.set_yaml_content(String::new());
-                        cx.notify();
-                    });
-                })
-            },
-            on_focus_field: {
-                let e = entity.clone();
-                std::rc::Rc::new(move |field, window, cx| {
-                    e.update(cx, |shell, cx| {
-                        shell.add_cluster.focused_field = Some(field);
-                        shell.focus_handle.focus(window, cx);
+                        if let Some(inputs) = &shell.add_cluster_inputs {
+                            inputs.sync_yaml_content("", window, cx);
+                        }
                         cx.notify();
                     });
                 })
@@ -1089,9 +1166,12 @@ impl OrbitShell {
             },
             on_add_tag: {
                 let e = entity.clone();
-                std::rc::Rc::new(move |_, cx| {
+                std::rc::Rc::new(move |window, cx| {
                     e.update(cx, |shell, cx| {
                         shell.add_cluster.commit_tag_input();
+                        if let Some(inputs) = &shell.add_cluster_inputs {
+                            inputs.clear_tag_input(window, cx);
+                        }
                         cx.notify();
                     });
                 })
@@ -1126,6 +1206,7 @@ impl OrbitShell {
 
         Some(render_add_cluster_modal(
             &self.add_cluster,
+            inputs,
             &theme,
             &callbacks,
         ))
@@ -5908,24 +5989,14 @@ impl Render for OrbitShell {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.add_cluster.is_open {
                     let key = event.keystroke.key.to_ascii_lowercase();
-                    let is_paste = (event.keystroke.modifiers.control
-                        || event.keystroke.modifiers.platform)
-                        && key == "v";
-                    if is_paste {
-                        this.paste_into_add_cluster(cx, false);
-                        return;
-                    }
+                    let shift = event.keystroke.modifiers.shift;
                     if !(event.keystroke.modifiers.control
                         || event.keystroke.modifiers.alt
                         || event.keystroke.modifiers.platform)
                     {
-                        match this
-                            .add_cluster
-                            .handle_key_input(&key, event.keystroke.key_char.as_deref())
-                        {
+                        match this.add_cluster.handle_key_input(&key, shift) {
                             AddClusterKeyResult::CloseModal => {
-                                this.add_cluster.close();
-                                cx.notify();
+                                this.close_add_cluster_modal(window, cx);
                                 return;
                             }
                             AddClusterKeyResult::Submit => {
@@ -5933,6 +6004,12 @@ impl Render for OrbitShell {
                                 return;
                             }
                             AddClusterKeyResult::Consumed => {
+                                if key == "tab"
+                                    && let (Some(field), Some(inputs)) =
+                                        (this.add_cluster.focused_field, &this.add_cluster_inputs)
+                                {
+                                    inputs.focus_field(field, window, cx);
+                                }
                                 cx.notify();
                                 return;
                             }
