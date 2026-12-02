@@ -303,6 +303,7 @@ pub const fn is_full_bleed_table_view(view: WorkspaceView) -> bool {
             | WorkspaceView::Pods
             | WorkspaceView::Services
             | WorkspaceView::Ingresses
+            | WorkspaceView::PortForward
             | WorkspaceView::ConfigMaps
             | WorkspaceView::Secrets
             | WorkspaceView::PersistentVolumes

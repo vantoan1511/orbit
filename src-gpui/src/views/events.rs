@@ -22,7 +22,7 @@ use crate::state::{EventTypeFilter, EventsLoadStatus, EventsState, NamespaceFilt
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
     parse_age_seconds, render_resource_error_banner, render_resource_error_state,
-    render_resource_view_header, render_truncated_cell, table_numeric_font,
+    render_resource_table_layout, render_resource_view_header, render_truncated_cell, table_numeric_font,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -564,19 +564,13 @@ pub fn render_events_view(
         }
     };
 
-    div()
-        .flex_1()
-        .min_h(px(0.0))
-        .flex()
-        .flex_col()
-        .gap_0()
-        .child(header)
-        .when(
-            events_presentation_mode(state) == EventsPresentationMode::Table,
-            |el| el.when_some(error_banner, |el, banner| el.child(banner)),
-        )
-        .child(body)
-        .into_any_element()
+    let visible_error_banner = if events_presentation_mode(state) == EventsPresentationMode::Table {
+        error_banner
+    } else {
+        None
+    };
+
+    render_resource_table_layout(header, None, visible_error_banner, body)
 }
 
 pub fn render_event_drawer_overview(event: &EventInfo, theme: &OrbitTheme) -> AnyElement {

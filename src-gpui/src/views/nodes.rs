@@ -19,7 +19,7 @@ use crate::state::{NodesLoadStatus, NodesState};
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
     parse_age_seconds, render_resource_error_banner, render_resource_error_state,
-    render_resource_view_header, render_truncated_cell,
+    render_resource_table_layout, render_resource_view_header, render_truncated_cell,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -341,19 +341,13 @@ pub fn render_nodes_view(
         }
     };
 
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.0))
-        .gap_0()
-        .child(header)
-        .when(
-            nodes_presentation_mode(state) == NodesPresentationMode::Table,
-            |el| el.when_some(error_banner, |inner, banner| inner.child(banner)),
-        )
-        .child(body)
-        .into_any_element()
+    let visible_error_banner = if nodes_presentation_mode(state) == NodesPresentationMode::Table {
+        error_banner
+    } else {
+        None
+    };
+
+    render_resource_table_layout(header, None, visible_error_banner, body)
 }
 
 pub fn filter_events_for_node<'a>(

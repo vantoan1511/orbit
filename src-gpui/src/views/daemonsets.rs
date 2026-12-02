@@ -19,7 +19,7 @@ use crate::state::{DaemonSetsLoadStatus, DaemonSetsState, NamespaceFilterState};
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
     numeric_metric_text_color, parse_age_seconds, render_ratio_metric_cell,
-    render_resource_error_banner, render_resource_error_state, render_resource_view_header,
+    render_resource_error_banner, render_resource_error_state, render_resource_table_layout, render_resource_view_header,
     render_truncated_cell, table_numeric_font,
 };
 
@@ -395,19 +395,13 @@ pub fn render_daemonsets_view(
         }
     };
 
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.0))
-        .gap_0()
-        .child(header)
-        .when(
-            daemonsets_presentation_mode(state) == DaemonSetsPresentationMode::Table,
-            |el| el.when_some(error_banner, |el, banner| el.child(banner)),
-        )
-        .child(body)
-        .into_any_element()
+    let visible_error_banner = if daemonsets_presentation_mode(state) == DaemonSetsPresentationMode::Table {
+        error_banner
+    } else {
+        None
+    };
+
+    render_resource_table_layout(header, None, visible_error_banner, body)
 }
 
 pub fn filter_events_for_daemonset<'a>(

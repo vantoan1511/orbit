@@ -282,6 +282,29 @@ pub fn render_resource_error_banner(
         .into_any_element()
 }
 
+/// Shared full-bleed root container for all resource table views.
+/// Enforces consistent flex column sizing, zero outer margin/padding, and vertical rhythm:
+/// `[header] -> [optional toolbar] -> [optional error_banner] -> [body (DataTable or ErrorCard)]`.
+pub fn render_resource_table_layout(
+    header: AnyElement,
+    toolbar: Option<AnyElement>,
+    error_banner: Option<AnyElement>,
+    body: AnyElement,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .p(px(crate::components::data_table::TABLE_OUTER_PADDING))
+        .gap_0()
+        .child(header)
+        .when_some(toolbar, |el, bar| el.child(bar))
+        .when_some(error_banner, |el, banner| el.child(banner))
+        .child(body)
+        .into_any_element()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmptyStateRecoveryKind {
     ClearFilters,
@@ -1075,5 +1098,89 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_all_resource_table_views_use_standardized_layout_without_ad_hoc_table_padding() {
+        let mod_src = include_str!("mod.rs");
+        let header_fn_start = mod_src
+            .find("pub fn render_resource_view_header(")
+            .expect("render_resource_view_header must exist");
+        let header_fn_end = mod_src[header_fn_start..]
+            .find("pub fn render_resource_error_banner(")
+            .expect("render_resource_error_banner must follow render_resource_view_header");
+        let header_fn = &mod_src[header_fn_start..header_fn_start + header_fn_end];
+        assert!(
+            header_fn.contains("px_4()") && header_fn.contains("py_1p5()"),
+            "render_resource_view_header must preserve canonical px_4() and py_1p5() padding"
+        );
+
+        let resource_views: [(&str, &str); 24] = [
+            ("admission_webhooks.rs", include_str!("admission_webhooks.rs")),
+            ("configmaps.rs", include_str!("configmaps.rs")),
+            ("cronjobs.rs", include_str!("cronjobs.rs")),
+            ("daemonsets.rs", include_str!("daemonsets.rs")),
+            ("deployments.rs", include_str!("deployments.rs")),
+            ("events.rs", include_str!("events.rs")),
+            ("hpas.rs", include_str!("hpas.rs")),
+            ("ingresses.rs", include_str!("ingresses.rs")),
+            ("jobs.rs", include_str!("jobs.rs")),
+            ("namespaces.rs", include_str!("namespaces.rs")),
+            ("network_policies.rs", include_str!("network_policies.rs")),
+            ("nodes.rs", include_str!("nodes.rs")),
+            (
+                "persistent_volume_claims.rs",
+                include_str!("persistent_volume_claims.rs"),
+            ),
+            ("persistent_volumes.rs", include_str!("persistent_volumes.rs")),
+            ("pod_security.rs", include_str!("pod_security.rs")),
+            ("pods.rs", include_str!("pods.rs")),
+            ("port_forward.rs", include_str!("port_forward.rs")),
+            ("replicasets.rs", include_str!("replicasets.rs")),
+            ("resource_quotas.rs", include_str!("resource_quotas.rs")),
+            ("secrets.rs", include_str!("secrets.rs")),
+            ("security_overview.rs", include_str!("security_overview.rs")),
+            ("services.rs", include_str!("services.rs")),
+            ("statefulsets.rs", include_str!("statefulsets.rs")),
+            ("storage_classes.rs", include_str!("storage_classes.rs")),
+        ];
+
+        for (file, src) in resource_views {
+            assert!(
+                src.contains("render_resource_table_layout("),
+                "{file} must use render_resource_table_layout for consistent full-bleed table layout"
+            );
+        }
+
+        let pf_src = include_str!("port_forward.rs");
+        let pf_prod = pf_src.split("#[cfg(test)]").next().unwrap_or(pf_src);
+        assert!(
+            !pf_prod.contains(".px_4().pb_2()"),
+            "port_forward.rs must not double-pad error_banner with .px_4().pb_2()"
+        );
+        assert!(
+            !pf_prod.contains(".px_4()\n                .pb_4()")
+                && !pf_prod.contains(".px_4().pb_4()"),
+            "port_forward.rs must not inset the table with .px_4().pb_4()"
+        );
+        let pf_toolbar_start = pf_prod
+            .find("fn render_port_forward_toolbar(")
+            .expect("render_port_forward_toolbar must exist");
+        let pf_toolbar_end = pf_prod[pf_toolbar_start..]
+            .find("struct PortForwardCellCallbacks")
+            .map(|offset| pf_toolbar_start + offset)
+            .expect("PortForwardCellCallbacks must follow render_port_forward_toolbar");
+        let pf_toolbar = &pf_prod[pf_toolbar_start..pf_toolbar_end];
+        assert!(
+            pf_toolbar.contains("TOOLBAR_CONTROL_HEIGHT")
+                && pf_toolbar.contains("TOOLBAR_SEARCH_WIDTH"),
+            "port_forward.rs toolbar must use canonical TOOLBAR_CONTROL_HEIGHT and TOOLBAR_SEARCH_WIDTH"
+        );
+        assert!(
+            !pf_toolbar.contains("h(px(24.0))")
+                && !pf_toolbar.contains("h(px(26.0))")
+                && !pf_toolbar.contains("w(px(200.0))"),
+            "port_forward.rs toolbar must not use ad-hoc 24px/26px/200px control dimensions"
+        );
     }
 }

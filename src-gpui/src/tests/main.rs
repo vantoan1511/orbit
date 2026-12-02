@@ -4892,7 +4892,7 @@ fn test_focus_target_for_picker_transition_switches_between_picker_and_shell_roo
 }
 
 #[test]
-fn test_is_full_bleed_table_view_covers_all_19_resource_table_views() {
+fn test_is_full_bleed_table_view_covers_all_24_resource_table_views() {
     let table_views = [
         WorkspaceView::Namespaces,
         WorkspaceView::Deployments,
@@ -4904,6 +4904,7 @@ fn test_is_full_bleed_table_view_covers_all_19_resource_table_views() {
         WorkspaceView::Pods,
         WorkspaceView::Services,
         WorkspaceView::Ingresses,
+        WorkspaceView::PortForward,
         WorkspaceView::ConfigMaps,
         WorkspaceView::Secrets,
         WorkspaceView::PersistentVolumes,
@@ -4911,6 +4912,10 @@ fn test_is_full_bleed_table_view_covers_all_19_resource_table_views() {
         WorkspaceView::NetworkPolicies,
         WorkspaceView::PodSecurity,
         WorkspaceView::ResourceQuotas,
+        WorkspaceView::Hpas,
+        WorkspaceView::StorageClasses,
+        WorkspaceView::SecurityOverview,
+        WorkspaceView::AdmissionWebhooks,
         WorkspaceView::Nodes,
         WorkspaceView::Events,
     ];
