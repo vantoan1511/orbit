@@ -3051,13 +3051,14 @@ impl OrbitShell {
             on_line_mouse_down: {
                 let entity = cx.entity().clone();
                 let target = target.clone();
-                std::rc::Rc::new(move |visible_idx, shift, _w, cx| {
+                std::rc::Rc::new(move |visible_idx, shift, window, cx| {
                     entity.update(cx, |shell, cx| {
                         if let Some(s) = shell.log_tabs.get_mut(&target) {
                             s.search_focused = false;
                             s.select_line(visible_idx, shift);
                             s.is_dragging_selection = true;
                         }
+                        shell.focus_handle.focus(window, cx);
                         cx.notify();
                     });
                 })
@@ -6166,8 +6167,34 @@ impl Render for OrbitShell {
                         cx.notify();
                         return;
                     }
-                    if has_ctrl_or_cmd && key == "c" {
-                        this.copy_logs_for_tab(&target, cx);
+                    let search_focused = this.log_tabs.get(&target).is_some_and(|s| s.search_focused);
+                    if let Some(shortcut) = views::logs::resolve_logs_selection_shortcut(
+                        &key,
+                        has_ctrl_or_cmd,
+                        search_focused,
+                    ) {
+                        match shortcut {
+                            views::logs::LogsKeyShortcut::SelectAll => {
+                                if let Some(log_state) = this.log_tabs.get_mut(&target) {
+                                    log_state.select_all();
+                                }
+                                cx.notify();
+                            }
+                            views::logs::LogsKeyShortcut::CopyLogs => {
+                                this.copy_logs_for_tab(&target, cx);
+                            }
+                            views::logs::LogsKeyShortcut::CopySearchQuery => {
+                                if let Some(q) = this
+                                    .log_tabs
+                                    .get(&target)
+                                    .map(|s| s.search_query.clone())
+                                    .filter(|q| !q.is_empty())
+                                {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(q));
+                                }
+                            }
+                            views::logs::LogsKeyShortcut::IgnoreForSearch => {}
+                        }
                         return;
                     }
                     if let Some(log_state) = this.log_tabs.get_mut(&target)
