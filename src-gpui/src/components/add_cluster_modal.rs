@@ -52,29 +52,37 @@ pub struct AddClusterInputs {
     pub cluster_name: Entity<InputState>,
     pub context_name: Entity<InputState>,
     pub server_url: Entity<InputState>,
-    pub token: Entity<InputState>,
-    pub client_cert: Entity<InputState>,
-    pub client_key: Entity<InputState>,
+    pub token: Entity<TextareaState>,
+    pub client_cert: Entity<TextareaState>,
+    pub client_key: Entity<TextareaState>,
     pub username: Entity<InputState>,
     pub password: Entity<InputState>,
-    pub ca_cert: Entity<InputState>,
+    pub ca_cert: Entity<TextareaState>,
     pub alias: Entity<InputState>,
     pub tag_input: Entity<InputState>,
 }
 
+fn create_textarea_state(
+    placeholder: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<TextareaState> {
+    cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder))
+}
+
 impl AddClusterInputs {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
-        let yaml_content = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("Paste kubeconfig YAML here (apiVersion: v1 ...)")
-        });
         let password = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("••••••••")
                 .masked(true)
         });
         Self {
-            yaml_content,
+            yaml_content: create_textarea_state(
+                "Paste kubeconfig YAML here (apiVersion: v1 ...)",
+                window,
+                cx,
+            ),
             cluster_name: create_text_input_state("e.g. prod-eks", window, cx),
             context_name: create_text_input_state("Defaults to cluster name", window, cx),
             server_url: create_text_input_state(
@@ -82,36 +90,46 @@ impl AddClusterInputs {
                 window,
                 cx,
             ),
-            token: create_text_input_state("eyJhbGciOi...", window, cx),
-            client_cert: create_text_input_state("-----BEGIN CERTIFICATE-----", window, cx),
-            client_key: create_text_input_state("Paste PEM or base64 client key", window, cx),
+            token: create_textarea_state("eyJhbGciOi...", window, cx),
+            client_cert: create_textarea_state("-----BEGIN CERTIFICATE-----", window, cx),
+            client_key: create_textarea_state("Paste PEM or base64 client key", window, cx),
             username: create_text_input_state("admin", window, cx),
             password,
-            ca_cert: create_text_input_state("-----BEGIN CERTIFICATE-----", window, cx),
+            ca_cert: create_textarea_state("-----BEGIN CERTIFICATE-----", window, cx),
             alias: create_text_input_state("e.g. Production US-East", window, cx),
             tag_input: create_text_input_state("Add tag and press Enter", window, cx),
         }
     }
 
-    pub fn single_line_fields(&self) -> [(AddClusterFieldId, &Entity<InputState>); 11] {
+    pub fn multi_line_fields(&self) -> [(AddClusterFieldId, &Entity<TextareaState>); 5] {
+        [
+            (AddClusterFieldId::YamlContent, &self.yaml_content),
+            (AddClusterFieldId::Token, &self.token),
+            (AddClusterFieldId::ClientCert, &self.client_cert),
+            (AddClusterFieldId::ClientKey, &self.client_key),
+            (AddClusterFieldId::CaCert, &self.ca_cert),
+        ]
+    }
+
+    pub fn single_line_fields(&self) -> [(AddClusterFieldId, &Entity<InputState>); 7] {
         [
             (AddClusterFieldId::ClusterName, &self.cluster_name),
             (AddClusterFieldId::ContextName, &self.context_name),
             (AddClusterFieldId::ServerUrl, &self.server_url),
-            (AddClusterFieldId::Token, &self.token),
-            (AddClusterFieldId::ClientCert, &self.client_cert),
-            (AddClusterFieldId::ClientKey, &self.client_key),
             (AddClusterFieldId::Username, &self.username),
             (AddClusterFieldId::Password, &self.password),
-            (AddClusterFieldId::CaCert, &self.ca_cert),
             (AddClusterFieldId::Alias, &self.alias),
             (AddClusterFieldId::TagInput, &self.tag_input),
         ]
     }
 
     pub fn focus_field(&self, field: AddClusterFieldId, window: &mut Window, cx: &mut App) {
-        if field == AddClusterFieldId::YamlContent {
-            self.yaml_content.read(cx).focus_handle(cx).focus(window, cx);
+        if let Some((_, state)) = self
+            .multi_line_fields()
+            .into_iter()
+            .find(|(id, _)| *id == field)
+        {
+            state.read(cx).focus_handle(cx).focus(window, cx);
             return;
         }
         if let Some((_, state)) = self
@@ -600,31 +618,28 @@ fn render_manual_tab(
 
     match state.manual.auth_type {
         ManualAuthType::Token => {
-            container = container.child(render_labeled_input(
-                "add-cluster-field-token",
+            container = container.child(render_labeled_textarea(
                 "Bearer Token *",
                 &inputs.token,
+                px(72.0),
                 disabled,
-                false,
                 theme,
             ));
         }
         ManualAuthType::Certificate => {
             container = container
-                .child(render_labeled_input(
-                    "add-cluster-field-client-cert",
+                .child(render_labeled_textarea(
                     "Client Certificate (PEM or Base64) *",
                     &inputs.client_cert,
+                    px(56.0),
                     disabled,
-                    false,
                     theme,
                 ))
-                .child(render_labeled_input(
-                    "add-cluster-field-client-key",
+                .child(render_labeled_textarea(
                     "Client Key (PEM or Base64) *",
                     &inputs.client_key,
+                    px(56.0),
                     disabled,
-                    false,
                     theme,
                 ));
         }
@@ -676,12 +691,11 @@ fn render_manual_tab(
                 ),
         )
         .when(!state.manual.insecure_skip_tls_verify, |el| {
-            el.child(render_labeled_input(
-                "add-cluster-field-ca-cert",
+            el.child(render_labeled_textarea(
                 "CA Certificate (Optional PEM or Base64)",
                 &inputs.ca_cert,
+                px(56.0),
                 disabled,
-                false,
                 theme,
             ))
         })
@@ -1161,6 +1175,34 @@ fn render_modal_footer(
         .into_any_element()
 }
 
+fn render_labeled_textarea(
+    label: &'static str,
+    state: &Entity<TextareaState>,
+    height: gpui::Pixels,
+    disabled: bool,
+    theme: &OrbitTheme,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text.secondary)
+                .child(label),
+        )
+        .child(
+            Textarea::new(state)
+                .h(height)
+                .small()
+                .disabled(disabled)
+                .font_family(theme.typography.mono_family.clone()),
+        )
+        .into_any_element()
+}
+
 fn render_labeled_input(
     id: &'static str,
     label: &'static str,
@@ -1340,7 +1382,8 @@ users:
         cx.update(|cx| {
             let _ = window.update(cx, |_, window, cx| {
                 let inputs = AddClusterInputs::new(window, cx);
-                assert_eq!(inputs.single_line_fields().len(), 11);
+                assert_eq!(inputs.multi_line_fields().len(), 5);
+                assert_eq!(inputs.single_line_fields().len(), 7);
 
                 inputs.sync_yaml_content("apiVersion: v1\nkind: Config", window, cx);
                 assert_eq!(
@@ -1359,6 +1402,9 @@ users:
 
                 inputs.focus_field(AddClusterFieldId::ClusterName, window, cx);
                 assert!(inputs.cluster_name.read(cx).focus_handle(cx).is_focused(window));
+
+                inputs.focus_field(AddClusterFieldId::Token, window, cx);
+                assert!(inputs.token.read(cx).focus_handle(cx).is_focused(window));
 
                 inputs.focus_field(AddClusterFieldId::YamlContent, window, cx);
                 assert!(inputs.yaml_content.read(cx).focus_handle(cx).is_focused(window));

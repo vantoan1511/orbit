@@ -919,24 +919,24 @@ impl OrbitShell {
         let inputs = AddClusterInputs::new(window, cx);
         let mut subscriptions = Vec::with_capacity(12);
 
-        let yaml_sub = cx.subscribe_in(
-            &inputs.yaml_content,
-            window,
-            move |shell, input, event: &InputEvent, _window, cx| match event {
-                InputEvent::Change => {
-                    let value = input.read(cx).value().to_string();
-                    shell
-                        .add_cluster
-                        .set_field_text(AddClusterFieldId::YamlContent, value);
-                    cx.notify();
-                }
-                InputEvent::Focus => {
-                    shell.add_cluster.focused_field = Some(AddClusterFieldId::YamlContent);
-                }
-                InputEvent::PressEnter { .. } | InputEvent::Blur => {}
-            },
-        );
-        subscriptions.push(yaml_sub);
+        for (field, entity) in inputs.multi_line_fields() {
+            let sub = cx.subscribe_in(
+                entity,
+                window,
+                move |shell, input, event: &InputEvent, _window, cx| match event {
+                    InputEvent::Change => {
+                        let value = input.read(cx).value().to_string();
+                        shell.add_cluster.set_field_text(field, value);
+                        cx.notify();
+                    }
+                    InputEvent::Focus => {
+                        shell.add_cluster.focused_field = Some(field);
+                    }
+                    InputEvent::PressEnter { .. } | InputEvent::Blur => {}
+                },
+            );
+            subscriptions.push(sub);
+        }
 
         for (field, entity) in inputs.single_line_fields() {
             let sub = cx.subscribe_in(
