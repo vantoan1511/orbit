@@ -79,16 +79,60 @@ pub fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogsKeyShortcut {
+    SelectAll,
+    CopyLogs,
+    CopySearchQuery,
+    IgnoreForSearch,
+}
+
+pub fn resolve_logs_selection_shortcut(
+    key: &str,
+    has_ctrl_or_cmd: bool,
+    search_focused: bool,
+) -> Option<LogsKeyShortcut> {
+    if !has_ctrl_or_cmd {
+        return None;
+    }
+    match (key, search_focused) {
+        ("a", false) => Some(LogsKeyShortcut::SelectAll),
+        ("c", false) => Some(LogsKeyShortcut::CopyLogs),
+        ("a", true) => Some(LogsKeyShortcut::IgnoreForSearch),
+        ("c", true) => Some(LogsKeyShortcut::CopySearchQuery),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogExportFormat {
     Json,
     Csv,
+}
+
+/// Extracts the last `-`-delimited segment of a pod name (e.g. `api-7d9f8c-x4k2p` -> `x4k2p`).
+/// Falls back to the full pod name when there is no `-` or the trailing segment is empty.
+pub fn pod_shorthand(pod: &str) -> &str {
+    pod.rsplit('-')
+        .next()
+        .filter(|segment| !segment.is_empty())
+        .unwrap_or(pod)
+}
+
+fn build_source_label(pod_shorthand: &SharedString, container: &str) -> SharedString {
+    if container.is_empty() {
+        pod_shorthand.clone()
+    } else {
+        SharedString::from(format!("{pod_shorthand}/{container}"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogEntry {
     pub timestamp: Option<SharedString>,
     pub pod: SharedString,
+    pub pod_shorthand: SharedString,
     pub container: SharedString,
+    /// Pre-formatted `"{pod_shorthand}/{container}"` (or `pod_shorthand` when container is empty).
     pub source_label: SharedString,
     pub message: SharedString,
 }
@@ -96,17 +140,21 @@ pub struct LogEntry {
 impl LogEntry {
     pub fn from_raw(pod: &str, container: &str, raw: String) -> Self {
         let pod_shared = SharedString::from(pod.to_string());
+        let shorthand_shared = SharedString::from(pod_shorthand(pod).to_string());
         let container_shared = SharedString::from(container.to_string());
-        let source_label = if container.is_empty() {
-            pod_shared.clone()
-        } else {
-            SharedString::from(format!("{pod}/{container}"))
-        };
-        Self::from_parts(pod_shared, container_shared, source_label, raw)
+        let source_label = build_source_label(&shorthand_shared, container);
+        Self::from_parts(
+            pod_shared,
+            shorthand_shared,
+            container_shared,
+            source_label,
+            raw,
+        )
     }
 
     fn from_parts(
         pod: SharedString,
+        pod_shorthand: SharedString,
         container: SharedString,
         source_label: SharedString,
         raw: String,
@@ -115,17 +163,31 @@ impl LogEntry {
         Self {
             timestamp: ts.map(|s| SharedString::from(s.to_string())),
             pod,
+            pod_shorthand,
             container,
             source_label,
             message: SharedString::from(msg.to_string()),
         }
     }
 
-    pub fn format_line(&self) -> String {
-        match &self.timestamp {
-            Some(ts) => format!("{ts}  {}  {}", self.source_label, self.message),
-            None => format!("{}  {}", self.source_label, self.message),
+    pub fn display_source_label(&self, show_container: bool) -> &SharedString {
+        if show_container {
+            &self.source_label
+        } else {
+            &self.pod_shorthand
         }
+    }
+
+    pub fn format_line_with_container(&self, show_container: bool) -> String {
+        let source = self.display_source_label(show_container);
+        match &self.timestamp {
+            Some(ts) => format!("{ts}  {source}  {}", self.message),
+            None => format!("{source}  {}", self.message),
+        }
+    }
+
+    pub fn format_line(&self) -> String {
+        self.format_line_with_container(true)
     }
 
     pub fn to_export_row(&self) -> LogExportRow {
@@ -272,16 +334,14 @@ impl LogViewerState {
         }
         let mut converted = Vec::with_capacity(total_lines);
         for chunk in chunks {
+            let shorthand_shared = SharedString::from(pod_shorthand(&chunk.pod).to_string());
             let pod_shared = SharedString::from(chunk.pod);
             let container_shared = SharedString::from(chunk.container);
-            let source_label = if container_shared.is_empty() {
-                pod_shared.clone()
-            } else {
-                SharedString::from(format!("{pod_shared}/{container_shared}"))
-            };
+            let source_label = build_source_label(&shorthand_shared, &container_shared);
             for raw in chunk.lines {
                 converted.push(LogEntry::from_parts(
                     pod_shared.clone(),
+                    shorthand_shared.clone(),
                     container_shared.clone(),
                     source_label.clone(),
                     raw,
@@ -567,6 +627,19 @@ impl LogViewerState {
         self.is_dragging_selection = false;
     }
 
+    /// Selects all currently visible log lines (`0..=visible_len - 1`).
+    /// Clears selection when `visible_len() == 0`.
+    pub fn select_all(&mut self) {
+        let len = self.visible_len();
+        if len == 0 {
+            self.clear_selection();
+            return;
+        }
+        self.selected_anchor = Some(0);
+        self.selected_range = Some((0, len - 1));
+        self.is_dragging_selection = false;
+    }
+
     pub fn is_visible_index_selected(&self, visible_idx: usize) -> bool {
         self.selected_range
             .is_some_and(|(start, end)| visible_idx >= start && visible_idx <= end)
@@ -584,10 +657,11 @@ impl LogViewerState {
             }
             _ => &visible[..],
         };
+        let show_container = self.selected_container.is_some();
         slice
             .iter()
             .filter_map(|&idx| self.entries.get(idx))
-            .map(LogEntry::format_line)
+            .map(|entry| entry.format_line_with_container(show_container))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -1124,6 +1198,7 @@ pub fn render_logs_view(
         let base_seq = state.base_seq;
         let has_filter = !state.search_query.trim().is_empty();
         let wrap_lines = state.wrap_lines;
+        let show_container = state.selected_container.is_some();
         let selected_range = state.selected_range;
         let active_match_pos = if has_filter {
             state.active_match_pos
@@ -1242,7 +1317,7 @@ pub fn render_logs_view(
                                 .rounded(px(2.0))
                                 .bg(theme_snap.surface.bg_card)
                                 .text_color(theme_snap.text.secondary)
-                                .child(entry.source_label.clone()),
+                                .child(entry.display_source_label(show_container).clone()),
                         );
                     } else {
                         row = row.pl_4();

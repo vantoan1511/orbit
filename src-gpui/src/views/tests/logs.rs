@@ -20,6 +20,43 @@ fn test_log_viewer_defaults() {
 }
 
 #[test]
+fn test_pod_shorthand_extracts_last_hyphen_segment_and_falls_back() {
+    assert_eq!(pod_shorthand("api-7d9f8c-x4k2p"), "x4k2p");
+    assert_eq!(pod_shorthand("pod-1"), "1");
+    assert_eq!(pod_shorthand("standalone"), "standalone");
+    assert_eq!(pod_shorthand("api-"), "api-");
+    assert_eq!(pod_shorthand(""), "");
+}
+
+#[test]
+fn test_source_label_omits_container_when_unfiltered_and_includes_when_selected() {
+    let mut state = LogViewerState::new(sample_target(), 1);
+    state.push_lines(
+        "api-7d9f8c-x4k2p",
+        "app",
+        vec!["2026-11-25T12:00:00Z started".to_string()],
+    );
+
+    let entry = &state.entries[0];
+    assert_eq!(entry.display_source_label(false).as_ref(), "x4k2p");
+    assert_eq!(entry.display_source_label(true).as_ref(), "x4k2p/app");
+
+    assert_eq!(state.selected_container, None);
+    assert_eq!(state.copy_text(), "2026-11-25T12:00:00Z  x4k2p  started");
+
+    state.selected_container = Some("app".to_string());
+    assert_eq!(
+        state.copy_text(),
+        "2026-11-25T12:00:00Z  x4k2p/app  started"
+    );
+
+    let rows = state.build_export_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].pod, "api-7d9f8c-x4k2p");
+    assert_eq!(rows[0].container, "app");
+}
+
+#[test]
 fn test_log_line_formatting_includes_timestamp_pod_container_and_message() {
     let entry = LogEntry::from_raw(
         "api-7f9b",
@@ -28,11 +65,12 @@ fn test_log_line_formatting_includes_timestamp_pod_container_and_message() {
     );
     assert_eq!(entry.timestamp.as_deref(), Some("2026-11-25T12:00:00Z"));
     assert_eq!(entry.pod, "api-7f9b");
+    assert_eq!(entry.pod_shorthand, "7f9b");
     assert_eq!(entry.container, "app");
     assert_eq!(entry.message, "started server");
     assert_eq!(
         entry.format_line(),
-        "2026-11-25T12:00:00Z  api-7f9b/app  started server"
+        "2026-11-25T12:00:00Z  7f9b/app  started server"
     );
 }
 
@@ -97,23 +135,23 @@ fn test_line_selection_click_shift_click_and_copy_selected_text() {
         ],
     );
 
-    // No selection -> copies all visible lines
+    // No selection -> copies all visible lines (unfiltered container omits /app)
     assert_eq!(
         state.copy_text(),
-        "pod-1/app  first\npod-1/app  second\npod-1/app  third"
+        "1  first\n1  second\n1  third"
     );
 
     // Single click on line 2
     state.select_line(2, false);
     assert_eq!(state.selected_range, Some((2, 2)));
-    assert_eq!(state.copy_text(), "pod-1/app  third");
+    assert_eq!(state.copy_text(), "1  third");
 
     // Shift+click backward to line 0
     state.select_line(0, true);
     assert_eq!(state.selected_range, Some((0, 2)));
     assert_eq!(
         state.copy_text(),
-        "pod-1/app  first\npod-1/app  second\npod-1/app  third"
+        "1  first\n1  second\n1  third"
     );
 
     // Drag selection from line 1 to line 2
@@ -122,7 +160,7 @@ fn test_line_selection_click_shift_click_and_copy_selected_text() {
     state.extend_drag_selection(2);
     state.is_dragging_selection = false;
     assert_eq!(state.selected_range, Some((1, 2)));
-    assert_eq!(state.copy_text(), "pod-1/app  second\npod-1/app  third");
+    assert_eq!(state.copy_text(), "1  second\n1  third");
 }
 
 #[test]
@@ -211,8 +249,10 @@ fn test_push_chunks_ingests_multi_pod_batch_and_respects_pause() {
         },
     ]);
     assert_eq!(state.entries.len(), 3);
-    assert_eq!(state.entries[0].source_label.as_ref(), "pod-a/app");
-    assert_eq!(state.entries[2].source_label.as_ref(), "pod-b");
+    assert_eq!(state.entries[0].source_label.as_ref(), "a/app");
+    assert_eq!(state.entries[0].pod_shorthand.as_ref(), "a");
+    assert_eq!(state.entries[2].source_label.as_ref(), "b");
+    assert_eq!(state.entries[2].pod_shorthand.as_ref(), "b");
 
     state.toggle_pause();
     state.push_chunks(vec![LogLineChunk {
@@ -283,4 +323,59 @@ fn test_visual_rows_map_wrapped_subrows_to_logical_visible_index_and_evict_clean
     state.toggle_wrap();
     assert!(state.wrap_lines);
     assert!(state.visual_row_count() >= 3);
+}
+
+#[test]
+fn test_select_all_handles_empty_unfiltered_and_filtered_logs() {
+    let mut state = LogViewerState::new(sample_target(), 1);
+    state.select_all();
+    assert_eq!(state.selected_range, None);
+    assert_eq!(state.selected_anchor, None);
+
+    state.push_lines(
+        "api-7d9f8c-x4k2p",
+        "app",
+        vec![
+            "INFO startup".to_string(),
+            "ERROR boom".to_string(),
+            "ERROR retry".to_string(),
+        ],
+    );
+    state.select_all();
+    assert_eq!(state.selected_range, Some((0, 2)));
+    assert_eq!(state.selected_anchor, Some(0));
+    assert_eq!(
+        state.copy_text(),
+        "x4k2p  INFO startup\nx4k2p  ERROR boom\nx4k2p  ERROR retry"
+    );
+
+    state.set_search_query("ERROR".to_string());
+    state.select_all();
+    assert_eq!(state.selected_range, Some((0, 1)));
+    assert_eq!(state.selected_anchor, Some(0));
+    assert_eq!(
+        state.copy_text(),
+        "x4k2p  ERROR boom\nx4k2p  ERROR retry"
+    );
+}
+
+#[test]
+fn test_resolve_logs_selection_shortcut_respects_search_focus() {
+    assert_eq!(
+        resolve_logs_selection_shortcut("a", true, false),
+        Some(LogsKeyShortcut::SelectAll)
+    );
+    assert_eq!(
+        resolve_logs_selection_shortcut("c", true, false),
+        Some(LogsKeyShortcut::CopyLogs)
+    );
+    assert_eq!(
+        resolve_logs_selection_shortcut("a", true, true),
+        Some(LogsKeyShortcut::IgnoreForSearch)
+    );
+    assert_eq!(
+        resolve_logs_selection_shortcut("c", true, true),
+        Some(LogsKeyShortcut::CopySearchQuery)
+    );
+    assert_eq!(resolve_logs_selection_shortcut("a", false, false), None);
 }
