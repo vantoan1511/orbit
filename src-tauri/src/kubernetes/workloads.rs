@@ -229,7 +229,10 @@ pub async fn set_cronjob_suspend(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use k8s_openapi::api::apps::v1::{Deployment, DeploymentSpec, ReplicaSet, ReplicaSetSpec};
+    use crate::kubernetes::models;
+    use k8s_openapi::api::apps::v1::{
+        DaemonSet, Deployment, DeploymentSpec, ReplicaSet, ReplicaSetSpec,
+    };
     use k8s_openapi::api::core::v1::{Container, PodSpec, PodTemplateSpec};
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::{
         LabelSelector, ObjectMeta, OwnerReference,
