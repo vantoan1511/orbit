@@ -1,7 +1,12 @@
 use std::rc::Rc;
 
+use gpui::component::{
+    Sizable as _,
+    input::{InputState, Textarea, TextareaState},
+};
 use gpui::{
-    AnyElement, App, FontWeight, MouseButton, Rgba, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, Entity, Focusable as _, FontWeight, MouseButton, Rgba, SharedString, Window,
+    div, prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::kubeconfig_import::ManualAuthType;
@@ -9,12 +14,15 @@ use orbit_core::kubernetes::kubeconfig_import::ManualAuthType;
 use crate::add_cluster_state::{
     AddClusterFieldId, AddClusterModalState, AddClusterTab, CLUSTER_COLOR_PRESETS,
 };
+use crate::components::text_input::{
+    TextInputProps, clear_text_input, create_text_input_state, focus_text_input,
+    render_text_input,
+};
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, rgb_hex, rgba_hex};
 
 pub type ModalActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type ModalTabCallback = Rc<dyn Fn(AddClusterTab, &mut Window, &mut App)>;
-pub type ModalFieldCallback = Rc<dyn Fn(AddClusterFieldId, &mut Window, &mut App)>;
 pub type ModalAuthTypeCallback = Rc<dyn Fn(ManualAuthType, &mut Window, &mut App)>;
 pub type ModalStringCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type ModalOptStringCallback = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
@@ -26,7 +34,6 @@ pub struct AddClusterModalCallbacks {
     pub on_browse_file: ModalActionCallback,
     pub on_paste_yaml: ModalActionCallback,
     pub on_clear_yaml: ModalActionCallback,
-    pub on_focus_field: ModalFieldCallback,
     pub on_select_auth_type: ModalAuthTypeCallback,
     pub on_toggle_insecure_tls: ModalActionCallback,
     pub on_toggle_context: ModalStringCallback,
@@ -40,6 +47,95 @@ pub struct AddClusterModalCallbacks {
     pub on_submit: ModalActionCallback,
 }
 
+pub struct AddClusterInputs {
+    pub yaml_content: Entity<TextareaState>,
+    pub cluster_name: Entity<InputState>,
+    pub context_name: Entity<InputState>,
+    pub server_url: Entity<InputState>,
+    pub token: Entity<InputState>,
+    pub client_cert: Entity<InputState>,
+    pub client_key: Entity<InputState>,
+    pub username: Entity<InputState>,
+    pub password: Entity<InputState>,
+    pub ca_cert: Entity<InputState>,
+    pub alias: Entity<InputState>,
+    pub tag_input: Entity<InputState>,
+}
+
+impl AddClusterInputs {
+    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        let yaml_content = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Paste kubeconfig YAML here (apiVersion: v1 ...)")
+        });
+        let password = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("••••••••")
+                .masked(true)
+        });
+        Self {
+            yaml_content,
+            cluster_name: create_text_input_state("e.g. prod-eks", window, cx),
+            context_name: create_text_input_state("Defaults to cluster name", window, cx),
+            server_url: create_text_input_state(
+                "https://api.cluster.example.com:6443",
+                window,
+                cx,
+            ),
+            token: create_text_input_state("eyJhbGciOi...", window, cx),
+            client_cert: create_text_input_state("-----BEGIN CERTIFICATE-----", window, cx),
+            client_key: create_text_input_state("Paste PEM or base64 client key", window, cx),
+            username: create_text_input_state("admin", window, cx),
+            password,
+            ca_cert: create_text_input_state("-----BEGIN CERTIFICATE-----", window, cx),
+            alias: create_text_input_state("e.g. Production US-East", window, cx),
+            tag_input: create_text_input_state("Add tag and press Enter", window, cx),
+        }
+    }
+
+    pub fn single_line_fields(&self) -> [(AddClusterFieldId, &Entity<InputState>); 11] {
+        [
+            (AddClusterFieldId::ClusterName, &self.cluster_name),
+            (AddClusterFieldId::ContextName, &self.context_name),
+            (AddClusterFieldId::ServerUrl, &self.server_url),
+            (AddClusterFieldId::Token, &self.token),
+            (AddClusterFieldId::ClientCert, &self.client_cert),
+            (AddClusterFieldId::ClientKey, &self.client_key),
+            (AddClusterFieldId::Username, &self.username),
+            (AddClusterFieldId::Password, &self.password),
+            (AddClusterFieldId::CaCert, &self.ca_cert),
+            (AddClusterFieldId::Alias, &self.alias),
+            (AddClusterFieldId::TagInput, &self.tag_input),
+        ]
+    }
+
+    pub fn focus_field(&self, field: AddClusterFieldId, window: &mut Window, cx: &mut App) {
+        if field == AddClusterFieldId::YamlContent {
+            self.yaml_content.read(cx).focus_handle(cx).focus(window, cx);
+            return;
+        }
+        if let Some((_, state)) = self
+            .single_line_fields()
+            .into_iter()
+            .find(|(id, _)| *id == field)
+        {
+            focus_text_input(state, window, cx);
+        }
+    }
+
+    pub fn sync_yaml_content(&self, yaml: &str, window: &mut Window, cx: &mut App) {
+        self.yaml_content.update(cx, |input, cx| {
+            if input.value().as_ref() != yaml {
+                input.set_value(yaml.to_string(), window, cx);
+            }
+        });
+    }
+
+    pub fn clear_tag_input(&self, window: &mut Window, cx: &mut App) {
+        clear_text_input(&self.tag_input, window, cx);
+    }
+}
+
 pub fn parse_hex_color(hex: &str) -> Option<Rgba> {
     let stripped = hex.strip_prefix('#').unwrap_or(hex);
     if stripped.len() != 6 {
@@ -50,6 +146,7 @@ pub fn parse_hex_color(hex: &str) -> Option<Rgba> {
 
 pub fn render_add_cluster_modal(
     state: &AddClusterModalState,
+    inputs: &AddClusterInputs,
     theme: &OrbitTheme,
     callbacks: &AddClusterModalCallbacks,
 ) -> AnyElement {
@@ -131,13 +228,13 @@ pub fn render_add_cluster_modal(
                 .gap_4()
                 .child(match state.active_tab {
                     AddClusterTab::File => render_file_tab(state, theme, callbacks),
-                    AddClusterTab::Yaml => render_yaml_tab(state, theme, callbacks),
-                    AddClusterTab::Manual => render_manual_tab(state, theme, callbacks),
+                    AddClusterTab::Yaml => render_yaml_tab(state, inputs, theme, callbacks),
+                    AddClusterTab::Manual => render_manual_tab(state, inputs, theme, callbacks),
                 })
                 .when(!state.discovered_contexts.is_empty(), |el| {
                     el.child(render_discovered_contexts(state, theme, callbacks))
                 })
-                .child(render_customization_section(state, theme, callbacks)),
+                .child(render_customization_section(state, inputs, theme, callbacks)),
         )
         // Footer
         .child(render_modal_footer(state, theme, callbacks));
@@ -304,11 +401,10 @@ fn render_file_tab(
 
 fn render_yaml_tab(
     state: &AddClusterModalState,
+    inputs: &AddClusterInputs,
     theme: &OrbitTheme,
     callbacks: &AddClusterModalCallbacks,
 ) -> AnyElement {
-    let is_focused = state.focused_field == Some(AddClusterFieldId::YamlContent);
-    let on_focus = callbacks.on_focus_field.clone();
     let on_paste = callbacks.on_paste_yaml.clone();
     let on_clear = callbacks.on_clear_yaml.clone();
     let is_empty = state.yaml_content.is_empty();
@@ -383,43 +479,11 @@ fn render_yaml_tab(
                 ),
         )
         .child(
-            theme
-                .style_control(div())
-                .id("add-cluster-yaml-editor")
+            Textarea::new(&inputs.yaml_content)
                 .h(px(160.0))
-                .p_2p5()
-                .bg(theme.surface.bg_app)
-                .border_1()
-                .border_color(if is_focused {
-                    theme.accent.accent
-                } else {
-                    theme.border.default
-                })
-                .overflow_y_scroll()
-                .cursor_text()
-                .font_family(theme.typography.mono_family.clone())
-                .text_xs()
-                .text_color(if is_empty {
-                    theme.text.muted
-                } else {
-                    theme.text.primary
-                })
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    on_focus(AddClusterFieldId::YamlContent, window, cx);
-                })
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .child(if is_empty {
-                            "Paste kubeconfig YAML here (apiVersion: v1 ...)".to_string()
-                        } else {
-                            state.yaml_content.clone()
-                        })
-                        .when(is_focused, |el| el.child(render_caret(theme))),
-                ),
+                .small()
+                .disabled(state.is_submitting)
+                .font_family(theme.typography.mono_family.clone()),
         )
         .when_some(state.yaml_error.clone(), |el, err| {
             el.child(render_inline_error(&err, theme))
@@ -429,6 +493,7 @@ fn render_yaml_tab(
 
 fn render_manual_tab(
     state: &AddClusterModalState,
+    inputs: &AddClusterInputs,
     theme: &OrbitTheme,
     callbacks: &AddClusterModalCallbacks,
 ) -> AnyElement {
@@ -439,6 +504,7 @@ fn render_manual_tab(
         (ManualAuthType::None, "None"),
     ];
     let on_toggle_tls = callbacks.on_toggle_insecure_tls.clone();
+    let disabled = state.is_submitting;
 
     let mut container = div()
         .flex()
@@ -448,36 +514,30 @@ fn render_manual_tab(
             div()
                 .flex()
                 .gap_3()
-                .child(div().flex_1().child(render_text_input(
+                .child(div().flex_1().child(render_labeled_input(
                     "add-cluster-field-cluster-name",
                     "Cluster Name *",
-                    "e.g. prod-eks",
-                    AddClusterFieldId::ClusterName,
-                    &state.manual.cluster_name,
-                    state.focused_field,
+                    &inputs.cluster_name,
+                    disabled,
+                    false,
                     theme,
-                    callbacks,
                 )))
-                .child(div().flex_1().child(render_text_input(
+                .child(div().flex_1().child(render_labeled_input(
                     "add-cluster-field-context-name",
                     "Context Name",
-                    "Defaults to cluster name",
-                    AddClusterFieldId::ContextName,
-                    &state.manual.context_name,
-                    state.focused_field,
+                    &inputs.context_name,
+                    disabled,
+                    false,
                     theme,
-                    callbacks,
                 ))),
         )
-        .child(render_text_input(
+        .child(render_labeled_input(
             "add-cluster-field-server-url",
             "API Server URL *",
-            "https://api.cluster.example.com:6443",
-            AddClusterFieldId::ServerUrl,
-            &state.manual.server_url,
-            state.focused_field,
+            &inputs.server_url,
+            disabled,
+            false,
             theme,
-            callbacks,
         ))
         // Auth type selector
         .child(
@@ -540,38 +600,32 @@ fn render_manual_tab(
 
     match state.manual.auth_type {
         ManualAuthType::Token => {
-            container = container.child(render_text_input(
+            container = container.child(render_labeled_input(
                 "add-cluster-field-token",
                 "Bearer Token *",
-                "eyJhbGciOi...",
-                AddClusterFieldId::Token,
-                state.manual.token.as_deref().unwrap_or(""),
-                state.focused_field,
+                &inputs.token,
+                disabled,
+                false,
                 theme,
-                callbacks,
             ));
         }
         ManualAuthType::Certificate => {
             container = container
-                .child(render_text_input(
+                .child(render_labeled_input(
                     "add-cluster-field-client-cert",
                     "Client Certificate (PEM or Base64) *",
-                    "-----BEGIN CERTIFICATE-----",
-                    AddClusterFieldId::ClientCert,
-                    state.manual.client_cert_data.as_deref().unwrap_or(""),
-                    state.focused_field,
+                    &inputs.client_cert,
+                    disabled,
+                    false,
                     theme,
-                    callbacks,
                 ))
-                .child(render_text_input(
+                .child(render_labeled_input(
                     "add-cluster-field-client-key",
                     "Client Key (PEM or Base64) *",
-                    "Paste PEM or base64 client key",
-                    AddClusterFieldId::ClientKey,
-                    state.manual.client_key_data.as_deref().unwrap_or(""),
-                    state.focused_field,
+                    &inputs.client_key,
+                    disabled,
+                    false,
                     theme,
-                    callbacks,
                 ));
         }
         ManualAuthType::Basic => {
@@ -579,25 +633,21 @@ fn render_manual_tab(
                 div()
                     .flex()
                     .gap_3()
-                    .child(div().flex_1().child(render_text_input(
+                    .child(div().flex_1().child(render_labeled_input(
                         "add-cluster-field-username",
                         "Username *",
-                        "admin",
-                        AddClusterFieldId::Username,
-                        state.manual.username.as_deref().unwrap_or(""),
-                        state.focused_field,
+                        &inputs.username,
+                        disabled,
+                        false,
                         theme,
-                        callbacks,
                     )))
-                    .child(div().flex_1().child(render_text_input(
+                    .child(div().flex_1().child(render_labeled_input(
                         "add-cluster-field-password",
                         "Password *",
-                        "••••••••",
-                        AddClusterFieldId::Password,
-                        state.manual.password.as_deref().unwrap_or(""),
-                        state.focused_field,
+                        &inputs.password,
+                        disabled,
+                        true,
                         theme,
-                        callbacks,
                     ))),
             );
         }
@@ -626,15 +676,13 @@ fn render_manual_tab(
                 ),
         )
         .when(!state.manual.insecure_skip_tls_verify, |el| {
-            el.child(render_text_input(
+            el.child(render_labeled_input(
                 "add-cluster-field-ca-cert",
                 "CA Certificate (Optional PEM or Base64)",
-                "-----BEGIN CERTIFICATE-----",
-                AddClusterFieldId::CaCert,
-                state.manual.ca_cert_data.as_deref().unwrap_or(""),
-                state.focused_field,
+                &inputs.ca_cert,
+                disabled,
+                false,
                 theme,
-                callbacks,
             ))
         })
         .when_some(state.manual_error.clone(), |el, err| {
@@ -812,11 +860,13 @@ fn render_discovered_contexts(
 
 fn render_customization_section(
     state: &AddClusterModalState,
+    inputs: &AddClusterInputs,
     theme: &OrbitTheme,
     callbacks: &AddClusterModalCallbacks,
 ) -> AnyElement {
     let on_toggle = callbacks.on_toggle_customization.clone();
     let on_add_tag = callbacks.on_add_tag.clone();
+    let disabled = state.is_submitting;
 
     div()
         .flex()
@@ -937,15 +987,13 @@ fn render_customization_section(
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(render_text_input(
+                    .child(render_labeled_input(
                         "add-cluster-field-alias",
                         "Display Alias",
-                        "e.g. Production US-East",
-                        AddClusterFieldId::Alias,
-                        &state.alias,
-                        state.focused_field,
+                        &inputs.alias,
+                        disabled,
+                        false,
                         theme,
-                        callbacks,
                     ))
                     .child(
                         div()
@@ -971,15 +1019,13 @@ fn render_customization_section(
                                     .flex()
                                     .items_end()
                                     .gap_2()
-                                    .child(div().flex_1().child(render_text_input(
+                                    .child(div().flex_1().child(render_labeled_input(
                                         "add-cluster-field-tag-input",
                                         "Tags",
-                                        "Add tag and press Enter",
-                                        AddClusterFieldId::TagInput,
-                                        &state.tag_input,
-                                        state.focused_field,
+                                        &inputs.tag_input,
+                                        disabled,
+                                        false,
                                         theme,
-                                        callbacks,
                                     )))
                                     .child(
                                         theme
@@ -1115,28 +1161,14 @@ fn render_modal_footer(
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_text_input(
+fn render_labeled_input(
     id: &'static str,
     label: &'static str,
-    placeholder: &'static str,
-    field: AddClusterFieldId,
-    value: &str,
-    focused_field: Option<AddClusterFieldId>,
+    state: &Entity<InputState>,
+    disabled: bool,
+    mask_toggle: bool,
     theme: &OrbitTheme,
-    callbacks: &AddClusterModalCallbacks,
 ) -> AnyElement {
-    let is_focused = focused_field == Some(field);
-    let on_focus = callbacks.on_focus_field.clone();
-    let is_empty = value.is_empty();
-    let display = if field == AddClusterFieldId::Password && !is_empty {
-        "•".repeat(value.chars().count())
-    } else if is_empty {
-        placeholder.to_string()
-    } else {
-        value.to_string()
-    };
-
     div()
         .flex()
         .flex_col()
@@ -1148,36 +1180,12 @@ fn render_text_input(
                 .text_color(theme.text.secondary)
                 .child(label),
         )
-        .child(
-            theme
-                .style_control(div())
-                .id(id)
-                .px_2p5()
-                .py_1p5()
-                .bg(theme.surface.bg_app)
-                .border_1()
-                .border_color(if is_focused {
-                    theme.accent.accent
-                } else {
-                    theme.border.default
-                })
-                .cursor_text()
-                .flex()
-                .items_center()
-                .text_xs()
-                .text_color(if is_empty {
-                    theme.text.muted
-                } else {
-                    theme.text.primary
-                })
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    on_focus(field, window, cx);
-                })
-                .child(div().truncate().child(display))
-                .when(is_focused, |el| el.child(render_caret(theme))),
-        )
+        .child(render_text_input(
+            TextInputProps::new(id, state)
+                .disabled(disabled)
+                .mask_toggle(mask_toggle),
+            theme,
+        ))
         .into_any_element()
 }
 
@@ -1238,15 +1246,6 @@ fn render_inline_error(message: &str, theme: &OrbitTheme) -> AnyElement {
             theme.semantic.danger.solid,
         ))
         .child(div().flex_1().child(message.to_string()))
-        .into_any_element()
-}
-
-fn render_caret(theme: &OrbitTheme) -> AnyElement {
-    div()
-        .w(px(1.5))
-        .h(px(13.0))
-        .ml_0p5()
-        .bg(theme.accent.accent)
         .into_any_element()
 }
 
@@ -1311,5 +1310,59 @@ users:
         state.is_submitting = true;
         assert!(!state.can_submit());
         assert_eq!(state.submit_label(), "Adding...");
+    }
+
+    #[gpui::test]
+    fn test_add_cluster_inputs_creation_sync_and_clear(cx: &mut gpui::TestAppContext) {
+        use gpui::Focusable as _;
+
+        struct DummyView;
+        impl gpui::Render for DummyView {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                gpui::div()
+            }
+        }
+
+        let opened = cx.update(|cx| {
+            gpui::init(cx);
+            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+                cx.new(|_| DummyView)
+            })
+        });
+        let Ok((window, _view)) = opened else {
+            panic!("failed to open test window");
+        };
+
+        cx.update(|cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let inputs = AddClusterInputs::new(window, cx);
+                assert_eq!(inputs.single_line_fields().len(), 11);
+
+                inputs.sync_yaml_content("apiVersion: v1\nkind: Config", window, cx);
+                assert_eq!(
+                    inputs.yaml_content.read(cx).value().as_ref(),
+                    "apiVersion: v1\nkind: Config"
+                );
+                inputs.sync_yaml_content("", window, cx);
+                assert_eq!(inputs.yaml_content.read(cx).value().as_ref(), "");
+
+                inputs.tag_input.update(cx, |input, cx| {
+                    input.set_value("prod", window, cx);
+                });
+                assert_eq!(inputs.tag_input.read(cx).value().as_ref(), "prod");
+                inputs.clear_tag_input(window, cx);
+                assert_eq!(inputs.tag_input.read(cx).value().as_ref(), "");
+
+                inputs.focus_field(AddClusterFieldId::ClusterName, window, cx);
+                assert!(inputs.cluster_name.read(cx).focus_handle(cx).is_focused(window));
+
+                inputs.focus_field(AddClusterFieldId::YamlContent, window, cx);
+                assert!(inputs.yaml_content.read(cx).focus_handle(cx).is_focused(window));
+            });
+        });
     }
 }

@@ -36,16 +36,19 @@ fn test_text_input_props_defaults_and_builder_options(cx: &mut gpui::TestAppCont
         assert!(default_props.appearance);
         assert!(default_props.bordered);
         assert!(!default_props.disabled);
+        assert!(!default_props.mask_toggle);
 
         let custom_props = TextInputProps::new("custom-input", state)
             .prefix_icon(Icon::Search)
             .cleanable(true)
+            .mask_toggle(true)
             .small(false)
             .appearance(false)
             .bordered(false)
             .disabled(true);
         assert!(matches!(custom_props.prefix_icon, Some(Icon::Search)));
         assert!(custom_props.cleanable);
+        assert!(custom_props.mask_toggle);
         assert!(!custom_props.small);
         assert!(!custom_props.appearance);
         assert!(!custom_props.bordered);

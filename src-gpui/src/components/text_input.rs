@@ -17,6 +17,7 @@ pub struct TextInputProps<'a> {
     pub state: &'a Entity<InputState>,
     pub prefix_icon: Option<Icon>,
     pub cleanable: bool,
+    pub mask_toggle: bool,
     pub small: bool,
     pub appearance: bool,
     pub bordered: bool,
@@ -30,6 +31,7 @@ impl<'a> TextInputProps<'a> {
             state,
             prefix_icon: None,
             cleanable: false,
+            mask_toggle: false,
             small: true,
             appearance: true,
             bordered: true,
@@ -44,6 +46,11 @@ impl<'a> TextInputProps<'a> {
 
     pub fn cleanable(mut self, cleanable: bool) -> Self {
         self.cleanable = cleanable;
+        self
+    }
+
+    pub fn mask_toggle(mut self, mask_toggle: bool) -> Self {
+        self.mask_toggle = mask_toggle;
         self
     }
 
@@ -113,6 +120,9 @@ pub fn render_text_input(props: TextInputProps<'_>, theme: &OrbitTheme) -> AnyEl
 
     if props.small {
         input = input.small();
+    }
+    if props.mask_toggle {
+        input = input.mask_toggle();
     }
     if let Some(icon) = props.prefix_icon {
         input = input.prefix(render_icon(icon, px(13.0), theme.text.muted));

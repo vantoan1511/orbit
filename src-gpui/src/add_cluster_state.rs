@@ -386,47 +386,24 @@ impl AddClusterModalState {
         }
     }
 
-    fn mutate_field_text<F>(&mut self, field: AddClusterFieldId, f: F)
-    where
-        F: FnOnce(&mut String),
-    {
+    /// Sets the complete value of a text field (converting empty strings to `None`
+    /// for optional manual fields), clears `submit_error`, and recomputes context
+    /// discovery for non-customization fields.
+    pub fn set_field_text(&mut self, field: AddClusterFieldId, value: String) {
+        let opt_value = (!value.is_empty()).then_some(value.clone());
         match field {
-            AddClusterFieldId::YamlContent => f(&mut self.yaml_content),
-            AddClusterFieldId::ClusterName => f(&mut self.manual.cluster_name),
-            AddClusterFieldId::ContextName => f(&mut self.manual.context_name),
-            AddClusterFieldId::ServerUrl => f(&mut self.manual.server_url),
-            AddClusterFieldId::Token => {
-                let mut val = self.manual.token.take().unwrap_or_default();
-                f(&mut val);
-                self.manual.token = (!val.is_empty()).then_some(val);
-            }
-            AddClusterFieldId::ClientCert => {
-                let mut val = self.manual.client_cert_data.take().unwrap_or_default();
-                f(&mut val);
-                self.manual.client_cert_data = (!val.is_empty()).then_some(val);
-            }
-            AddClusterFieldId::ClientKey => {
-                let mut val = self.manual.client_key_data.take().unwrap_or_default();
-                f(&mut val);
-                self.manual.client_key_data = (!val.is_empty()).then_some(val);
-            }
-            AddClusterFieldId::Username => {
-                let mut val = self.manual.username.take().unwrap_or_default();
-                f(&mut val);
-                self.manual.username = (!val.is_empty()).then_some(val);
-            }
-            AddClusterFieldId::Password => {
-                let mut val = self.manual.password.take().unwrap_or_default();
-                f(&mut val);
-                self.manual.password = (!val.is_empty()).then_some(val);
-            }
-            AddClusterFieldId::CaCert => {
-                let mut val = self.manual.ca_cert_data.take().unwrap_or_default();
-                f(&mut val);
-                self.manual.ca_cert_data = (!val.is_empty()).then_some(val);
-            }
-            AddClusterFieldId::Alias => f(&mut self.alias),
-            AddClusterFieldId::TagInput => f(&mut self.tag_input),
+            AddClusterFieldId::YamlContent => self.yaml_content = value,
+            AddClusterFieldId::ClusterName => self.manual.cluster_name = value,
+            AddClusterFieldId::ContextName => self.manual.context_name = value,
+            AddClusterFieldId::ServerUrl => self.manual.server_url = value,
+            AddClusterFieldId::Token => self.manual.token = opt_value,
+            AddClusterFieldId::ClientCert => self.manual.client_cert_data = opt_value,
+            AddClusterFieldId::ClientKey => self.manual.client_key_data = opt_value,
+            AddClusterFieldId::Username => self.manual.username = opt_value,
+            AddClusterFieldId::Password => self.manual.password = opt_value,
+            AddClusterFieldId::CaCert => self.manual.ca_cert_data = opt_value,
+            AddClusterFieldId::Alias => self.alias = value,
+            AddClusterFieldId::TagInput => self.tag_input = value,
         }
 
         self.submit_error = None;
@@ -438,27 +415,76 @@ impl AddClusterModalState {
         }
     }
 
-    pub fn append_text_to_focused_field(&mut self, text: &str) {
-        let Some(field) = self.focused_field else {
-            return;
-        };
-        self.mutate_field_text(field, |buf| buf.push_str(text));
+    /// Returns the ordered list of currently visible text fields for the active
+    /// tab, auth type, TLS verification setting, and customization expansion state.
+    pub fn visible_fields(&self) -> Vec<AddClusterFieldId> {
+        let mut fields = Vec::new();
+        match self.active_tab {
+            AddClusterTab::File => {}
+            AddClusterTab::Yaml => fields.push(AddClusterFieldId::YamlContent),
+            AddClusterTab::Manual => {
+                fields.push(AddClusterFieldId::ClusterName);
+                fields.push(AddClusterFieldId::ContextName);
+                fields.push(AddClusterFieldId::ServerUrl);
+                match self.manual.auth_type {
+                    ManualAuthType::Token => fields.push(AddClusterFieldId::Token),
+                    ManualAuthType::Certificate => {
+                        fields.push(AddClusterFieldId::ClientCert);
+                        fields.push(AddClusterFieldId::ClientKey);
+                    }
+                    ManualAuthType::Basic => {
+                        fields.push(AddClusterFieldId::Username);
+                        fields.push(AddClusterFieldId::Password);
+                    }
+                    ManualAuthType::None => {}
+                }
+                if !self.manual.insecure_skip_tls_verify {
+                    fields.push(AddClusterFieldId::CaCert);
+                }
+            }
+        }
+        if self.customization_expanded {
+            fields.push(AddClusterFieldId::Alias);
+            fields.push(AddClusterFieldId::TagInput);
+        }
+        fields
     }
 
-    pub fn backspace_focused_field(&mut self) {
-        let Some(field) = self.focused_field else {
-            return;
+    /// Advances (or reverses) `focused_field` through `visible_fields()` with wrap-around.
+    pub fn focus_next_field(&mut self, reverse: bool) -> Option<AddClusterFieldId> {
+        let fields = self.visible_fields();
+        if fields.is_empty() {
+            self.focused_field = None;
+            return None;
+        }
+        let next_idx = match self
+            .focused_field
+            .and_then(|current| fields.iter().position(|f| *f == current))
+        {
+            Some(pos) => {
+                if reverse {
+                    (pos + fields.len() - 1) % fields.len()
+                } else {
+                    (pos + 1) % fields.len()
+                }
+            }
+            None => {
+                if reverse {
+                    fields.len() - 1
+                } else {
+                    0
+                }
+            }
         };
-        self.mutate_field_text(field, |buf| {
-            buf.pop();
-        });
+        let next = fields[next_idx];
+        self.focused_field = Some(next);
+        Some(next)
     }
 
-    pub fn handle_key_input(
-        &mut self,
-        key: &str,
-        key_char: Option<&str>,
-    ) -> AddClusterKeyResult {
+    /// Handles modal-level keyboard navigation (`escape`, `tab` / `shift+tab`,
+    /// and `enter` when no input owns focus). Character editing and clipboard
+    /// shortcuts are delegated natively to gpui-kit inputs.
+    pub fn handle_key_input(&mut self, key: &str, shift: bool) -> AddClusterKeyResult {
         if !self.is_open {
             return AddClusterKeyResult::Ignored;
         }
@@ -470,41 +496,18 @@ impl AddClusterModalState {
                     AddClusterKeyResult::Consumed
                 }
             }
-            "backspace" => {
-                self.backspace_focused_field();
+            "tab" => {
+                self.focus_next_field(shift);
                 AddClusterKeyResult::Consumed
             }
-            "enter" => match self.focused_field {
-                Some(AddClusterFieldId::TagInput) => {
-                    self.commit_tag_input();
+            "enter" if self.focused_field.is_none() => {
+                if self.can_submit() {
+                    AddClusterKeyResult::Submit
+                } else {
                     AddClusterKeyResult::Consumed
                 }
-                Some(AddClusterFieldId::YamlContent) => {
-                    self.append_text_to_focused_field("\n");
-                    AddClusterKeyResult::Consumed
-                }
-                _ => {
-                    if self.can_submit() {
-                        AddClusterKeyResult::Submit
-                    } else {
-                        AddClusterKeyResult::Consumed
-                    }
-                }
-            },
-            "space" => {
-                self.append_text_to_focused_field(" ");
-                AddClusterKeyResult::Consumed
             }
-            _ => {
-                if let Some(ch) = key_char
-                    && !ch.is_empty()
-                    && !ch.chars().any(char::is_control)
-                {
-                    self.append_text_to_focused_field(ch);
-                    return AddClusterKeyResult::Consumed;
-                }
-                AddClusterKeyResult::Consumed
-            }
+            _ => AddClusterKeyResult::Ignored,
         }
     }
 }
@@ -578,14 +581,20 @@ users:
         state.open(&[]);
         state.set_tab(AddClusterTab::Manual);
 
-        state.focused_field = Some(AddClusterFieldId::ClusterName);
-        state.append_text_to_focused_field("prod-cluster");
-        state.focused_field = Some(AddClusterFieldId::ContextName);
-        state.append_text_to_focused_field("prod-ctx");
-        state.focused_field = Some(AddClusterFieldId::ServerUrl);
-        state.append_text_to_focused_field("api.prod.example.com:6443");
-        state.focused_field = Some(AddClusterFieldId::Token);
-        state.append_text_to_focused_field("secret-token");
+        state.set_field_text(AddClusterFieldId::ClusterName, "prod-cluster".to_string());
+        state.set_field_text(AddClusterFieldId::ContextName, "prod-ctx".to_string());
+        state.set_field_text(
+            AddClusterFieldId::ServerUrl,
+            "api.prod.example.com:6443".to_string(),
+        );
+        state.set_field_text(AddClusterFieldId::Token, "secret-token".to_string());
+        assert_eq!(state.manual.token.as_deref(), Some("secret-token"));
+
+        // Empty string clears optional manual fields to None
+        state.set_field_text(AddClusterFieldId::Token, String::new());
+        assert_eq!(state.manual.token, None);
+
+        state.set_field_text(AddClusterFieldId::Token, "secret-token".to_string());
 
         assert!(state.manual_error.is_none());
         assert_eq!(state.selected_contexts, vec!["prod-ctx".to_string()]);
@@ -608,33 +617,119 @@ users:
         state.open(&[sample_cluster("taken")]);
         state.set_tab(AddClusterTab::Yaml);
 
-        state.focused_field = Some(AddClusterFieldId::TagInput);
-        state.handle_key_input("p", Some("p"));
-        state.handle_key_input("r", Some("r"));
-        state.handle_key_input("o", Some("o"));
-        state.handle_key_input("d", Some("d"));
-        assert_eq!(
-            state.handle_key_input("enter", None),
-            AddClusterKeyResult::Consumed
-        );
+        state.set_field_text(AddClusterFieldId::TagInput, "prod".to_string());
+        state.commit_tag_input();
         assert_eq!(state.tags, vec!["prod".to_string()]);
+        assert!(state.tag_input.is_empty());
 
         // Duplicate tag ignored
         state.add_tag("prod");
         assert_eq!(state.tags.len(), 1);
 
-        // Backspace on alias
-        state.focused_field = Some(AddClusterFieldId::Alias);
-        state.append_text_to_focused_field("MyAlias!");
-        state.handle_key_input("backspace", None);
+        // Set alias directly via set_field_text
+        state.set_field_text(AddClusterFieldId::Alias, "MyAlias".to_string());
         assert_eq!(state.alias, "MyAlias");
 
         state.remove_tag("prod");
         assert!(state.tags.is_empty());
 
         assert_eq!(
-            state.handle_key_input("escape", None),
+            state.handle_key_input("escape", false),
             AddClusterKeyResult::CloseModal
+        );
+    }
+
+    #[test]
+    fn test_add_cluster_modal_state_tab_cycling_respects_visible_fields() {
+        let mut state = AddClusterModalState::default();
+        state.open(&[]);
+
+        // File tab without customization expanded has no text fields
+        assert!(state.visible_fields().is_empty());
+        assert_eq!(state.focus_next_field(false), None);
+
+        // Expand customization on File tab -> Alias, TagInput
+        state.customization_expanded = true;
+        assert_eq!(
+            state.visible_fields(),
+            vec![AddClusterFieldId::Alias, AddClusterFieldId::TagInput]
+        );
+        assert_eq!(
+            state.handle_key_input("tab", false),
+            AddClusterKeyResult::Consumed
+        );
+        assert_eq!(state.focused_field, Some(AddClusterFieldId::Alias));
+        assert_eq!(
+            state.handle_key_input("tab", false),
+            AddClusterKeyResult::Consumed
+        );
+        assert_eq!(state.focused_field, Some(AddClusterFieldId::TagInput));
+        // Wrap around forward and reverse
+        assert_eq!(state.focus_next_field(false), Some(AddClusterFieldId::Alias));
+        assert_eq!(
+            state.handle_key_input("tab", true),
+            AddClusterKeyResult::Consumed
+        );
+        assert_eq!(state.focused_field, Some(AddClusterFieldId::TagInput));
+
+        // Yaml tab without customization -> YamlContent only
+        state.customization_expanded = false;
+        state.set_tab(AddClusterTab::Yaml);
+        assert_eq!(state.visible_fields(), vec![AddClusterFieldId::YamlContent]);
+        assert_eq!(
+            state.focus_next_field(false),
+            Some(AddClusterFieldId::YamlContent)
+        );
+
+        // Manual tab: Token auth + TLS verification enabled -> ClusterName, ContextName, ServerUrl, Token, CaCert
+        state.set_tab(AddClusterTab::Manual);
+        assert_eq!(
+            state.visible_fields(),
+            vec![
+                AddClusterFieldId::ClusterName,
+                AddClusterFieldId::ContextName,
+                AddClusterFieldId::ServerUrl,
+                AddClusterFieldId::Token,
+                AddClusterFieldId::CaCert,
+            ]
+        );
+
+        // Certificate auth + insecure_skip_tls_verify -> ClusterName, ContextName, ServerUrl, ClientCert, ClientKey
+        state.set_manual_auth_type(ManualAuthType::Certificate);
+        state.toggle_insecure_skip_tls();
+        assert_eq!(
+            state.visible_fields(),
+            vec![
+                AddClusterFieldId::ClusterName,
+                AddClusterFieldId::ContextName,
+                AddClusterFieldId::ServerUrl,
+                AddClusterFieldId::ClientCert,
+                AddClusterFieldId::ClientKey,
+            ]
+        );
+
+        // Basic auth -> Username, Password
+        state.set_manual_auth_type(ManualAuthType::Basic);
+        assert_eq!(
+            state.visible_fields(),
+            vec![
+                AddClusterFieldId::ClusterName,
+                AddClusterFieldId::ContextName,
+                AddClusterFieldId::ServerUrl,
+                AddClusterFieldId::Username,
+                AddClusterFieldId::Password,
+            ]
+        );
+
+        // None auth -> ClusterName, ContextName, ServerUrl
+        state.set_manual_auth_type(ManualAuthType::None);
+        assert_eq!(
+            state.visible_fields(),
+            vec![
+                AddClusterFieldId::ClusterName,
+                AddClusterFieldId::ContextName,
+                AddClusterFieldId::ServerUrl,
+            ]
         );
     }
 }
