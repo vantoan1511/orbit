@@ -1668,6 +1668,7 @@ pub fn apply_workload_action_event(
             }
             let title = match action {
                 WorkloadActionKind::Scale => format!("Scaled {kind}"),
+                WorkloadActionKind::UpdateImage => format!("Updated {kind} Image"),
                 WorkloadActionKind::Restart => format!("Restarted {kind}"),
                 WorkloadActionKind::RestartPod => "Restarted Pod".to_string(),
                 WorkloadActionKind::TriggerCronJob => "Triggered CronJob".to_string(),
@@ -1790,6 +1791,7 @@ pub fn apply_workload_action_event(
             }
             let title = match action {
                 WorkloadActionKind::Scale => format!("Scale {kind} Failed"),
+                WorkloadActionKind::UpdateImage => format!("Update {kind} Image Failed"),
                 WorkloadActionKind::Restart => format!("Restart {kind} Failed"),
                 WorkloadActionKind::RestartPod => "Restart Pod Failed".to_string(),
                 WorkloadActionKind::TriggerCronJob => "Trigger CronJob Failed".to_string(),

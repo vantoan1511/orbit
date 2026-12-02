@@ -14,7 +14,8 @@ use crate::components::data_table::{
     sort_rows_stable,
 };
 use crate::components::{
-    ContextMenuEntry, ContextMenuItem, StatusBadgeVariant, render_status_badge_from_str,
+    ContextMenuEntry, ContextMenuItem, InlineEditViewProps, StatusBadgeVariant,
+    render_editable_images_cell, render_editable_replicas_cell, render_status_badge_from_str,
 };
 use crate::state::{DeploymentsLoadStatus, DeploymentsState, NamespaceFilterState};
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -196,6 +197,7 @@ fn render_deployment_cell(
     row_idx: usize,
     dep: &DeploymentInfo,
     col: &TableColumn,
+    inline_edit: Option<&InlineEditViewProps>,
     theme: &OrbitTheme,
 ) -> AnyElement {
     match col.id.as_ref() {
@@ -218,9 +220,14 @@ fn render_deployment_cell(
             theme,
         ),
         "status" => render_status_badge_from_str(&dep.status, StatusBadgeVariant::Inline, theme),
-        "replicas" => render_ratio_metric_cell(
-            dep.replicas.current.to_string(),
-            dep.replicas.desired.to_string(),
+        "replicas" => render_editable_replicas_cell(
+            ElementId::NamedInteger(SharedString::from("dep-rep"), row_idx as u64),
+            "Deployment",
+            &dep.namespace,
+            &dep.name,
+            dep.replicas.current,
+            dep.replicas.desired,
+            inline_edit,
             theme,
         ),
         "up_to_date" => apply_text_step(div(), theme.typography.size_xs)
@@ -242,9 +249,14 @@ fn render_deployment_cell(
             false,
             theme,
         ),
-        "images" => render_images_cell(
+        "images" => render_editable_images_cell(
             ElementId::NamedInteger(SharedString::from("dep-img"), row_idx as u64),
+            "Deployment",
+            &dep.namespace,
+            &dep.name,
+            &dep.containers,
             &dep.images,
+            inline_edit,
             theme,
         ),
         "age" => apply_text_step(div(), theme.typography.size_xs)
@@ -373,6 +385,7 @@ pub fn render_deployments_view(
     + Fn(SharedString, &DeploymentInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     enhancements: Option<DataTableEnhancementCallbacks>,
+    inline_edit: Option<InlineEditViewProps>,
 ) -> AnyElement {
     let columns = deployment_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Deployments);
@@ -453,7 +466,7 @@ pub fn render_deployments_view(
                 move |idx, col, col_theme| {
                     cell_rows
                         .get(idx)
-                        .map(|d| render_deployment_cell(idx, d, col, col_theme))
+                        .map(|d| render_deployment_cell(idx, d, col, inline_edit.as_ref(), col_theme))
                         .unwrap_or_else(|| div().into_any_element())
                 },
             )

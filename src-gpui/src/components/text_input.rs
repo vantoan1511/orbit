@@ -104,6 +104,21 @@ pub fn focus_text_input(state: &Entity<InputState>, window: &mut Window, cx: &mu
     text_input_focus_handle(state, cx).focus(window, cx);
 }
 
+/// Sets an `InputState` value, focuses it, and selects all text.
+pub fn focus_and_select_all_text_input(
+    state: &Entity<InputState>,
+    value: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let value: SharedString = value.into();
+    state.update(cx, |input, cx| {
+        input.set_value(value, window, cx);
+        input.focus(window, cx);
+        input.select_all(window, cx);
+    });
+}
+
 /// Returns the underlying `FocusHandle` of an `InputState`.
 pub fn text_input_focus_handle(state: &Entity<InputState>, cx: &App) -> FocusHandle {
     state.read(cx).focus_handle(cx)

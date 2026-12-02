@@ -399,6 +399,7 @@ impl OrbitShell {
                     on_row_context_menu,
                     on_refresh,
                     Some(self.table_enhancement_callbacks(WorkspaceView::Deployments, cx)),
+                    Some(self.inline_edit_view_props(cx)),
                 )
             }
             WorkspaceView::StatefulSets => {
@@ -640,6 +641,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    Some(self.inline_edit_view_props(cx)),
                 )
             }
             WorkspaceView::ReplicaSets => {
@@ -863,6 +865,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    Some(self.inline_edit_view_props(cx)),
                 )
             }
             WorkspaceView::DaemonSets => {
@@ -1065,6 +1068,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    Some(self.inline_edit_view_props(cx)),
                 )
             }
             WorkspaceView::Jobs => {
