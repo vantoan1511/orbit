@@ -9,7 +9,9 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{DaemonSetInfo, EventInfo};
 
 use crate::components::data_table::{
-    DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
+    DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
+    TableFilterChipGroup, TableFilterChipOption, TableFilterState, render_enhanced_data_table,
+    sort_rows_stable,
 };
 use crate::components::{
     ContextMenuEntry, ContextMenuItem, InlineEditViewProps, StatusBadgeVariant,
@@ -31,7 +33,9 @@ pub enum DaemonSetsPresentationMode {
 
 pub fn daemonset_columns() -> Vec<TableColumn> {
     vec![
-        TableColumn::new("name", "Name").flex_width(2.0, px(160.0)),
+        TableColumn::new("name", "Name")
+            .flex_width(2.0, px(160.0))
+            .locked(true),
         TableColumn::new("namespace", "Namespace").flex_width(1.1, px(110.0)),
         TableColumn::new("status", "Status").fixed_width(px(115.0)),
         TableColumn::new("desired_current", "Desired/Current")
@@ -125,10 +129,50 @@ pub fn filter_and_sort_daemonsets<'a>(
     namespaces: &NamespaceFilterState,
     sort: Option<&SortState>,
 ) -> Vec<&'a DaemonSetInfo> {
+    filter_and_sort_daemonsets_with_filters(
+        daemonsets,
+        namespaces,
+        &TableFilterState::default(),
+        sort,
+    )
+}
+
+pub fn filter_and_sort_daemonsets_with_filters<'a>(
+    daemonsets: &'a [DaemonSetInfo],
+    namespaces: &NamespaceFilterState,
+    filters: &TableFilterState,
+    sort: Option<&SortState>,
+) -> Vec<&'a DaemonSetInfo> {
+    let query = filters.search_query.trim().to_ascii_lowercase();
+    let status_filter = filters
+        .extra_filters
+        .get("status")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s != "all");
+
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::DaemonSets);
     let mut rows: Vec<&'a DaemonSetInfo> = daemonsets
         .iter()
         .filter(|ds| ns_filter.matches_resource_namespace(Some(&ds.namespace)))
+        .filter(|ds| {
+            if let Some(status) = status_filter.as_deref() {
+                ds.status.to_ascii_lowercase() == status
+            } else {
+                true
+            }
+        })
+        .filter(|ds| {
+            if query.is_empty() {
+                return true;
+            }
+            ds.name.to_ascii_lowercase().contains(&query)
+                || ds.namespace.to_ascii_lowercase().contains(&query)
+                || ds.status.to_ascii_lowercase().contains(&query)
+                || ds
+                    .images
+                    .iter()
+                    .any(|img| img.to_ascii_lowercase().contains(&query))
+        })
         .collect();
     sort_rows_stable(&mut rows, sort, |a, b, col_id| {
         compare_daemonsets_by_col(a, b, col_id)
@@ -287,6 +331,30 @@ pub fn build_daemonset_context_menu_entries(
     ]
 }
 
+pub fn cached_filtered_daemonsets(
+    state: &DaemonSetsState,
+    namespaces: &NamespaceFilterState,
+) -> Rc<Vec<DaemonSetInfo>> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::DaemonSets);
+    let key = crate::state::RowCacheKey::from_table(
+        state.data_revision,
+        ns_filter.selection_revision,
+        &state.table,
+        0,
+    );
+    state.row_cache.get_or_compute(key, || {
+        filter_and_sort_daemonsets_with_filters(
+            &state.daemonsets,
+            namespaces,
+            &state.table.filters,
+            state.table.sort.as_ref(),
+        )
+        .into_iter()
+        .cloned()
+        .collect()
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_daemonsets_view(
     state: &DaemonSetsState,
@@ -298,28 +366,18 @@ pub fn render_daemonsets_view(
     on_row_context_menu: impl 'static
     + Fn(SharedString, &DaemonSetInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    enhancements: Option<DataTableEnhancementCallbacks>,
     inline_edit: Option<InlineEditViewProps>,
 ) -> AnyElement {
     let columns = daemonset_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::DaemonSets);
-    let cache_key = crate::state::RowCacheKey::from_table(
-        state.data_revision,
-        ns_filter.selection_revision,
-        &state.table,
-        0,
-    );
-    let filtered_rows = state.row_cache.get_or_compute(cache_key, || {
-        filter_and_sort_daemonsets(&state.daemonsets, namespaces, state.table.sort.as_ref())
-            .into_iter()
-            .cloned()
-            .collect()
-    });
+    let filtered_rows = cached_filtered_daemonsets(state, namespaces);
     let total_count = state.daemonsets.len();
     let visible_count = filtered_rows.len();
     let is_loading = state.status == DaemonSetsLoadStatus::Loading;
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let count_label = if ns_filter.is_all_namespaces() {
+    let count_label = if ns_filter.is_all_namespaces() && visible_count == total_count {
         format!("{total_count} daemonsets")
     } else {
         format!("{visible_count} of {total_count} daemonsets")
@@ -336,6 +394,16 @@ pub fn render_daemonsets_view(
             on_refresh_rc.clone(),
         )
     });
+
+    let filter_groups = [TableFilterChipGroup {
+        key: "status",
+        default_value: "All",
+        options: vec![
+            TableFilterChipOption { value: "All", label: "All" },
+            TableFilterChipOption { value: "Running", label: "Running" },
+            TableFilterChipOption { value: "Progressing", label: "Progressing" },
+        ],
+    }];
 
     let body = match daemonsets_presentation_mode(state) {
         DaemonSetsPresentationMode::ErrorCard => {
@@ -361,6 +429,14 @@ pub fn render_daemonsets_view(
             let key_rows = filtered_rows.clone();
             let cell_rows = filtered_rows.clone();
             let ctx_rows = filtered_rows.clone();
+            let has_table_filters = table_state.has_active_filters(&[("status", "All")]);
+            let empty_action = crate::views::build_empty_state_action(
+                has_table_filters,
+                enhancements
+                    .as_ref()
+                    .map(|e| e.toolbar.on_clear_filters.clone()),
+                on_refresh_rc,
+            );
             let callbacks = DataTableCallbacks::new(
                 move |idx| {
                     key_rows
@@ -378,19 +454,23 @@ pub fn render_daemonsets_view(
             .on_sort(on_sort)
             .on_row_click(on_row_click)
             .on_row_quick_yaml(on_row_quick_yaml)
+            .on_empty_action(empty_action)
             .on_row_context_menu(move |idx, row_key, event, window, cx| {
                 if let Some(daemonset) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, daemonset, event, window, cx);
                 }
             });
 
-            render_data_table(
+            render_enhanced_data_table(
                 "daemonsets-table",
+                "Filter daemonsets...",
+                &filter_groups,
                 &columns,
                 visible_count,
                 &table_state,
                 theme,
                 callbacks,
+                enhancements,
             )
         }
     };
@@ -989,5 +1069,70 @@ mod tests {
                 ("delete-daemonset", "Delete DaemonSet", true, false),
             ]
         );
+    }
+
+    #[test]
+    fn test_daemonset_columns_locks_name() {
+        let cols = daemonset_columns();
+        let name_col = cols
+            .iter()
+            .find(|c| c.id.as_ref() == "name")
+            .expect("name column");
+        assert!(name_col.locked);
+    }
+
+    #[test]
+    fn test_filter_and_sort_daemonsets_with_filters_search_and_status() {
+        let daemonsets = vec![
+            make_daemonset(
+                "fluent-bit",
+                "logging",
+                "Running",
+                3,
+                3,
+                3,
+                3,
+                3,
+                "fluent/fluent-bit:3.0",
+                "2d",
+            ),
+            make_daemonset(
+                "node-exporter",
+                "monitoring",
+                "Progressing",
+                3,
+                2,
+                2,
+                2,
+                2,
+                "prom/node-exporter:v1.8",
+                "1h",
+            ),
+        ];
+        let namespaces = NamespaceFilterState::default();
+
+        let mut filters = TableFilterState {
+            search_query: "PROM/NODE".to_string(),
+            ..Default::default()
+        };
+        let by_image =
+            filter_and_sort_daemonsets_with_filters(&daemonsets, &namespaces, &filters, None);
+        assert_eq!(by_image.len(), 1);
+        assert_eq!(by_image[0].name, "node-exporter");
+
+        filters.search_query.clear();
+        filters
+            .extra_filters
+            .insert("status".to_string(), "Running".to_string());
+        let by_status =
+            filter_and_sort_daemonsets_with_filters(&daemonsets, &namespaces, &filters, None);
+        assert_eq!(by_status.len(), 1);
+        assert_eq!(by_status[0].name, "fluent-bit");
+
+        filters
+            .extra_filters
+            .insert("status".to_string(), "All".to_string());
+        let all = filter_and_sort_daemonsets_with_filters(&daemonsets, &namespaces, &filters, None);
+        assert_eq!(all.len(), 2);
     }
 }

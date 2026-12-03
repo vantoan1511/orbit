@@ -1959,12 +1959,8 @@ impl OrbitShell {
     }
 
     fn reset_page_for_view(&mut self, view: WorkspaceView) {
-        match view {
-            WorkspaceView::Pods => self.resources.pods.table.reset_page(),
-            WorkspaceView::Deployments => self.resources.deployments.table.reset_page(),
-            WorkspaceView::Services => self.resources.services.table.reset_page(),
-            WorkspaceView::Events => self.resources.events.table.reset_page(),
-            _ => {}
+        if let Some((_, table)) = self.table_mut_for_view(view) {
+            table.reset_page();
         }
     }
 
@@ -2013,6 +2009,41 @@ impl OrbitShell {
             &self.table_preferences,
             &views::deployments::deployment_columns(),
         );
+        self.resources.daemonsets.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::daemonsets::daemonset_columns(),
+        );
+        self.resources.statefulsets.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::statefulsets::statefulset_columns(),
+        );
+        self.resources.replicasets.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::replicasets::replicaset_columns(),
+        );
+        self.resources.jobs.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::jobs::job_columns(),
+        );
+        self.resources.cronjobs.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::cronjobs::cronjob_columns(),
+        );
+        self.resources.list_views.hpas.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::hpas::hpa_columns(),
+        );
+        self.resources.nodes.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::nodes::node_columns(),
+        );
         self.resources.services.hydrate_table_preferences(
             cluster_id,
             &self.table_preferences,
@@ -2043,6 +2074,41 @@ impl OrbitShell {
                 "deployments",
                 &mut self.resources.deployments.table,
                 views::deployments::deployment_columns(),
+            )),
+            WorkspaceView::DaemonSets => Some((
+                "daemonsets",
+                &mut self.resources.daemonsets.table,
+                views::daemonsets::daemonset_columns(),
+            )),
+            WorkspaceView::StatefulSets => Some((
+                "statefulsets",
+                &mut self.resources.statefulsets.table,
+                views::statefulsets::statefulset_columns(),
+            )),
+            WorkspaceView::ReplicaSets => Some((
+                "replicasets",
+                &mut self.resources.replicasets.table,
+                views::replicasets::replicaset_columns(),
+            )),
+            WorkspaceView::Jobs => Some((
+                "jobs",
+                &mut self.resources.jobs.table,
+                views::jobs::job_columns(),
+            )),
+            WorkspaceView::CronJobs => Some((
+                "cronjobs",
+                &mut self.resources.cronjobs.table,
+                views::cronjobs::cronjob_columns(),
+            )),
+            WorkspaceView::Hpas => Some((
+                "hpas",
+                &mut self.resources.list_views.hpas.table,
+                views::hpas::hpa_columns(),
+            )),
+            WorkspaceView::Nodes => Some((
+                "nodes",
+                &mut self.resources.nodes.table,
+                views::nodes::node_columns(),
             )),
             WorkspaceView::Services => Some((
                 "services",

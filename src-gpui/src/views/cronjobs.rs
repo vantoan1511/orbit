@@ -9,7 +9,9 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{CronJobInfo, EventInfo};
 
 use crate::components::data_table::{
-    DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
+    DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
+    TableFilterChipGroup, TableFilterChipOption, TableFilterState, render_enhanced_data_table,
+    sort_rows_stable,
 };
 use crate::components::{
     ContextMenuEntry, ContextMenuItem, StatusBadgeVariant, render_status_badge_from_str,
@@ -30,7 +32,9 @@ pub enum CronJobsPresentationMode {
 
 pub fn cronjob_columns() -> Vec<TableColumn> {
     vec![
-        TableColumn::new("name", "Name").flex_width(2.0, px(160.0)),
+        TableColumn::new("name", "Name")
+            .flex_width(2.0, px(160.0))
+            .locked(true),
         TableColumn::new("namespace", "Namespace").flex_width(1.1, px(110.0)),
         TableColumn::new("schedule", "Schedule")
             .flex_width(1.2, px(130.0))
@@ -116,10 +120,44 @@ pub fn filter_and_sort_cronjobs<'a>(
     namespaces: &NamespaceFilterState,
     sort: Option<&SortState>,
 ) -> Vec<&'a CronJobInfo> {
+    filter_and_sort_cronjobs_with_filters(cronjobs, namespaces, &TableFilterState::default(), sort)
+}
+
+pub fn filter_and_sort_cronjobs_with_filters<'a>(
+    cronjobs: &'a [CronJobInfo],
+    namespaces: &NamespaceFilterState,
+    filters: &TableFilterState,
+    sort: Option<&SortState>,
+) -> Vec<&'a CronJobInfo> {
+    let query = filters.search_query.trim().to_ascii_lowercase();
+    let suspend_filter = filters
+        .extra_filters
+        .get("suspend")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s != "all");
+
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::CronJobs);
     let mut rows: Vec<&'a CronJobInfo> = cronjobs
         .iter()
         .filter(|cj| ns_filter.matches_resource_namespace(Some(&cj.namespace)))
+        .filter(|cj| {
+            if let Some(suspend) = suspend_filter.as_deref() {
+                cronjob_suspend_status(cj.suspend).to_ascii_lowercase() == suspend
+            } else {
+                true
+            }
+        })
+        .filter(|cj| {
+            if query.is_empty() {
+                return true;
+            }
+            cj.name.to_ascii_lowercase().contains(&query)
+                || cj.namespace.to_ascii_lowercase().contains(&query)
+                || cj.schedule.to_ascii_lowercase().contains(&query)
+                || cronjob_suspend_status(cj.suspend)
+                    .to_ascii_lowercase()
+                    .contains(&query)
+        })
         .collect();
     sort_rows_stable(&mut rows, sort, |a, b, col_id| {
         compare_cronjobs_by_col(a, b, col_id)
@@ -277,6 +315,30 @@ pub fn build_cronjob_context_menu_entries(
     ]
 }
 
+pub fn cached_filtered_cronjobs(
+    state: &CronJobsState,
+    namespaces: &NamespaceFilterState,
+) -> Rc<Vec<CronJobInfo>> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::CronJobs);
+    let key = crate::state::RowCacheKey::from_table(
+        state.data_revision,
+        ns_filter.selection_revision,
+        &state.table,
+        0,
+    );
+    state.row_cache.get_or_compute(key, || {
+        filter_and_sort_cronjobs_with_filters(
+            &state.cronjobs,
+            namespaces,
+            &state.table.filters,
+            state.table.sort.as_ref(),
+        )
+        .into_iter()
+        .cloned()
+        .collect()
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_cronjobs_view(
     state: &CronJobsState,
@@ -288,27 +350,17 @@ pub fn render_cronjobs_view(
     on_row_context_menu: impl 'static
     + Fn(SharedString, &CronJobInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = cronjob_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::CronJobs);
-    let cache_key = crate::state::RowCacheKey::from_table(
-        state.data_revision,
-        ns_filter.selection_revision,
-        &state.table,
-        0,
-    );
-    let filtered_rows = state.row_cache.get_or_compute(cache_key, || {
-        filter_and_sort_cronjobs(&state.cronjobs, namespaces, state.table.sort.as_ref())
-            .into_iter()
-            .cloned()
-            .collect()
-    });
+    let filtered_rows = cached_filtered_cronjobs(state, namespaces);
     let total_count = state.cronjobs.len();
     let visible_count = filtered_rows.len();
     let is_loading = state.status == CronJobsLoadStatus::Loading;
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let count_label = if ns_filter.is_all_namespaces() {
+    let count_label = if ns_filter.is_all_namespaces() && visible_count == total_count {
         format!("{total_count} cronjobs")
     } else {
         format!("{visible_count} of {total_count} cronjobs")
@@ -325,6 +377,16 @@ pub fn render_cronjobs_view(
             on_refresh_rc.clone(),
         )
     });
+
+    let filter_groups = [TableFilterChipGroup {
+        key: "suspend",
+        default_value: "All",
+        options: vec![
+            TableFilterChipOption { value: "All", label: "All" },
+            TableFilterChipOption { value: "Active", label: "Active" },
+            TableFilterChipOption { value: "Suspended", label: "Suspended" },
+        ],
+    }];
 
     let body = match cronjobs_presentation_mode(state) {
         CronJobsPresentationMode::ErrorCard => {
@@ -350,6 +412,14 @@ pub fn render_cronjobs_view(
             let key_rows = filtered_rows.clone();
             let cell_rows = filtered_rows.clone();
             let ctx_rows = filtered_rows.clone();
+            let has_table_filters = table_state.has_active_filters(&[("suspend", "All")]);
+            let empty_action = crate::views::build_empty_state_action(
+                has_table_filters,
+                enhancements
+                    .as_ref()
+                    .map(|e| e.toolbar.on_clear_filters.clone()),
+                on_refresh_rc,
+            );
             let callbacks = DataTableCallbacks::new(
                 move |idx| {
                     key_rows
@@ -367,19 +437,23 @@ pub fn render_cronjobs_view(
             .on_sort(on_sort)
             .on_row_click(on_row_click)
             .on_row_quick_yaml(on_row_quick_yaml)
+            .on_empty_action(empty_action)
             .on_row_context_menu(move |idx, row_key, event, window, cx| {
                 if let Some(cj) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, cj, event, window, cx);
                 }
             });
 
-            render_data_table(
+            render_enhanced_data_table(
                 "cronjobs-table",
+                "Filter cronjobs...",
+                &filter_groups,
                 &columns,
                 visible_count,
                 &table_state,
                 theme,
                 callbacks,
+                enhancements,
             )
         }
     };
@@ -901,5 +975,52 @@ mod tests {
             }
             ContextMenuEntry::Separator => panic!("Expected Delete CronJob item"),
         }
+    }
+
+    #[test]
+    fn test_cronjob_columns_locks_name() {
+        let cols = cronjob_columns();
+        let name_col = cols
+            .iter()
+            .find(|c| c.id.as_ref() == "name")
+            .expect("name column");
+        assert!(name_col.locked);
+    }
+
+    #[test]
+    fn test_filter_and_sort_cronjobs_with_filters_search_and_suspend() {
+        let cronjobs = vec![
+            make_cronjob("nightly-backup", "prod", "0 2 * * *", false, 0, None, "1d"),
+            make_cronjob("weekly-audit", "sec", "0 0 * * 0", true, 0, None, "7d"),
+        ];
+        let namespaces = NamespaceFilterState::default();
+
+        let mut filters = TableFilterState {
+            search_query: "0 2 *".to_string(),
+            ..Default::default()
+        };
+        let by_sched = filter_and_sort_cronjobs_with_filters(&cronjobs, &namespaces, &filters, None);
+        assert_eq!(by_sched.len(), 1);
+        assert_eq!(by_sched[0].name, "nightly-backup");
+
+        filters.search_query = "suspended".to_string();
+        let by_status_text =
+            filter_and_sort_cronjobs_with_filters(&cronjobs, &namespaces, &filters, None);
+        assert_eq!(by_status_text.len(), 1);
+        assert_eq!(by_status_text[0].name, "weekly-audit");
+
+        filters.search_query.clear();
+        filters
+            .extra_filters
+            .insert("suspend".to_string(), "Suspended".to_string());
+        let by_chip = filter_and_sort_cronjobs_with_filters(&cronjobs, &namespaces, &filters, None);
+        assert_eq!(by_chip.len(), 1);
+        assert_eq!(by_chip[0].name, "weekly-audit");
+
+        filters
+            .extra_filters
+            .insert("suspend".to_string(), "All".to_string());
+        let all = filter_and_sort_cronjobs_with_filters(&cronjobs, &namespaces, &filters, None);
+        assert_eq!(all.len(), 2);
     }
 }
