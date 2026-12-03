@@ -3378,6 +3378,92 @@ fn test_exemplar_states_hydrate_table_preferences_and_switch_cluster_filters() {
 }
 
 #[test]
+fn test_workloads_and_nodes_states_enable_pagination_and_hydrate_table_preferences() {
+    use orbit_core::config::{
+        PersistedClusterTableFilters, PersistedTableConfig, PersistedTablePreferences,
+    };
+    use std::collections::HashMap;
+
+    let table_ids = [
+        "daemonsets",
+        "statefulsets",
+        "replicasets",
+        "jobs",
+        "cronjobs",
+        "hpas",
+        "nodes",
+    ];
+    let mut prefs = PersistedTablePreferences::default();
+    let mut cluster_a = HashMap::new();
+    let mut cluster_b = HashMap::new();
+
+    for id in table_ids {
+        prefs.tables.insert(
+            id.to_string(),
+            PersistedTableConfig {
+                page_size: Some(50),
+                hidden_columns: vec!["age".to_string()],
+                ..Default::default()
+            },
+        );
+        let mut extra_a = HashMap::new();
+        extra_a.insert("status".to_string(), "Running".to_string());
+        cluster_a.insert(
+            id.to_string(),
+            PersistedClusterTableFilters {
+                search_query: format!("{id}-a"),
+                extra_filters: extra_a,
+            },
+        );
+        cluster_b.insert(
+            id.to_string(),
+            PersistedClusterTableFilters {
+                search_query: format!("{id}-b"),
+                extra_filters: HashMap::new(),
+            },
+        );
+    }
+    prefs.clusters.insert("ctx-a".to_string(), cluster_a);
+    prefs.clusters.insert("ctx-b".to_string(), cluster_b);
+
+    let age_col = vec![
+        crate::components::data_table::TableColumn::new("name", "Name").locked(true),
+        crate::components::data_table::TableColumn::new("age", "Age"),
+    ];
+
+    macro_rules! assert_state_hydrates {
+        ($state:expr, $id:expr) => {{
+            let mut s = $state;
+            assert!(
+                s.table.pagination.enabled,
+                "{} should enable pagination by default",
+                $id
+            );
+            s.hydrate_table_preferences(Some("ctx-a"), &prefs, &age_col);
+            assert_eq!(s.table.pagination.page_size, 50);
+            assert!(s.table.hidden_columns.contains("age"));
+            assert_eq!(s.table.filters.search_query, format!("{}-a", $id));
+            assert_eq!(
+                s.table.filters.extra_filters.get("status").map(String::as_str),
+                Some("Running")
+            );
+            s.hydrate_table_preferences(Some("ctx-b"), &prefs, &age_col);
+            assert_eq!(s.table.pagination.page_size, 50);
+            assert_eq!(s.table.filters.search_query, format!("{}-b", $id));
+            assert!(s.table.filters.extra_filters.is_empty());
+        }};
+    }
+
+    assert_state_hydrates!(DaemonSetsState::new(), "daemonsets");
+    assert_state_hydrates!(StatefulSetsState::new(), "statefulsets");
+    assert_state_hydrates!(ReplicaSetsState::new(), "replicasets");
+    assert_state_hydrates!(JobsState::new(), "jobs");
+    assert_state_hydrates!(CronJobsState::new(), "cronjobs");
+    assert_state_hydrates!(HpasState::new(), "hpas");
+    assert_state_hydrates!(NodesState::new(), "nodes");
+}
+
+#[test]
 fn test_resource_state_begin_refresh_preserves_rows_and_sets_refreshing_flag() {
     use crate::components::data_table::TableBodyMode;
 

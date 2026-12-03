@@ -414,6 +414,8 @@ impl OrbitShell {
                             .statefulsets
                             .table
                             .toggle_sort(col_id.as_ref());
+                        let cfg = shell.resources.statefulsets.table.to_persisted_config();
+                        shell.persist_table_config("statefulsets", cfg);
                         cx.notify();
                     });
                 };
@@ -641,6 +643,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    Some(self.table_enhancement_callbacks(WorkspaceView::StatefulSets, cx)),
                     Some(self.inline_edit_view_props(cx)),
                 )
             }
@@ -656,6 +659,8 @@ impl OrbitShell {
                             .replicasets
                             .table
                             .toggle_sort(col_id.as_ref());
+                        let cfg = shell.resources.replicasets.table.to_persisted_config();
+                        shell.persist_table_config("replicasets", cfg);
                         cx.notify();
                     });
                 };
@@ -865,6 +870,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    Some(self.table_enhancement_callbacks(WorkspaceView::ReplicaSets, cx)),
                     Some(self.inline_edit_view_props(cx)),
                 )
             }
@@ -880,6 +886,8 @@ impl OrbitShell {
                             .daemonsets
                             .table
                             .toggle_sort(col_id.as_ref());
+                        let cfg = shell.resources.daemonsets.table.to_persisted_config();
+                        shell.persist_table_config("daemonsets", cfg);
                         cx.notify();
                     });
                 };
@@ -1068,6 +1076,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    Some(self.table_enhancement_callbacks(WorkspaceView::DaemonSets, cx)),
                     Some(self.inline_edit_view_props(cx)),
                 )
             }
@@ -1079,6 +1088,8 @@ impl OrbitShell {
                                     cx: &mut App| {
                     sort_entity.update(cx, |shell, cx| {
                         shell.resources.jobs.table.toggle_sort(col_id.as_ref());
+                        let cfg = shell.resources.jobs.table.to_persisted_config();
+                        shell.persist_table_config("jobs", cfg);
                         cx.notify();
                     });
                 };
@@ -1246,6 +1257,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    Some(self.table_enhancement_callbacks(WorkspaceView::Jobs, cx)),
                 )
             }
             WorkspaceView::CronJobs => {
@@ -1256,6 +1268,8 @@ impl OrbitShell {
                                     cx: &mut App| {
                     sort_entity.update(cx, |shell, cx| {
                         shell.resources.cronjobs.table.toggle_sort(col_id.as_ref());
+                        let cfg = shell.resources.cronjobs.table.to_persisted_config();
+                        shell.persist_table_config("cronjobs", cfg);
                         cx.notify();
                     });
                 };
@@ -1425,6 +1439,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    Some(self.table_enhancement_callbacks(WorkspaceView::CronJobs, cx)),
                 )
             }
             WorkspaceView::Pods => {
@@ -1653,6 +1668,8 @@ impl OrbitShell {
                             .hpas
                             .table
                             .toggle_sort(col_id.as_ref());
+                        let cfg = shell.resources.list_views.hpas.table.to_persisted_config();
+                        shell.persist_table_config("hpas", cfg);
                         cx.notify();
                     });
                 };
@@ -1795,6 +1812,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    Some(self.table_enhancement_callbacks(WorkspaceView::Hpas, cx)),
                 )
             }
             _ => div().into_any_element(),
@@ -4510,6 +4528,8 @@ impl OrbitShell {
                                     cx: &mut App| {
                     sort_entity.update(cx, |shell, cx| {
                         shell.resources.nodes.table.toggle_sort(col_id.as_ref());
+                        let cfg = shell.resources.nodes.table.to_persisted_config();
+                        shell.persist_table_config("nodes", cfg);
                         cx.notify();
                     });
                 };
@@ -4642,6 +4662,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    Some(self.table_enhancement_callbacks(WorkspaceView::Nodes, cx)),
                 )
             }
             _ => {

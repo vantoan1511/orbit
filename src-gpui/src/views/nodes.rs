@@ -9,7 +9,9 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::models::NodeInfo;
 
 use crate::components::data_table::{
-    DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
+    DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
+    TableFilterChipGroup, TableFilterChipOption, TableFilterState, render_enhanced_data_table,
+    sort_rows_stable,
 };
 use crate::components::{
     ContextMenuEntry, ContextMenuItem, StatusBadgeVariant, render_status_badge,
@@ -30,7 +32,9 @@ pub enum NodesPresentationMode {
 
 pub fn node_columns() -> Vec<TableColumn> {
     vec![
-        TableColumn::new("name", "Name").flex_width(1.8, px(150.0)),
+        TableColumn::new("name", "Name")
+            .flex_width(1.8, px(150.0))
+            .locked(true),
         TableColumn::new("status", "Status").fixed_width(px(175.0)),
         TableColumn::new("role", "Role").fixed_width(px(120.0)),
         TableColumn::new("version", "Version")
@@ -93,7 +97,39 @@ fn compare_nodes_by_col(a: &NodeInfo, b: &NodeInfo, col_id: &str) -> Ordering {
 }
 
 pub fn sort_nodes<'a>(nodes: &'a [NodeInfo], sort: Option<&SortState>) -> Vec<&'a NodeInfo> {
-    let mut rows: Vec<&'a NodeInfo> = nodes.iter().collect();
+    filter_and_sort_nodes_with_filters(nodes, &TableFilterState::default(), sort)
+}
+
+pub fn filter_and_sort_nodes_with_filters<'a>(
+    nodes: &'a [NodeInfo],
+    filters: &TableFilterState,
+    sort: Option<&SortState>,
+) -> Vec<&'a NodeInfo> {
+    let query = filters.search_query.trim().to_ascii_lowercase();
+    let status_filter = filters
+        .extra_filters
+        .get("status")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s != "all");
+
+    let mut rows: Vec<&'a NodeInfo> = nodes
+        .iter()
+        .filter(|node| match status_filter.as_deref() {
+            Some("cordoned") => node.is_cordoned,
+            Some(status) => node.status.to_ascii_lowercase() == status,
+            None => true,
+        })
+        .filter(|node| {
+            if query.is_empty() {
+                return true;
+            }
+            node.name.to_ascii_lowercase().contains(&query)
+                || node.status.to_ascii_lowercase().contains(&query)
+                || node.role.to_ascii_lowercase().contains(&query)
+                || node.version.to_ascii_lowercase().contains(&query)
+                || (node.is_cordoned && "cordoned".contains(&query))
+        })
+        .collect();
     if sort.is_some() {
         sort_rows_stable(&mut rows, sort, |a, b, col_id| {
             compare_nodes_by_col(a, b, col_id)
@@ -104,8 +140,12 @@ pub fn sort_nodes<'a>(nodes: &'a [NodeInfo], sort: Option<&SortState>) -> Vec<&'
     rows
 }
 
-pub fn nodes_empty_message(_state: &NodesState) -> &'static str {
-    "No nodes found in this cluster."
+pub fn nodes_empty_message(state: &NodesState) -> &'static str {
+    if state.nodes.is_empty() {
+        "No nodes found in this cluster."
+    } else {
+        "No nodes match the active filters."
+    }
 }
 
 pub fn nodes_presentation_mode(state: &NodesState) -> NodesPresentationMode {
@@ -247,6 +287,20 @@ pub fn build_node_context_menu_entries(
     ]
 }
 
+pub fn cached_filtered_nodes(state: &NodesState) -> Rc<Vec<NodeInfo>> {
+    let key = crate::state::RowCacheKey::from_table(state.data_revision, 0, &state.table, 0);
+    state.row_cache.get_or_compute(key, || {
+        filter_and_sort_nodes_with_filters(
+            &state.nodes,
+            &state.table.filters,
+            state.table.sort.as_ref(),
+        )
+        .into_iter()
+        .cloned()
+        .collect()
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_nodes_view(
     state: &NodesState,
@@ -257,21 +311,22 @@ pub fn render_nodes_view(
     on_row_context_menu: impl 'static
         + Fn(SharedString, &NodeInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = node_columns();
-    let cache_key =
-        crate::state::RowCacheKey::from_table(state.data_revision, 0, &state.table, 0);
-    let sorted_rows = state.row_cache.get_or_compute(cache_key, || {
-        sort_nodes(&state.nodes, state.table.sort.as_ref())
-            .into_iter()
-            .cloned()
-            .collect()
-    });
-    let total_count = sorted_rows.len();
+    let filtered_rows = cached_filtered_nodes(state);
+    let total_count = state.nodes.len();
+    let visible_count = filtered_rows.len();
     let is_loading = state.status == NodesLoadStatus::Loading;
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let header = render_resource_view_header(format!("{total_count} nodes"), None, None, theme);
+    let count_label = if visible_count == total_count {
+        format!("{total_count} nodes")
+    } else {
+        format!("{visible_count} of {total_count} nodes")
+    };
+
+    let header = render_resource_view_header(count_label, None, None, theme);
 
     let error_banner = state.error_message.as_ref().map(|message| {
         render_resource_error_banner(
@@ -282,6 +337,17 @@ pub fn render_nodes_view(
             on_refresh_rc.clone(),
         )
     });
+
+    let filter_groups = [TableFilterChipGroup {
+        key: "status",
+        default_value: "All",
+        options: vec![
+            TableFilterChipOption { value: "All", label: "All" },
+            TableFilterChipOption { value: "Ready", label: "Ready" },
+            TableFilterChipOption { value: "NotReady", label: "NotReady" },
+            TableFilterChipOption { value: "Cordoned", label: "Cordoned" },
+        ],
+    }];
 
     let body = match nodes_presentation_mode(state) {
         NodesPresentationMode::ErrorCard => {
@@ -304,9 +370,17 @@ pub fn render_nodes_view(
             table_state.refreshing = is_loading && !state.nodes.is_empty();
             table_state.empty_message = SharedString::from(nodes_empty_message(state));
 
-            let key_rows = sorted_rows.clone();
-            let cell_rows = sorted_rows.clone();
-            let ctx_rows = sorted_rows.clone();
+            let key_rows = filtered_rows.clone();
+            let cell_rows = filtered_rows.clone();
+            let ctx_rows = filtered_rows.clone();
+            let has_table_filters = table_state.has_active_filters(&[("status", "All")]);
+            let empty_action = crate::views::build_empty_state_action(
+                has_table_filters,
+                enhancements
+                    .as_ref()
+                    .map(|e| e.toolbar.on_clear_filters.clone()),
+                on_refresh_rc,
+            );
             let callbacks = DataTableCallbacks::new(
                 move |idx| {
                     key_rows
@@ -324,19 +398,23 @@ pub fn render_nodes_view(
             .on_sort(on_sort)
             .on_row_click(on_row_click)
             .on_row_quick_yaml(on_row_quick_yaml)
+            .on_empty_action(empty_action)
             .on_row_context_menu(move |idx, row_key, event, window, cx| {
                 if let Some(node) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, node, event, window, cx);
                 }
             });
 
-            render_data_table(
+            render_enhanced_data_table(
                 "nodes-table",
+                "Filter nodes...",
+                &filter_groups,
                 &columns,
-                total_count,
+                visible_count,
                 &table_state,
                 theme,
                 callbacks,
+                enhancements,
             )
         }
     };
@@ -883,6 +961,10 @@ mod tests {
             "2d",
         ));
         assert_eq!(nodes_presentation_mode(&state), NodesPresentationMode::Table);
+        assert_eq!(
+            nodes_empty_message(&state),
+            "No nodes match the active filters."
+        );
     }
 
     #[test]
@@ -1000,5 +1082,103 @@ mod tests {
         assert!(delete_item.danger);
         assert!(!delete_item.disabled);
         assert!(delete_item.on_select.is_some());
+    }
+
+    #[test]
+    fn test_node_columns_locks_name() {
+        let cols = node_columns();
+        let name_col = cols
+            .iter()
+            .find(|c| c.id.as_ref() == "name")
+            .expect("name column");
+        assert!(name_col.locked);
+    }
+
+    #[test]
+    fn test_filter_and_sort_nodes_with_filters_search_status_and_cordoned() {
+        let nodes = vec![
+            make_node(
+                "control-plane-1",
+                "Ready",
+                "control-plane",
+                "v1.31.2",
+                false,
+                12.0,
+                "1",
+                "8",
+                25.0,
+                "4",
+                "16",
+                10,
+                110,
+                "10d",
+            ),
+            make_node(
+                "worker-1",
+                "Ready",
+                "worker",
+                "v1.30.0",
+                true,
+                30.0,
+                "2",
+                "8",
+                40.0,
+                "6",
+                "16",
+                20,
+                110,
+                "5d",
+            ),
+            make_node(
+                "worker-2",
+                "NotReady",
+                "worker",
+                "v1.30.0",
+                false,
+                5.0,
+                "0.5",
+                "8",
+                15.0,
+                "2",
+                "16",
+                2,
+                110,
+                "2d",
+            ),
+        ];
+
+        let mut filters = TableFilterState {
+            search_query: "V1.31".to_string(),
+            ..Default::default()
+        };
+        let by_version = filter_and_sort_nodes_with_filters(&nodes, &filters, None);
+        assert_eq!(by_version.len(), 1);
+        assert_eq!(by_version[0].name, "control-plane-1");
+
+        filters.search_query = "cordoned".to_string();
+        let by_cordoned_search = filter_and_sort_nodes_with_filters(&nodes, &filters, None);
+        assert_eq!(by_cordoned_search.len(), 1);
+        assert_eq!(by_cordoned_search[0].name, "worker-1");
+
+        filters.search_query.clear();
+        filters
+            .extra_filters
+            .insert("status".to_string(), "Cordoned".to_string());
+        let by_cordoned_chip = filter_and_sort_nodes_with_filters(&nodes, &filters, None);
+        assert_eq!(by_cordoned_chip.len(), 1);
+        assert_eq!(by_cordoned_chip[0].name, "worker-1");
+
+        filters
+            .extra_filters
+            .insert("status".to_string(), "NotReady".to_string());
+        let by_not_ready = filter_and_sort_nodes_with_filters(&nodes, &filters, None);
+        assert_eq!(by_not_ready.len(), 1);
+        assert_eq!(by_not_ready[0].name, "worker-2");
+
+        filters
+            .extra_filters
+            .insert("status".to_string(), "All".to_string());
+        let all = filter_and_sort_nodes_with_filters(&nodes, &filters, None);
+        assert_eq!(all.len(), 3);
     }
 }

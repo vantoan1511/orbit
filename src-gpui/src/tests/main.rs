@@ -8185,3 +8185,102 @@ fn test_switching_view_cancels_active_inline_edit(cx: &mut gpui::TestAppContext)
         });
     });
 }
+
+#[gpui::test]
+fn test_reset_page_for_workloads_and_nodes_views_on_namespace_change(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, _window, cx| {
+            view.update(cx, |shell, _cx| {
+                shell.resources.daemonsets.table.pagination.first = 25;
+                shell.resources.statefulsets.table.pagination.first = 25;
+                shell.resources.replicasets.table.pagination.first = 25;
+                shell.resources.jobs.table.pagination.first = 25;
+                shell.resources.cronjobs.table.pagination.first = 25;
+                shell.resources.list_views.hpas.table.pagination.first = 25;
+                shell.resources.nodes.table.pagination.first = 25;
+
+                for v in [
+                    WorkspaceView::DaemonSets,
+                    WorkspaceView::StatefulSets,
+                    WorkspaceView::ReplicaSets,
+                    WorkspaceView::Jobs,
+                    WorkspaceView::CronJobs,
+                    WorkspaceView::Hpas,
+                    WorkspaceView::Nodes,
+                ] {
+                    shell.reset_page_for_view(v);
+                }
+
+                assert_eq!(shell.resources.daemonsets.table.pagination.first, 0);
+                assert_eq!(shell.resources.statefulsets.table.pagination.first, 0);
+                assert_eq!(shell.resources.replicasets.table.pagination.first, 0);
+                assert_eq!(shell.resources.jobs.table.pagination.first, 0);
+                assert_eq!(shell.resources.cronjobs.table.pagination.first, 0);
+                assert_eq!(shell.resources.list_views.hpas.table.pagination.first, 0);
+                assert_eq!(shell.resources.nodes.table.pagination.first, 0);
+            });
+        });
+    });
+}
+
+#[gpui::test]
+fn test_exemplar_table_wiring_covers_workloads_and_nodes(cx: &mut gpui::TestAppContext) {
+    use orbit_core::config::{PersistedClusterTableFilters, PersistedTableConfig};
+    use std::collections::HashMap;
+
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, _window, cx| {
+            view.update(cx, |shell, _cx| {
+                let cases = [
+                    (WorkspaceView::DaemonSets, "daemonsets"),
+                    (WorkspaceView::StatefulSets, "statefulsets"),
+                    (WorkspaceView::ReplicaSets, "replicasets"),
+                    (WorkspaceView::Jobs, "jobs"),
+                    (WorkspaceView::CronJobs, "cronjobs"),
+                    (WorkspaceView::Hpas, "hpas"),
+                    (WorkspaceView::Nodes, "nodes"),
+                ];
+
+                let mut cluster_filters = HashMap::new();
+                for &(_, table_id) in &cases {
+                    shell.table_preferences.tables.insert(
+                        table_id.to_string(),
+                        PersistedTableConfig {
+                            page_size: Some(50),
+                            ..Default::default()
+                        },
+                    );
+                    cluster_filters.insert(
+                        table_id.to_string(),
+                        PersistedClusterTableFilters {
+                            search_query: format!("q-{table_id}"),
+                            extra_filters: HashMap::new(),
+                        },
+                    );
+                }
+                shell
+                    .table_preferences
+                    .clusters
+                    .insert("test-ctx".to_string(), cluster_filters);
+
+                shell.hydrate_exemplar_tables();
+
+                for (workspace_view, expected_id) in cases {
+                    let (table_id, table_state, cols) = shell
+                        .exemplar_table_mut(workspace_view)
+                        .unwrap_or_else(|| panic!("expected exemplar_table_mut for {expected_id}"));
+                    assert_eq!(table_id, expected_id);
+                    assert!(cols.iter().any(|c| c.id.as_ref() == "name" && c.locked));
+                    assert_eq!(table_state.pagination.page_size, 50);
+                    assert_eq!(table_state.filters.search_query, format!("q-{expected_id}"));
+                }
+            });
+        });
+    });
+}

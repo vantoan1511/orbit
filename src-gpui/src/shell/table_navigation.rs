@@ -28,6 +28,13 @@ impl OrbitShell {
         match self.sidebar.active_view {
             WorkspaceView::Pods => self.resources.pods.table.filters.search_focused,
             WorkspaceView::Deployments => self.resources.deployments.table.filters.search_focused,
+            WorkspaceView::DaemonSets => self.resources.daemonsets.table.filters.search_focused,
+            WorkspaceView::StatefulSets => self.resources.statefulsets.table.filters.search_focused,
+            WorkspaceView::ReplicaSets => self.resources.replicasets.table.filters.search_focused,
+            WorkspaceView::Jobs => self.resources.jobs.table.filters.search_focused,
+            WorkspaceView::CronJobs => self.resources.cronjobs.table.filters.search_focused,
+            WorkspaceView::Hpas => self.resources.list_views.hpas.table.filters.search_focused,
+            WorkspaceView::Nodes => self.resources.nodes.table.filters.search_focused,
             WorkspaceView::Services => self.resources.services.table.filters.search_focused,
             WorkspaceView::Events => self.resources.events.table.filters.search_focused,
             WorkspaceView::PortForward => self.resources.port_forwards.search_focused,
@@ -49,34 +56,17 @@ impl OrbitShell {
             }
             return false;
         }
-        match self.sidebar.active_view {
-            WorkspaceView::Pods => {
-                self.resources.pods.table.filters.search_focused = true;
-                cx.notify();
-                true
-            }
-            WorkspaceView::Deployments => {
-                self.resources.deployments.table.filters.search_focused = true;
-                cx.notify();
-                true
-            }
-            WorkspaceView::Services => {
-                self.resources.services.table.filters.search_focused = true;
-                cx.notify();
-                true
-            }
-            WorkspaceView::Events => {
-                self.resources.events.table.filters.search_focused = true;
-                cx.notify();
-                true
-            }
-            WorkspaceView::PortForward => {
-                self.resources.port_forwards.search_focused = true;
-                cx.notify();
-                true
-            }
-            _ => false,
+        if let Some((_, table, _)) = self.exemplar_table_mut(self.sidebar.active_view) {
+            table.filters.search_focused = true;
+            cx.notify();
+            return true;
         }
+        if self.sidebar.active_view == WorkspaceView::PortForward {
+            self.resources.port_forwards.search_focused = true;
+            cx.notify();
+            return true;
+        }
+        false
     }
 
     pub(crate) fn move_active_table_selection(
@@ -167,8 +157,9 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::Nodes => {
-                let keys: Vec<String> = views::nodes::sort_nodes(
+                let keys: Vec<String> = views::nodes::filter_and_sort_nodes_with_filters(
                     &self.resources.nodes.nodes,
+                    &self.resources.nodes.table.filters,
                     self.resources.nodes.table.sort.as_ref(),
                 )
                 .into_iter()
@@ -195,14 +186,16 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::StatefulSets => {
-                let keys: Vec<String> = views::statefulsets::filter_and_sort_statefulsets(
-                    &self.resources.statefulsets.statefulsets,
-                    &self.resources.namespaces,
-                    self.resources.statefulsets.table.sort.as_ref(),
-                )
-                .into_iter()
-                .map(|s| format!("{}/{}", s.namespace, s.name))
-                .collect();
+                let keys: Vec<String> =
+                    views::statefulsets::filter_and_sort_statefulsets_with_filters(
+                        &self.resources.statefulsets.statefulsets,
+                        &self.resources.namespaces,
+                        &self.resources.statefulsets.table.filters,
+                        self.resources.statefulsets.table.sort.as_ref(),
+                    )
+                    .into_iter()
+                    .map(|s| format!("{}/{}", s.namespace, s.name))
+                    .collect();
                 self.resources
                     .statefulsets
                     .table
@@ -210,14 +203,16 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::DaemonSets => {
-                let keys: Vec<String> = views::daemonsets::filter_and_sort_daemonsets(
-                    &self.resources.daemonsets.daemonsets,
-                    &self.resources.namespaces,
-                    self.resources.daemonsets.table.sort.as_ref(),
-                )
-                .into_iter()
-                .map(|d| format!("{}/{}", d.namespace, d.name))
-                .collect();
+                let keys: Vec<String> =
+                    views::daemonsets::filter_and_sort_daemonsets_with_filters(
+                        &self.resources.daemonsets.daemonsets,
+                        &self.resources.namespaces,
+                        &self.resources.daemonsets.table.filters,
+                        self.resources.daemonsets.table.sort.as_ref(),
+                    )
+                    .into_iter()
+                    .map(|d| format!("{}/{}", d.namespace, d.name))
+                    .collect();
                 self.resources
                     .daemonsets
                     .table
@@ -225,14 +220,16 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::ReplicaSets => {
-                let keys: Vec<String> = views::replicasets::filter_and_sort_replicasets(
-                    &self.resources.replicasets.replicasets,
-                    &self.resources.namespaces,
-                    self.resources.replicasets.table.sort.as_ref(),
-                )
-                .into_iter()
-                .map(|r| format!("{}/{}", r.namespace, r.name))
-                .collect();
+                let keys: Vec<String> =
+                    views::replicasets::filter_and_sort_replicasets_with_filters(
+                        &self.resources.replicasets.replicasets,
+                        &self.resources.namespaces,
+                        &self.resources.replicasets.table.filters,
+                        self.resources.replicasets.table.sort.as_ref(),
+                    )
+                    .into_iter()
+                    .map(|r| format!("{}/{}", r.namespace, r.name))
+                    .collect();
                 self.resources
                     .replicasets
                     .table
@@ -240,9 +237,10 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::Jobs => {
-                let keys: Vec<String> = views::jobs::filter_and_sort_jobs(
+                let keys: Vec<String> = views::jobs::filter_and_sort_jobs_with_filters(
                     &self.resources.jobs.jobs,
                     &self.resources.namespaces,
+                    &self.resources.jobs.table.filters,
                     self.resources.jobs.table.sort.as_ref(),
                 )
                 .into_iter()
@@ -255,9 +253,10 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::CronJobs => {
-                let keys: Vec<String> = views::cronjobs::filter_and_sort_cronjobs(
+                let keys: Vec<String> = views::cronjobs::filter_and_sort_cronjobs_with_filters(
                     &self.resources.cronjobs.cronjobs,
                     &self.resources.namespaces,
+                    &self.resources.cronjobs.table.filters,
                     self.resources.cronjobs.table.sort.as_ref(),
                 )
                 .into_iter()
@@ -270,10 +269,10 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::Hpas => {
-                let keys: Vec<String> = views::hpas::filter_and_sort_hpas(
+                let keys: Vec<String> = views::hpas::filter_and_sort_hpas_with_filters(
                     &self.resources.list_views.hpas.hpas,
                     &self.resources.namespaces,
-                    "",
+                    &self.resources.list_views.hpas.table.filters,
                     self.resources.list_views.hpas.table.sort.as_ref(),
                 )
                 .into_iter()
@@ -578,14 +577,16 @@ impl OrbitShell {
             }
             WorkspaceView::Nodes => {
                 let key = self.resources.nodes.table.selected_row_key.as_deref()?;
-                self.resources
-                    .nodes
-                    .nodes
-                    .iter()
-                    .find(|n| n.name == key)
-                    .map(|n| ResourceDrawerTarget::Node {
-                        name: n.name.clone(),
-                    })
+                views::nodes::filter_and_sort_nodes_with_filters(
+                    &self.resources.nodes.nodes,
+                    &self.resources.nodes.table.filters,
+                    self.resources.nodes.table.sort.as_ref(),
+                )
+                .into_iter()
+                .find(|n| n.name == key)
+                .map(|n| ResourceDrawerTarget::Node {
+                    name: n.name.clone(),
+                })
             }
             WorkspaceView::Namespaces => {
                 let key = self
@@ -610,15 +611,18 @@ impl OrbitShell {
                     .table
                     .selected_row_key
                     .as_deref()?;
-                self.resources
-                    .statefulsets
-                    .statefulsets
-                    .iter()
-                    .find(|s| format!("{}/{}", s.namespace, s.name) == key)
-                    .map(|s| ResourceDrawerTarget::StatefulSet {
-                        name: s.name.clone(),
-                        namespace: s.namespace.clone(),
-                    })
+                views::statefulsets::filter_and_sort_statefulsets_with_filters(
+                    &self.resources.statefulsets.statefulsets,
+                    &self.resources.namespaces,
+                    &self.resources.statefulsets.table.filters,
+                    self.resources.statefulsets.table.sort.as_ref(),
+                )
+                .into_iter()
+                .find(|s| format!("{}/{}", s.namespace, s.name) == key)
+                .map(|s| ResourceDrawerTarget::StatefulSet {
+                    name: s.name.clone(),
+                    namespace: s.namespace.clone(),
+                })
             }
             WorkspaceView::DaemonSets => {
                 let key = self
@@ -627,15 +631,18 @@ impl OrbitShell {
                     .table
                     .selected_row_key
                     .as_deref()?;
-                self.resources
-                    .daemonsets
-                    .daemonsets
-                    .iter()
-                    .find(|d| format!("{}/{}", d.namespace, d.name) == key)
-                    .map(|d| ResourceDrawerTarget::DaemonSet {
-                        name: d.name.clone(),
-                        namespace: d.namespace.clone(),
-                    })
+                views::daemonsets::filter_and_sort_daemonsets_with_filters(
+                    &self.resources.daemonsets.daemonsets,
+                    &self.resources.namespaces,
+                    &self.resources.daemonsets.table.filters,
+                    self.resources.daemonsets.table.sort.as_ref(),
+                )
+                .into_iter()
+                .find(|d| format!("{}/{}", d.namespace, d.name) == key)
+                .map(|d| ResourceDrawerTarget::DaemonSet {
+                    name: d.name.clone(),
+                    namespace: d.namespace.clone(),
+                })
             }
             WorkspaceView::ReplicaSets => {
                 let key = self
@@ -644,39 +651,48 @@ impl OrbitShell {
                     .table
                     .selected_row_key
                     .as_deref()?;
-                self.resources
-                    .replicasets
-                    .replicasets
-                    .iter()
-                    .find(|r| format!("{}/{}", r.namespace, r.name) == key)
-                    .map(|r| ResourceDrawerTarget::ReplicaSet {
-                        name: r.name.clone(),
-                        namespace: r.namespace.clone(),
-                    })
+                views::replicasets::filter_and_sort_replicasets_with_filters(
+                    &self.resources.replicasets.replicasets,
+                    &self.resources.namespaces,
+                    &self.resources.replicasets.table.filters,
+                    self.resources.replicasets.table.sort.as_ref(),
+                )
+                .into_iter()
+                .find(|r| format!("{}/{}", r.namespace, r.name) == key)
+                .map(|r| ResourceDrawerTarget::ReplicaSet {
+                    name: r.name.clone(),
+                    namespace: r.namespace.clone(),
+                })
             }
             WorkspaceView::Jobs => {
                 let key = self.resources.jobs.table.selected_row_key.as_deref()?;
-                self.resources
-                    .jobs
-                    .jobs
-                    .iter()
-                    .find(|j| format!("{}/{}", j.namespace, j.name) == key)
-                    .map(|j| ResourceDrawerTarget::Job {
-                        name: j.name.clone(),
-                        namespace: j.namespace.clone(),
-                    })
+                views::jobs::filter_and_sort_jobs_with_filters(
+                    &self.resources.jobs.jobs,
+                    &self.resources.namespaces,
+                    &self.resources.jobs.table.filters,
+                    self.resources.jobs.table.sort.as_ref(),
+                )
+                .into_iter()
+                .find(|j| format!("{}/{}", j.namespace, j.name) == key)
+                .map(|j| ResourceDrawerTarget::Job {
+                    name: j.name.clone(),
+                    namespace: j.namespace.clone(),
+                })
             }
             WorkspaceView::CronJobs => {
                 let key = self.resources.cronjobs.table.selected_row_key.as_deref()?;
-                self.resources
-                    .cronjobs
-                    .cronjobs
-                    .iter()
-                    .find(|c| format!("{}/{}", c.namespace, c.name) == key)
-                    .map(|c| ResourceDrawerTarget::CronJob {
-                        name: c.name.clone(),
-                        namespace: c.namespace.clone(),
-                    })
+                views::cronjobs::filter_and_sort_cronjobs_with_filters(
+                    &self.resources.cronjobs.cronjobs,
+                    &self.resources.namespaces,
+                    &self.resources.cronjobs.table.filters,
+                    self.resources.cronjobs.table.sort.as_ref(),
+                )
+                .into_iter()
+                .find(|c| format!("{}/{}", c.namespace, c.name) == key)
+                .map(|c| ResourceDrawerTarget::CronJob {
+                    name: c.name.clone(),
+                    namespace: c.namespace.clone(),
+                })
             }
             WorkspaceView::Hpas => {
                 let key = self
@@ -686,16 +702,18 @@ impl OrbitShell {
                     .table
                     .selected_row_key
                     .as_deref()?;
-                self.resources
-                    .list_views
-                    .hpas
-                    .hpas
-                    .iter()
-                    .find(|h| format!("{}/{}", h.namespace, h.name) == key)
-                    .map(|h| ResourceDrawerTarget::Hpa {
-                        name: h.name.clone(),
-                        namespace: h.namespace.clone(),
-                    })
+                views::hpas::filter_and_sort_hpas_with_filters(
+                    &self.resources.list_views.hpas.hpas,
+                    &self.resources.namespaces,
+                    &self.resources.list_views.hpas.table.filters,
+                    self.resources.list_views.hpas.table.sort.as_ref(),
+                )
+                .into_iter()
+                .find(|h| format!("{}/{}", h.namespace, h.name) == key)
+                .map(|h| ResourceDrawerTarget::Hpa {
+                    name: h.name.clone(),
+                    namespace: h.namespace.clone(),
+                })
             }
             WorkspaceView::Ingresses => {
                 let key = self.resources.ingresses.table.selected_row_key.as_deref()?;

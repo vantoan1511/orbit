@@ -1550,6 +1550,7 @@ cluster_list_state!(
     LoadDeployments
 );
 cluster_list_state!(
+    paginated: "statefulsets",
     StatefulSetsState,
     StatefulSetsLoadStatus,
     statefulsets,
@@ -1557,6 +1558,7 @@ cluster_list_state!(
     LoadStatefulSets
 );
 cluster_list_state!(
+    paginated: "replicasets",
     ReplicaSetsState,
     ReplicaSetsLoadStatus,
     replicasets,
@@ -1564,14 +1566,23 @@ cluster_list_state!(
     LoadReplicaSets
 );
 cluster_list_state!(
+    paginated: "daemonsets",
     DaemonSetsState,
     DaemonSetsLoadStatus,
     daemonsets,
     DaemonSetInfo,
     LoadDaemonSets
 );
-cluster_list_state!(JobsState, JobsLoadStatus, jobs, JobInfo, LoadJobs);
 cluster_list_state!(
+    paginated: "jobs",
+    JobsState,
+    JobsLoadStatus,
+    jobs,
+    JobInfo,
+    LoadJobs
+);
+cluster_list_state!(
+    paginated: "cronjobs",
     CronJobsState,
     CronJobsLoadStatus,
     cronjobs,
@@ -2036,7 +2047,14 @@ cluster_list_state!(
     PolicyInfo,
     LoadPodSecurity
 );
-cluster_list_state!(HpasState, HpasLoadStatus, hpas, HpaInfo, LoadHpas);
+cluster_list_state!(
+    paginated: "hpas",
+    HpasState,
+    HpasLoadStatus,
+    hpas,
+    HpaInfo,
+    LoadHpas
+);
 cluster_list_state!(
     StorageClassesState,
     StorageClassesLoadStatus,
@@ -2499,7 +2517,14 @@ impl StorageOverviewState {
     }
 }
 
-cluster_list_state!(NodesState, NodesLoadStatus, nodes, NodeInfo, LoadNodes);
+cluster_list_state!(
+    paginated: "nodes",
+    NodesState,
+    NodesLoadStatus,
+    nodes,
+    NodeInfo,
+    LoadNodes
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EventsLoadStatus {
