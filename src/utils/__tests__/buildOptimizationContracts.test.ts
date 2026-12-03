@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import viteConfig from '../../../vite.config.ts'
+import { readYaml, type CompositeAction, type GitHubWorkflow } from './workflowTestHelpers.ts'
 
 describe('Rust Build Profile & Crate Type Contracts', () => {
   it('Cargo.toml configures lean dev debuginfo while preserving release ThinLTO', () => {
@@ -116,164 +117,221 @@ describe('Tauri, Vite & ESLint Build Optimization Contracts', () => {
   })
 })
 
-function extractJobBlock(yml: string, jobName: string): string {
-  const marker = `\n  ${jobName}:`
-  const start = yml.indexOf(marker)
-  assert.ok(start !== -1, `workflow must define a ${jobName} job`)
-  const rest = yml.slice(start + marker.length)
-  const nextJobMatch = rest.match(/\n  [a-zA-Z0-9_-]+:/)
-  return nextJobMatch?.index !== undefined
-    ? yml.slice(start, start + marker.length + nextJobMatch.index)
-    : yml.slice(start)
+function normalizeNeeds(needs: string | string[] | undefined): string[] {
+  if (!needs) return []
+  return Array.isArray(needs) ? needs : [needs]
 }
 
 describe('GitHub Actions CI & Release Workflow Optimization Contracts', () => {
-  it('.github/workflows/ci.yml defines parallel deps-node & deps-cargo jobs feeding frontend & rust with layered caching', () => {
-    const ciYml = fs.readFileSync(path.resolve('.github/workflows/ci.yml'), 'utf8')
+  it('.github/workflows/ci.yml defines path-aware parallel frontend & rust jobs with dependency warming and sidecar artifact handoff', () => {
+    const ci = readYaml<GitHubWorkflow>('.github/workflows/ci.yml')
+    const jobs = ci.jobs ?? {}
 
-    const depsNodeBlock = extractJobBlock(ciYml, 'deps-node')
-    const frontendBlock = extractJobBlock(ciYml, 'frontend')
-    const depsCargoBlock = extractJobBlock(ciYml, 'deps-cargo')
-    const rustBlock = extractJobBlock(ciYml, 'rust')
+    // shift-left job: immediate, no needs, ubuntu-latest
+    const shiftLeft = jobs['shift-left']
+    assert.ok(shiftLeft, 'ci.yml must define a shift-left job')
+    assert.equal(shiftLeft['runs-on'], 'ubuntu-latest')
+    assert.deepEqual(normalizeNeeds(shiftLeft.needs), [])
 
-    // deps-node job contracts
+    // changes job: dorny/paths-filter@v3 with frontend and rust outputs
+    const changes = jobs.changes
+    assert.ok(changes, 'ci.yml must define a changes job')
+    assert.equal(changes['runs-on'], 'ubuntu-latest')
+    assert.deepEqual(normalizeNeeds(changes.needs), [])
+    assert.ok(changes.outputs?.frontend, 'changes job must expose frontend output')
+    assert.ok(changes.outputs?.rust, 'changes job must expose rust output')
+    const filterStep = (changes.steps ?? []).find((s) => s.uses === 'dorny/paths-filter@v3')
+    assert.ok(filterStep, 'changes job must use dorny/paths-filter@v3')
+    assert.match(String(filterStep.if ?? ''), /github\.event_name\s*==\s*'pull_request'/)
+
+    // deps-node job: needs changes, gated on workflow_dispatch || frontend == 'true', warms node_modules via composite action
+    const depsNode = jobs['deps-node']
+    assert.ok(depsNode, 'ci.yml must define a deps-node job')
+    assert.equal(depsNode['runs-on'], 'ubuntu-latest')
+    assert.deepEqual(normalizeNeeds(depsNode.needs), ['changes'])
     assert.match(
-      depsNodeBlock,
-      /runs-on:\s*ubuntu-latest/,
-      'deps-node job must run on ubuntu-latest'
+      String(depsNode.if ?? ''),
+      /github\.event_name\s*==\s*'workflow_dispatch'\s*\|\|\s*needs\.changes\.outputs\.frontend\s*==\s*'true'/
     )
-    assert.doesNotMatch(
-      depsNodeBlock,
-      /needs:/,
-      'deps-node job must run in parallel without needs:'
+    const warmNodeStep = (depsNode.steps ?? []).find(
+      (s) => s.uses === './.github/actions/setup-node-deps'
     )
-    assert.match(depsNodeBlock, /uses:\s*actions\/cache@v4/, 'deps-node must use actions/cache@v4')
-    assert.match(depsNodeBlock, /path:\s*node_modules/, 'deps-node must cache node_modules')
+    assert.ok(warmNodeStep, 'deps-node must use ./.github/actions/setup-node-deps')
+    assert.equal(warmNodeStep.with?.mode, 'warm')
+
+    // parallel frontend jobs: frontend-typecheck, frontend-lint, frontend-test
+    for (const jobName of ['frontend-typecheck', 'frontend-lint', 'frontend-test'] as const) {
+      const job = jobs[jobName]
+      assert.ok(job, `ci.yml must define a ${jobName} job`)
+      assert.equal(job['runs-on'], 'ubuntu-latest')
+      assert.deepEqual(normalizeNeeds(job.needs), ['deps-node'])
+      const steps = job.steps ?? []
+      const restoreIdx = steps.findIndex((s) => s.uses === './.github/actions/setup-node-deps')
+      assert.ok(restoreIdx !== -1, `${jobName} must use ./.github/actions/setup-node-deps`)
+
+      if (jobName === 'frontend-typecheck') {
+        const tmpCacheIdx = steps.findIndex(
+          (s) =>
+            s.uses === 'actions/cache@v4' &&
+            String(s.with?.path ?? '').includes('node_modules/.tmp')
+        )
+        assert.ok(
+          tmpCacheIdx > restoreIdx,
+          'frontend-typecheck must cache node_modules/.tmp after setup-node-deps restore'
+        )
+      }
+      if (jobName === 'frontend-lint') {
+        const eslintCacheIdx = steps.findIndex(
+          (s) =>
+            s.uses === 'actions/cache@v4' && String(s.with?.path ?? '').includes('.eslintcache')
+        )
+        assert.ok(
+          eslintCacheIdx > restoreIdx,
+          'frontend-lint must cache .eslintcache after setup-node-deps restore'
+        )
+      }
+    }
+
+    // deps-cargo job: needs changes, gated on workflow_dispatch || rust == 'true', caches cargo registry/git + guarded cargo fetch
+    const depsCargo = jobs['deps-cargo']
+    assert.ok(depsCargo, 'ci.yml must define a deps-cargo job')
+    assert.equal(depsCargo['runs-on'], 'windows-latest')
+    assert.deepEqual(normalizeNeeds(depsCargo.needs), ['changes'])
     assert.match(
-      depsNodeBlock,
-      /key:\s*node-modules-\$\{\{\s*runner\.os\s*\}\}-node22-\$\{\{\s*hashFiles\('package-lock\.json'\)\s*\}\}/,
-      'deps-node must key node_modules cache on runner.os, node22, and package-lock.json'
+      String(depsCargo.if ?? ''),
+      /github\.event_name\s*==\s*'workflow_dispatch'\s*\|\|\s*needs\.changes\.outputs\.rust\s*==\s*'true'/
     )
-    assert.doesNotMatch(
-      depsNodeBlock,
-      /restore-keys:/,
-      'deps-node must not use restore-keys for node_modules to prevent stale dependencies'
-    )
+    const cargoSteps = depsCargo.steps ?? []
+    const cargoCacheStep = cargoSteps.find((s) => s.uses === 'actions/cache@v4')
+    assert.ok(cargoCacheStep, 'deps-cargo must use actions/cache@v4')
+    const cargoCachePath = String(cargoCacheStep.with?.path ?? '')
+    assert.ok(cargoCachePath.includes('~/.cargo/registry/index'))
+    assert.ok(cargoCachePath.includes('~/.cargo/registry/cache'))
+    assert.ok(cargoCachePath.includes('~/.cargo/git/db'))
     assert.match(
-      depsNodeBlock,
-      /if:\s*steps\.cache-node-modules\.outputs\.cache-hit\s*!=\s*'true'[\s\S]*?run:\s*npm ci/,
-      'deps-node must guard npm ci with cache-hit != true'
+      String(cargoCacheStep.with?.key ?? ''),
+      /cargo-deps-\$\{\{\s*runner\.os\s*\}\}-\$\{\{\s*hashFiles\('Cargo\.lock'\)\s*\}\}/
+    )
+    const fetchStep = cargoSteps.find((s) => (s.run ?? '').includes('cargo fetch --locked'))
+    assert.ok(fetchStep, 'deps-cargo must run cargo fetch --locked')
+    assert.match(String(fetchStep.if ?? ''), /cache-hit\s*!=\s*'true'/)
+
+    // gpui-sidecar job: needs deps-cargo, setup-rust-env (setup-node: 'true', shared-key: rust-gpui-sidecar), builds & uploads artifact
+    const gpuiSidecar = jobs['gpui-sidecar']
+    assert.ok(gpuiSidecar, 'ci.yml must define a gpui-sidecar job')
+    assert.equal(gpuiSidecar['runs-on'], 'windows-latest')
+    assert.deepEqual(normalizeNeeds(gpuiSidecar.needs), ['deps-cargo'])
+    const sidecarSteps = gpuiSidecar.steps ?? []
+    const sidecarSetup = sidecarSteps.find((s) => s.uses === './.github/actions/setup-rust-env')
+    assert.ok(sidecarSetup, 'gpui-sidecar must use ./.github/actions/setup-rust-env')
+    assert.equal(String(sidecarSetup.with?.['setup-node']), 'true')
+    assert.equal(sidecarSetup.with?.['shared-key'], 'rust-gpui-sidecar')
+    const uploadStep = sidecarSteps.find((s) => s.uses === 'actions/upload-artifact@v4')
+    assert.ok(uploadStep, 'gpui-sidecar must upload artifact via actions/upload-artifact@v4')
+    assert.equal(uploadStep.with?.name, 'gpui-sidecar-debug')
+    assert.equal(uploadStep.with?.path, 'src-tauri/binaries/orbit-gpui-*.exe')
+    assert.equal(uploadStep.with?.['if-no-files-found'], 'error')
+
+    // parallel rust-clippy & rust-test jobs: need gpui-sidecar, download artifact, distinct shared-keys, zero npm ci
+    const rustJobs: Array<[string, string, string | undefined]> = [
+      ['rust-clippy', 'rust-clippy', 'clippy'],
+      ['rust-test', 'rust-test', undefined]
+    ]
+    for (const [jobName, sharedKey, components] of rustJobs) {
+      const job = jobs[jobName]
+      assert.ok(job, `ci.yml must define a ${jobName} job`)
+      assert.equal(job['runs-on'], 'windows-latest')
+      assert.deepEqual(normalizeNeeds(job.needs), ['gpui-sidecar'])
+      const steps = job.steps ?? []
+      assert.ok(
+        !steps.some((s) => /\bnpm\s+ci\b/.test(s.run ?? '')),
+        `${jobName} must not run npm ci`
+      )
+      const setupStep = steps.find((s) => s.uses === './.github/actions/setup-rust-env')
+      assert.ok(setupStep, `${jobName} must use ./.github/actions/setup-rust-env`)
+      assert.equal(setupStep.with?.['shared-key'], sharedKey)
+      if (components) {
+        assert.equal(setupStep.with?.components, components)
+      }
+      const downloadStep = steps.find((s) => s.uses === 'actions/download-artifact@v4')
+      assert.ok(
+        downloadStep,
+        `${jobName} must download sidecar artifact via actions/download-artifact@v4`
+      )
+      assert.equal(downloadStep.with?.name, 'gpui-sidecar-debug')
+      assert.equal(downloadStep.with?.path, 'src-tauri/binaries')
+    }
+  })
+
+  it('.github/actions/setup-node-deps/action.yml caches exact node_modules without restore-keys in warm mode and restores with guarded fallback npm ci', () => {
+    const action = readYaml<CompositeAction>('.github/actions/setup-node-deps/action.yml')
+    const steps = action.runs?.steps ?? []
+
+    for (const step of steps) {
+      if (step.run) {
+        assert.ok(step.shell?.trim(), `setup-node-deps run step "${step.name}" must specify shell`)
+      }
+    }
+
+    const warmCache = steps.find((s) => s.uses === 'actions/cache@v4')
+    assert.ok(warmCache, 'setup-node-deps must define warm actions/cache@v4 step')
+    assert.equal(warmCache.with?.path, 'node_modules')
+    assert.match(
+      String(warmCache.with?.key ?? ''),
+      /node-modules-\$\{\{\s*runner\.os\s*\}\}-node22-\$\{\{\s*hashFiles\('package-lock\.json'\)\s*\}\}/
+    )
+    assert.equal(
+      warmCache.with?.['restore-keys'],
+      undefined,
+      'setup-node-deps warm cache must not use restore-keys'
     )
 
-    // deps-cargo job contracts
-    assert.match(
-      depsCargoBlock,
-      /runs-on:\s*windows-latest/,
-      'deps-cargo job must run on windows-latest'
-    )
-    assert.doesNotMatch(
-      depsCargoBlock,
-      /needs:/,
-      'deps-cargo job must run in parallel without needs:'
-    )
-    assert.match(
-      depsCargoBlock,
-      /uses:\s*actions\/cache@v4/,
-      'deps-cargo must use actions/cache@v4'
-    )
-    assert.match(
-      depsCargoBlock,
-      /~\/\.cargo\/registry\/index[\s\S]*?~\/\.cargo\/registry\/cache[\s\S]*?~\/\.cargo\/git\/db/,
-      'deps-cargo must cache ~/.cargo/registry/index, ~/.cargo/registry/cache, and ~/.cargo/git/db'
-    )
-    assert.match(
-      depsCargoBlock,
-      /key:\s*cargo-deps-\$\{\{\s*runner\.os\s*\}\}-\$\{\{\s*hashFiles\('Cargo\.lock'\)\s*\}\}/,
-      'deps-cargo must key cargo-deps cache on runner.os and Cargo.lock'
-    )
-    assert.match(
-      depsCargoBlock,
-      /if:\s*steps\.cache-cargo-deps\.outputs\.cache-hit\s*!=\s*'true'[\s\S]*?run:\s*cargo fetch --locked/,
-      'deps-cargo must guard cargo fetch --locked with cache-hit != true'
-    )
+    const restoreCache = steps.find((s) => s.uses === 'actions/cache/restore@v4')
+    assert.ok(restoreCache, 'setup-node-deps must define restore actions/cache/restore@v4 step')
+    assert.equal(restoreCache.with?.path, 'node_modules')
 
-    // frontend job contracts
-    assert.match(
-      frontendBlock,
-      /runs-on:\s*ubuntu-latest/,
-      'frontend job must run on ubuntu-latest'
-    )
-    assert.match(frontendBlock, /needs:\s*deps-node/, 'frontend job must depend on deps-node')
-    assert.match(
-      frontendBlock,
-      /uses:\s*actions\/cache\/restore@v4[\s\S]*?path:\s*node_modules/,
-      'frontend job must restore node_modules via actions/cache/restore@v4'
-    )
-    assert.match(
-      frontendBlock,
-      /if:\s*steps\.restore-node-modules\.outputs\.cache-hit\s*!=\s*'true'[\s\S]*?run:\s*npm ci/,
-      'frontend job must guard fallback npm ci with restore-node-modules cache-hit != true'
-    )
-    const restoreNodeModulesIdx = frontendBlock.indexOf('actions/cache/restore@v4')
-    const frontendToolsCacheIdx = frontendBlock.indexOf('frontend-tools-')
+    const npmCiSteps = steps.filter((s) => /\bnpm\s+ci\b/.test(s.run ?? ''))
     assert.ok(
-      restoreNodeModulesIdx !== -1 &&
-        frontendToolsCacheIdx !== -1 &&
-        restoreNodeModulesIdx < frontendToolsCacheIdx,
-      'frontend job must restore node_modules before caching frontend tool caches'
+      npmCiSteps.length >= 2,
+      'setup-node-deps must guard npm ci in both warm and restore modes'
     )
-    assert.match(
-      frontendBlock,
-      /\.eslintcache[\s\S]*?node_modules\/\.tmp/,
-      'frontend job must cache .eslintcache and node_modules/.tmp'
-    )
-    assert.match(frontendBlock, /npm run lint:check/, 'frontend job must run npm run lint:check')
+    for (const step of npmCiSteps) {
+      assert.match(String(step.if ?? ''), /cache-hit\s*!=\s*'true'/)
+    }
+  })
 
-    // rust job contracts
-    assert.match(rustBlock, /runs-on:\s*windows-latest/, 'rust job must run on windows-latest')
-    assert.match(rustBlock, /needs:\s*deps-cargo/, 'rust job must depend on deps-cargo')
-    assert.doesNotMatch(rustBlock, /\bnpm ci\b/, 'rust job must not run npm ci')
+  it('.github/actions/setup-rust-env/action.yml configures cargo-deps restore, sccache, rust-cache@v2, and conditional lld-link.exe', () => {
+    const action = readYaml<CompositeAction>('.github/actions/setup-rust-env/action.yml')
+    const steps = action.runs?.steps ?? []
+
+    for (const step of steps) {
+      if (step.run) {
+        assert.ok(step.shell?.trim(), `setup-rust-env run step "${step.name}" must specify shell`)
+      }
+    }
+
+    const cargoRestore = steps.find((s) => s.uses === 'actions/cache/restore@v4')
+    assert.ok(cargoRestore, 'setup-rust-env must restore cargo-deps via actions/cache/restore@v4')
     assert.match(
-      rustBlock,
-      /uses:\s*actions\/cache\/restore@v4[\s\S]*?cargo-deps-\$\{\{\s*runner\.os\s*\}\}-\$\{\{\s*hashFiles\('Cargo\.lock'\)\s*\}\}/,
-      'rust job must restore cargo-deps via actions/cache/restore@v4'
+      String(cargoRestore.with?.key ?? ''),
+      /cargo-deps-\$\{\{\s*runner\.os\s*\}\}-\$\{\{\s*hashFiles\('Cargo\.lock'\)\s*\}\}/
     )
-    assert.match(
-      rustBlock,
-      /swatinem\/rust-cache@v2[\s\S]*?shared-key:\s*rust-ci/,
-      'rust job must configure swatinem/rust-cache@v2 with shared-key: rust-ci'
+
+    assert.ok(
+      steps.some((s) => String(s.uses ?? '').startsWith('mozilla-actions/sccache-action')),
+      'setup-rust-env must configure mozilla-actions/sccache-action'
     )
-    assert.match(
-      rustBlock,
-      /swatinem\/rust-cache@v2[\s\S]*?cache-on-failure:\s*true/,
-      'rust job must configure swatinem/rust-cache@v2 with cache-on-failure: true'
-    )
-    assert.match(
-      rustBlock,
-      /mozilla-actions\/sccache-action/,
-      'rust job must install sccache via mozilla-actions/sccache-action'
-    )
-    assert.match(rustBlock, /RUSTC_WRAPPER:\s*sccache/, 'rust job must set RUSTC_WRAPPER: sccache')
-    assert.match(
-      rustBlock,
-      /SCCACHE_GHA_ENABLED:\s*['"]?true['"]?/,
-      'rust job must enable SCCACHE_GHA_ENABLED'
-    )
-    assert.match(
-      rustBlock,
-      /CARGO_INCREMENTAL:\s*['"]?0['"]?/,
-      'rust job must disable CARGO_INCREMENTAL for sccache'
-    )
-    assert.match(
-      rustBlock,
-      /lld-link\.exe/,
-      'rust job must detect and conditionally configure lld-link.exe'
-    )
-    assert.match(
-      rustBlock,
-      /CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER/,
-      'rust job must set CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER when lld-link is available'
-    )
+
+    const envAndLinkerScript = steps.map((s) => s.run ?? '').join('\n')
+    assert.match(envAndLinkerScript, /RUSTC_WRAPPER=sccache/)
+    assert.match(envAndLinkerScript, /SCCACHE_GHA_ENABLED=true/)
+    assert.match(envAndLinkerScript, /CARGO_INCREMENTAL=0/)
+    assert.match(envAndLinkerScript, /lld-link\.exe/)
+    assert.match(envAndLinkerScript, /CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER/)
+
+    const rustCache = steps.find((s) => s.uses === 'swatinem/rust-cache@v2')
+    assert.ok(rustCache, 'setup-rust-env must use swatinem/rust-cache@v2')
+    assert.equal(rustCache.with?.['cache-on-failure'], true)
   })
 
   it('.github/workflows/release.yml caches node_modules and cargo-deps, hardens rust-cache, and configures sccache + conditional lld-link before tauri:build', () => {

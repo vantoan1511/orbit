@@ -1,0 +1,43 @@
+name: Setup Node & Dependencies
+description: Install Node 22 and warm or restore the exact lockfile-keyed node_modules cache
+
+inputs:
+  mode:
+    description: Cache mode ('warm' saves cache on miss, 'restore' restores only with fallback npm ci)
+    required: false
+    default: restore
+
+runs:
+  using: composite
+  steps:
+    - name: Install Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: 'npm'
+
+    - name: Cache Node Modules
+      id: cache-node-modules
+      if: inputs.mode == 'warm'
+      uses: actions/cache@v4
+      with:
+        path: node_modules
+        key: node-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+
+    - name: Install Dependencies
+      if: inputs.mode == 'warm' && steps.cache-node-modules.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm ci
+
+    - name: Restore Node Modules
+      id: restore-node-modules
+      if: inputs.mode != 'warm'
+      uses: actions/cache/restore@v4
+      with:
+        path: node_modules
+        key: node-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+
+    - name: Install Dependencies (Cache Miss Fallback)
+      if: inputs.mode != 'warm' && steps.restore-node-modules.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm ci
