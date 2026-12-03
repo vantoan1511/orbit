@@ -1,5 +1,6 @@
 pub mod action_toast;
 pub mod add_cluster_modal;
+pub mod checkbox;
 pub mod command_palette;
 pub mod confirm_dialog;
 pub mod context_menu;
@@ -23,6 +24,7 @@ pub use action_toast::{
 pub use add_cluster_modal::{
     AddClusterInputs, AddClusterModalCallbacks, parse_hex_color, render_add_cluster_modal,
 };
+pub use checkbox::{CheckboxChangeCallback, CheckboxProps, render_checkbox};
 pub use command_palette::{
     CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteCategory, CommandPaletteItem,
     CommandPaletteKeyResult, CommandPaletteState, build_command_palette_items, fuzzy_match_score,
@@ -38,26 +40,28 @@ pub use context_menu::{
     render_context_menu_overlay,
 };
 
+pub use data_table::{
+    ColumnAlign, ColumnConfigCallbacks, ColumnWidth, DEFAULT_MIN_COLUMN_WIDTH, DataTableCallbacks,
+    DataTableEnhancementCallbacks, DataTableState, DataTableSurfaceStyle, EmptyStateAction,
+    HYDRATED_COLUMN_MAX_VIEWPORT_RATIO, MAX_COLUMN_WIDTH, PageChangeCallback, PageSlice,
+    PaginationMode, RowClickCallback, RowContextMenuCallback, RowHoverActionSpec,
+    RowSelectToggleCallback, SELECTION_COLUMN_ID, SELECTION_COLUMN_WIDTH, SelectAllToggleCallback,
+    SelectionHeaderState, SortCallback, SortDirection, SortState, TableActionCallback,
+    TableBodyMode, TableBoolCallback, TableColumn, TableColumnToggleCallback,
+    TableExtraFilterCallback, TableFilterChipGroup, TableFilterChipOption, TableFilterState,
+    TablePaginationState, TableToolbarCallbacks, apply_column_alignment, apply_column_width,
+    clamp_column_width, format_paginator_report, hydrated_column_max_width, paginate_rows_range,
+    render_column_config_popover, render_data_table, render_empty_state,
+    render_enhanced_data_table, render_loading_skeleton, render_table_cell, render_table_header,
+    render_table_paginator, render_table_toolbar, resolve_data_table_surface_style,
+    resolve_row_hover_actions, resolve_selection_header_state, resolve_table_column_px,
+    selection_kit_column, sort_rows_stable,
+};
 pub use inline_edit::{
     ActiveInlineEdit, BeginImageEditCallback, BeginReplicasEditCallback, InlineEditColumn,
     InlineEditCommit, InlineEditField, InlineEditState, InlineEditTarget, InlineEditViewProps,
     render_editable_images_cell, render_editable_replicas_cell, validate_inline_image,
     validate_inline_replicas,
-};
-pub use data_table::{
-    ColumnAlign, ColumnConfigCallbacks, ColumnWidth, DEFAULT_MIN_COLUMN_WIDTH, DataTableCallbacks,
-    DataTableEnhancementCallbacks, DataTableState, DataTableSurfaceStyle, EmptyStateAction,
-    HYDRATED_COLUMN_MAX_VIEWPORT_RATIO, MAX_COLUMN_WIDTH, PageChangeCallback, PageSlice,
-    PaginationMode, RowClickCallback, RowContextMenuCallback, RowHoverActionSpec, SortCallback,
-    SortDirection, SortState, TableActionCallback, TableBodyMode, TableBoolCallback, TableColumn,
-    TableColumnToggleCallback, TableExtraFilterCallback, TableFilterChipGroup,
-    TableFilterChipOption, TableFilterState, TablePaginationState, TableToolbarCallbacks,
-    apply_column_alignment, apply_column_width, clamp_column_width, format_paginator_report,
-    hydrated_column_max_width, paginate_rows_range, render_column_config_popover,
-    render_data_table, render_empty_state, render_enhanced_data_table, render_loading_skeleton,
-    render_table_cell, render_table_header, render_table_paginator, render_table_toolbar,
-    resolve_data_table_surface_style, resolve_row_hover_actions, resolve_table_column_px,
-    sort_rows_stable,
 };
 pub use port_forward_modal::{
     PORT_FORWARD_KINDS, PortForwardInputs, PortForwardModalCallbacks, PortForwardModalField,
