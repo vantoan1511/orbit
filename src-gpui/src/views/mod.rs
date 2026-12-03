@@ -139,24 +139,16 @@ pub fn render_truncated_cell(
         .into_any_element()
 }
 
-pub fn render_images_cell(id: ElementId, images: &[String], theme: &OrbitTheme) -> AnyElement {
+pub fn render_images_cell_content(images: &[String], theme: &OrbitTheme) -> AnyElement {
     let (primary, extra) = format_images_summary(images);
-    let tooltip_text = format_images_tooltip(images).map(SharedString::from);
 
     div()
-        .id(id)
         .min_w(px(0.0))
         .flex_1()
         .flex()
         .items_center()
         .gap_1p5()
         .overflow_hidden()
-        .when_some(tooltip_text, |el, tip| {
-            el.tooltip(move |_window, cx| {
-                cx.new(|_| TextTooltip::new(tip.clone()).monospace(true))
-                    .into()
-            })
-        })
         .child(
             div()
                 .min_w(px(0.0))
@@ -178,6 +170,26 @@ pub fn render_images_cell(id: ElementId, images: &[String], theme: &OrbitTheme) 
                     .child(format!("+{extra}")),
             )
         })
+        .into_any_element()
+}
+
+pub fn render_images_cell(id: ElementId, images: &[String], theme: &OrbitTheme) -> AnyElement {
+    let tooltip_text = format_images_tooltip(images).map(SharedString::from);
+
+    div()
+        .id(id)
+        .min_w(px(0.0))
+        .flex_1()
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .when_some(tooltip_text, |el, tip| {
+            el.tooltip(move |_window, cx| {
+                cx.new(|_| TextTooltip::new(tip.clone()).monospace(true))
+                    .into()
+            })
+        })
+        .child(render_images_cell_content(images, theme))
         .into_any_element()
 }
 
