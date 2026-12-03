@@ -2398,6 +2398,36 @@ impl OrbitShell {
                 .col_movable(false)
                 .col_selectable(false)
         });
+        let shell_for_row = cx.entity().clone();
+        let default_on_toggle_row: crate::components::RowSelectToggleCallback =
+            std::rc::Rc::new(move |_abs_row_ix, row_key, checked, _window, cx| {
+                shell_for_row.update(cx, |shell, cx| {
+                    if let Some((_, table)) = shell.table_mut_for_view(view) {
+                        table.set_row_checked(row_key.to_string(), checked);
+                        cx.notify();
+                    }
+                });
+            });
+        let shell_for_all = cx.entity().clone();
+        let table_weak = entity.downgrade();
+        let default_on_toggle_all: crate::components::SelectAllToggleCallback =
+            std::rc::Rc::new(move |select_all, _window, cx| {
+                let visible_keys: Vec<String> = table_weak
+                    .upgrade()
+                    .map(|t| t.read(cx).delegate().visible_row_keys())
+                    .unwrap_or_default();
+                shell_for_all.update(cx, |shell, cx| {
+                    if let Some((_, table)) = shell.table_mut_for_view(view) {
+                        table.set_all_rows_checked(&visible_keys, select_all);
+                        cx.notify();
+                    }
+                });
+            });
+        entity.update(cx, |table_state, _| {
+            table_state
+                .delegate_mut()
+                .set_default_selection_callbacks(default_on_toggle_row, default_on_toggle_all);
+        });
         table.kit_table = Some(entity.clone());
 
         let sub = cx.subscribe_in(

@@ -7532,7 +7532,7 @@ fn test_kit_table_column_resize_release_persists_once_and_allows_immediate_sort_
                 ));
                 use gpui::component::table::TableDelegate;
                 table.delegate_mut().perform_sort(
-                    0,
+                    1,
                     gpui::component::table::ColumnSort::Ascending,
                     window,
                     cx,

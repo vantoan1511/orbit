@@ -315,6 +315,8 @@ pub struct OrbitTableDelegate {
     pub on_row_quick_yaml: Option<RowClickCallback>,
     pub on_toggle_row_select: Option<RowSelectToggleCallback>,
     pub on_toggle_select_all: Option<SelectAllToggleCallback>,
+    default_on_toggle_row_select: Option<RowSelectToggleCallback>,
+    default_on_toggle_select_all: Option<SelectAllToggleCallback>,
 }
 
 impl OrbitTableDelegate {
@@ -346,7 +348,24 @@ impl OrbitTableDelegate {
             on_row_quick_yaml: None,
             on_toggle_row_select: None,
             on_toggle_select_all: None,
+            default_on_toggle_row_select: None,
+            default_on_toggle_select_all: None,
         }
+    }
+
+    pub fn set_default_selection_callbacks(
+        &mut self,
+        on_toggle_row_select: RowSelectToggleCallback,
+        on_toggle_select_all: SelectAllToggleCallback,
+    ) {
+        self.default_on_toggle_row_select = Some(on_toggle_row_select);
+        self.default_on_toggle_select_all = Some(on_toggle_select_all);
+    }
+
+    pub fn visible_row_keys(&self) -> Vec<String> {
+        (0..self.row_count)
+            .map(|local_ix| (self.row_key)(self.row_offset + local_ix))
+            .collect()
     }
 
     pub fn data_col_index(&self, col_ix: usize) -> Option<usize> {
@@ -463,7 +482,11 @@ impl TableDelegate for OrbitTableDelegate {
                 .indeterminate(header_state == SelectionHeaderState::Indeterminate)
                 .disabled(self.row_count == 0)
                 .accessibility_label("Select all rows");
-            if let Some(on_toggle_select_all) = self.on_toggle_select_all.clone() {
+            if let Some(on_toggle_select_all) = self
+                .on_toggle_select_all
+                .clone()
+                .or_else(|| self.default_on_toggle_select_all.clone())
+            {
                 props = props.on_change(move |next_checked, window, cx| {
                     (on_toggle_select_all)(next_checked, window, cx);
                 });
@@ -515,7 +538,11 @@ impl TableDelegate for OrbitTableDelegate {
             ))
             .checked(checked)
             .accessibility_label(format!("Select row {row_key}"));
-            if let Some(on_toggle_row_select) = self.on_toggle_row_select.clone() {
+            if let Some(on_toggle_row_select) = self
+                .on_toggle_row_select
+                .clone()
+                .or_else(|| self.default_on_toggle_row_select.clone())
+            {
                 let key_for_cb = row_key.clone();
                 props = props.on_change(move |next_checked, window, cx| {
                     (on_toggle_row_select)(
@@ -726,7 +753,7 @@ impl DataTableState {
         Self {
             sort: None,
             selected_row_key: None,
-            selection_enabled: false,
+            selection_enabled: true,
             checked_row_keys: HashSet::new(),
             scroll_handle: UniformListScrollHandle::new(),
             loading: false,
@@ -3915,18 +3942,23 @@ mod tests {
         window_handle
             .update(cx, |_, window, cx| {
                 table_entity.update(cx, |table, cx| {
-                    assert_eq!(table.delegate().columns_count(cx), 3);
+                    assert_eq!(table.delegate().columns_count(cx), 4);
                     assert_eq!(table.delegate().rows_count(cx), 5);
-                    assert_eq!(table.delegate().column(1, cx).key.as_ref(), "status");
+                    assert_eq!(
+                        table.delegate().column(0, cx).key.as_ref(),
+                        SELECTION_COLUMN_ID
+                    );
+                    assert_eq!(table.delegate().column(2, cx).key.as_ref(), "status");
 
-                    let fitted = table.delegate_mut().fit_column(0, window, cx);
+                    assert!(table.delegate_mut().fit_column(0, window, cx).is_none());
+                    let fitted = table.delegate_mut().fit_column(1, window, cx);
                     assert!(fitted.is_some());
                     let fitted_px = f32::from(fitted.unwrap());
                     assert!((120.0..=MAX_COLUMN_WIDTH).contains(&fitted_px));
 
                     table
                         .delegate_mut()
-                        .perform_sort(2, ColumnSort::Descending, window, cx);
+                        .perform_sort(3, ColumnSort::Descending, window, cx);
                 });
             })
             .expect("table update should succeed");
@@ -4207,7 +4239,7 @@ mod tests {
             TableColumn::new("name", "Name").fixed_width(px(160.0)),
             TableColumn::new("status", "Status").fixed_width(px(100.0)),
         ];
-        let state = DataTableState::new();
+        let state = DataTableState::new().with_selection(false);
         let theme = OrbitTheme::resolve(
             crate::theme::ThemeMode::Dark,
             crate::theme::UiStyle::Flat,
