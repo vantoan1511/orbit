@@ -2,8 +2,7 @@ use std::rc::Rc;
 
 use gpui::component::input::InputState;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Entity, MouseButton, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, App, ElementId, Entity, MouseButton, SharedString, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::ContainerImageInfo;
@@ -13,7 +12,9 @@ use crate::components::{
 };
 use crate::icons::render_icon;
 use crate::theme::OrbitTheme;
-use crate::views::{render_images_cell, render_ratio_metric_cell};
+use crate::views::{
+    format_images_tooltip, render_images_cell, render_images_cell_content, render_ratio_metric_cell,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InlineEditColumn {
@@ -300,34 +301,25 @@ fn render_inline_editor(
         .into_any_element()
 }
 
-fn render_pencil_trigger(
-    id: ElementId,
-    group_name: SharedString,
-    tooltip_label: &'static str,
-    theme: &OrbitTheme,
-    on_trigger: impl 'static + Fn(&mut Window, &mut App),
-) -> AnyElement {
-    let hover_bg = theme.surface.control_hover;
+pub(crate) fn format_editable_images_tooltip(images: &[String]) -> (SharedString, bool) {
+    match format_images_tooltip(images) {
+        Some(list) => (
+            SharedString::from(format!("{list}\nClick to edit primary container image")),
+            true,
+        ),
+        None => (SharedString::from("Edit primary container image"), false),
+    }
+}
+
+fn render_pencil_indicator(group_name: SharedString, theme: &OrbitTheme) -> AnyElement {
     div()
-        .id(id)
         .flex_shrink_0()
         .size(px(18.0))
-        .rounded(theme.style.radius_control)
         .flex()
         .items_center()
         .justify_center()
-        .cursor_pointer()
         .opacity(0.0)
         .group_hover(group_name, |s| s.opacity(1.0))
-        .hover(move |s| s.bg(hover_bg))
-        .tooltip(move |_window, cx| cx.new(|_| TextTooltip::new(tooltip_label)).into())
-        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-            cx.stop_propagation();
-        })
-        .on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            on_trigger(window, cx);
-        })
         .child(render_icon(Icon::Pencil, px(11.0), theme.text.muted))
         .into_any_element()
 }
@@ -366,42 +358,38 @@ pub fn render_editable_replicas_cell(
     let kind_s = kind.to_string();
     let ns_s = namespace.to_string();
     let name_s = name.to_string();
-    let on_begin_dbl = props.on_begin_replicas.clone();
-    let on_begin_btn = props.on_begin_replicas.clone();
-    let kind_btn = kind_s.clone();
-    let ns_btn = ns_s.clone();
-    let name_btn = name_s.clone();
+    let on_begin = props.on_begin_replicas.clone();
+    let hover_bg = theme.surface.control_hover;
 
     div()
-        .id(id.clone())
+        .id(id)
         .group(group_name.clone())
         .w_full()
+        .px_1p5()
+        .py_0p5()
+        .rounded(theme.style.radius_control)
         .flex()
         .items_center()
         .justify_end()
         .gap_1()
-        .on_click(move |event: &ClickEvent, window, cx| {
-            if event.click_count() >= 2 {
-                cx.stop_propagation();
-                on_begin_dbl(kind_s.clone(), ns_s.clone(), name_s.clone(), desired, window, cx);
-            }
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .tooltip(move |_window, cx| cx.new(|_| TextTooltip::new("Edit replicas")).into())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
         })
-        .child(render_pencil_trigger(
-            ElementId::Name(SharedString::from(format!("{id:?}-edit"))),
-            group_name,
-            "Edit replicas",
-            theme,
-            move |window, cx| {
-                on_begin_btn(
-                    kind_btn.clone(),
-                    ns_btn.clone(),
-                    name_btn.clone(),
-                    desired,
-                    window,
-                    cx,
-                );
-            },
-        ))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_begin(
+                kind_s.clone(),
+                ns_s.clone(),
+                name_s.clone(),
+                desired,
+                window,
+                cx,
+            );
+        })
+        .child(render_pencil_indicator(group_name, theme))
         .child(div().flex_shrink_0().child(base))
         .into_any_element()
 }
@@ -431,73 +419,59 @@ pub fn render_editable_images_cell(
         );
     }
 
-    let base = render_images_cell(
-        ElementId::Name(SharedString::from(format!("{id:?}-display"))),
-        images,
-        theme,
-    );
-    let Some(props) = inline_edit else {
-        return base;
+    let Some(props) = inline_edit.filter(|_| !containers.is_empty()) else {
+        return render_images_cell(
+            ElementId::Name(SharedString::from(format!("{id:?}-display"))),
+            images,
+            theme,
+        );
     };
-    if containers.is_empty() {
-        return base;
-    }
 
     let group_name: SharedString = format!("inline-img-{kind}-{namespace}-{name}").into();
     let kind_s = kind.to_string();
     let ns_s = namespace.to_string();
     let name_s = name.to_string();
-    let containers_dbl = containers.to_vec();
-    let images_dbl = images.to_vec();
-    let on_begin_dbl = props.on_begin_image.clone();
-    let on_begin_btn = props.on_begin_image.clone();
-    let kind_btn = kind_s.clone();
-    let ns_btn = ns_s.clone();
-    let name_btn = name_s.clone();
-    let containers_btn = containers_dbl.clone();
-    let images_btn = images_dbl.clone();
+    let containers_owned = containers.to_vec();
+    let images_owned = images.to_vec();
+    let on_begin = props.on_begin_image.clone();
+    let hover_bg = theme.surface.control_hover;
+    let (tooltip_text, has_image_details) = format_editable_images_tooltip(images);
 
     div()
-        .id(id.clone())
+        .id(id)
         .group(group_name.clone())
         .min_w(px(0.0))
         .flex_1()
+        .px_1p5()
+        .py_0p5()
+        .rounded(theme.style.radius_control)
         .flex()
         .items_center()
         .gap_1()
         .overflow_hidden()
-        .on_click(move |event: &ClickEvent, window, cx| {
-            if event.click_count() >= 2 {
-                cx.stop_propagation();
-                on_begin_dbl(
-                    kind_s.clone(),
-                    ns_s.clone(),
-                    name_s.clone(),
-                    containers_dbl.clone(),
-                    images_dbl.clone(),
-                    window,
-                    cx,
-                );
-            }
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .tooltip(move |_window, cx| {
+            cx.new(|_| TextTooltip::new(tooltip_text.clone()).monospace(has_image_details))
+                .into()
         })
-        .child(base)
-        .child(render_pencil_trigger(
-            ElementId::Name(SharedString::from(format!("{id:?}-edit"))),
-            group_name,
-            "Edit primary container image",
-            theme,
-            move |window, cx| {
-                on_begin_btn(
-                    kind_btn.clone(),
-                    ns_btn.clone(),
-                    name_btn.clone(),
-                    containers_btn.clone(),
-                    images_btn.clone(),
-                    window,
-                    cx,
-                );
-            },
-        ))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_begin(
+                kind_s.clone(),
+                ns_s.clone(),
+                name_s.clone(),
+                containers_owned.clone(),
+                images_owned.clone(),
+                window,
+                cx,
+            );
+        })
+        .child(render_images_cell_content(images, theme))
+        .child(render_pencil_indicator(group_name, theme))
         .into_any_element()
 }
 
