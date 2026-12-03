@@ -2777,7 +2777,7 @@ impl PortForwardKindFilter {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct PortForwardsState {
     pub cluster_id: Option<String>,
     pub generation: u64,
@@ -2793,6 +2793,27 @@ pub struct PortForwardsState {
     pending_load_generation: Option<u64>,
     pending_load_cleared: bool,
     pending_load_changes: HashMap<String, Option<PersistedPortForward>>,
+}
+
+impl Default for PortForwardsState {
+    fn default() -> Self {
+        Self {
+            cluster_id: None,
+            generation: 0,
+            status: PortForwardsLoadStatus::default(),
+            port_forwards: Vec::new(),
+            stopping_ids: HashSet::new(),
+            selected_ids: HashSet::new(),
+            kind_filter: PortForwardKindFilter::default(),
+            search_query: String::new(),
+            search_focused: false,
+            table: DataTableState::new().with_selection(true),
+            error_message: None,
+            pending_load_generation: None,
+            pending_load_cleared: false,
+            pending_load_changes: HashMap::new(),
+        }
+    }
 }
 
 impl PortForwardsState {

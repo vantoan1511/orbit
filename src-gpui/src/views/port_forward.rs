@@ -32,9 +32,6 @@ pub fn format_port_forward_url(local_port: u16) -> String {
 
 pub fn port_forward_columns() -> Vec<TableColumn> {
     vec![
-        TableColumn::new("select", "")
-            .fixed_width(px(36.0))
-            .sortable(false),
         TableColumn::new("name", "Resource").flex_width(1.8, px(160.0)),
         TableColumn::new("namespace", "Namespace").flex_width(1.0, px(110.0)),
         TableColumn::new("kind", "Kind").fixed_width(px(110.0)),
@@ -125,7 +122,10 @@ pub fn build_port_forward_context_menu_entries(
         ContextMenuEntry::Item(
             ContextMenuItem::new(
                 "open-browser",
-                format!("Open in Browser ({})", format_port_forward_url(pf.local_port)),
+                format!(
+                    "Open in Browser ({})",
+                    format_port_forward_url(pf.local_port)
+                ),
             )
             .icon(Icon::ExternalLink)
             .on_select(on_open_browser),
@@ -204,15 +204,11 @@ pub fn render_port_forward_view(
         .iter()
         .filter(|id| state.selected_ids.contains(*id))
         .count();
-    let all_visible_selected = !visible_ids.is_empty() && selected_visible_count == visible_ids.len();
+    let all_visible_selected =
+        !visible_ids.is_empty() && selected_visible_count == visible_ids.len();
 
-    let toolbar = render_port_forward_toolbar(
-        state,
-        all_visible_selected,
-        &visible_ids,
-        theme,
-        &callbacks,
-    );
+    let toolbar =
+        render_port_forward_toolbar(state, all_visible_selected, &visible_ids, theme, &callbacks);
 
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::PortForward);
     let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
@@ -229,6 +225,8 @@ pub fn render_port_forward_view(
     });
 
     let mut table_state = state.table.clone();
+    table_state.selection_enabled = true;
+    table_state.checked_row_keys = state.selected_ids.clone();
     table_state.loading = is_loading && state.port_forwards.is_empty();
     table_state.refreshing = is_loading && !state.port_forwards.is_empty();
     table_state.empty_message = SharedString::from(if state.port_forwards.is_empty() {
@@ -238,13 +236,14 @@ pub fn render_port_forward_view(
     });
 
     let stopping_ids = state.stopping_ids.clone();
-    let selected_ids = state.selected_ids.clone();
 
     let on_sort_cb = callbacks.on_sort.clone();
     let on_row_click_cb = callbacks.on_row_click.clone();
     let on_row_ctx_cb = callbacks.on_row_context_menu.clone();
+    let on_toggle_select_cb = callbacks.on_toggle_select.clone();
+    let on_toggle_select_all_cb = callbacks.on_toggle_select_all.clone();
+    let visible_ids_for_select_all = visible_ids.clone();
     let cell_callbacks = PortForwardCellCallbacks {
-        on_toggle_select: callbacks.on_toggle_select.clone(),
         on_open_browser: callbacks.on_open_browser.clone(),
         on_copy_url: callbacks.on_copy_url.clone(),
         on_stop_tunnel: callbacks.on_stop_tunnel.clone(),
@@ -266,16 +265,7 @@ pub fn render_port_forward_view(
                 return div().into_any_element();
             };
             let is_stopping = stopping_ids.contains(&pf.id);
-            let is_selected = selected_ids.contains(&pf.id);
-            render_port_forward_cell(
-                row_idx,
-                pf,
-                col,
-                is_selected,
-                is_stopping,
-                theme,
-                &cell_callbacks,
-            )
+            render_port_forward_cell(row_idx, pf, col, is_stopping, theme, &cell_callbacks)
         },
     )
     .on_sort(move |col_id, event, window, cx| {
@@ -288,6 +278,12 @@ pub fn render_port_forward_view(
         if let Some(pf) = rows_for_ctx.get(row_idx) {
             on_row_ctx_cb(key, pf, event, window, cx);
         }
+    })
+    .on_toggle_row_select(move |_row_idx, key, _checked, window, cx| {
+        on_toggle_select_cb(key.to_string(), window, cx);
+    })
+    .on_toggle_select_all(move |_select_all, window, cx| {
+        on_toggle_select_all_cb(visible_ids_for_select_all.clone(), window, cx);
     });
 
     let table = render_data_table(
@@ -318,16 +314,16 @@ fn render_port_forward_toolbar(
     let on_stop_all = callbacks.on_stop_all.clone();
     let visible_ids_owned = visible_ids.to_vec();
 
-    let kind_chips = div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .children(PortForwardKindFilter::all().iter().copied().map(|filter| {
+    let kind_chips = div().flex().items_center().gap_1().children(
+        PortForwardKindFilter::all().iter().copied().map(|filter| {
             let active = state.kind_filter == filter;
             let cb = on_kind_filter.clone();
             let hover_bg = theme.surface.control_hover;
             div()
-                .id(SharedString::from(format!("pf-kind-filter-{}", filter.label())))
+                .id(SharedString::from(format!(
+                    "pf-kind-filter-{}",
+                    filter.label()
+                )))
                 .h(px(TOOLBAR_CONTROL_HEIGHT))
                 .px_2()
                 .rounded(theme.style.radius_control)
@@ -357,7 +353,8 @@ fn render_port_forward_toolbar(
                         })
                         .child(filter.label()),
                 )
-        }));
+        }),
+    );
 
     let search_box = div()
         .id("pf-search-input")
@@ -558,7 +555,6 @@ fn render_port_forward_toolbar(
 }
 
 struct PortForwardCellCallbacks {
-    on_toggle_select: PortForwardValueCallback<String>,
     on_open_browser: PortForwardValueCallback<u16>,
     on_copy_url: PortForwardValueCallback<u16>,
     on_stop_tunnel: PortForwardValueCallback<String>,
@@ -568,52 +564,14 @@ fn render_port_forward_cell(
     row_idx: usize,
     pf: &PersistedPortForward,
     col: &TableColumn,
-    is_selected: bool,
     is_stopping: bool,
     theme: &OrbitTheme,
     callbacks: &PortForwardCellCallbacks,
 ) -> AnyElement {
-    let on_toggle_select = &callbacks.on_toggle_select;
     let on_open_browser = &callbacks.on_open_browser;
     let on_copy_url = &callbacks.on_copy_url;
     let on_stop_tunnel = &callbacks.on_stop_tunnel;
     match col.id.as_ref() {
-        "select" => {
-            let cb = on_toggle_select.clone();
-            let id_owned = pf.id.clone();
-            div()
-                .id(ElementId::NamedInteger(
-                    SharedString::from("pf-select"),
-                    row_idx as u64,
-                ))
-                .w(px(16.0))
-                .h(px(16.0))
-                .rounded(theme.style.radius_control)
-                .border_1()
-                .border_color(if is_selected {
-                    theme.accent.accent
-                } else {
-                    theme.border.strong
-                })
-                .bg(if is_selected {
-                    theme.accent.accent
-                } else {
-                    theme.surface.input_bg
-                })
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    cb(id_owned.clone(), window, cx);
-                })
-                .when(is_selected, |el| {
-                    el.child(render_icon(Icon::Check, px(11.0), gpui::white().into()))
-                })
-                .into_any_element()
-        }
         "name" => render_truncated_cell(
             ElementId::NamedInteger(SharedString::from("pf-name"), row_idx as u64),
             pf.name.clone(),
@@ -768,7 +726,6 @@ mod tests {
         assert_eq!(
             headers,
             vec![
-                "",
                 "Resource",
                 "Namespace",
                 "Kind",
@@ -810,35 +767,20 @@ mod tests {
         );
         assert_eq!(all_sorted[0].kind, "Deployment");
 
-        let svc_only = filter_and_sort_port_forwards(
-            &forwards,
-            &ns,
-            PortForwardKindFilter::Service,
-            "",
-            None,
-        );
+        let svc_only =
+            filter_and_sort_port_forwards(&forwards, &ns, PortForwardKindFilter::Service, "", None);
         assert_eq!(svc_only.len(), 1);
         assert_eq!(svc_only[0].name, "api");
 
-        let port_search = filter_and_sort_port_forwards(
-            &forwards,
-            &ns,
-            PortForwardKindFilter::All,
-            "9090",
-            None,
-        );
+        let port_search =
+            filter_and_sort_port_forwards(&forwards, &ns, PortForwardKindFilter::All, "9090", None);
         assert_eq!(port_search.len(), 1);
         assert_eq!(port_search[0].name, "worker-0");
 
         ns.cluster_id = Some("ctx-a".to_string());
         ns.toggle_namespace_for_view(crate::navigation::WorkspaceView::Pods, "default");
-        let ns_filtered = filter_and_sort_port_forwards(
-            &forwards,
-            &ns,
-            PortForwardKindFilter::All,
-            "",
-            None,
-        );
+        let ns_filtered =
+            filter_and_sort_port_forwards(&forwards, &ns, PortForwardKindFilter::All, "", None);
         assert_eq!(ns_filtered.len(), 3);
     }
 

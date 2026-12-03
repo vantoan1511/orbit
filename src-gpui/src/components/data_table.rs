@@ -3,14 +3,14 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
+use gpui::component::table::{
+    Column as KitColumn, ColumnSort, DataTable as KitDataTable, TableDelegate, TableState,
+};
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, Font, FontWeight, InteractiveElement,
     IntoElement, MouseButton, MouseDownEvent, Pixels, RenderOnce, Rgba, SharedString,
     StatefulInteractiveElement, Styled, TextAlign, UniformListScrollHandle, Window, div,
     prelude::*, px, uniform_list,
-};
-use gpui::component::table::{
-    Column as KitColumn, ColumnSort, DataTable as KitDataTable, TableDelegate, TableState,
 };
 use lucide_icons::Icon;
 use orbit_core::config::{
@@ -19,12 +19,15 @@ use orbit_core::config::{
     PersistedTableConfig, PersistedTablePreferences,
 };
 
+use crate::components::checkbox::{CheckboxProps, render_checkbox};
 use crate::components::tooltip::TextTooltip;
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
 
 pub const TABLE_HEADER_HEIGHT: f32 = 32.0;
 pub const TABLE_ROW_HEIGHT: f32 = 36.0;
+pub const SELECTION_COLUMN_ID: &str = "__select__";
+pub const SELECTION_COLUMN_WIDTH: f32 = 36.0;
 pub const TABLE_PAGINATOR_HEIGHT: f32 = 32.0;
 pub const TOOLBAR_CONTROL_HEIGHT: f32 = 28.0;
 pub const TOOLBAR_SEARCH_WIDTH: f32 = 220.0;
@@ -231,6 +234,65 @@ pub fn to_kit_column(col: &TableColumn, state: &DataTableState) -> KitColumn {
     kit_col
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionHeaderState {
+    Unchecked,
+    Indeterminate,
+    Checked,
+}
+
+pub fn resolve_selection_header_state(
+    total_visible: usize,
+    selected_visible: usize,
+) -> SelectionHeaderState {
+    if total_visible == 0 || selected_visible == 0 {
+        SelectionHeaderState::Unchecked
+    } else if selected_visible >= total_visible {
+        SelectionHeaderState::Checked
+    } else {
+        SelectionHeaderState::Indeterminate
+    }
+}
+
+pub fn selection_kit_column() -> KitColumn {
+    KitColumn::new(SELECTION_COLUMN_ID, "")
+        .width(px(SELECTION_COLUMN_WIDTH))
+        .min_width(px(SELECTION_COLUMN_WIDTH))
+        .max_width(px(SELECTION_COLUMN_WIDTH))
+        .text_center()
+        .p_0()
+        .resizable(false)
+        .movable(false)
+        .selectable(false)
+}
+
+fn build_kit_columns(columns: &[TableColumn], state: &DataTableState) -> Vec<KitColumn> {
+    let mut kit_columns = Vec::with_capacity(columns.len() + usize::from(state.selection_enabled));
+    if state.selection_enabled {
+        kit_columns.push(selection_kit_column());
+    }
+    kit_columns.extend(columns.iter().map(|col| to_kit_column(col, state)));
+    kit_columns
+}
+
+fn render_selection_checkbox_cell(id: ElementId, props: CheckboxProps) -> AnyElement {
+    div()
+        .id(id)
+        .w_full()
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(|_, _, cx| {
+            cx.stop_propagation();
+        })
+        .child(render_checkbox(props))
+        .into_any_element()
+}
+
 pub type KitSortCallback = Rc<dyn Fn(SharedString, Option<SortDirection>, &mut Window, &mut App)>;
 pub type RowKeyFn = Rc<dyn Fn(usize) -> String>;
 pub type RenderCellFn = Rc<dyn Fn(usize, &TableColumn, &OrbitTheme) -> AnyElement>;
@@ -243,12 +305,16 @@ pub struct OrbitTableDelegate {
     pub row_key: RowKeyFn,
     pub render_cell: RenderCellFn,
     pub selected_row_key: Option<String>,
+    pub selection_enabled: bool,
+    pub checked_row_keys: HashSet<String>,
     pub sort: Option<SortState>,
     pub theme: OrbitTheme,
     pub on_sort: Option<KitSortCallback>,
     pub on_row_click: Option<RowClickCallback>,
     pub on_row_context_menu: Option<RowContextMenuCallback>,
     pub on_row_quick_yaml: Option<RowClickCallback>,
+    pub on_toggle_row_select: Option<RowSelectToggleCallback>,
+    pub on_toggle_select_all: Option<SelectAllToggleCallback>,
 }
 
 impl OrbitTableDelegate {
@@ -261,7 +327,7 @@ impl OrbitTableDelegate {
         state: &DataTableState,
         theme: OrbitTheme,
     ) -> Self {
-        let kit_columns = columns.iter().map(|col| to_kit_column(col, state)).collect();
+        let kit_columns = build_kit_columns(&columns, state);
         Self {
             columns,
             kit_columns,
@@ -270,13 +336,49 @@ impl OrbitTableDelegate {
             row_key,
             render_cell,
             selected_row_key: state.selected_row_key.clone(),
+            selection_enabled: state.selection_enabled,
+            checked_row_keys: state.checked_row_keys.clone(),
             sort: state.sort.clone(),
             theme,
             on_sort: None,
             on_row_click: None,
             on_row_context_menu: None,
             on_row_quick_yaml: None,
+            on_toggle_row_select: None,
+            on_toggle_select_all: None,
         }
+    }
+
+    pub fn data_col_index(&self, col_ix: usize) -> Option<usize> {
+        if self.selection_enabled {
+            col_ix.checked_sub(1)
+        } else {
+            Some(col_ix)
+        }
+    }
+
+    pub fn header_selection_state(&self) -> SelectionHeaderState {
+        let mut selected_visible = 0usize;
+        for local_ix in 0..self.row_count {
+            let key = (self.row_key)(self.row_offset + local_ix);
+            if self.checked_row_keys.contains(&key) {
+                selected_visible += 1;
+            }
+        }
+        resolve_selection_header_state(self.row_count, selected_visible)
+    }
+
+    pub fn sync_selection(
+        &mut self,
+        selection_enabled: bool,
+        checked_row_keys: HashSet<String>,
+        on_toggle_row_select: Option<RowSelectToggleCallback>,
+        on_toggle_select_all: Option<SelectAllToggleCallback>,
+    ) {
+        self.selection_enabled = selection_enabled;
+        self.checked_row_keys = checked_row_keys;
+        self.on_toggle_row_select = on_toggle_row_select;
+        self.on_toggle_select_all = on_toggle_select_all;
     }
 
     pub fn with_on_sort(mut self, on_sort: KitSortCallback) -> Self {
@@ -354,7 +456,28 @@ impl TableDelegate for OrbitTableDelegate {
         _window: &mut Window,
         _cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let Some(col) = self.columns.get(col_ix) else {
+        if self.selection_enabled && col_ix == 0 {
+            let header_state = self.header_selection_state();
+            let mut props = CheckboxProps::new("dt-select-all-cb")
+                .checked(header_state == SelectionHeaderState::Checked)
+                .indeterminate(header_state == SelectionHeaderState::Indeterminate)
+                .disabled(self.row_count == 0)
+                .accessibility_label("Select all rows");
+            if let Some(on_toggle_select_all) = self.on_toggle_select_all.clone() {
+                props = props.on_change(move |next_checked, window, cx| {
+                    (on_toggle_select_all)(next_checked, window, cx);
+                });
+            }
+            return render_selection_checkbox_cell(
+                ElementId::Name("dt-select-all-cell".into()),
+                props,
+            );
+        }
+
+        let Some(col) = self
+            .data_col_index(col_ix)
+            .and_then(|idx| self.columns.get(idx))
+        else {
             return div().into_any_element();
         };
         let is_active = self
@@ -381,7 +504,39 @@ impl TableDelegate for OrbitTableDelegate {
         _window: &mut Window,
         _cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let Some(col) = self.columns.get(col_ix) else {
+        if self.selection_enabled && col_ix == 0 {
+            let Some((abs_row_ix, row_key)) = self.row_key_at(row_ix) else {
+                return div().into_any_element();
+            };
+            let checked = self.checked_row_keys.contains(row_key.as_ref());
+            let mut props = CheckboxProps::new(ElementId::NamedInteger(
+                "dt-row-select-cb".into(),
+                abs_row_ix as u64,
+            ))
+            .checked(checked)
+            .accessibility_label(format!("Select row {row_key}"));
+            if let Some(on_toggle_row_select) = self.on_toggle_row_select.clone() {
+                let key_for_cb = row_key.clone();
+                props = props.on_change(move |next_checked, window, cx| {
+                    (on_toggle_row_select)(
+                        abs_row_ix,
+                        key_for_cb.clone(),
+                        next_checked,
+                        window,
+                        cx,
+                    );
+                });
+            }
+            return render_selection_checkbox_cell(
+                ElementId::NamedInteger("dt-row-select-cell".into(), abs_row_ix as u64),
+                props,
+            );
+        }
+
+        let Some(col) = self
+            .data_col_index(col_ix)
+            .and_then(|idx| self.columns.get(idx))
+        else {
             return div().into_any_element();
         };
         let abs_row_ix = self.row_offset + row_ix;
@@ -407,7 +562,10 @@ impl TableDelegate for OrbitTableDelegate {
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) {
-        let Some(col_id) = self.columns.get(col_ix).map(|c| c.id.clone()) else {
+        let Some(data_ix) = self.data_col_index(col_ix) else {
+            return;
+        };
+        let Some(col_id) = self.columns.get(data_ix).map(|c| c.id.clone()) else {
             return;
         };
         let mapped = sort_direction_from_kit(sort);
@@ -415,8 +573,14 @@ impl TableDelegate for OrbitTableDelegate {
             column_id: col_id.to_string(),
             direction,
         });
+        let selection_enabled = self.selection_enabled;
         for (idx, kit_col) in self.kit_columns.iter_mut().enumerate() {
-            if let Some(col) = self.columns.get(idx) {
+            let mapped_ix = if selection_enabled {
+                idx.checked_sub(1)
+            } else {
+                Some(idx)
+            };
+            if let Some(col) = mapped_ix.and_then(|data_ix| self.columns.get(data_ix)) {
                 kit_col.sort = column_sort_from_state(col, self.sort.as_ref());
             }
         }
@@ -431,6 +595,7 @@ impl TableDelegate for OrbitTableDelegate {
         _window: &mut Window,
         _cx: &mut Context<TableState<Self>>,
     ) -> Option<Pixels> {
+        let _data_ix = self.data_col_index(col_ix)?;
         let kit_col = self.kit_columns.get(col_ix)?;
         let min_w = f32::from(kit_col.min_width);
         let target = clamp_column_width(min_w.max(120.0), min_w);
@@ -536,6 +701,8 @@ pub enum TableBodyMode {
 pub struct DataTableState {
     pub sort: Option<SortState>,
     pub selected_row_key: Option<String>,
+    pub selection_enabled: bool,
+    pub checked_row_keys: HashSet<String>,
     pub scroll_handle: UniformListScrollHandle,
     pub loading: bool,
     pub refreshing: bool,
@@ -559,6 +726,8 @@ impl DataTableState {
         Self {
             sort: None,
             selected_row_key: None,
+            selection_enabled: false,
+            checked_row_keys: HashSet::new(),
             scroll_handle: UniformListScrollHandle::new(),
             loading: false,
             refreshing: false,
@@ -570,6 +739,74 @@ impl DataTableState {
             column_widths: HashMap::new(),
             kit_table: None,
         }
+    }
+
+    pub fn with_selection(mut self, enabled: bool) -> Self {
+        self.selection_enabled = enabled;
+        self
+    }
+
+    pub fn is_row_checked(&self, row_key: &str) -> bool {
+        self.checked_row_keys.contains(row_key)
+    }
+
+    pub fn toggle_row_checked(&mut self, row_key: impl Into<String>) -> bool {
+        let key = row_key.into();
+        if self.checked_row_keys.remove(&key) {
+            false
+        } else {
+            self.checked_row_keys.insert(key);
+            true
+        }
+    }
+
+    pub fn set_row_checked(&mut self, row_key: impl Into<String>, checked: bool) {
+        let key = row_key.into();
+        if checked {
+            self.checked_row_keys.insert(key);
+        } else {
+            self.checked_row_keys.remove(&key);
+        }
+    }
+
+    pub fn set_all_rows_checked<I, S>(&mut self, row_keys: I, checked: bool)
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        if checked {
+            for key in row_keys {
+                self.checked_row_keys.insert(key.as_ref().to_string());
+            }
+        } else {
+            for key in row_keys {
+                self.checked_row_keys.remove(key.as_ref());
+            }
+        }
+    }
+
+    pub fn clear_checked_rows(&mut self) {
+        self.checked_row_keys.clear();
+    }
+
+    pub fn checked_row_count(&self) -> usize {
+        self.checked_row_keys.len()
+    }
+
+    pub fn selection_header_state<I, S>(&self, visible_row_keys: I) -> SelectionHeaderState
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut total_visible = 0usize;
+        let mut selected_visible = 0usize;
+        for key in visible_row_keys {
+            total_visible += 1;
+            if self.checked_row_keys.contains(key.as_ref()) {
+                selected_visible += 1;
+            }
+        }
+        resolve_selection_header_state(total_visible, selected_visible)
     }
 
     pub fn with_empty_message(mut self, message: impl Into<SharedString>) -> Self {
@@ -591,7 +828,8 @@ impl DataTableState {
 
     pub fn reset_page(&mut self) {
         self.pagination.first = 0;
-        self.scroll_handle.scroll_to_item(0, gpui::ScrollStrategy::Top);
+        self.scroll_handle
+            .scroll_to_item(0, gpui::ScrollStrategy::Top);
     }
 
     pub fn set_search_query(&mut self, query: impl Into<String>) {
@@ -625,9 +863,9 @@ impl DataTableState {
             if trimmed.is_empty() {
                 continue;
             }
-            let is_default = defaults
-                .iter()
-                .any(|(def_k, def_v)| *def_k == key.as_str() && def_v.eq_ignore_ascii_case(trimmed));
+            let is_default = defaults.iter().any(|(def_k, def_v)| {
+                *def_k == key.as_str() && def_v.eq_ignore_ascii_case(trimmed)
+            });
             if !is_default {
                 return true;
             }
@@ -725,8 +963,13 @@ impl DataTableState {
     }
 
     pub fn apply_kit_column_widths(&mut self, columns: &[TableColumn], widths: &[Pixels]) -> bool {
+        let data_widths = if self.selection_enabled && widths.len() == columns.len() + 1 {
+            &widths[1..]
+        } else {
+            widths
+        };
         let mut changed = false;
-        for (col, width) in columns.iter().zip(widths.iter()) {
+        for (col, width) in columns.iter().zip(data_widths.iter()) {
             let clamped = clamp_column_width(f32::from(*width), col.min_resize_width());
             let prev = self.column_widths.get(col.id.as_ref()).copied();
             if prev.is_none_or(|p| (p - clamped).abs() > 0.5) {
@@ -794,7 +1037,9 @@ impl DataTableState {
                 .collect();
 
             self.sort = match (&table_cfg.sort_column, table_cfg.sort_direction) {
-                (Some(col), Some(dir)) if valid_ids.is_empty() || valid_ids.contains(col.as_str()) => {
+                (Some(col), Some(dir))
+                    if valid_ids.is_empty() || valid_ids.contains(col.as_str()) =>
+                {
                     Some(SortState {
                         column_id: col.clone(),
                         direction: match dir {
@@ -822,7 +1067,10 @@ impl DataTableState {
                         .find(|c| c.id.as_ref() == trimmed)
                         .map(|c| c.min_resize_width())
                         .unwrap_or(DEFAULT_MIN_COLUMN_WIDTH);
-                    Some((trimmed.to_string(), clamp_column_width(width as f32, min_width)))
+                    Some((
+                        trimmed.to_string(),
+                        clamp_column_width(width as f32, min_width),
+                    ))
                 })
                 .collect();
         } else {
@@ -1106,6 +1354,8 @@ pub type RowClickCallback = Rc<dyn Fn(usize, SharedString, &ClickEvent, &mut Win
 pub type RowContextMenuCallback =
     Rc<dyn Fn(usize, SharedString, &MouseDownEvent, &mut Window, &mut App)>;
 pub type PageChangeCallback = Rc<dyn Fn(usize, usize, &mut Window, &mut App)>;
+pub type RowSelectToggleCallback = Rc<dyn Fn(usize, SharedString, bool, &mut Window, &mut App)>;
+pub type SelectAllToggleCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub struct EmptyStateAction {
@@ -1127,6 +1377,8 @@ where
     pub on_row_quick_yaml: Option<RowClickCallback>,
     pub on_page_change: Option<PageChangeCallback>,
     pub on_empty_action: Option<EmptyStateAction>,
+    pub on_toggle_row_select: Option<RowSelectToggleCallback>,
+    pub on_toggle_select_all: Option<SelectAllToggleCallback>,
 }
 
 impl<K, C> DataTableCallbacks<K, C>
@@ -1144,6 +1396,8 @@ where
             on_row_quick_yaml: None,
             on_page_change: None,
             on_empty_action: None,
+            on_toggle_row_select: None,
+            on_toggle_select_all: None,
         }
     }
 
@@ -1191,6 +1445,22 @@ where
         self.on_empty_action = Some(action);
         self
     }
+
+    pub fn on_toggle_row_select(
+        mut self,
+        callback: impl 'static + Fn(usize, SharedString, bool, &mut Window, &mut App),
+    ) -> Self {
+        self.on_toggle_row_select = Some(Rc::new(callback));
+        self
+    }
+
+    pub fn on_toggle_select_all(
+        mut self,
+        callback: impl 'static + Fn(bool, &mut Window, &mut App),
+    ) -> Self {
+        self.on_toggle_select_all = Some(Rc::new(callback));
+        self
+    }
 }
 
 pub fn render_table_header(
@@ -1199,6 +1469,29 @@ pub fn render_table_header(
     state: &DataTableState,
     theme: &OrbitTheme,
     on_sort: Option<SortCallback>,
+) -> AnyElement {
+    render_table_header_with_selection(
+        table_id,
+        columns,
+        state,
+        theme,
+        on_sort,
+        SelectionHeaderState::Unchecked,
+        true,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_table_header_with_selection(
+    table_id: &str,
+    columns: &[TableColumn],
+    state: &DataTableState,
+    theme: &OrbitTheme,
+    on_sort: Option<SortCallback>,
+    selection_header_state: SelectionHeaderState,
+    selection_disabled: bool,
+    on_toggle_select_all: Option<SelectAllToggleCallback>,
 ) -> AnyElement {
     let surface = resolve_data_table_surface_style(theme);
     let hover_bg = theme.surface.bg_hover;
@@ -1212,6 +1505,29 @@ pub fn render_table_header(
         .bg(surface.header_background)
         .border_b_1()
         .border_color(surface.header_separator);
+
+    if state.selection_enabled {
+        let mut props = CheckboxProps::new(SharedString::from(format!("{table_id}-select-all-cb")))
+            .checked(selection_header_state == SelectionHeaderState::Checked)
+            .indeterminate(selection_header_state == SelectionHeaderState::Indeterminate)
+            .disabled(selection_disabled)
+            .accessibility_label("Select all rows");
+        if let Some(cb) = on_toggle_select_all {
+            props = props.on_change(move |next_checked, window, cx| {
+                (cb)(next_checked, window, cx);
+            });
+        }
+        header_row = header_row.child(
+            div()
+                .w(px(SELECTION_COLUMN_WIDTH))
+                .flex_shrink_0()
+                .h_full()
+                .child(render_selection_checkbox_cell(
+                    ElementId::Name(SharedString::from(format!("{table_id}-select-all-cell"))),
+                    props,
+                )),
+        );
+    }
 
     for (col_idx, col) in columns.iter().enumerate() {
         let is_active_sort = state
@@ -1276,11 +1592,7 @@ pub fn render_table_header(
     header_row.into_any_element()
 }
 
-pub fn render_table_cell(
-    col: &TableColumn,
-    theme: &OrbitTheme,
-    content: impl IntoElement,
-) -> Div {
+pub fn render_table_cell(col: &TableColumn, theme: &OrbitTheme, content: impl IntoElement) -> Div {
     let cell_font = resolve_table_cell_font(col, theme);
     apply_column_alignment(
         apply_column_width(div().min_w(px(0.0)), col.width),
@@ -1302,6 +1614,16 @@ pub fn render_loading_skeleton(
     table_id: &str,
     columns: &[TableColumn],
     skeleton_rows: usize,
+    theme: &OrbitTheme,
+) -> AnyElement {
+    render_loading_skeleton_with_selection(table_id, columns, skeleton_rows, false, theme)
+}
+
+fn render_loading_skeleton_with_selection(
+    table_id: &str,
+    columns: &[TableColumn],
+    skeleton_rows: usize,
+    selection_enabled: bool,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let row_count = skeleton_rows.max(1);
@@ -1326,6 +1648,25 @@ pub fn render_loading_skeleton(
             .items_center()
             .border_b_1()
             .border_color(theme.border.subtle);
+
+        if selection_enabled {
+            row = row.child(
+                div()
+                    .w(px(SELECTION_COLUMN_WIDTH))
+                    .flex_shrink_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .w(px(14.0))
+                            .h(px(14.0))
+                            .rounded(theme.style.radius_control)
+                            .bg(theme.surface.bg_hover),
+                    ),
+            );
+        }
 
         for col in columns {
             let bar_width = match col.align {
@@ -1929,7 +2270,9 @@ pub fn render_column_config_popover(
     );
 
     div()
-        .id(SharedString::from(format!("{table_id}-col-popover-backdrop")))
+        .id(SharedString::from(format!(
+            "{table_id}-col-popover-backdrop"
+        )))
         .absolute()
         .inset_0()
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -1992,8 +2335,10 @@ pub fn render_table_paginator(
         .text_color(theme.text.secondary)
         .child(format_paginator_report(slice));
 
-    let size_pills = render_paginator_size_pills(table_id, page_size, theme, on_page_change.clone());
-    let nav_controls = render_paginator_nav_controls(table_id, slice, page_size, theme, on_page_change);
+    let size_pills =
+        render_paginator_size_pills(table_id, page_size, theme, on_page_change.clone());
+    let nav_controls =
+        render_paginator_nav_controls(table_id, slice, page_size, theme, on_page_change);
 
     div()
         .id(SharedString::from(format!("{table_id}-paginator")))
@@ -2122,7 +2467,13 @@ fn render_paginator_nav_controls(
         .flex()
         .items_center()
         .gap_1()
-        .child(nav_btn("first", Icon::ChevronsLeft, "First page", at_first, 0))
+        .child(nav_btn(
+            "first",
+            Icon::ChevronsLeft,
+            "First page",
+            at_first,
+            0,
+        ))
         .child(nav_btn(
             "prev",
             Icon::ChevronLeft,
@@ -2228,12 +2579,16 @@ struct KitDataTableSync {
     row_key: RowKeyFn,
     render_cell: RenderCellFn,
     selected_row_key: Option<String>,
+    selection_enabled: bool,
+    checked_row_keys: HashSet<String>,
     sort: Option<SortState>,
     theme: OrbitTheme,
     on_sort: Option<SortCallback>,
     on_row_click: Option<RowClickCallback>,
     on_row_context_menu: Option<RowContextMenuCallback>,
     on_row_quick_yaml: Option<RowClickCallback>,
+    on_toggle_row_select: Option<RowSelectToggleCallback>,
+    on_toggle_select_all: Option<SelectAllToggleCallback>,
 }
 
 impl RenderOnce for KitDataTableSync {
@@ -2253,6 +2608,8 @@ impl RenderOnce for KitDataTableSync {
                             || prev.max_width != next.max_width
                             || prev.sort != next.sort
                             || prev.fixed != next.fixed
+                            || prev.selectable != next.selectable
+                            || prev.resizable != next.resizable
                         {
                             return true;
                         }
@@ -2281,6 +2638,12 @@ impl RenderOnce for KitDataTableSync {
                 self.sort,
                 self.kit_columns,
                 self.theme,
+            );
+            delegate.sync_selection(
+                self.selection_enabled,
+                self.checked_row_keys,
+                self.on_toggle_row_select,
+                self.on_toggle_select_all,
             );
             delegate.on_sort = bridged_sort;
             delegate.on_row_click = self.on_row_click;
@@ -2347,23 +2710,44 @@ where
             body_mode,
             TableBodyMode::Rows | TableBodyMode::RefreshingRows
         );
+    let row_key_fn: RowKeyFn = Rc::new(callbacks.row_key);
     let header = if uses_kit_table {
         None
     } else {
-        Some(render_table_header(
+        let (header_sel_state, header_sel_disabled) = if state.selection_enabled && render_count > 0
+        {
+            let mut selected_visible = 0usize;
+            for local_ix in 0..render_count {
+                let key = (row_key_fn)(row_offset + local_ix);
+                if state.checked_row_keys.contains(&key) {
+                    selected_visible += 1;
+                }
+            }
+            (
+                resolve_selection_header_state(render_count, selected_visible),
+                false,
+            )
+        } else {
+            (SelectionHeaderState::Unchecked, true)
+        };
+        Some(render_table_header_with_selection(
             table_id_str.as_ref(),
             &fallback_cols,
             state,
             theme,
             callbacks.on_sort.clone(),
+            header_sel_state,
+            header_sel_disabled,
+            callbacks.on_toggle_select_all.clone(),
         ))
     };
 
     let body = match body_mode {
-        TableBodyMode::LoadingSkeleton => render_loading_skeleton(
+        TableBodyMode::LoadingSkeleton => render_loading_skeleton_with_selection(
             table_id_str.as_ref(),
             &fallback_cols,
             DEFAULT_SKELETON_ROWS,
+            state.selection_enabled,
             theme,
         ),
         TableBodyMode::Empty => render_empty_state_with_action(
@@ -2374,34 +2758,37 @@ where
         ),
         TableBodyMode::Rows | TableBodyMode::RefreshingRows => {
             if let Some(kit_table) = state.kit_table.clone() {
-                let kit_columns = visible_cols
-                    .iter()
-                    .map(|col| to_kit_column(col, state))
-                    .collect();
+                let kit_columns = build_kit_columns(&visible_cols, state);
                 KitDataTableSync {
                     entity: kit_table,
                     columns: visible_cols,
                     kit_columns,
                     row_count: render_count,
                     row_offset,
-                    row_key: Rc::new(callbacks.row_key),
+                    row_key: row_key_fn,
                     render_cell: Rc::new(callbacks.render_cell),
                     selected_row_key: state.selected_row_key.clone(),
+                    selection_enabled: state.selection_enabled,
+                    checked_row_keys: state.checked_row_keys.clone(),
                     sort: state.sort.clone(),
                     theme: theme.clone(),
                     on_sort: callbacks.on_sort.clone(),
                     on_row_click: callbacks.on_row_click.clone(),
                     on_row_context_menu: callbacks.on_row_context_menu.clone(),
                     on_row_quick_yaml: callbacks.on_row_quick_yaml.clone(),
+                    on_toggle_row_select: callbacks.on_toggle_row_select.clone(),
+                    on_toggle_select_all: callbacks.on_toggle_select_all.clone(),
                 }
                 .into_any_element()
             } else {
                 let cols: Rc<[TableColumn]> = Rc::from(fallback_cols);
-                let row_key_fn = Rc::new(callbacks.row_key);
                 let render_cell_fn = Rc::new(callbacks.render_cell);
                 let on_row_click = callbacks.on_row_click.clone();
                 let on_row_context_menu = callbacks.on_row_context_menu.clone();
                 let on_row_quick_yaml = callbacks.on_row_quick_yaml.clone();
+                let on_toggle_row_select = callbacks.on_toggle_row_select.clone();
+                let selection_enabled = state.selection_enabled;
+                let checked_row_keys = state.checked_row_keys.clone();
                 let hover_actions = resolve_row_hover_actions(
                     on_row_quick_yaml.is_some(),
                     on_row_context_menu.is_some(),
@@ -2411,6 +2798,9 @@ where
                 let list_id = SharedString::from(format!("{table_id_str}-rows"));
                 let row_prefix = SharedString::from(format!("{table_id_str}-row"));
                 let row_group_prefix = SharedString::from(format!("{table_id_str}-row-grp"));
+                let row_select_cb_prefix = SharedString::from(format!("{table_id_str}-row-sel-cb"));
+                let row_select_cell_prefix =
+                    SharedString::from(format!("{table_id_str}-row-sel-cell"));
                 let yaml_btn_prefix = SharedString::from(format!("{table_id_str}-row-yaml"));
                 let more_btn_prefix = SharedString::from(format!("{table_id_str}-row-more"));
 
@@ -2483,14 +2873,43 @@ where
                                     MouseButton::Right,
                                     move |event, window, cx| {
                                         cx.stop_propagation();
-                                        ctx_cb(
+                                        ctx_cb(row_idx, row_key_for_ctx.clone(), event, window, cx);
+                                    },
+                                );
+                            }
+
+                            if selection_enabled {
+                                let is_checked = checked_row_keys.contains(key_shared.as_ref());
+                                let mut props = CheckboxProps::new(ElementId::NamedInteger(
+                                    row_select_cb_prefix.clone(),
+                                    row_idx as u64,
+                                ))
+                                .checked(is_checked)
+                                .accessibility_label(format!("Select row {key_shared}"));
+                                if let Some(toggle_cb) = on_toggle_row_select.clone() {
+                                    let key_for_sel = key_shared.clone();
+                                    props = props.on_change(move |next_checked, window, cx| {
+                                        (toggle_cb)(
                                             row_idx,
-                                            row_key_for_ctx.clone(),
-                                            event,
+                                            key_for_sel.clone(),
+                                            next_checked,
                                             window,
                                             cx,
                                         );
-                                    },
+                                    });
+                                }
+                                row_el = row_el.child(
+                                    div()
+                                        .w(px(SELECTION_COLUMN_WIDTH))
+                                        .flex_shrink_0()
+                                        .h_full()
+                                        .child(render_selection_checkbox_cell(
+                                            ElementId::NamedInteger(
+                                                row_select_cell_prefix.clone(),
+                                                row_idx as u64,
+                                            ),
+                                            props,
+                                        )),
                                 );
                             }
 
@@ -2922,8 +3341,10 @@ mod tests {
 
     #[test]
     fn test_data_table_callbacks_accept_optional_row_context_menu_handler() {
-        let default_callbacks =
-            DataTableCallbacks::new(|idx| format!("row-{idx}"), |_, _, _| div().into_any_element());
+        let default_callbacks = DataTableCallbacks::new(
+            |idx| format!("row-{idx}"),
+            |_, _, _| div().into_any_element(),
+        );
         assert!(default_callbacks.on_row_context_menu.is_none());
 
         let with_ctx = DataTableCallbacks::new(
@@ -3109,12 +3530,7 @@ mod tests {
 
     #[test]
     fn test_paginate_rows_range_lazy_mode_uses_total_records_without_reslicing() {
-        let lazy = paginate_rows_range(
-            25,
-            50,
-            25,
-            PaginationMode::Lazy { total_records: 250 },
-        );
+        let lazy = paginate_rows_range(25, 50, 25, PaginationMode::Lazy { total_records: 250 });
         assert_eq!(lazy.range, 0..25);
         assert_eq!(lazy.clamped_first, 50);
         assert_eq!(lazy.page, 2);
@@ -3244,7 +3660,11 @@ mod tests {
         );
         assert_eq!(state.filters.search_query, "api");
         assert_eq!(
-            state.filters.extra_filters.get("status").map(String::as_str),
+            state
+                .filters
+                .extra_filters
+                .get("status")
+                .map(String::as_str),
             Some("Running")
         );
 
@@ -3252,7 +3672,10 @@ mod tests {
         assert_eq!(config_out.page_size, Some(100));
         assert_eq!(config_out.hidden_columns, vec!["node".to_string()]);
         assert_eq!(config_out.sort_column.as_deref(), Some("name"));
-        assert_eq!(config_out.sort_direction, Some(PersistedSortDirection::Desc));
+        assert_eq!(
+            config_out.sort_direction,
+            Some(PersistedSortDirection::Desc)
+        );
 
         let filters_out = state.to_persisted_filters();
         assert_eq!(filters_out.search_query, "api");
@@ -3305,9 +3728,18 @@ mod tests {
 
     #[test]
     fn test_column_width_clamping_and_layout_resolution() {
-        assert_eq!(clamp_column_width(10.0, DEFAULT_MIN_COLUMN_WIDTH), DEFAULT_MIN_COLUMN_WIDTH);
-        assert_eq!(clamp_column_width(2500.0, DEFAULT_MIN_COLUMN_WIDTH), MAX_COLUMN_WIDTH);
-        assert_eq!(clamp_column_width(f32::NAN, DEFAULT_MIN_COLUMN_WIDTH), DEFAULT_MIN_COLUMN_WIDTH);
+        assert_eq!(
+            clamp_column_width(10.0, DEFAULT_MIN_COLUMN_WIDTH),
+            DEFAULT_MIN_COLUMN_WIDTH
+        );
+        assert_eq!(
+            clamp_column_width(2500.0, DEFAULT_MIN_COLUMN_WIDTH),
+            MAX_COLUMN_WIDTH
+        );
+        assert_eq!(
+            clamp_column_width(f32::NAN, DEFAULT_MIN_COLUMN_WIDTH),
+            DEFAULT_MIN_COLUMN_WIDTH
+        );
         assert_eq!(
             clamp_column_width(f32::INFINITY, DEFAULT_MIN_COLUMN_WIDTH),
             DEFAULT_MIN_COLUMN_WIDTH
@@ -3412,12 +3844,18 @@ mod tests {
         assert_eq!(kit_col.min_width, px(80.0));
         assert_eq!(kit_col.max_width, px(MAX_COLUMN_WIDTH));
         assert_eq!(kit_col.align, gpui::TextAlign::Right);
-        assert_eq!(kit_col.sort, Some(gpui::component::table::ColumnSort::Descending));
+        assert_eq!(
+            kit_col.sort,
+            Some(gpui::component::table::ColumnSort::Descending)
+        );
         assert!(kit_col.resizable);
         assert!(!kit_col.movable);
 
         let non_sortable = TableColumn::new("actions", "").sortable(false);
-        assert_eq!(column_sort_from_state(&non_sortable, state.sort.as_ref()), None);
+        assert_eq!(
+            column_sort_from_state(&non_sortable, state.sort.as_ref()),
+            None
+        );
         assert_eq!(
             sort_direction_from_kit(gpui::component::table::ColumnSort::Ascending),
             Some(SortDirection::Asc)
@@ -3454,7 +3892,11 @@ mod tests {
             5,
             2,
             Rc::new(|idx| format!("row-{idx}")),
-            Rc::new(|row_idx, col, _| div().child(format!("{row_idx}:{}", col.id)).into_any_element()),
+            Rc::new(|row_idx, col, _| {
+                div()
+                    .child(format!("{row_idx}:{}", col.id))
+                    .into_any_element()
+            }),
             &state,
             theme,
         )
@@ -3579,10 +4021,7 @@ mod tests {
 
         let mut state = DataTableState::new();
         state.hydrate_from_preferences("pods", None, &prefs, &cols);
-        assert_eq!(
-            HYDRATED_COLUMN_MAX_VIEWPORT_RATIO,
-            0.6_f32
-        );
+        assert_eq!(HYDRATED_COLUMN_MAX_VIEWPORT_RATIO, 0.6_f32);
         assert_eq!(hydrated_column_max_width(120.0, 800.0), 480.0);
         assert_eq!(hydrated_column_max_width(200.0, 300.0), 200.0);
 
@@ -3621,7 +4060,10 @@ mod tests {
         // Default (unresized) widths
         let fallback_default = state.resolved_fallback_columns(&cols);
         for (raw, fb) in cols.iter().zip(fallback_default.iter()) {
-            assert_eq!(fb.width, ColumnWidth::Fixed(to_kit_column(raw, &state).width));
+            assert_eq!(
+                fb.width,
+                ColumnWidth::Fixed(to_kit_column(raw, &state).width)
+            );
         }
 
         // Custom resized widths
@@ -3629,7 +4071,211 @@ mod tests {
         state.column_widths.insert("age".to_string(), 96.0);
         let fallback_resized = state.resolved_fallback_columns(&cols);
         for (raw, fb) in cols.iter().zip(fallback_resized.iter()) {
-            assert_eq!(fb.width, ColumnWidth::Fixed(to_kit_column(raw, &state).width));
+            assert_eq!(
+                fb.width,
+                ColumnWidth::Fixed(to_kit_column(raw, &state).width)
+            );
         }
+    }
+
+    #[test]
+    fn test_resolve_selection_header_state_all_cases() {
+        assert_eq!(
+            resolve_selection_header_state(0, 0),
+            SelectionHeaderState::Unchecked
+        );
+        assert_eq!(
+            resolve_selection_header_state(3, 0),
+            SelectionHeaderState::Unchecked
+        );
+        assert_eq!(
+            resolve_selection_header_state(3, 1),
+            SelectionHeaderState::Indeterminate
+        );
+        assert_eq!(
+            resolve_selection_header_state(3, 3),
+            SelectionHeaderState::Checked
+        );
+        assert_eq!(
+            resolve_selection_header_state(3, 5),
+            SelectionHeaderState::Checked
+        );
+    }
+
+    #[test]
+    fn test_selection_kit_column_is_non_selectable_fixed_width() {
+        let col = selection_kit_column();
+        assert_eq!(col.key.as_ref(), SELECTION_COLUMN_ID);
+        assert_eq!(col.width, px(SELECTION_COLUMN_WIDTH));
+        assert_eq!(col.min_width, px(SELECTION_COLUMN_WIDTH));
+        assert_eq!(col.max_width, px(SELECTION_COLUMN_WIDTH));
+        assert!(!col.resizable);
+        assert!(!col.movable);
+        assert!(!col.selectable);
+    }
+
+    #[test]
+    fn test_data_table_state_checked_row_helpers() {
+        let mut state = DataTableState::new().with_selection(true);
+        assert!(state.selection_enabled);
+        assert_eq!(state.checked_row_count(), 0);
+        assert_eq!(
+            state.selection_header_state(["a", "b", "c"]),
+            SelectionHeaderState::Unchecked
+        );
+
+        state.select_row("a");
+        assert!(state.toggle_row_checked("b"));
+        assert!(state.is_row_checked("b"));
+        assert!(!state.is_row_checked("a"));
+        assert_eq!(state.selected_row_key.as_deref(), Some("a"));
+        assert_eq!(
+            state.selection_header_state(["a", "b", "c"]),
+            SelectionHeaderState::Indeterminate
+        );
+
+        state.set_all_rows_checked(["a", "b", "c"], true);
+        assert_eq!(state.checked_row_count(), 3);
+        assert_eq!(
+            state.selection_header_state(["a", "b", "c"]),
+            SelectionHeaderState::Checked
+        );
+
+        state.set_all_rows_checked(["a", "b"], false);
+        assert_eq!(state.checked_row_count(), 1);
+        assert!(state.is_row_checked("c"));
+
+        state.clear_checked_rows();
+        assert_eq!(state.checked_row_count(), 0);
+        assert_eq!(state.selected_row_key.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn test_apply_kit_column_widths_skips_leading_selection_column() {
+        let cols = vec![
+            TableColumn::new("name", "Name").fixed_width(px(120.0)),
+            TableColumn::new("status", "Status").fixed_width(px(100.0)),
+        ];
+        let mut state = DataTableState::new().with_selection(true);
+        let widths = vec![px(SELECTION_COLUMN_WIDTH), px(220.0), px(140.0)];
+
+        assert!(state.apply_kit_column_widths(&cols, &widths));
+        assert_eq!(state.column_widths.get("name").copied(), Some(220.0));
+        assert_eq!(state.column_widths.get("status").copied(), Some(140.0));
+        assert!(!state.column_widths.contains_key(SELECTION_COLUMN_ID));
+    }
+
+    #[test]
+    fn test_orbit_table_delegate_prepends_selection_column_when_enabled() {
+        let cols = vec![
+            TableColumn::new("name", "Name").fixed_width(px(160.0)),
+            TableColumn::new("status", "Status").fixed_width(px(100.0)),
+        ];
+        let state = DataTableState::new().with_selection(true);
+        let theme = OrbitTheme::resolve(
+            crate::theme::ThemeMode::Dark,
+            crate::theme::UiStyle::Flat,
+            crate::theme::AccentColor::Blue,
+            crate::theme::SemanticColorsPreference::default(),
+            gpui::WindowAppearance::Dark,
+        );
+        let delegate = OrbitTableDelegate::new(
+            cols.clone(),
+            2,
+            0,
+            Rc::new(|i| format!("row-{i}")),
+            Rc::new(|_, _, _| div().into_any_element()),
+            &state,
+            theme,
+        );
+
+        assert_eq!(delegate.kit_columns.len(), cols.len() + 1);
+        assert_eq!(delegate.kit_columns[0].key.as_ref(), SELECTION_COLUMN_ID);
+        assert!(!delegate.kit_columns[0].selectable);
+        assert!(!delegate.kit_columns[0].resizable);
+        assert!(!delegate.kit_columns[0].movable);
+        assert_eq!(delegate.kit_columns[1].key.as_ref(), "name");
+        assert_eq!(delegate.kit_columns[2].key.as_ref(), "status");
+        assert_eq!(delegate.data_col_index(0), None);
+        assert_eq!(delegate.data_col_index(1), Some(0));
+        assert_eq!(delegate.data_col_index(2), Some(1));
+    }
+
+    #[test]
+    fn test_orbit_table_delegate_without_selection_preserves_column_indices() {
+        let cols = vec![
+            TableColumn::new("name", "Name").fixed_width(px(160.0)),
+            TableColumn::new("status", "Status").fixed_width(px(100.0)),
+        ];
+        let state = DataTableState::new();
+        let theme = OrbitTheme::resolve(
+            crate::theme::ThemeMode::Dark,
+            crate::theme::UiStyle::Flat,
+            crate::theme::AccentColor::Blue,
+            crate::theme::SemanticColorsPreference::default(),
+            gpui::WindowAppearance::Dark,
+        );
+        let delegate = OrbitTableDelegate::new(
+            cols.clone(),
+            2,
+            0,
+            Rc::new(|i| format!("row-{i}")),
+            Rc::new(|_, _, _| div().into_any_element()),
+            &state,
+            theme,
+        );
+
+        assert_eq!(delegate.kit_columns.len(), cols.len());
+        assert_eq!(delegate.kit_columns[0].key.as_ref(), "name");
+        assert_eq!(delegate.data_col_index(0), Some(0));
+        assert_eq!(delegate.data_col_index(1), Some(1));
+    }
+
+    #[test]
+    fn test_orbit_table_delegate_header_selection_state_computation() {
+        let cols = vec![TableColumn::new("name", "Name").fixed_width(px(160.0))];
+        let mut state = DataTableState::new().with_selection(true);
+        let theme = OrbitTheme::resolve(
+            crate::theme::ThemeMode::Dark,
+            crate::theme::UiStyle::Flat,
+            crate::theme::AccentColor::Blue,
+            crate::theme::SemanticColorsPreference::default(),
+            gpui::WindowAppearance::Dark,
+        );
+
+        // Page 2: row_offset = 2, row_count = 3 -> visible keys: row-2, row-3, row-4
+        let make_delegate = |state: &DataTableState| {
+            OrbitTableDelegate::new(
+                cols.clone(),
+                3,
+                2,
+                Rc::new(|i| format!("row-{i}")),
+                Rc::new(|_, _, _| div().into_any_element()),
+                state,
+                theme.clone(),
+            )
+        };
+
+        // Checked key outside visible page -> Unchecked
+        state.set_row_checked("row-0", true);
+        assert_eq!(
+            make_delegate(&state).header_selection_state(),
+            SelectionHeaderState::Unchecked
+        );
+
+        // One visible key checked -> Indeterminate
+        state.set_row_checked("row-3", true);
+        assert_eq!(
+            make_delegate(&state).header_selection_state(),
+            SelectionHeaderState::Indeterminate
+        );
+
+        // All visible keys checked -> Checked
+        state.set_row_checked("row-2", true);
+        state.set_row_checked("row-4", true);
+        assert_eq!(
+            make_delegate(&state).header_selection_state(),
+            SelectionHeaderState::Checked
+        );
     }
 }

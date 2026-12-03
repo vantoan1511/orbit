@@ -1796,10 +1796,9 @@ fn test_context_menu_key_handling_and_dropdown_mutual_exclusion(cx: &mut gpui::T
                 view.update(cx, |shell, cx| {
                     shell.state.dropdown_open = true;
                     shell.resources.namespaces.dropdown_open = true;
-                    shell.settings_dropdown.toggle(
-                        views::settings::SettingsDropdownKind::ThemeMode,
-                        0,
-                    );
+                    shell
+                        .settings_dropdown
+                        .toggle(views::settings::SettingsDropdownKind::ThemeMode, 0);
                     shell.open_context_menu(
                         gpui::point(px(20.0), px(30.0)),
                         vec![
@@ -5416,31 +5415,32 @@ fn test_workload_action_update_image_toast_and_refresh() {
     let mut modal = WorkloadActionModalState::default();
     let mut toast = ActionToastState::default();
     let mut targets = TestWorkloadActionTargets::with_cluster("prod-ctx");
-    targets.resources.deployments.deployments = vec![orbit_core::kubernetes::models::DeploymentInfo {
-        kind: "Deployment".to_string(),
-        name: "web".to_string(),
-        namespace: "default".to_string(),
-        status: "Running".to_string(),
-        replicas: orbit_core::kubernetes::models::Replicas {
-            current: 1,
-            desired: 1,
-        },
-        up_to_date: 1,
-        available: 1,
-        strategy: None,
-        images: vec!["nginx:1.25".to_string()],
-        containers: vec![orbit_core::kubernetes::models::ContainerImageInfo {
-            name: "app".to_string(),
-            image: "nginx:1.25".to_string(),
-        }],
-        age: "1m".to_string(),
-        conditions: None,
-        min_ready_seconds: 0,
-        revision_history: None,
-        labels: Default::default(),
-        annotations: Default::default(),
-        ports: Vec::new(),
-    }];
+    targets.resources.deployments.deployments =
+        vec![orbit_core::kubernetes::models::DeploymentInfo {
+            kind: "Deployment".to_string(),
+            name: "web".to_string(),
+            namespace: "default".to_string(),
+            status: "Running".to_string(),
+            replicas: orbit_core::kubernetes::models::Replicas {
+                current: 1,
+                desired: 1,
+            },
+            up_to_date: 1,
+            available: 1,
+            strategy: None,
+            images: vec!["nginx:1.25".to_string()],
+            containers: vec![orbit_core::kubernetes::models::ContainerImageInfo {
+                name: "app".to_string(),
+                image: "nginx:1.25".to_string(),
+            }],
+            age: "1m".to_string(),
+            conditions: None,
+            min_ready_seconds: 0,
+            revision_history: None,
+            labels: Default::default(),
+            annotations: Default::default(),
+            ports: Vec::new(),
+        }];
 
     let ok_event = ClusterBridgeEvent::WorkloadActionSucceeded {
         cluster_id: "prod-ctx".to_string(),
@@ -5448,7 +5448,8 @@ fn test_workload_action_update_image_toast_and_refresh() {
         kind: "Deployment".to_string(),
         namespace: "default".to_string(),
         name: "web".to_string(),
-        message: "Updated Deployment 'default/web' container 'app' image to 'nginx:1.27'.".to_string(),
+        message: "Updated Deployment 'default/web' container 'app' image to 'nginx:1.27'."
+            .to_string(),
     };
     let ok_res = apply_workload_action_event(
         Some("prod-ctx"),
@@ -6946,7 +6947,8 @@ fn test_load_command_for_active_view_includes_port_forward() {
     });
     resources.port_forwards.reset_for_cluster("prod");
 
-    let cmd = load_command_for_active_view(&state, &mut resources, Some(WorkspaceView::PortForward));
+    let cmd =
+        load_command_for_active_view(&state, &mut resources, Some(WorkspaceView::PortForward));
     assert_eq!(
         cmd,
         Some(ClusterBridgeCommand::LoadPortForwards {
@@ -7099,7 +7101,10 @@ fn test_port_forward_view_renders_deployment_tunnel_with_nonzero_table_height(
 
     assert_eq!(rows_count, 1);
     assert_eq!(cols_count, 8);
-    assert_eq!(first_row_key.as_deref(), Some("default/Deployment/api:8080:80"));
+    assert_eq!(
+        first_row_key.as_deref(),
+        Some("default/Deployment/api:8080:80")
+    );
     assert!(
         body_height > px(60.0),
         "Port Forward DataTable body collapsed to height {body_height:?} — rows would be invisible!"
@@ -7118,6 +7123,284 @@ fn test_port_forward_view_renders_deployment_tunnel_with_nonzero_table_height(
     });
 
     cx.run_until_parked();
+}
+
+#[gpui::test]
+fn test_port_forward_selection_column_toggles_rows_and_header_state_without_row_navigation(
+    cx: &mut gpui::TestAppContext,
+) {
+    use orbit_core::kubernetes::manager::ClusterSwitchOutcome;
+    use orbit_core::kubernetes::models::UserProfileInfo;
+
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    let pf1 = orbit_core::kubernetes::port_forward::PersistedPortForward {
+        id: "default/Deployment/api:8080:80".to_string(),
+        cluster_id: "prod".to_string(),
+        namespace: "default".to_string(),
+        kind: "Deployment".to_string(),
+        name: "api".to_string(),
+        local_port: 8080,
+        remote_port: 80,
+    };
+    let pf2 = orbit_core::kubernetes::port_forward::PersistedPortForward {
+        id: "default/Service/web:3000:3000".to_string(),
+        cluster_id: "prod".to_string(),
+        namespace: "default".to_string(),
+        kind: "Service".to_string(),
+        name: "web".to_string(),
+        local_port: 3000,
+        remote_port: 3000,
+    };
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, _window, cx| {
+                view.update(cx, |shell, cx| {
+                    let connect = ClusterBridgeEvent::ClusterConnected {
+                        outcome: ClusterSwitchOutcome {
+                            context_name: "prod".to_string(),
+                            healthy: true,
+                            k8s_version: Some("v1.31.0".to_string()),
+                            error_message: None,
+                        },
+                        clusters: vec![],
+                        profile: UserProfileInfo {
+                            active_context: Some("prod".to_string()),
+                            cluster_name: Some("prod".to_string()),
+                            server_url: Some("https://k8s.example.com".to_string()),
+                            user_name: Some("admin".to_string()),
+                            auth_type: "client-certificate".to_string(),
+                            kubeconfig_paths: vec![],
+                            k8s_version: Some("v1.31.0".to_string()),
+                        },
+                    };
+                    let _ = apply_port_forward_event(
+                        &mut shell.resources.port_forwards,
+                        &mut shell.port_forward_modal,
+                        &mut shell.action_toast,
+                        &connect,
+                    );
+                    let _ = apply_cluster_event_with_tabs(
+                        &mut shell.state,
+                        &mut shell.sidebar,
+                        &mut shell.resources,
+                        &mut shell.tabs,
+                        connect,
+                    );
+                    let _ = apply_port_forward_event(
+                        &mut shell.resources.port_forwards,
+                        &mut shell.port_forward_modal,
+                        &mut shell.action_toast,
+                        &ClusterBridgeEvent::PortForwardsLoaded {
+                            cluster_id: "prod".to_string(),
+                            generation: 1,
+                            port_forwards: vec![pf1.clone(), pf2.clone()],
+                        },
+                    );
+                    shell.select_workspace_view(WorkspaceView::PortForward, cx);
+                });
+            })
+            .expect("window update");
+    });
+
+    cx.run_until_parked();
+
+    let (cols_count, lead_key, lead_selectable, lead_resizable, lead_movable, initial_header_state) =
+        cx.update(|cx| {
+            let shell = view.read(cx);
+            let kit_table = shell
+                .resources
+                .port_forwards
+                .table
+                .kit_table
+                .clone()
+                .expect("port_forwards kit_table should be initialized");
+            let table = kit_table.read(cx);
+            let delegate = table.delegate();
+            let lead = &delegate.kit_columns[0];
+            (
+                delegate.kit_columns.len(),
+                lead.key.to_string(),
+                lead.selectable,
+                lead.resizable,
+                lead.movable,
+                delegate.header_selection_state(),
+            )
+        });
+
+    assert_eq!(cols_count, 8);
+    assert_eq!(lead_key, components::SELECTION_COLUMN_ID);
+    assert!(!lead_selectable);
+    assert!(!lead_resizable);
+    assert!(!lead_movable);
+    assert_eq!(
+        initial_header_state,
+        components::SelectionHeaderState::Unchecked
+    );
+
+    // Toggle row 0 via delegate callback: should select pf1 without changing selected_row_key or opening drawer
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                let on_toggle_row = {
+                    let shell = view.read(cx);
+                    let kit_table = shell
+                        .resources
+                        .port_forwards
+                        .table
+                        .kit_table
+                        .clone()
+                        .expect("kit_table");
+                    kit_table
+                        .read(cx)
+                        .delegate()
+                        .on_toggle_row_select
+                        .clone()
+                        .expect("on_toggle_row_select callback")
+                };
+                on_toggle_row(0, SharedString::from(pf1.id.clone()), true, window, cx);
+            })
+            .expect("window update");
+    });
+
+    cx.run_until_parked();
+
+    let (selected_ids_after_row, selected_row_key, drawer_open, indeterminate_state) =
+        cx.update(|cx| {
+            let shell = view.read(cx);
+            let kit_table = shell
+                .resources
+                .port_forwards
+                .table
+                .kit_table
+                .clone()
+                .expect("kit_table");
+            (
+                shell.resources.port_forwards.selected_ids.clone(),
+                shell.resources.port_forwards.table.selected_row_key.clone(),
+                shell.drawer.is_open,
+                kit_table.read(cx).delegate().header_selection_state(),
+            )
+        });
+
+    assert_eq!(selected_ids_after_row.len(), 1);
+    assert!(selected_ids_after_row.contains(&pf1.id));
+    assert!(selected_row_key.is_none());
+    assert!(!drawer_open);
+    assert_eq!(
+        indeterminate_state,
+        components::SelectionHeaderState::Indeterminate
+    );
+
+    // Toggle header select-all -> Checked
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                let on_toggle_all = {
+                    let shell = view.read(cx);
+                    let kit_table = shell
+                        .resources
+                        .port_forwards
+                        .table
+                        .kit_table
+                        .clone()
+                        .expect("kit_table");
+                    kit_table
+                        .read(cx)
+                        .delegate()
+                        .on_toggle_select_all
+                        .clone()
+                        .expect("on_toggle_select_all callback")
+                };
+                on_toggle_all(true, window, cx);
+            })
+            .expect("window update");
+    });
+
+    cx.run_until_parked();
+
+    let (selected_count_all, checked_state) = cx.update(|cx| {
+        let shell = view.read(cx);
+        let kit_table = shell
+            .resources
+            .port_forwards
+            .table
+            .kit_table
+            .clone()
+            .expect("kit_table");
+        (
+            shell.resources.port_forwards.selected_ids.len(),
+            kit_table.read(cx).delegate().header_selection_state(),
+        )
+    });
+    assert_eq!(selected_count_all, 2);
+    assert_eq!(checked_state, components::SelectionHeaderState::Checked);
+
+    // Toggle header select-all again -> Unchecked
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                let on_toggle_all = {
+                    let shell = view.read(cx);
+                    let kit_table = shell
+                        .resources
+                        .port_forwards
+                        .table
+                        .kit_table
+                        .clone()
+                        .expect("kit_table");
+                    kit_table
+                        .read(cx)
+                        .delegate()
+                        .on_toggle_select_all
+                        .clone()
+                        .expect("on_toggle_select_all callback")
+                };
+                on_toggle_all(false, window, cx);
+            })
+            .expect("window update");
+    });
+
+    cx.run_until_parked();
+
+    let (selected_count_cleared, cleared_state) = cx.update(|cx| {
+        let shell = view.read(cx);
+        let kit_table = shell
+            .resources
+            .port_forwards
+            .table
+            .kit_table
+            .clone()
+            .expect("kit_table");
+        (
+            shell.resources.port_forwards.selected_ids.len(),
+            kit_table.read(cx).delegate().header_selection_state(),
+        )
+    });
+    assert_eq!(selected_count_cleared, 0);
+    assert_eq!(cleared_state, components::SelectionHeaderState::Unchecked);
 }
 
 #[gpui::test]
@@ -7164,9 +7447,8 @@ fn test_kit_table_column_resize_release_persists_once_and_allows_immediate_sort_
         .expect("window update should succeed")
         .expect("pods kit_table should be created");
 
-    type SortSpy = std::rc::Rc<
-        std::cell::RefCell<Option<(String, Option<crate::components::SortDirection>)>>,
-    >;
+    type SortSpy =
+        std::rc::Rc<std::cell::RefCell<Option<(String, Option<crate::components::SortDirection>)>>>;
     let sort_spy: SortSpy = std::rc::Rc::new(std::cell::RefCell::new(None));
     let sort_spy_cb = sort_spy.clone();
     let shell_entity = view.clone();
@@ -7264,7 +7546,10 @@ fn test_kit_table_column_resize_release_persists_once_and_allows_immediate_sort_
 
     assert_eq!(
         *sort_spy.borrow(),
-        Some(("name".to_string(), Some(crate::components::SortDirection::Asc)))
+        Some((
+            "name".to_string(),
+            Some(crate::components::SortDirection::Asc)
+        ))
     );
     cx.update(|cx| {
         let shell = view.read(cx);
@@ -7396,7 +7681,10 @@ fn test_kit_table_hydration_clamps_persisted_widths_in_narrow_window(
             Some(cols[0].min_resize_width().round() as u32)
         );
         assert_eq!(
-            persisted.column_widths.get(&cols[1].id.to_string()).copied(),
+            persisted
+                .column_widths
+                .get(&cols[1].id.to_string())
+                .copied(),
             Some(orbit_core::config::MAX_TABLE_COLUMN_WIDTH)
         );
     });
@@ -7639,8 +7927,8 @@ fn open_inline_edit_test_shell(
                 display_name: "test-ctx".to_string(),
                 k8s_version: Some("v1.31.0".to_string()),
             };
-            shell.resources.deployments.deployments = vec![
-                orbit_core::kubernetes::models::DeploymentInfo {
+            shell.resources.deployments.deployments =
+                vec![orbit_core::kubernetes::models::DeploymentInfo {
                     kind: "Deployment".to_string(),
                     name: "web".to_string(),
                     namespace: "default".to_string(),
@@ -7664,10 +7952,9 @@ fn open_inline_edit_test_shell(
                     labels: Default::default(),
                     annotations: Default::default(),
                     ports: Vec::new(),
-                },
-            ];
-            shell.resources.daemonsets.daemonsets = vec![
-                orbit_core::kubernetes::models::DaemonSetInfo {
+                }];
+            shell.resources.daemonsets.daemonsets =
+                vec![orbit_core::kubernetes::models::DaemonSetInfo {
                     kind: "DaemonSet".to_string(),
                     name: "fluentd".to_string(),
                     namespace: "kube-system".to_string(),
@@ -7687,8 +7974,7 @@ fn open_inline_edit_test_shell(
                     age: "1d".to_string(),
                     labels: Default::default(),
                     annotations: Default::default(),
-                },
-            ];
+                }];
             shell.tabs.activate_cluster("test-ctx");
             shell.select_workspace_view(WorkspaceView::Deployments, cx);
             cx.notify();
@@ -7740,9 +8026,7 @@ fn test_inline_edit_escape_cancels_active_edit_without_closing_drawer(
 }
 
 #[gpui::test]
-fn test_inline_edit_commit_scale_dispatches_scale_workload_command(
-    cx: &mut gpui::TestAppContext,
-) {
+fn test_inline_edit_commit_scale_dispatches_scale_workload_command(cx: &mut gpui::TestAppContext) {
     let (window, view, mut rx) = open_inline_edit_test_shell(cx);
 
     cx.update(|cx| {
@@ -7836,7 +8120,10 @@ fn test_inline_edit_commit_image_dispatches_update_workload_image_command(
             found = true;
         }
     }
-    assert!(found, "expected UpdateWorkloadImage command to be dispatched");
+    assert!(
+        found,
+        "expected UpdateWorkloadImage command to be dispatched"
+    );
     cx.update(|cx| {
         assert!(!view.read(cx).inline_edit.is_active());
     });
