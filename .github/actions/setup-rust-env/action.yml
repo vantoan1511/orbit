@@ -1,0 +1,71 @@
+name: Setup Rust & Build Cache Environment
+description: Configure Rust toolchain, cargo registry cache, sccache, rust-cache, and conditional lld-link
+
+inputs:
+  components:
+    description: Optional comma-separated rustup components (e.g. clippy)
+    required: false
+    default: ''
+  shared-key:
+    description: Job-scoped shared-key for swatinem/rust-cache
+    required: true
+  setup-node:
+    description: Install Node 22 when set to 'true'
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Install Node
+      if: inputs.setup-node == 'true'
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        components: ${{ inputs.components }}
+
+    - name: Restore Cargo Dependencies
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: cargo-deps-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+        restore-keys: |
+          cargo-deps-${{ runner.os }}-
+
+    - name: Setup sccache
+      uses: mozilla-actions/sccache-action@v0.0.9
+
+    - name: Configure sccache & lld-link (if available)
+      shell: pwsh
+      run: |
+        "RUSTC_WRAPPER=sccache" >> $env:GITHUB_ENV
+        "SCCACHE_GHA_ENABLED=true" >> $env:GITHUB_ENV
+        "CARGO_INCREMENTAL=0" >> $env:GITHUB_ENV
+
+        $llvmBin = "C:\Program Files\LLVM\bin"
+        if (Test-Path (Join-Path $llvmBin "lld-link.exe")) {
+          $llvmBin >> $env:GITHUB_PATH
+          $env:PATH = "$llvmBin;$env:PATH"
+        }
+        $lld = Get-Command lld-link.exe -ErrorAction SilentlyContinue
+        if ($lld) {
+          Write-Output "Using lld-link.exe at $($lld.Source)"
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link.exe" >> $env:GITHUB_ENV
+        } else {
+          Write-Output "lld-link.exe not found; falling back to default MSVC link.exe"
+        }
+
+    - name: Rust Cache
+      uses: swatinem/rust-cache@v2
+      with:
+        workspaces: |
+          . -> target
+        shared-key: ${{ inputs.shared-key }}
+        cache-on-failure: true
