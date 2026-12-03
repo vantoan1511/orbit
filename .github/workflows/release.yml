@@ -100,6 +100,18 @@ jobs:
       - name: Install Rust
         if: steps.meta.outputs.should_release == 'true'
         uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo Dependencies
+        id: cache-cargo-deps
+        if: steps.meta.outputs.should_release == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-deps-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-deps-${{ runner.os }}-
       - name: Setup sccache
         if: steps.meta.outputs.should_release == 'true'
         uses: mozilla-actions/sccache-action@v0.0.9
@@ -109,6 +121,8 @@ jobs:
         with:
           workspaces: |
             . -> target
+          shared-key: rust-release
+          cache-on-failure: true
       - name: Configure lld-link (if available)
         if: steps.meta.outputs.should_release == 'true'
         shell: pwsh
@@ -125,8 +139,15 @@ jobs:
           } else {
             Write-Output "lld-link.exe not found; falling back to default MSVC link.exe"
           }
-      - name: Install Dependencies
+      - name: Cache Node Modules
+        id: cache-node-modules
         if: steps.meta.outputs.should_release == 'true'
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+      - name: Install Dependencies
+        if: steps.meta.outputs.should_release == 'true' && steps.cache-node-modules.outputs.cache-hit != 'true'
         run: npm ci
       - name: Build Tauri Desktop Application
         if: steps.meta.outputs.should_release == 'true'

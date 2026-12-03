@@ -116,32 +116,138 @@ describe('Tauri, Vite & ESLint Build Optimization Contracts', () => {
   })
 })
 
+function extractJobBlock(yml: string, jobName: string): string {
+  const marker = `\n  ${jobName}:`
+  const start = yml.indexOf(marker)
+  assert.ok(start !== -1, `workflow must define a ${jobName} job`)
+  const rest = yml.slice(start + marker.length)
+  const nextJobMatch = rest.match(/\n  [a-zA-Z0-9_-]+:/)
+  return nextJobMatch?.index !== undefined
+    ? yml.slice(start, start + marker.length + nextJobMatch.index)
+    : yml.slice(start)
+}
+
 describe('GitHub Actions CI & Release Workflow Optimization Contracts', () => {
-  it('.github/workflows/ci.yml splits frontend (ubuntu-latest) and rust (windows-latest) into parallel jobs', () => {
+  it('.github/workflows/ci.yml defines parallel deps-node & deps-cargo jobs feeding frontend & rust with layered caching', () => {
     const ciYml = fs.readFileSync(path.resolve('.github/workflows/ci.yml'), 'utf8')
 
-    const frontendIdx = ciYml.indexOf('\n  frontend:')
-    const rustIdx = ciYml.indexOf('\n  rust:')
+    const depsNodeBlock = extractJobBlock(ciYml, 'deps-node')
+    const frontendBlock = extractJobBlock(ciYml, 'frontend')
+    const depsCargoBlock = extractJobBlock(ciYml, 'deps-cargo')
+    const rustBlock = extractJobBlock(ciYml, 'rust')
 
-    assert.ok(frontendIdx !== -1, 'ci.yml must define a frontend job')
-    assert.ok(rustIdx !== -1, 'ci.yml must define a rust job')
+    // deps-node job contracts
+    assert.match(
+      depsNodeBlock,
+      /runs-on:\s*ubuntu-latest/,
+      'deps-node job must run on ubuntu-latest'
+    )
+    assert.doesNotMatch(
+      depsNodeBlock,
+      /needs:/,
+      'deps-node job must run in parallel without needs:'
+    )
+    assert.match(depsNodeBlock, /uses:\s*actions\/cache@v4/, 'deps-node must use actions/cache@v4')
+    assert.match(depsNodeBlock, /path:\s*node_modules/, 'deps-node must cache node_modules')
+    assert.match(
+      depsNodeBlock,
+      /key:\s*node-modules-\$\{\{\s*runner\.os\s*\}\}-node22-\$\{\{\s*hashFiles\('package-lock\.json'\)\s*\}\}/,
+      'deps-node must key node_modules cache on runner.os, node22, and package-lock.json'
+    )
+    assert.doesNotMatch(
+      depsNodeBlock,
+      /restore-keys:/,
+      'deps-node must not use restore-keys for node_modules to prevent stale dependencies'
+    )
+    assert.match(
+      depsNodeBlock,
+      /if:\s*steps\.cache-node-modules\.outputs\.cache-hit\s*!=\s*'true'[\s\S]*?run:\s*npm ci/,
+      'deps-node must guard npm ci with cache-hit != true'
+    )
 
-    const frontendBlock =
-      frontendIdx < rustIdx ? ciYml.slice(frontendIdx, rustIdx) : ciYml.slice(frontendIdx)
-    const rustBlock =
-      rustIdx > frontendIdx ? ciYml.slice(rustIdx) : ciYml.slice(rustIdx, frontendIdx)
+    // deps-cargo job contracts
+    assert.match(
+      depsCargoBlock,
+      /runs-on:\s*windows-latest/,
+      'deps-cargo job must run on windows-latest'
+    )
+    assert.doesNotMatch(
+      depsCargoBlock,
+      /needs:/,
+      'deps-cargo job must run in parallel without needs:'
+    )
+    assert.match(
+      depsCargoBlock,
+      /uses:\s*actions\/cache@v4/,
+      'deps-cargo must use actions/cache@v4'
+    )
+    assert.match(
+      depsCargoBlock,
+      /~\/\.cargo\/registry\/index[\s\S]*?~\/\.cargo\/registry\/cache[\s\S]*?~\/\.cargo\/git\/db/,
+      'deps-cargo must cache ~/.cargo/registry/index, ~/.cargo/registry/cache, and ~/.cargo/git/db'
+    )
+    assert.match(
+      depsCargoBlock,
+      /key:\s*cargo-deps-\$\{\{\s*runner\.os\s*\}\}-\$\{\{\s*hashFiles\('Cargo\.lock'\)\s*\}\}/,
+      'deps-cargo must key cargo-deps cache on runner.os and Cargo.lock'
+    )
+    assert.match(
+      depsCargoBlock,
+      /if:\s*steps\.cache-cargo-deps\.outputs\.cache-hit\s*!=\s*'true'[\s\S]*?run:\s*cargo fetch --locked/,
+      'deps-cargo must guard cargo fetch --locked with cache-hit != true'
+    )
 
+    // frontend job contracts
     assert.match(
       frontendBlock,
       /runs-on:\s*ubuntu-latest/,
       'frontend job must run on ubuntu-latest'
     )
+    assert.match(frontendBlock, /needs:\s*deps-node/, 'frontend job must depend on deps-node')
+    assert.match(
+      frontendBlock,
+      /uses:\s*actions\/cache\/restore@v4[\s\S]*?path:\s*node_modules/,
+      'frontend job must restore node_modules via actions/cache/restore@v4'
+    )
+    assert.match(
+      frontendBlock,
+      /if:\s*steps\.restore-node-modules\.outputs\.cache-hit\s*!=\s*'true'[\s\S]*?run:\s*npm ci/,
+      'frontend job must guard fallback npm ci with restore-node-modules cache-hit != true'
+    )
+    const restoreNodeModulesIdx = frontendBlock.indexOf('actions/cache/restore@v4')
+    const frontendToolsCacheIdx = frontendBlock.indexOf('frontend-tools-')
+    assert.ok(
+      restoreNodeModulesIdx !== -1 &&
+        frontendToolsCacheIdx !== -1 &&
+        restoreNodeModulesIdx < frontendToolsCacheIdx,
+      'frontend job must restore node_modules before caching frontend tool caches'
+    )
+    assert.match(
+      frontendBlock,
+      /\.eslintcache[\s\S]*?node_modules\/\.tmp/,
+      'frontend job must cache .eslintcache and node_modules/.tmp'
+    )
     assert.match(frontendBlock, /npm run lint:check/, 'frontend job must run npm run lint:check')
-    assert.doesNotMatch(frontendBlock, /needs:/, 'frontend job must run in parallel without needs:')
 
+    // rust job contracts
     assert.match(rustBlock, /runs-on:\s*windows-latest/, 'rust job must run on windows-latest')
-    assert.doesNotMatch(rustBlock, /needs:/, 'rust job must run in parallel without needs:')
+    assert.match(rustBlock, /needs:\s*deps-cargo/, 'rust job must depend on deps-cargo')
     assert.doesNotMatch(rustBlock, /\bnpm ci\b/, 'rust job must not run npm ci')
+    assert.match(
+      rustBlock,
+      /uses:\s*actions\/cache\/restore@v4[\s\S]*?cargo-deps-\$\{\{\s*runner\.os\s*\}\}-\$\{\{\s*hashFiles\('Cargo\.lock'\)\s*\}\}/,
+      'rust job must restore cargo-deps via actions/cache/restore@v4'
+    )
+    assert.match(
+      rustBlock,
+      /swatinem\/rust-cache@v2[\s\S]*?shared-key:\s*rust-ci/,
+      'rust job must configure swatinem/rust-cache@v2 with shared-key: rust-ci'
+    )
+    assert.match(
+      rustBlock,
+      /swatinem\/rust-cache@v2[\s\S]*?cache-on-failure:\s*true/,
+      'rust job must configure swatinem/rust-cache@v2 with cache-on-failure: true'
+    )
     assert.match(
       rustBlock,
       /mozilla-actions\/sccache-action/,
@@ -170,8 +276,34 @@ describe('GitHub Actions CI & Release Workflow Optimization Contracts', () => {
     )
   })
 
-  it('.github/workflows/release.yml configures sccache and conditional lld-link before tauri:build', () => {
+  it('.github/workflows/release.yml caches node_modules and cargo-deps, hardens rust-cache, and configures sccache + conditional lld-link before tauri:build', () => {
     const releaseYml = fs.readFileSync(path.resolve('.github/workflows/release.yml'), 'utf8')
+
+    assert.match(
+      releaseYml,
+      /id:\s*cache-node-modules[\s\S]*?uses:\s*actions\/cache@v4[\s\S]*?path:\s*node_modules[\s\S]*?key:\s*node-modules-\$\{\{\s*runner\.os\s*\}\}-node22-\$\{\{\s*hashFiles\('package-lock\.json'\)\s*\}\}/,
+      'release.yml must cache node_modules keyed on package-lock.json'
+    )
+    assert.match(
+      releaseYml,
+      /if:\s*steps\.meta\.outputs\.should_release\s*==\s*'true'\s*&&\s*steps\.cache-node-modules\.outputs\.cache-hit\s*!=\s*'true'[\s\S]*?run:\s*npm ci/,
+      'release.yml must skip npm ci when cache-node-modules hits'
+    )
+    assert.match(
+      releaseYml,
+      /id:\s*cache-cargo-deps[\s\S]*?uses:\s*actions\/cache@v4[\s\S]*?~\/\.cargo\/registry\/index[\s\S]*?~\/\.cargo\/registry\/cache[\s\S]*?~\/\.cargo\/git\/db[\s\S]*?key:\s*cargo-deps-\$\{\{\s*runner\.os\s*\}\}-\$\{\{\s*hashFiles\('Cargo\.lock'\)\s*\}\}/,
+      'release.yml must cache cargo-deps keyed on Cargo.lock'
+    )
+    assert.match(
+      releaseYml,
+      /swatinem\/rust-cache@v2[\s\S]*?shared-key:\s*rust-release/,
+      'release.yml must configure swatinem/rust-cache@v2 with shared-key: rust-release'
+    )
+    assert.match(
+      releaseYml,
+      /swatinem\/rust-cache@v2[\s\S]*?cache-on-failure:\s*true/,
+      'release.yml must configure swatinem/rust-cache@v2 with cache-on-failure: true'
+    )
 
     const sccacheActionIdx = releaseYml.indexOf('mozilla-actions/sccache-action')
     const lldIdx = releaseYml.indexOf('lld-link.exe')
