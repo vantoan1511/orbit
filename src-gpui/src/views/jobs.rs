@@ -290,6 +290,7 @@ fn render_job_cell(row_idx: usize, job: &JobInfo, col: &TableColumn, theme: &Orb
 pub fn build_job_context_menu_entries(
     job: &JobInfo,
     on_copy_name: impl 'static + Fn(&mut Window, &mut App),
+    on_copy_image: impl 'static + Fn(&mut Window, &mut App),
     on_filter_namespace: impl 'static + Fn(&mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
@@ -304,6 +305,7 @@ pub fn build_job_context_menu_entries(
                 .icon(Icon::Copy)
                 .on_select(on_copy_name),
         ),
+        super::copy_image_context_menu_entry(&job.images, on_copy_image),
         ContextMenuEntry::Item(
             ContextMenuItem::new(
                 "filter-namespace",
@@ -926,8 +928,9 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
         );
-        assert_eq!(entries.len(), 10);
+        assert_eq!(entries.len(), 11);
 
         let ids: Vec<Option<&str>> = entries
             .iter()
@@ -940,6 +943,7 @@ mod tests {
             ids,
             vec![
                 Some("copy-name"),
+                Some("copy-image"),
                 Some("filter-namespace"),
                 Some("refresh"),
                 None,
@@ -952,19 +956,44 @@ mod tests {
             ]
         );
 
-        match &entries[1] {
+        assert!(matches!(
+            &entries[1],
+            ContextMenuEntry::Item(item)
+                if item.id.as_ref() == "copy-image" && !item.disabled && item.on_select.is_some()
+        ));
+        match &entries[2] {
             ContextMenuEntry::Item(item) => assert_eq!(item.label.as_ref(), "Filter by \"prod\""),
-            ContextMenuEntry::Separator => panic!("Expected filter-namespace item"),
+            ContextMenuEntry::Separator => unreachable!("Expected filter-namespace item"),
         }
-        match &entries[9] {
+        match &entries[10] {
             ContextMenuEntry::Item(item) => {
                 assert_eq!(item.label.as_ref(), "Delete Job");
                 assert!(item.danger);
                 assert!(!item.disabled);
                 assert!(item.on_select.is_some());
             }
-            ContextMenuEntry::Separator => panic!("Expected delete-job item"),
+            ContextMenuEntry::Separator => unreachable!("Expected delete-job item"),
         }
+
+        let mut job_no_images = job;
+        job_no_images.images.clear();
+        let disabled_entries = build_job_context_menu_entries(
+            &job_no_images,
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+        );
+        assert!(matches!(
+            &disabled_entries[1],
+            ContextMenuEntry::Item(item)
+                if item.id.as_ref() == "copy-image" && item.disabled && item.on_select.is_none()
+        ));
     }
 
     #[test]

@@ -235,6 +235,7 @@ fn render_replicaset_cell(
 pub fn build_replicaset_context_menu_entries(
     replicaset: &ReplicaSetInfo,
     on_copy_name: impl 'static + Fn(&mut Window, &mut App),
+    on_copy_image: impl 'static + Fn(&mut Window, &mut App),
     on_filter_namespace: impl 'static + Fn(&mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
@@ -251,6 +252,7 @@ pub fn build_replicaset_context_menu_entries(
                 .icon(Icon::Copy)
                 .on_select(on_copy_name),
         ),
+        super::copy_image_context_menu_entry(&replicaset.images, on_copy_image),
         ContextMenuEntry::Item(
             ContextMenuItem::new(
                 "filter-namespace",
@@ -819,6 +821,7 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
         );
         let ids: Vec<&str> = entries
             .iter()
@@ -831,6 +834,7 @@ mod tests {
             ids,
             vec![
                 "copy-name",
+                "copy-image",
                 "filter-namespace",
                 "refresh",
                 "view-details",
@@ -842,6 +846,11 @@ mod tests {
                 "delete-replicaset",
             ]
         );
+        assert!(matches!(
+            &entries[1],
+            ContextMenuEntry::Item(item)
+                if item.id.as_ref() == "copy-image" && !item.disabled && item.on_select.is_some()
+        ));
         assert!(!ids.contains(&"restart"));
         let delete_item = entries
             .iter()
@@ -853,6 +862,28 @@ mod tests {
         assert!(delete_item.danger);
         assert!(!delete_item.disabled);
         assert!(delete_item.on_select.is_some());
+
+        let mut rs_no_images = rs;
+        rs_no_images.images.clear();
+        let disabled_entries = build_replicaset_context_menu_entries(
+            &rs_no_images,
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+        );
+        assert!(matches!(
+            &disabled_entries[1],
+            ContextMenuEntry::Item(item)
+                if item.id.as_ref() == "copy-image" && item.disabled && item.on_select.is_none()
+        ));
     }
 
     #[test]

@@ -1954,6 +1954,7 @@ fn test_resource_row_context_menu_builders_include_actions_separators_and_danger
         |_, _| {},
         |_, _| {},
         |_, _| {},
+        |_, _| {},
     );
     assert!(
         dep_entries
@@ -2612,6 +2613,7 @@ fn test_build_pod_context_menu_entries_contains_expected_actions() {
         |_, _| {},
         |_, _| {},
         |_, _| {},
+        |_, _| {},
     );
     let items: Vec<&crate::components::ContextMenuItem> = entries
         .iter()
@@ -2625,6 +2627,7 @@ fn test_build_pod_context_menu_entries_contains_expected_actions() {
         ids,
         vec![
             "copy-name",
+            "copy-image",
             "filter-namespace",
             "refresh",
             "view-details",
@@ -2636,9 +2639,35 @@ fn test_build_pod_context_menu_entries_contains_expected_actions() {
             "delete-pod",
         ]
     );
+    let copy_image_item = items.iter().find(|i| i.id == "copy-image").unwrap();
+    assert!(!copy_image_item.disabled);
+    assert!(copy_image_item.on_select.is_some());
+
     let delete_item = items.iter().find(|i| i.id == "delete-pod").unwrap();
     assert!(!delete_item.disabled);
     assert!(delete_item.danger);
+
+    let mut pod_no_images = pod;
+    pod_no_images.images.clear();
+    let disabled_entries = views::pods::build_pod_context_menu_entries(
+        &pod_no_images,
+        |_, _| {},
+        |_, _| {},
+        |_, _| {},
+        |_, _| {},
+        |_, _| {},
+        |_, _| {},
+        |_, _| {},
+        |_, _| {},
+        |_, _| {},
+        |_, _| {},
+        |_, _| {},
+    );
+    assert!(matches!(
+        &disabled_entries[1],
+        ContextMenuEntry::Item(item)
+            if item.id.as_ref() == "copy-image" && item.disabled && item.on_select.is_none()
+    ));
 }
 
 fn make_test_service(name: &str, namespace: &str) -> orbit_core::kubernetes::models::ServiceInfo {
@@ -8555,6 +8584,36 @@ fn test_exemplar_table_wiring_covers_workloads_and_nodes(cx: &mut gpui::TestAppC
                     assert_eq!(table_state.pagination.page_size, 50);
                     assert_eq!(table_state.filters.search_query, format!("q-{expected_id}"));
                 }
+            });
+        });
+    });
+}
+
+#[gpui::test]
+fn test_copy_images_to_clipboard_writes_clipboard_and_emits_toast(cx: &mut gpui::TestAppContext) {
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, _window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.copy_images_to_clipboard(&[], cx);
+                assert!(shell.action_toast.current().is_none());
+                assert!(cx.read_from_clipboard().is_none());
+
+                shell.copy_images_to_clipboard(
+                    &["nginx:1.25".to_string(), "busybox:1.36".to_string()],
+                    cx,
+                );
+                let clipboard_text = cx
+                    .read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .unwrap_or_default();
+                assert_eq!(clipboard_text, "nginx:1.25, busybox:1.36");
+
+                let toast = shell.action_toast.current().expect("expected success toast");
+                assert_eq!(toast.kind, ActionToastKind::Success);
+                assert_eq!(toast.title, "Copied Image");
+                assert_eq!(toast.message, "Copied nginx:1.25, busybox:1.36 to clipboard");
             });
         });
     });

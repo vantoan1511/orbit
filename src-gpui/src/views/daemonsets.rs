@@ -266,6 +266,7 @@ fn render_daemonset_cell(
 pub fn build_daemonset_context_menu_entries(
     daemonset: &DaemonSetInfo,
     on_copy_name: impl 'static + Fn(&mut Window, &mut App),
+    on_copy_image: impl 'static + Fn(&mut Window, &mut App),
     on_filter_namespace: impl 'static + Fn(&mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
@@ -281,6 +282,7 @@ pub fn build_daemonset_context_menu_entries(
                 .icon(Icon::Copy)
                 .on_select(on_copy_name),
         ),
+        super::copy_image_context_menu_entry(&daemonset.images, on_copy_image),
         ContextMenuEntry::Item(
             ContextMenuItem::new(
                 "filter-namespace",
@@ -1037,11 +1039,12 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
         );
-        assert_eq!(entries.len(), 12);
-        assert!(matches!(entries[3], ContextMenuEntry::Separator));
-        assert!(matches!(entries[8], ContextMenuEntry::Separator));
-        assert!(matches!(entries[10], ContextMenuEntry::Separator));
+        assert_eq!(entries.len(), 13);
+        assert!(matches!(entries[4], ContextMenuEntry::Separator));
+        assert!(matches!(entries[9], ContextMenuEntry::Separator));
+        assert!(matches!(entries[11], ContextMenuEntry::Separator));
 
         let item_meta: Vec<(&str, &str, bool, bool)> = entries
             .iter()
@@ -1060,6 +1063,7 @@ mod tests {
             item_meta,
             vec![
                 ("copy-name", "Copy Name", false, false),
+                ("copy-image", "Copy Image", false, false),
                 ("filter-namespace", "Filter by \"logging\"", false, false),
                 ("refresh", "Refresh", false, false),
                 ("view-details", "View Details", false, false),
@@ -1070,6 +1074,27 @@ mod tests {
                 ("delete-daemonset", "Delete DaemonSet", true, false),
             ]
         );
+
+        let mut ds_no_images = ds;
+        ds_no_images.images.clear();
+        let disabled_entries = build_daemonset_context_menu_entries(
+            &ds_no_images,
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+        );
+        assert!(matches!(
+            &disabled_entries[1],
+            ContextMenuEntry::Item(item)
+                if item.id.as_ref() == "copy-image" && item.disabled && item.on_select.is_none()
+        ));
     }
 
     #[test]

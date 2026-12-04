@@ -487,3 +487,92 @@ fn test_context_menu_dismiss_restores_background_hover_click_and_scroll(
         assert_ne!(harness.scroll_handle.offset(), point(px(0.0), px(0.0)));
     });
 }
+
+#[gpui::test]
+fn test_copy_image_context_menu_entry_invokes_callback_when_enabled_and_skips_when_disabled(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (window, view) = open_harness_window(cx);
+    let copy_count = Rc::new(Cell::new(0u32));
+    let copy_count_enabled = Rc::clone(&copy_count);
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |harness, cx| {
+                    harness.focus_handle.focus(window, cx);
+                    harness.open_menu(
+                        point(px(100.0), px(100.0)),
+                        vec![crate::views::copy_image_context_menu_entry(
+                            &["nginx:1.25".to_string()],
+                            move |_, _| copy_count_enabled.set(copy_count_enabled.get() + 1),
+                        )],
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                window.dispatch_keystroke(gpui::Keystroke::parse("down").expect("keystroke"), cx);
+                window.dispatch_keystroke(gpui::Keystroke::parse("enter").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    assert_eq!(copy_count.get(), 1);
+    cx.update(|cx| {
+        assert!(!view.read(cx).menu_state.is_open);
+    });
+
+    let disabled_copy_count = Rc::new(Cell::new(0u32));
+    let disabled_copy_cb = Rc::clone(&disabled_copy_count);
+    let fallback_count = Rc::new(Cell::new(0u32));
+    let fallback_cb = Rc::clone(&fallback_count);
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |harness, cx| {
+                    harness.focus_handle.focus(window, cx);
+                    harness.open_menu(
+                        point(px(100.0), px(100.0)),
+                        vec![
+                            crate::views::copy_image_context_menu_entry(&[], move |_, _| {
+                                disabled_copy_cb.set(disabled_copy_cb.get() + 1);
+                            }),
+                            ContextMenuEntry::Item(
+                                ContextMenuItem::new("fallback", "Fallback")
+                                    .on_select(move |_, _| {
+                                        fallback_cb.set(fallback_cb.get() + 1);
+                                    }),
+                            ),
+                        ],
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                window.dispatch_keystroke(gpui::Keystroke::parse("down").expect("keystroke"), cx);
+                window.dispatch_keystroke(gpui::Keystroke::parse("enter").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    assert_eq!(disabled_copy_count.get(), 0);
+    assert_eq!(fallback_count.get(), 1);
+}

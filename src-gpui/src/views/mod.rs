@@ -47,6 +47,7 @@ use gpui::{
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{ContainerImageInfo, EventInfo};
 
+use crate::components::context_menu::{ContextMenuEntry, ContextMenuItem};
 use crate::components::status_badge::{StatusBadgeVariant, render_status_badge_from_str};
 use crate::components::tooltip::TextTooltip;
 use crate::icons::render_icon;
@@ -113,6 +114,31 @@ pub fn format_images_tooltip(images: &[String]) -> Option<String> {
         Some(images.join("\n"))
     } else {
         None
+    }
+}
+
+pub fn format_images_for_clipboard(images: &[String]) -> Option<String> {
+    let cleaned: Vec<&str> = images
+        .iter()
+        .map(|img| img.trim())
+        .filter(|img| !img.is_empty())
+        .collect();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned.join(", "))
+    }
+}
+
+pub fn copy_image_context_menu_entry(
+    images: &[String],
+    on_copy_image: impl 'static + Fn(&mut Window, &mut App),
+) -> ContextMenuEntry {
+    let item = ContextMenuItem::new("copy-image", "Copy Image").icon(Icon::Copy);
+    if format_images_for_clipboard(images).is_some() {
+        ContextMenuEntry::Item(item.on_select(on_copy_image))
+    } else {
+        ContextMenuEntry::Item(item.disabled(true))
     }
 }
 
@@ -1292,5 +1318,49 @@ mod tests {
                 "{file} is namespaced and must pass namespace_control to render_resource_view_header"
             );
         }
+    }
+
+    #[test]
+    fn test_format_images_for_clipboard_handles_empty_single_multiple_and_whitespace() {
+        assert_eq!(format_images_for_clipboard(&[]), None);
+        assert_eq!(
+            format_images_for_clipboard(&["   ".to_string(), "".to_string()]),
+            None
+        );
+        assert_eq!(
+            format_images_for_clipboard(&["nginx:1.25".to_string()]),
+            Some("nginx:1.25".to_string())
+        );
+        assert_eq!(
+            format_images_for_clipboard(&[
+                " nginx:1.25 ".to_string(),
+                "".to_string(),
+                "busybox:1.36".to_string(),
+            ]),
+            Some("nginx:1.25, busybox:1.36".to_string())
+        );
+    }
+
+    #[test]
+    fn test_copy_image_context_menu_entry_enabled_and_disabled_states() {
+        let ContextMenuEntry::Item(item) =
+            copy_image_context_menu_entry(&["nginx:1.25".to_string()], |_, _| {})
+        else {
+            unreachable!("expected ContextMenuEntry::Item for enabled copy image entry");
+        };
+        assert_eq!(item.id.as_ref(), "copy-image");
+        assert_eq!(item.label.as_ref(), "Copy Image");
+        assert!(matches!(item.icon, Some(Icon::Copy)));
+        assert!(!item.disabled);
+        assert!(item.on_select.is_some());
+
+        let ContextMenuEntry::Item(item) = copy_image_context_menu_entry(&[], |_, _| {}) else {
+            unreachable!("expected ContextMenuEntry::Item for disabled copy image entry");
+        };
+        assert_eq!(item.id.as_ref(), "copy-image");
+        assert_eq!(item.label.as_ref(), "Copy Image");
+        assert!(matches!(item.icon, Some(Icon::Copy)));
+        assert!(item.disabled);
+        assert!(item.on_select.is_none());
     }
 }

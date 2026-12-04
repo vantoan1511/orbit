@@ -16,6 +16,17 @@ use crate::state::{
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::{OrbitShell, views};
 
+fn make_copy_image_callback(
+    entity: gpui::Entity<OrbitShell>,
+    images: Vec<String>,
+) -> impl 'static + Fn(&mut Window, &mut App) {
+    move |_w: &mut Window, cx: &mut App| {
+        entity.update(cx, |shell, cx| {
+            shell.copy_images_to_clipboard(&images, cx);
+        });
+    }
+}
+
 impl OrbitShell {
     pub(crate) fn render_connected_workspace(
         &mut self,
@@ -339,9 +350,14 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let copy_image = make_copy_image_callback(
+                            ctx_entity.clone(),
+                            deployment.images.clone(),
+                        );
                         let entries = views::deployments::build_deployment_context_menu_entries(
                             deployment,
                             copy_name,
+                            copy_image,
                             filter_ns,
                             refresh_cb,
                             view_details,
@@ -585,9 +601,14 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let copy_image = make_copy_image_callback(
+                            ctx_entity.clone(),
+                            statefulset.images.clone(),
+                        );
                         let entries = views::statefulsets::build_statefulset_context_menu_entries(
                             statefulset,
                             copy_name,
+                            copy_image,
                             filter_ns,
                             refresh_cb,
                             view_details,
@@ -814,9 +835,14 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let copy_image = make_copy_image_callback(
+                            ctx_entity.clone(),
+                            replicaset.images.clone(),
+                        );
                         let entries = views::replicasets::build_replicaset_context_menu_entries(
                             replicaset,
                             copy_name,
+                            copy_image,
                             filter_ns,
                             refresh_cb,
                             view_details,
@@ -1022,9 +1048,14 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let copy_image = make_copy_image_callback(
+                            ctx_entity.clone(),
+                            daemonset.images.clone(),
+                        );
                         let entries = views::daemonsets::build_daemonset_context_menu_entries(
                             daemonset,
                             copy_name,
+                            copy_image,
                             filter_ns,
                             refresh_cb,
                             view_details,
@@ -1207,9 +1238,12 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let copy_image =
+                            make_copy_image_callback(ctx_entity.clone(), job.images.clone());
                         let entries = views::jobs::build_job_context_menu_entries(
                             job,
                             copy_name,
+                            copy_image,
                             filter_ns,
                             refresh_cb,
                             view_details,
@@ -1388,9 +1422,12 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let copy_image =
+                            make_copy_image_callback(ctx_entity.clone(), cj.images.clone());
                         let entries = views::cronjobs::build_cronjob_context_menu_entries(
                             cj,
                             copy_name,
+                            copy_image,
                             filter_ns,
                             refresh_cb,
                             view_details,
@@ -1602,9 +1639,12 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let copy_image =
+                            make_copy_image_callback(ctx_entity.clone(), pod.images.clone());
                         let entries = views::pods::build_pod_context_menu_entries(
                             pod,
                             copy_name,
+                            copy_image,
                             filter_ns,
                             refresh_cb,
                             view_details,
