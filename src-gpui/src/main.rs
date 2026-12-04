@@ -1771,6 +1771,18 @@ impl OrbitShell {
         cx.notify();
     }
 
+    pub(crate) fn copy_images_to_clipboard(&mut self, images: &[String], cx: &mut Context<Self>) {
+        let Some(text) = views::format_images_for_clipboard(images) else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        let toast_id = self
+            .action_toast
+            .show_success("Copied Image", format!("Copied {text} to clipboard"));
+        self.schedule_toast_dismiss(toast_id, ActionToastKind::Success, cx);
+        cx.notify();
+    }
+
     fn stop_port_forward(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(cluster_id) = self.state.active_cluster_id.clone() else {
             return;

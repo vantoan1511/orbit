@@ -326,6 +326,7 @@ fn render_pod_cell(
 pub fn build_pod_context_menu_entries(
     pod: &PodInfo,
     on_copy_name: impl 'static + Fn(&mut Window, &mut App),
+    on_copy_image: impl 'static + Fn(&mut Window, &mut App),
     on_filter_namespace: impl 'static + Fn(&mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
@@ -342,6 +343,7 @@ pub fn build_pod_context_menu_entries(
                 .icon(Icon::Copy)
                 .on_select(on_copy_name),
         ),
+        super::copy_image_context_menu_entry(&pod.images, on_copy_image),
         ContextMenuEntry::Item(
             ContextMenuItem::new(
                 "filter-namespace",

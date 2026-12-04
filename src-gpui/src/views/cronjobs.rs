@@ -256,6 +256,7 @@ fn render_cronjob_cell(
 pub fn build_cronjob_context_menu_entries(
     cj: &CronJobInfo,
     on_copy_name: impl 'static + Fn(&mut Window, &mut App),
+    on_copy_image: impl 'static + Fn(&mut Window, &mut App),
     on_filter_namespace: impl 'static + Fn(&mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
@@ -270,6 +271,7 @@ pub fn build_cronjob_context_menu_entries(
                 .icon(Icon::Copy)
                 .on_select(on_copy_name),
         ),
+        super::copy_image_context_menu_entry(&cj.images, on_copy_image),
         ContextMenuEntry::Item(
             ContextMenuItem::new(
                 "filter-namespace",
@@ -940,12 +942,13 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
         );
 
-        assert_eq!(entries.len(), 11);
-        assert!(matches!(entries[3], ContextMenuEntry::Separator));
-        assert!(matches!(entries[7], ContextMenuEntry::Separator));
-        assert!(matches!(entries[9], ContextMenuEntry::Separator));
+        assert_eq!(entries.len(), 12);
+        assert!(matches!(entries[4], ContextMenuEntry::Separator));
+        assert!(matches!(entries[8], ContextMenuEntry::Separator));
+        assert!(matches!(entries[10], ContextMenuEntry::Separator));
 
         let labels: Vec<&str> = entries
             .iter()
@@ -958,6 +961,7 @@ mod tests {
             labels,
             vec![
                 "Copy Name",
+                "Copy Image",
                 "Filter by \"prod\"",
                 "Refresh",
                 "View Details",
@@ -967,15 +971,40 @@ mod tests {
                 "Delete CronJob",
             ]
         );
+        assert!(matches!(
+            &entries[1],
+            ContextMenuEntry::Item(item)
+                if item.id.as_ref() == "copy-image" && !item.disabled && item.on_select.is_some()
+        ));
 
-        match &entries[10] {
+        match &entries[11] {
             ContextMenuEntry::Item(delete_item) => {
                 assert!(delete_item.danger);
                 assert!(!delete_item.disabled);
                 assert!(delete_item.on_select.is_some());
             }
-            ContextMenuEntry::Separator => panic!("Expected Delete CronJob item"),
+            ContextMenuEntry::Separator => unreachable!("Expected Delete CronJob item"),
         }
+
+        let mut cj_no_images = cj;
+        cj_no_images.images.clear();
+        let disabled_entries = build_cronjob_context_menu_entries(
+            &cj_no_images,
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+        );
+        assert!(matches!(
+            &disabled_entries[1],
+            ContextMenuEntry::Item(item)
+                if item.id.as_ref() == "copy-image" && item.disabled && item.on_select.is_none()
+        ));
     }
 
     #[test]
