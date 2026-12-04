@@ -8618,3 +8618,503 @@ fn test_copy_images_to_clipboard_writes_clipboard_and_emits_toast(cx: &mut gpui:
         });
     });
 }
+
+#[test]
+fn test_dialog_layout_spec_matches_expected_widths_and_positioning() {
+    use crate::shell::dialog::{ShellDialogLayoutSpec, dialog_layout_spec};
+    assert_eq!(
+        dialog_layout_spec(ActiveShellDialog::AddCluster),
+        ShellDialogLayoutSpec {
+            width_px: 640.0,
+            centered: true,
+            margin_top_px: None,
+        }
+    );
+    assert_eq!(
+        dialog_layout_spec(ActiveShellDialog::PortForward),
+        ShellDialogLayoutSpec {
+            width_px: 460.0,
+            centered: true,
+            margin_top_px: None,
+        }
+    );
+    assert_eq!(
+        dialog_layout_spec(ActiveShellDialog::PendingEditClose),
+        ShellDialogLayoutSpec {
+            width_px: 420.0,
+            centered: true,
+            margin_top_px: None,
+        }
+    );
+    assert_eq!(
+        dialog_layout_spec(ActiveShellDialog::WorkloadAction),
+        ShellDialogLayoutSpec {
+            width_px: 420.0,
+            centered: true,
+            margin_top_px: None,
+        }
+    );
+    assert_eq!(
+        dialog_layout_spec(ActiveShellDialog::CommandPalette),
+        ShellDialogLayoutSpec {
+            width_px: 560.0,
+            centered: false,
+            margin_top_px: Some(72.0),
+        }
+    );
+}
+
+#[gpui::test]
+fn test_desired_active_dialog_priority_order(cx: &mut gpui::TestAppContext) {
+    let (_window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        view.update(cx, |shell, _cx| {
+            assert_eq!(shell.desired_active_dialog(), None);
+
+            shell.command_palette.open();
+            assert_eq!(
+                shell.desired_active_dialog(),
+                Some(ActiveShellDialog::CommandPalette)
+            );
+
+            shell
+                .workload_action_modal
+                .open_scale("test-ctx", "Deployment", "default", "web", 2);
+            assert_eq!(
+                shell.desired_active_dialog(),
+                Some(ActiveShellDialog::WorkloadAction)
+            );
+
+            shell.pending_edit_close = Some((
+                views::edit::PendingCloseTabsAction::CloseSingle(WorkspaceTab::Edit(
+                    EditTabTarget {
+                        kind: "Deployment".to_string(),
+                        namespace: Some("default".to_string()),
+                        name: "web".to_string(),
+                    },
+                )),
+                ConfirmDialogState::new(crate::components::ConfirmDialogSpec {
+                    cluster_name: "test-ctx".to_string(),
+                    kind: "Deployment".to_string(),
+                    namespace: "default".to_string(),
+                    name: "web".to_string(),
+                    title: "Discard Unsaved Changes".to_string(),
+                    description: "Unsaved changes will be lost.".to_string(),
+                    submit_label: "Discard".to_string(),
+                    submitting_label: "Discarding...".to_string(),
+                    icon: Icon::AlertTriangle,
+                    destructive: true,
+                    requires_typed_confirmation: false,
+                }),
+            ));
+            assert_eq!(
+                shell.desired_active_dialog(),
+                Some(ActiveShellDialog::PendingEditClose)
+            );
+
+            shell.port_forward_modal = Some(PortForwardModalState::new_targeted(
+                "test-ctx",
+                "test-ctx",
+                "default",
+                "Service",
+                "web",
+                vec![80],
+                vec![],
+            ));
+            assert_eq!(
+                shell.desired_active_dialog(),
+                Some(ActiveShellDialog::PortForward)
+            );
+
+            shell.add_cluster.open(&[]);
+            assert_eq!(
+                shell.desired_active_dialog(),
+                Some(ActiveShellDialog::AddCluster)
+            );
+        });
+    });
+}
+
+#[gpui::test]
+fn test_command_palette_opens_in_gpui_kit_dialog_layer_and_dismisses_on_escape(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::component::WindowExt as _;
+    use gpui::component::theme::Theme as KitTheme;
+
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.toggle_command_palette(window, cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let overlay_alpha = KitTheme::global(cx).overlay.a;
+        assert!(
+            overlay_alpha > 0.0 && overlay_alpha < 1.0,
+            "Aurora dialog overlay scrim should be translucent, got alpha={overlay_alpha}"
+        );
+        window
+            .update(cx, |_, window, cx| {
+                assert!(
+                    window.has_active_dialog(cx),
+                    "Command Palette should mount in gpui-kit Root dialog layer"
+                );
+                let shell = view.read(cx);
+                assert!(shell.command_palette.is_open);
+                assert_eq!(shell.mounted_dialog, Some(ActiveShellDialog::CommandPalette));
+            })
+            .expect("window update");
+    });
+
+    // Type query + navigate Down/Up inside the Dialog layer
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                let mut key_p = gpui::Keystroke::parse("p").expect("keystroke");
+                key_p.key_char = Some("p".to_string());
+                window.dispatch_keystroke(key_p, cx);
+                window.dispatch_keystroke(gpui::Keystroke::parse("down").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let shell = view.read(cx);
+        assert_eq!(shell.command_palette.query, "p");
+        assert_eq!(shell.command_palette.selected_index, 1);
+    });
+
+    // Escape dismisses both OrbitShell state and gpui-kit Dialog layer
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(!view.read(cx).command_palette.is_open);
+                assert_eq!(view.read(cx).mounted_dialog, None);
+                assert!(!window.has_active_dialog(cx));
+            })
+            .expect("window update");
+    });
+}
+
+#[gpui::test]
+fn test_add_cluster_port_forward_workload_and_confirm_modals_mount_in_dialog_layer(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::component::WindowExt as _;
+
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    // 1. AddCluster: opens in Dialog layer, submitting blocks Escape, non-submitting Escape closes
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.open_add_cluster_modal(window, cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_dialog(cx));
+                assert_eq!(
+                    view.read(cx).mounted_dialog,
+                    Some(ActiveShellDialog::AddCluster)
+                );
+                view.update(cx, |shell, _| {
+                    shell.add_cluster.is_submitting = true;
+                });
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(
+                    view.read(cx).add_cluster.is_open,
+                    "submitting AddCluster must block Escape dismissal"
+                );
+                assert!(window.has_active_dialog(cx));
+                view.update(cx, |shell, _| {
+                    shell.add_cluster.is_submitting = false;
+                });
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(!view.read(cx).add_cluster.is_open);
+                assert!(!window.has_active_dialog(cx));
+            })
+            .expect("window update");
+    });
+
+    // 2. PortForward: opens in Dialog layer, submitting blocks Escape, non-submitting Escape closes
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.open_port_forward_target_modal(
+                        "default",
+                        "Service",
+                        "web",
+                        vec![8080],
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_dialog(cx));
+                assert_eq!(
+                    view.read(cx).mounted_dialog,
+                    Some(ActiveShellDialog::PortForward)
+                );
+                view.update(cx, |shell, _| {
+                    if let Some(modal) = &mut shell.port_forward_modal {
+                        modal.submitting = true;
+                    }
+                });
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(
+                    view.read(cx).port_forward_modal.is_some(),
+                    "submitting PortForward must block Escape dismissal"
+                );
+                assert!(window.has_active_dialog(cx));
+                view.update(cx, |shell, _| {
+                    if let Some(modal) = &mut shell.port_forward_modal {
+                        modal.submitting = false;
+                    }
+                });
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(view.read(cx).port_forward_modal.is_none());
+                assert!(!window.has_active_dialog(cx));
+            })
+            .expect("window update");
+    });
+
+    // 3. WorkloadAction: opens in Dialog layer, submitting blocks Escape, non-submitting Escape closes
+    cx.update(|cx| {
+        window
+            .update(cx, |_, _window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.workload_action_modal.open_scale(
+                        "test-ctx",
+                        "Deployment",
+                        "default",
+                        "web",
+                        2,
+                    );
+                    cx.notify();
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_dialog(cx));
+                assert_eq!(
+                    view.read(cx).mounted_dialog,
+                    Some(ActiveShellDialog::WorkloadAction)
+                );
+                view.update(cx, |shell, _| {
+                    shell.workload_action_modal.set_submitting(true);
+                });
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(
+                    view.read(cx).workload_action_modal.is_open(),
+                    "submitting WorkloadAction must block Escape dismissal"
+                );
+                assert!(window.has_active_dialog(cx));
+                view.update(cx, |shell, _| {
+                    shell.workload_action_modal.set_submitting(false);
+                });
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(!view.read(cx).workload_action_modal.is_open());
+                assert!(!window.has_active_dialog(cx));
+            })
+            .expect("window update");
+    });
+
+    // 4. PendingEditClose confirm dialog: opens in Dialog layer and Escape dismisses
+    cx.update(|cx| {
+        window
+            .update(cx, |_, _window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.pending_edit_close = Some((
+                        views::edit::PendingCloseTabsAction::CloseSingle(WorkspaceTab::Edit(
+                            EditTabTarget {
+                                kind: "Deployment".to_string(),
+                                namespace: Some("default".to_string()),
+                                name: "web".to_string(),
+                            },
+                        )),
+                        ConfirmDialogState::new(crate::components::ConfirmDialogSpec {
+                            cluster_name: "test-ctx".to_string(),
+                            kind: "Deployment".to_string(),
+                            namespace: "default".to_string(),
+                            name: "web".to_string(),
+                            title: "Discard Unsaved Changes".to_string(),
+                            description: "Unsaved changes will be lost.".to_string(),
+                            submit_label: "Discard".to_string(),
+                            submitting_label: "Discarding...".to_string(),
+                            icon: Icon::AlertTriangle,
+                            destructive: true,
+                            requires_typed_confirmation: false,
+                        }),
+                    ));
+                    cx.notify();
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_dialog(cx));
+                assert_eq!(
+                    view.read(cx).mounted_dialog,
+                    Some(ActiveShellDialog::PendingEditClose)
+                );
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(view.read(cx).pending_edit_close.is_none());
+                assert!(!window.has_active_dialog(cx));
+            })
+            .expect("window update");
+    });
+}
+
+#[gpui::test]
+fn test_command_palette_add_cluster_action_transitions_cleanly_between_dialogs(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::component::WindowExt as _;
+
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.toggle_command_palette(window, cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_dialog(cx));
+                assert_eq!(
+                    view.read(cx).mounted_dialog,
+                    Some(ActiveShellDialog::CommandPalette)
+                );
+                view.update(cx, |shell, cx| {
+                    shell.execute_command_palette_action(
+                        CommandPaletteAction::AddCluster,
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                let shell = view.read(cx);
+                assert!(!shell.command_palette.is_open);
+                assert!(shell.add_cluster.is_open);
+                assert_eq!(shell.mounted_dialog, Some(ActiveShellDialog::AddCluster));
+                assert!(
+                    window.has_active_dialog(cx),
+                    "AddCluster dialog must remain mounted in dialog_layer after transitioning from CommandPalette"
+                );
+            })
+            .expect("window update");
+    });
+}

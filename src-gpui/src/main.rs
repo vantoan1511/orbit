@@ -32,14 +32,14 @@ use crate::components::{
     ActionToastKind, ActionToastState, ActiveShellDrawer, AddClusterInputs,
     AddClusterModalCallbacks, CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteState,
     ConfirmDialogCallbacks,
-    ConfirmDialogKeyResult, ConfirmDialogState, ContextMenuEntry, ContextMenuState,
+    ConfirmDialogState, ContextMenuEntry, ContextMenuState,
     InlineEditCommit, InlineEditState, InlineEditViewProps, MACOS_TRAFFIC_LIGHT_Y,
     NotificationCenterState, NotificationDrawerCallbacks,
     NotificationSeverity, PortForwardInputs, PortForwardModalCallbacks, PortForwardModalField,
-    PortForwardModalKeyResult, PortForwardModalState, PortForwardResourceOption,
+    PortForwardModalState, PortForwardResourceOption,
     ProfileDrawerCallbacks, ResourceDrawerState, TITLEBAR_CONTROL_HEIGHT, TabBarCallbacks,
     TabContextMenuCallbacks, TabPickerCallbacks, TextInputProps, TextTooltip, TitlebarSlots,
-    WorkloadActionDialogState, WorkloadActionModalCallbacks, WorkloadActionModalKeyResult,
+    WorkloadActionDialogState, WorkloadActionModalCallbacks,
     WorkloadActionModalState, build_command_palette_items, build_popup_menu,
     build_tab_context_menu_entries, clear_text_input, create_text_input_state,
     extract_ports_from_deployment, extract_ports_from_pod, extract_ports_from_replicaset,
@@ -58,8 +58,9 @@ use crate::navigation::{
     WorkspaceTab, WorkspaceView,
 };
 use crate::shell::coordinator::*;
+use crate::shell::dialog::ActiveShellDialog;
 use crate::state::{
-    AddClusterFieldId, AddClusterKeyResult, AddClusterModalState, ClusterBridgeCommand,
+    AddClusterFieldId, AddClusterModalState, ClusterBridgeCommand,
     ClusterBridgeEvent,
     ClusterConnectionState, ClusterSwitcherState, EventsLoadStatus, NamespaceFilterState,
     NamespaceLoadStatus, PortForwardsLoadStatus, TabDropPosition,
@@ -576,6 +577,8 @@ pub struct OrbitShell {
     table_subscriptions: Vec<gpui::Subscription>,
     action_toast: ActionToastState,
     active_shell_drawer: ActiveShellDrawer,
+    mounted_dialog: Option<ActiveShellDialog>,
+    dialog_focus_handle: FocusHandle,
     notifications: NotificationCenterState,
     table_preferences: orbit_core::config::PersistedTablePreferences,
 }
@@ -927,6 +930,8 @@ impl OrbitShell {
             table_subscriptions: Vec::new(),
             action_toast: ActionToastState::default(),
             active_shell_drawer: ActiveShellDrawer::default(),
+            mounted_dialog: None,
+            dialog_focus_handle: cx.focus_handle(),
             notifications: NotificationCenterState::default(),
             table_preferences: config.table_preferences(),
         };
@@ -1541,7 +1546,7 @@ impl OrbitShell {
         cx: &mut App,
     ) {
         if field == PortForwardModalField::ResourceName {
-            self.focus_handle.focus(window, cx);
+            self.dialog_focus_handle.focus(window, cx);
         } else if let Some(inputs) = &self.port_forward_inputs {
             inputs.focus_field(field, window, cx);
         }
@@ -3016,27 +3021,11 @@ impl OrbitShell {
             })
         };
         let callbacks = ConfirmDialogCallbacks {
-            on_close: on_cancel.clone(),
+            on_close: on_cancel,
             on_submit: on_confirm,
         };
 
-        Some(
-            div()
-                .id("edit-unsaved-confirm-backdrop")
-                .absolute()
-                .inset_0()
-                .bg(theme.surface.overlay_bg)
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    on_cancel(window, cx);
-                })
-                .child(render_confirm_dialog(dialog, &theme, &callbacks))
-                .into_any_element(),
-        )
+        Some(render_confirm_dialog(dialog, &theme, &callbacks))
     }
 
     fn open_logs_tab(&mut self, kind: &str, namespace: &str, name: &str, cx: &mut Context<Self>) {
@@ -5799,7 +5788,6 @@ impl OrbitShell {
         let filtered = self.command_palette.filter_items(&catalog);
         let exec_entity = cx.entity().clone();
         let clear_entity = cx.entity().clone();
-        let close_entity = cx.entity().clone();
         Some(render_command_palette_overlay(
             &self.command_palette,
             &filtered,
@@ -5817,11 +5805,6 @@ impl OrbitShell {
                         shell.command_palette.clear_query();
                         shell.command_palette_focus.focus(window, cx);
                         cx.notify();
-                    });
-                }),
-                on_close: std::rc::Rc::new(move |window, cx| {
-                    close_entity.update(cx, |shell, cx| {
-                        shell.close_command_palette(window, cx);
                     });
                 }),
             },
@@ -6243,6 +6226,7 @@ impl OrbitShell {
 
 impl Render for OrbitShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_window_dialog(window, cx);
         let theme = OrbitTheme::get(cx).clone();
         let viewport = window.viewport_size();
         let dismiss_entity = cx.entity().clone();
@@ -6281,181 +6265,24 @@ impl Render for OrbitShell {
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
-                if !this.add_cluster.is_open
-                    && this.port_forward_modal.is_none()
-                    && !this.workload_action_modal.is_open()
-                    && this.pending_edit_close.is_none()
-                {
+                if matches!(
+                    this.desired_active_dialog(),
+                    None | Some(ActiveShellDialog::CommandPalette)
+                ) {
                     this.toggle_command_palette(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _window, cx| {
-                if !this.add_cluster.is_open
-                    && this.port_forward_modal.is_none()
-                    && !this.workload_action_modal.is_open()
-                    && this.pending_edit_close.is_none()
-                {
+                if matches!(
+                    this.desired_active_dialog(),
+                    None | Some(ActiveShellDialog::CommandPalette)
+                ) {
                     this.sidebar.toggle_collapse();
                     cx.notify();
                 }
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.add_cluster.is_open {
-                    let key = event.keystroke.key.to_ascii_lowercase();
-                    let shift = event.keystroke.modifiers.shift;
-                    if !(event.keystroke.modifiers.control
-                        || event.keystroke.modifiers.alt
-                        || event.keystroke.modifiers.platform)
-                    {
-                        match this.add_cluster.handle_key_input(&key, shift) {
-                            AddClusterKeyResult::CloseModal => {
-                                this.close_add_cluster_modal(window, cx);
-                                return;
-                            }
-                            AddClusterKeyResult::Submit => {
-                                this.submit_add_cluster(cx);
-                                return;
-                            }
-                            AddClusterKeyResult::Consumed => {
-                                if key == "tab"
-                                    && let (Some(field), Some(inputs)) =
-                                        (this.add_cluster.focused_field, &this.add_cluster_inputs)
-                                {
-                                    inputs.focus_field(field, window, cx);
-                                }
-                                cx.notify();
-                                return;
-                            }
-                            AddClusterKeyResult::Ignored => {}
-                        }
-                    }
-                    return;
-                }
-                if this.port_forward_modal.is_some() {
-                    if !(event.keystroke.modifiers.control
-                        || event.keystroke.modifiers.alt
-                        || event.keystroke.modifiers.platform)
-                    {
-                        let key = event.keystroke.key.to_ascii_lowercase();
-                        let res = this
-                            .port_forward_modal
-                            .as_mut()
-                            .map(|m| m.handle_key_input(&key, event.keystroke.key_char.as_deref()))
-                            .unwrap_or(PortForwardModalKeyResult::Ignored);
-                        match res {
-                            PortForwardModalKeyResult::Cancel => {
-                                this.close_port_forward_modal();
-                                this.focus_handle.focus(window, cx);
-                                cx.notify();
-                            }
-                            PortForwardModalKeyResult::Submit => {
-                                this.submit_port_forward_modal(cx);
-                            }
-                            PortForwardModalKeyResult::Handled => {
-                                if key == "tab"
-                                    && let Some(field) =
-                                        this.port_forward_modal.as_ref().map(|m| m.active_field)
-                                {
-                                    this.focus_port_forward_field(field, window, cx);
-                                }
-                                cx.notify();
-                            }
-                            PortForwardModalKeyResult::Ignored => {}
-                        }
-                    }
-                    return;
-                }
-                if this.pending_edit_close.is_some() {
-                    if !(event.keystroke.modifiers.control
-                        || event.keystroke.modifiers.alt
-                        || event.keystroke.modifiers.platform)
-                    {
-                        let key = event.keystroke.key.to_ascii_lowercase();
-                        let res = this
-                            .pending_edit_close
-                            .as_mut()
-                            .map(|(_, d)| {
-                                d.handle_key_input(&key, event.keystroke.key_char.as_deref())
-                            })
-                            .unwrap_or(ConfirmDialogKeyResult::Ignored);
-                        match res {
-                            ConfirmDialogKeyResult::Cancel => {
-                                this.pending_edit_close = None;
-                                cx.notify();
-                            }
-                            ConfirmDialogKeyResult::Submit => {
-                                this.confirm_pending_edit_close(cx);
-                            }
-                            ConfirmDialogKeyResult::Handled => {
-                                cx.notify();
-                            }
-                            ConfirmDialogKeyResult::Ignored => {}
-                        }
-                    }
-                    return;
-                }
-                if this.workload_action_modal.is_open() {
-                    if !(event.keystroke.modifiers.control
-                        || event.keystroke.modifiers.alt
-                        || event.keystroke.modifiers.platform)
-                    {
-                        let key = event.keystroke.key.to_ascii_lowercase();
-                        match this
-                            .workload_action_modal
-                            .handle_key_input(&key, event.keystroke.key_char.as_deref())
-                        {
-                            WorkloadActionModalKeyResult::Cancel => {
-                                this.workload_action_modal.close();
-                                cx.notify();
-                            }
-                            WorkloadActionModalKeyResult::Submit => {
-                                this.submit_workload_action_modal(cx);
-                            }
-                            WorkloadActionModalKeyResult::Handled => {
-                                cx.notify();
-                            }
-                            WorkloadActionModalKeyResult::Ignored => {}
-                        }
-                    }
-                    return;
-                }
-                if this.command_palette.is_open {
-                    if !(event.keystroke.modifiers.control
-                        || event.keystroke.modifiers.alt
-                        || event.keystroke.modifiers.platform)
-                    {
-                        let key = event.keystroke.key.to_ascii_lowercase();
-                        let catalog = build_command_palette_items(
-                            &this.state.clusters,
-                            this.state.active_cluster_id.as_deref(),
-                            &this.resources.namespaces,
-                            this.tabs.active_view(),
-                        );
-                        let filtered = this.command_palette.filter_items(&catalog);
-                        match this.command_palette.handle_key_input(
-                            &key,
-                            event.keystroke.key_char.as_deref(),
-                            filtered.len(),
-                        ) {
-                            crate::components::CommandPaletteKeyResult::Close => {
-                                this.focus_handle.focus(window, cx);
-                                cx.notify();
-                            }
-                            crate::components::CommandPaletteKeyResult::Execute(idx) => {
-                                if let Some(item) = filtered.get(idx) {
-                                    this.execute_command_palette_action(
-                                        item.action.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                }
-                            }
-                            crate::components::CommandPaletteKeyResult::Handled => {
-                                cx.notify();
-                            }
-                            crate::components::CommandPaletteKeyResult::Ignored => {}
-                        }
-                    }
+                if this.desired_active_dialog().is_some() {
                     return;
                 }
                 if this.context_menu.is_open {
@@ -6816,19 +6643,6 @@ impl Render for OrbitShell {
                     cx,
                 ))
             })
-            .when_some(self.render_add_cluster_modal_overlay(cx), |el, overlay| {
-                el.child(overlay)
-            })
-            .when_some(
-                self.render_workload_action_modal_overlay(cx),
-                |el, overlay| el.child(overlay),
-            )
-            .when_some(self.render_pending_edit_close_overlay(cx), |el, overlay| {
-                el.child(overlay)
-            })
-            .when_some(self.render_port_forward_modal_overlay(cx), |el, overlay| {
-                el.child(overlay)
-            })
             .when_some(self.render_action_toast_overlay_view(cx), |el, overlay| {
                 el.child(overlay)
             })
@@ -6875,10 +6689,6 @@ impl Render for OrbitShell {
                     },
                 ))
             })
-            .when_some(
-                self.render_command_palette_overlay_view(window, cx),
-                |el, overlay| el.child(overlay),
-            )
             .when_some(context_menu_overlay, |el, overlay| el.child(overlay))
             .when(
                 cfg!(target_os = "linux")
