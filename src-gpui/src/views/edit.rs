@@ -96,6 +96,10 @@ pub enum EditFormSubTab {
     Tls,
     Taints,
     Metrics,
+    Ingress,
+    Egress,
+    Limits,
+    Webhooks,
 }
 
 fn initial_sub_tab_for_kind(kind: &str) -> EditFormSubTab {
@@ -109,7 +113,13 @@ fn initial_sub_tab_for_kind(kind: &str) -> EditFormSubTab {
         | "Service"
         | "Ingress"
         | "Node"
-        | "HorizontalPodAutoscaler" => EditFormSubTab::General,
+        | "HorizontalPodAutoscaler"
+        | "NetworkPolicy"
+        | "ResourceQuota" => EditFormSubTab::General,
+        "LimitRange" => EditFormSubTab::Limits,
+        "MutatingWebhookConfiguration" | "ValidatingWebhookConfiguration" => {
+            EditFormSubTab::Webhooks
+        }
         "Pod" => EditFormSubTab::Metadata,
         _ => EditFormSubTab::Data,
     }
@@ -631,7 +641,14 @@ pub fn collect_form_input_specs(form: &EditFormModel) -> Vec<(String, String, &'
             let _ = crate::views::edit_workloads::collect_workload_input_specs(other, &mut specs)
                 || crate::views::edit_network::collect_network_input_specs(other, &mut specs)
                 || crate::views::edit_node::collect_node_input_specs(other, &mut specs)
-                || crate::views::edit_hpa::collect_hpa_input_specs(other, &mut specs);
+                || crate::views::edit_hpa::collect_hpa_input_specs(other, &mut specs)
+                || crate::views::edit_network_policy::collect_network_policy_input_specs(
+                    other, &mut specs,
+                )
+                || crate::views::edit_quota::collect_quota_input_specs(other, &mut specs)
+                || crate::views::edit_admission_webhook::collect_webhook_input_specs(
+                    other, &mut specs,
+                );
         }
     }
     specs
@@ -720,6 +737,14 @@ pub fn apply_input_value_to_form(form: &mut EditFormModel, field_id: &str, value
         }
         (other @ EditFormModel::HorizontalPodAutoscaler(_), _) => {
             crate::views::edit_hpa::apply_hpa_input_value(other, field_id, value);
+        }
+        (other @ EditFormModel::NetworkPolicy(_), _) => {
+            crate::views::edit_network_policy::apply_network_policy_input_value(
+                other, field_id, value,
+            );
+        }
+        (other @ EditFormModel::AdmissionWebhook(_), _) => {
+            crate::views::edit_admission_webhook::apply_webhook_input_value(other, field_id, value);
         }
         (other, _) => {
             crate::views::edit_workloads::apply_workload_input_value(other, field_id, value);
@@ -1601,6 +1626,21 @@ fn render_form_mode_body(
                 session, other, inputs, disabled, theme, callbacks,
             )
         })
+        .or_else(|| {
+            crate::views::edit_network_policy::render_network_policy_form_body(
+                session, other, inputs, disabled, theme, callbacks,
+            )
+        })
+        .or_else(|| {
+            crate::views::edit_quota::render_quota_form_body(
+                session, other, inputs, disabled, theme, callbacks,
+            )
+        })
+        .or_else(|| {
+            crate::views::edit_admission_webhook::render_webhook_form_body(
+                session, other, inputs, disabled, theme, callbacks,
+            )
+        })
         .unwrap_or_else(|| div().into_any_element()),
     };
 
@@ -1957,7 +1997,7 @@ pub(crate) fn render_metadata_kv_sections(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_kv_editor_section(
-    group: &'static str,
+    group: &str,
     title: &'static str,
     add_label: &'static str,
     entries: &[KeyValueEntry],
@@ -1978,6 +2018,7 @@ pub(crate) fn render_kv_editor_section(
             let key_id = format!("kv:{group}:{idx}:key");
             let val_id = format!("kv:{group}:{idx}:value");
             let mutate = Rc::clone(on_mutate_form);
+            let group_for_remove = group.to_string();
             rows = rows.child(
                 div()
                     .w_full()
@@ -2006,9 +2047,10 @@ pub(crate) fn render_kv_editor_section(
                             .small()
                             .disabled(disabled)
                             .on_click(move |_, window, cx| {
+                                let g = group_for_remove.clone();
                                 mutate(
                                     Box::new(move |model| {
-                                        remove_kv_entry(model, group, idx);
+                                        remove_kv_entry(model, &g, idx);
                                     }),
                                     true,
                                     window,
@@ -2022,6 +2064,7 @@ pub(crate) fn render_kv_editor_section(
     }
 
     let add_mutate = Rc::clone(on_mutate_form);
+    let group_for_add = group.to_string();
     div()
         .w_full()
         .p_4()
@@ -2047,9 +2090,10 @@ pub(crate) fn render_kv_editor_section(
                         .small()
                         .disabled(disabled)
                         .on_click(move |_, window, cx| {
+                            let g = group_for_add.clone();
                             add_mutate(
                                 Box::new(move |model| {
-                                    push_kv_entry(model, group);
+                                    push_kv_entry(model, &g);
                                 }),
                                 true,
                                 window,
@@ -2207,6 +2251,15 @@ fn kv_vec_mut<'a>(model: &'a mut EditFormModel, group: &str) -> Option<&'a mut V
         (other @ EditFormModel::HorizontalPodAutoscaler(_), _) => {
             crate::views::edit_hpa::hpa_kv_vec_mut(other, group)
         }
+        (other @ EditFormModel::NetworkPolicy(_), _) => {
+            crate::views::edit_network_policy::network_policy_kv_vec_mut(other, group)
+        }
+        (other @ (EditFormModel::ResourceQuota(_) | EditFormModel::LimitRange(_)), _) => {
+            crate::views::edit_quota::quota_kv_vec_mut(other, group)
+        }
+        (other @ EditFormModel::AdmissionWebhook(_), _) => {
+            crate::views::edit_admission_webhook::webhook_kv_vec_mut(other, group)
+        }
         (other, _) => crate::views::edit_workloads::workload_kv_vec_mut(other, group),
     }
 }
@@ -2236,6 +2289,9 @@ fn list_vec_mut<'a>(model: &'a mut EditFormModel, group: &str) -> Option<&'a mut
         (EditFormModel::StorageClass(sc), "mount_options") => Some(&mut sc.mount_options),
         (other @ EditFormModel::Service(_), _) => {
             crate::views::edit_network::network_list_vec_mut(other, group)
+        }
+        (other @ EditFormModel::NetworkPolicy(_), _) => {
+            crate::views::edit_network_policy::network_policy_list_vec_mut(other, group)
         }
         (other, _) => crate::views::edit_workloads::workload_list_vec_mut(other, group),
     }
