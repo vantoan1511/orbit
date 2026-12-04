@@ -9,8 +9,8 @@ use gpui::{
 };
 
 use crate::components::{
-    CommandPaletteKeyResult, ConfirmDialogKeyResult, PortForwardModalKeyResult,
-    WorkloadActionDialogState, WorkloadActionModalKeyResult, build_command_palette_items,
+    ConfirmDialogKeyResult, PortForwardModalKeyResult, WorkloadActionDialogState,
+    WorkloadActionModalKeyResult, focus_text_input,
 };
 use crate::state::AddClusterKeyResult;
 use crate::{OpenCommandPalette, OrbitShell};
@@ -83,16 +83,17 @@ impl ShellDialogHostView {
 }
 
 impl Render for ShellDialogHostView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = self
             .shell
-            .update(cx, |shell, cx| shell.render_dialog_content(self.kind, window, cx));
+            .update(cx, |shell, cx| shell.render_dialog_content(self.kind, cx));
         let Some(content) = content else {
             return div().into_any_element();
         };
 
         let shell_for_key = self.shell.clone();
         let shell_for_action = self.shell.clone();
+        let shell_for_nav = self.shell.clone();
         let kind = self.kind;
 
         div()
@@ -103,6 +104,24 @@ impl Render for ShellDialogHostView {
                 el.on_action(move |_: &OpenCommandPalette, window, cx| {
                     shell_for_action.update(cx, |shell, cx| {
                         shell.close_command_palette(window, cx);
+                    });
+                })
+                .capture_key_down(move |event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.modifiers.control
+                        || event.keystroke.modifiers.alt
+                        || event.keystroke.modifiers.platform
+                    {
+                        return;
+                    }
+                    let delta = match event.keystroke.key.to_ascii_lowercase().as_str() {
+                        "down" => 1,
+                        "up" => -1,
+                        _ => return,
+                    };
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    shell_for_nav.update(cx, |shell, cx| {
+                        shell.move_command_palette_selection(delta, cx);
                     });
                 })
             })
@@ -182,7 +201,6 @@ impl OrbitShell {
     pub(crate) fn render_dialog_content(
         &self,
         kind: ActiveShellDialog,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         match kind {
@@ -190,7 +208,7 @@ impl OrbitShell {
             ActiveShellDialog::PortForward => self.render_port_forward_modal_overlay(cx),
             ActiveShellDialog::PendingEditClose => self.render_pending_edit_close_overlay(cx),
             ActiveShellDialog::WorkloadAction => self.render_workload_action_modal_overlay(cx),
-            ActiveShellDialog::CommandPalette => self.render_command_palette_overlay_view(window, cx),
+            ActiveShellDialog::CommandPalette => self.render_command_palette_overlay_view(cx),
         }
     }
 
@@ -228,7 +246,7 @@ impl OrbitShell {
                 self.handle_workload_action_dialog_key(&key, key_char, window, cx)
             }
             ActiveShellDialog::CommandPalette => {
-                self.handle_command_palette_dialog_key(&key, key_char, window, cx)
+                // Text editing and Enter are owned by the gpui-kit Input; Up/Down by capture_key_down.
             }
         }
     }
@@ -332,40 +350,6 @@ impl OrbitShell {
         }
     }
 
-    fn handle_command_palette_dialog_key(
-        &mut self,
-        key: &str,
-        key_char: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.command_palette.is_open {
-            return;
-        }
-        let catalog = build_command_palette_items(
-            &self.state.clusters,
-            self.state.active_cluster_id.as_deref(),
-            &self.resources.namespaces,
-            self.tabs.active_view(),
-        );
-        let filtered = self.command_palette.filter_items(&catalog);
-        match self
-            .command_palette
-            .handle_key_input(key, key_char, filtered.len())
-        {
-            CommandPaletteKeyResult::Close => {
-                self.dismiss_dialog_state(ActiveShellDialog::CommandPalette, window, cx);
-            }
-            CommandPaletteKeyResult::Execute(idx) => {
-                if let Some(item) = filtered.get(idx) {
-                    self.execute_command_palette_action(item.action.clone(), window, cx);
-                }
-            }
-            CommandPaletteKeyResult::Handled => cx.notify(),
-            CommandPaletteKeyResult::Ignored => {}
-        }
-    }
-
     fn focus_initial_dialog_target(
         &self,
         kind: ActiveShellDialog,
@@ -374,7 +358,7 @@ impl OrbitShell {
     ) {
         match kind {
             ActiveShellDialog::CommandPalette => {
-                self.command_palette_focus.focus(window, cx);
+                focus_text_input(&self.command_palette_search_input, window, cx);
             }
             ActiveShellDialog::PortForward => {
                 if let Some(modal) = &self.port_forward_modal {

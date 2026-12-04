@@ -1,19 +1,20 @@
 use std::rc::Rc;
 
+use gpui::component::input::InputState;
 use gpui::{
-    AnyElement, App, FocusHandle, FontWeight, MouseButton, SharedString, Window, div, prelude::*,
-    px,
+    AnyElement, App, Entity, FontWeight, MouseButton, ScrollHandle, SharedString, Window, div,
+    point, prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::ClusterInfo;
 
+use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::icons::render_icon;
 use crate::navigation::WorkspaceView;
 use crate::state::NamespaceFilterState;
 use crate::theme::{OrbitTheme, apply_text_step};
 
 pub type CommandPaletteActionCallback = Rc<dyn Fn(CommandPaletteAction, &mut Window, &mut App)>;
-pub type CommandPaletteVoidCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandPaletteCategory {
@@ -74,6 +75,7 @@ pub struct CommandPaletteState {
     pub is_open: bool,
     pub query: String,
     pub selected_index: usize,
+    pub scroll_handle: ScrollHandle,
 }
 
 impl CommandPaletteState {
@@ -81,12 +83,14 @@ impl CommandPaletteState {
         self.is_open = true;
         self.query.clear();
         self.selected_index = 0;
+        self.scroll_handle.set_offset(point(px(0.0), px(0.0)));
     }
 
     pub fn close(&mut self) {
         self.is_open = false;
         self.query.clear();
         self.selected_index = 0;
+        self.scroll_handle.set_offset(point(px(0.0), px(0.0)));
     }
 
     pub fn toggle(&mut self) -> bool {
@@ -99,9 +103,35 @@ impl CommandPaletteState {
         }
     }
 
-    pub fn clear_query(&mut self) {
-        self.query.clear();
-        self.selected_index = 0;
+    pub fn set_query(&mut self, query: String) {
+        if self.query != query {
+            self.query = query;
+            self.selected_index = 0;
+            self.scroll_handle.set_offset(point(px(0.0), px(0.0)));
+        }
+    }
+
+    pub fn move_selection(&mut self, delta: isize, filtered_len: usize) {
+        if filtered_len == 0 {
+            self.selected_index = 0;
+            return;
+        }
+        let current = self.selected_index.min(filtered_len - 1) as isize;
+        self.selected_index = (current + delta).rem_euclid(filtered_len as isize) as usize;
+    }
+
+    pub fn scroll_to_selected(&self, filtered_items: &[CommandPaletteItem]) {
+        if filtered_items.is_empty() {
+            return;
+        }
+        let clamped = self.selected_index.min(filtered_items.len() - 1);
+        if clamped == 0 {
+            self.scroll_handle.set_offset(point(px(0.0), px(0.0)));
+            return;
+        }
+        if let Some(child_idx) = selected_result_child_index(filtered_items, clamped) {
+            self.scroll_handle.scroll_to_item(child_idx);
+        }
     }
 
     pub fn filter_items(&self, catalog: &[CommandPaletteItem]) -> Vec<CommandPaletteItem> {
@@ -439,62 +469,32 @@ pub fn build_command_palette_items(
     items
 }
 
-#[derive(Clone)]
-pub struct CommandPaletteCallbacks {
-    pub on_execute: CommandPaletteActionCallback,
-    pub on_clear_query: CommandPaletteVoidCallback,
+fn selected_result_child_index(
+    filtered_items: &[CommandPaletteItem],
+    clamped_index: usize,
+) -> Option<usize> {
+    let mut last_category: Option<CommandPaletteCategory> = None;
+    let mut child_idx = 0;
+    for (idx, item) in filtered_items.iter().enumerate() {
+        if last_category != Some(item.category) {
+            last_category = Some(item.category);
+            child_idx += 1;
+        }
+        if idx == clamped_index {
+            return Some(child_idx);
+        }
+        child_idx += 1;
+    }
+    None
 }
 
 pub fn render_command_palette_overlay(
     state: &CommandPaletteState,
     filtered_items: &[CommandPaletteItem],
     theme: &OrbitTheme,
-    focus_handle: &FocusHandle,
-    is_focused: bool,
-    callbacks: CommandPaletteCallbacks,
+    search_input: &Entity<InputState>,
+    on_execute: CommandPaletteActionCallback,
 ) -> AnyElement {
-    let CommandPaletteCallbacks {
-        on_execute,
-        on_clear_query,
-    } = callbacks;
-    let is_empty_query = state.query.is_empty();
-    let caret = || {
-        div()
-            .w(px(1.5))
-            .h(px(14.0))
-            .flex_shrink_0()
-            .bg(theme.accent.accent)
-    };
-
-    let search_text = if is_empty_query {
-        div()
-            .flex()
-            .items_center()
-            .gap_0p5()
-            .min_w_0()
-            .when(is_focused, |el| el.child(caret()))
-            .child(
-                apply_text_step(div(), theme.typography.size_sm)
-                    .text_color(theme.text.muted)
-                    .truncate()
-                    .child("Jump to views, clusters, namespaces, or actions..."),
-            )
-    } else {
-        div()
-            .flex()
-            .items_center()
-            .min_w_0()
-            .child(
-                apply_text_step(div(), theme.typography.size_sm)
-                    .text_color(theme.text.primary)
-                    .truncate()
-                    .child(state.query.clone()),
-            )
-            .when(is_focused, |el| el.child(caret()))
-    };
-
-    let card_focus = focus_handle.clone();
-    let input_focus = focus_handle.clone();
     let clamped_selected = if filtered_items.is_empty() {
         0
     } else {
@@ -505,6 +505,7 @@ pub fn render_command_palette_overlay(
         .id("command-palette-results")
         .max_h(px(360.0))
         .overflow_y_scroll()
+        .track_scroll(&state.scroll_handle)
         .flex()
         .flex_col()
         .gap_0p5()
@@ -634,58 +635,19 @@ pub fn render_command_palette_overlay(
         .flex()
         .flex_col()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            card_focus.focus(window, cx);
-        })
         .child(
             div()
                 .id("command-palette-input")
-                .track_focus(focus_handle)
-                .px_3p5()
-                .py_3()
+                .px_3()
+                .py_2()
                 .border_b_1()
                 .border_color(theme.border.default)
-                .flex()
-                .items_center()
-                .gap_2p5()
-                .cursor_text()
-                .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    input_focus.focus(window, cx);
-                })
-                .child(render_icon(
-                    Icon::Search,
-                    px(15.0),
-                    if is_focused {
-                        theme.accent.accent
-                    } else {
-                        theme.text.muted
-                    },
-                ))
-                .child(div().flex_1().min_w_0().child(search_text))
-                .when(!is_empty_query, |el| {
-                    el.child(
-                        div()
-                            .id("command-palette-clear-btn")
-                            .w(px(20.0))
-                            .h(px(20.0))
-                            .rounded(theme.style.radius_control)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.surface.bg_hover))
-                            .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                on_clear_query(window, cx);
-                            })
-                            .child(render_icon(Icon::X, px(12.0), theme.text.muted)),
-                    )
-                }),
+                .child(render_text_input(
+                    TextInputProps::new("command-palette-search-input", search_input)
+                        .prefix_icon(Icon::Search)
+                        .cleanable(true),
+                    theme,
+                )),
         )
         .child(list)
         .child(

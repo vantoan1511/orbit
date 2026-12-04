@@ -26,8 +26,8 @@ pub use add_cluster_modal::{
 };
 pub use checkbox::{CheckboxChangeCallback, CheckboxProps, render_checkbox};
 pub use command_palette::{
-    CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteCategory, CommandPaletteItem,
-    CommandPaletteKeyResult, CommandPaletteState, build_command_palette_items, fuzzy_match_score,
+    CommandPaletteAction, CommandPaletteCategory, CommandPaletteItem, CommandPaletteKeyResult,
+    CommandPaletteState, build_command_palette_items, fuzzy_match_score,
     render_command_palette_overlay,
 };
 pub use confirm_dialog::{

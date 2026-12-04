@@ -8742,6 +8742,7 @@ fn test_command_palette_opens_in_gpui_kit_dialog_layer_and_dismisses_on_escape(
 ) {
     use gpui::component::WindowExt as _;
     use gpui::component::theme::Theme as KitTheme;
+    use gpui::test::{TestEventExt as _, TestWindowExt as _};
 
     let (window, view, _rx) = open_inline_edit_test_shell(cx);
 
@@ -8771,17 +8772,30 @@ fn test_command_palette_opens_in_gpui_kit_dialog_layer_and_dismisses_on_escape(
                 let shell = view.read(cx);
                 assert!(shell.command_palette.is_open);
                 assert_eq!(shell.mounted_dialog, Some(ActiveShellDialog::CommandPalette));
+                assert!(
+                    text_input_focus_handle(&shell.command_palette_search_input, cx)
+                        .is_focused(window),
+                    "Command Palette gpui-kit Input should be focused on open"
+                );
             })
             .expect("window update");
     });
 
-    // Type query + navigate Down/Up inside the Dialog layer
+    // Type query via gpui-kit Input and edit with backspace
     cx.update(|cx| {
         window
             .update(cx, |_, window, cx| {
-                let mut key_p = gpui::Keystroke::parse("p").expect("keystroke");
-                key_p.key_char = Some("p".to_string());
-                window.dispatch_keystroke(key_p, cx);
+                window.input("po", cx);
+                window.key_down("backspace", false, cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    // Navigate Down inside the Dialog layer while gpui-kit Input is focused
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
                 window.dispatch_keystroke(gpui::Keystroke::parse("down").expect("keystroke"), cx);
             })
             .expect("window update");
@@ -8791,10 +8805,14 @@ fn test_command_palette_opens_in_gpui_kit_dialog_layer_and_dismisses_on_escape(
     cx.update(|cx| {
         let shell = view.read(cx);
         assert_eq!(shell.command_palette.query, "p");
+        assert_eq!(
+            shell.command_palette_search_input.read(cx).value().as_ref(),
+            "p"
+        );
         assert_eq!(shell.command_palette.selected_index, 1);
     });
 
-    // Escape dismisses both OrbitShell state and gpui-kit Dialog layer
+    // Escape dismisses both OrbitShell state and gpui-kit Dialog layer, clearing the Input
     cx.update(|cx| {
         window
             .update(cx, |_, window, cx| {
@@ -8807,11 +8825,86 @@ fn test_command_palette_opens_in_gpui_kit_dialog_layer_and_dismisses_on_escape(
     cx.update(|cx| {
         window
             .update(cx, |_, window, cx| {
-                assert!(!view.read(cx).command_palette.is_open);
-                assert_eq!(view.read(cx).mounted_dialog, None);
+                let shell = view.read(cx);
+                assert!(!shell.command_palette.is_open);
+                assert_eq!(shell.mounted_dialog, None);
+                assert_eq!(
+                    shell.command_palette_search_input.read(cx).value().as_ref(),
+                    ""
+                );
                 assert!(!window.has_active_dialog(cx));
             })
             .expect("window update");
+    });
+}
+
+#[gpui::test]
+fn test_command_palette_arrow_navigation_scrolls_selection_into_view(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.toggle_command_palette(window, cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let initial_y = view.read(cx).command_palette.scroll_handle.offset().y;
+        assert_eq!(initial_y, gpui::px(0.0));
+    });
+
+    // Move Down past the visible 360px results viewport (20 items)
+    for _ in 0..20 {
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    window
+                        .dispatch_keystroke(gpui::Keystroke::parse("down").expect("keystroke"), cx);
+                })
+                .expect("window update");
+        });
+        cx.run_until_parked();
+    }
+
+    cx.update(|cx| {
+        let shell = view.read(cx);
+        assert_eq!(shell.command_palette.selected_index, 20);
+        let scrolled_y = shell.command_palette.scroll_handle.offset().y;
+        assert!(
+            scrolled_y < gpui::px(0.0),
+            "Results list should scroll down when selection moves out of viewport, got y={scrolled_y:?}"
+        );
+    });
+
+    // Wrapping/navigating back to index 0 scrolls back to top
+    for _ in 0..20 {
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    window
+                        .dispatch_keystroke(gpui::Keystroke::parse("up").expect("keystroke"), cx);
+                })
+                .expect("window update");
+        });
+        cx.run_until_parked();
+    }
+
+    cx.update(|cx| {
+        let shell = view.read(cx);
+        assert_eq!(shell.command_palette.selected_index, 0);
+        let top_y = shell.command_palette.scroll_handle.offset().y;
+        assert_eq!(
+            top_y,
+            gpui::px(0.0),
+            "Results list should scroll back to top when returning to first item"
+        );
     });
 }
 
