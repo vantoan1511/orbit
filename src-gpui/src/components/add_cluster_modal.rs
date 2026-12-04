@@ -168,25 +168,15 @@ pub fn render_add_cluster_modal(
     theme: &OrbitTheme,
     callbacks: &AddClusterModalCallbacks,
 ) -> AnyElement {
-    let on_close_backdrop = callbacks.on_close.clone();
     let on_close_btn = callbacks.on_close.clone();
 
-    let modal_card = theme
-        .style_card(div())
+    div()
         .id("add-cluster-modal-card")
-        .w(px(640.0))
+        .w_full()
         .max_h(px(760.0))
-        .bg(theme.surface.bg_card)
-        .border_1()
-        .border_color(theme.border.strong)
-        .shadow_lg()
         .flex()
         .flex_col()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-        })
         // Header
         .child(
             div()
@@ -255,22 +245,7 @@ pub fn render_add_cluster_modal(
                 .child(render_customization_section(state, inputs, theme, callbacks)),
         )
         // Footer
-        .child(render_modal_footer(state, theme, callbacks));
-
-    div()
-        .id("add-cluster-modal-backdrop")
-        .absolute()
-        .inset_0()
-        .bg(theme.surface.overlay_bg)
-        .flex()
-        .items_center()
-        .justify_center()
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            on_close_backdrop(window, cx);
-        })
-        .child(modal_card)
+        .child(render_modal_footer(state, theme, callbacks))
         .into_any_element()
 }
 

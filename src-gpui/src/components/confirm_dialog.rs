@@ -159,21 +159,12 @@ pub fn render_confirm_dialog(
     let is_typed_match = state.is_typed_match();
     let has_typed_input = !state.typed_confirmation.is_empty();
 
-    theme
-        .style_card(div())
+    div()
         .id("workload-confirm-modal-card")
-        .w(px(420.0))
-        .bg(theme.surface.bg_card)
-        .border_1()
-        .border_color(theme.border.strong)
-        .shadow_lg()
+        .w_full()
         .flex()
         .flex_col()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-        })
         .child(render_dialog_header(
             state.spec.icon,
             header_icon_color,

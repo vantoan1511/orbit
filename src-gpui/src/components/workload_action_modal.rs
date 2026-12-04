@@ -400,37 +400,20 @@ pub fn render_workload_action_modal(
     theme: &OrbitTheme,
     callbacks: &WorkloadActionModalCallbacks,
 ) -> Option<AnyElement> {
-    let card = match &state.dialog {
-        WorkloadActionDialogState::Closed => return None,
-        WorkloadActionDialogState::Scale(scale) => render_scale_modal_card(scale, theme, callbacks),
-        WorkloadActionDialogState::Confirm(confirm) => render_confirm_dialog(
+    match &state.dialog {
+        WorkloadActionDialogState::Closed => None,
+        WorkloadActionDialogState::Scale(scale) => {
+            Some(render_scale_modal_card(scale, theme, callbacks))
+        }
+        WorkloadActionDialogState::Confirm(confirm) => Some(render_confirm_dialog(
             &confirm.dialog,
             theme,
             &ConfirmDialogCallbacks {
                 on_close: callbacks.on_close.clone(),
                 on_submit: callbacks.on_submit.clone(),
             },
-        ),
-    };
-
-    let on_close_backdrop = callbacks.on_close.clone();
-    Some(
-        div()
-            .id("workload-action-modal-backdrop")
-            .absolute()
-            .inset_0()
-            .bg(theme.surface.overlay_bg)
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-                on_close_backdrop(window, cx);
-            })
-            .child(card)
-            .into_any_element(),
-    )
+        )),
+    }
 }
 
 fn render_scale_modal_card(
@@ -447,21 +430,12 @@ fn render_scale_modal_card(
     let is_zero = scale.is_scale_to_zero();
     let is_invalid = scale.parsed_replicas().is_none();
 
-    theme
-        .style_card(div())
+    div()
         .id("workload-scale-modal-card")
-        .w(px(420.0))
-        .bg(theme.surface.bg_card)
-        .border_1()
-        .border_color(theme.border.strong)
-        .shadow_lg()
+        .w_full()
         .flex()
         .flex_col()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-        })
         .child(render_dialog_header(
             Icon::SlidersHorizontal,
             if scale.is_danger() {

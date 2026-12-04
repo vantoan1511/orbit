@@ -443,7 +443,6 @@ pub fn build_command_palette_items(
 pub struct CommandPaletteCallbacks {
     pub on_execute: CommandPaletteActionCallback,
     pub on_clear_query: CommandPaletteVoidCallback,
-    pub on_close: CommandPaletteVoidCallback,
 }
 
 pub fn render_command_palette_overlay(
@@ -457,7 +456,6 @@ pub fn render_command_palette_overlay(
     let CommandPaletteCallbacks {
         on_execute,
         on_clear_query,
-        on_close,
     } = callbacks;
     let is_empty_query = state.query.is_empty();
     let caret = || {
@@ -630,14 +628,9 @@ pub fn render_command_palette_overlay(
         }
     }
 
-    let card = theme
-        .style_card(div())
+    div()
         .id("command-palette-card")
-        .w(px(560.0))
-        .bg(theme.surface.bg_card)
-        .border_1()
-        .border_color(theme.border.strong)
-        .shadow_lg()
+        .w_full()
         .flex()
         .flex_col()
         .overflow_hidden()
@@ -715,23 +708,7 @@ pub fn render_command_palette_overlay(
                         .text_color(theme.text.muted)
                         .child(format!("{} results", filtered_items.len())),
                 ),
-        );
-
-    div()
-        .id("command-palette-backdrop")
-        .absolute()
-        .inset_0()
-        .bg(theme.surface.overlay_bg)
-        .flex()
-        .justify_center()
-        .items_start()
-        .pt(px(72.0))
-        .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            on_close(window, cx);
-        })
-        .child(card)
+        )
         .into_any_element()
 }
 

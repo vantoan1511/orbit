@@ -477,7 +477,6 @@ pub fn render_port_forward_modal(
     theme: &OrbitTheme,
     callbacks: &PortForwardModalCallbacks,
 ) -> AnyElement {
-    let on_close_backdrop = callbacks.on_close.clone();
     let on_close_btn = callbacks.on_close.clone();
     let on_cancel_btn = callbacks.on_close.clone();
     let on_submit_btn = callbacks.on_submit.clone();
@@ -610,21 +609,12 @@ pub fn render_port_forward_modal(
             )
         });
 
-    let card = theme
-        .style_card(div())
+    div()
         .id("port-forward-modal-card")
-        .w(px(460.0))
-        .bg(theme.surface.bg_card)
-        .border_1()
-        .border_color(theme.border.strong)
-        .shadow_lg()
+        .w_full()
         .flex()
         .flex_col()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-        })
         .child(
             div()
                 .px_5()
@@ -733,22 +723,7 @@ pub fn render_port_forward_modal(
                             "Start Forward"
                         }),
                 ),
-        );
-
-    div()
-        .id("port-forward-modal-backdrop")
-        .absolute()
-        .inset_0()
-        .bg(theme.surface.overlay_bg)
-        .flex()
-        .items_center()
-        .justify_center()
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            on_close_backdrop(window, cx);
-        })
-        .child(card)
+        )
         .into_any_element()
 }
 

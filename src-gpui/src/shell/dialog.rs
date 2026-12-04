@@ -1,0 +1,486 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::component::WindowExt as _;
+use gpui::component::dialog::Dialog;
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Window, div,
+    prelude::*, px,
+};
+
+use crate::components::{
+    CommandPaletteKeyResult, ConfirmDialogKeyResult, PortForwardModalKeyResult,
+    WorkloadActionDialogState, WorkloadActionModalKeyResult, build_command_palette_items,
+};
+use crate::state::AddClusterKeyResult;
+use crate::{OpenCommandPalette, OrbitShell};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveShellDialog {
+    AddCluster,
+    PortForward,
+    PendingEditClose,
+    WorkloadAction,
+    CommandPalette,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShellDialogLayoutSpec {
+    pub width_px: f32,
+    pub centered: bool,
+    pub margin_top_px: Option<f32>,
+}
+
+pub fn dialog_layout_spec(kind: ActiveShellDialog) -> ShellDialogLayoutSpec {
+    match kind {
+        ActiveShellDialog::AddCluster => ShellDialogLayoutSpec {
+            width_px: 640.0,
+            centered: true,
+            margin_top_px: None,
+        },
+        ActiveShellDialog::PortForward => ShellDialogLayoutSpec {
+            width_px: 460.0,
+            centered: true,
+            margin_top_px: None,
+        },
+        ActiveShellDialog::PendingEditClose | ActiveShellDialog::WorkloadAction => {
+            ShellDialogLayoutSpec {
+                width_px: 420.0,
+                centered: true,
+                margin_top_px: None,
+            }
+        }
+        ActiveShellDialog::CommandPalette => ShellDialogLayoutSpec {
+            width_px: 560.0,
+            centered: false,
+            margin_top_px: Some(72.0),
+        },
+    }
+}
+
+pub struct ShellDialogHostView {
+    shell: Entity<OrbitShell>,
+    kind: ActiveShellDialog,
+    focus_handle: FocusHandle,
+    _shell_obs: Subscription,
+}
+
+impl ShellDialogHostView {
+    pub fn new(
+        shell: Entity<OrbitShell>,
+        kind: ActiveShellDialog,
+        focus_handle: FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let _shell_obs = cx.observe(&shell, |_, _, cx| cx.notify());
+        Self {
+            shell,
+            kind,
+            focus_handle,
+            _shell_obs,
+        }
+    }
+}
+
+impl Render for ShellDialogHostView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = self
+            .shell
+            .update(cx, |shell, cx| shell.render_dialog_content(self.kind, window, cx));
+        let Some(content) = content else {
+            return div().into_any_element();
+        };
+
+        let shell_for_key = self.shell.clone();
+        let shell_for_action = self.shell.clone();
+        let kind = self.kind;
+
+        div()
+            .id("shell-dialog-host")
+            .w_full()
+            .track_focus(&self.focus_handle)
+            .when(kind == ActiveShellDialog::CommandPalette, |el| {
+                el.on_action(move |_: &OpenCommandPalette, window, cx| {
+                    shell_for_action.update(cx, |shell, cx| {
+                        shell.close_command_palette(window, cx);
+                    });
+                })
+            })
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                shell_for_key.update(cx, |shell, cx| {
+                    shell.handle_dialog_key_down(kind, event, window, cx);
+                });
+            })
+            .child(content)
+            .into_any_element()
+    }
+}
+
+impl OrbitShell {
+    pub(crate) fn desired_active_dialog(&self) -> Option<ActiveShellDialog> {
+        if self.add_cluster.is_open {
+            Some(ActiveShellDialog::AddCluster)
+        } else if self.port_forward_modal.is_some() {
+            Some(ActiveShellDialog::PortForward)
+        } else if self.pending_edit_close.is_some() {
+            Some(ActiveShellDialog::PendingEditClose)
+        } else if self.workload_action_modal.is_open() {
+            Some(ActiveShellDialog::WorkloadAction)
+        } else if self.command_palette.is_open {
+            Some(ActiveShellDialog::CommandPalette)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn can_dismiss_dialog(&self, kind: ActiveShellDialog) -> bool {
+        match kind {
+            ActiveShellDialog::AddCluster => !self.add_cluster.is_submitting,
+            ActiveShellDialog::PortForward => {
+                !self.port_forward_modal.as_ref().is_some_and(|m| m.submitting)
+            }
+            ActiveShellDialog::PendingEditClose => !self
+                .pending_edit_close
+                .as_ref()
+                .is_some_and(|(_, d)| d.submitting),
+            ActiveShellDialog::WorkloadAction => match &self.workload_action_modal.dialog {
+                WorkloadActionDialogState::Closed => true,
+                WorkloadActionDialogState::Scale(scale) => !scale.submitting,
+                WorkloadActionDialogState::Confirm(confirm) => !confirm.dialog.submitting,
+            },
+            ActiveShellDialog::CommandPalette => true,
+        }
+    }
+
+    pub(crate) fn dismiss_dialog_state(
+        &mut self,
+        kind: ActiveShellDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match kind {
+            ActiveShellDialog::AddCluster => self.close_add_cluster_modal(window, cx),
+            ActiveShellDialog::PortForward => {
+                self.close_port_forward_modal();
+                self.focus_handle.focus(window, cx);
+                cx.notify();
+            }
+            ActiveShellDialog::PendingEditClose => {
+                self.pending_edit_close = None;
+                self.focus_handle.focus(window, cx);
+                cx.notify();
+            }
+            ActiveShellDialog::WorkloadAction => {
+                self.workload_action_modal.close();
+                self.focus_handle.focus(window, cx);
+                cx.notify();
+            }
+            ActiveShellDialog::CommandPalette => self.close_command_palette(window, cx),
+        }
+    }
+
+    pub(crate) fn render_dialog_content(
+        &self,
+        kind: ActiveShellDialog,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        match kind {
+            ActiveShellDialog::AddCluster => self.render_add_cluster_modal_overlay(cx),
+            ActiveShellDialog::PortForward => self.render_port_forward_modal_overlay(cx),
+            ActiveShellDialog::PendingEditClose => self.render_pending_edit_close_overlay(cx),
+            ActiveShellDialog::WorkloadAction => self.render_workload_action_modal_overlay(cx),
+            ActiveShellDialog::CommandPalette => self.render_command_palette_overlay_view(window, cx),
+        }
+    }
+
+    pub(crate) fn handle_dialog_key_down(
+        &mut self,
+        kind: ActiveShellDialog,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.modifiers.control
+            || event.keystroke.modifiers.alt
+            || event.keystroke.modifiers.platform
+        {
+            return;
+        }
+        let key = event.keystroke.key.to_ascii_lowercase();
+        if key == "escape" {
+            // Let gpui-kit Dialog's Cancel action handle Escape (enforcing can_dismiss_dialog).
+            return;
+        }
+        let key_char = event.keystroke.key_char.as_deref();
+
+        match kind {
+            ActiveShellDialog::AddCluster => {
+                self.handle_add_cluster_dialog_key(&key, event.keystroke.modifiers.shift, window, cx)
+            }
+            ActiveShellDialog::PortForward => {
+                self.handle_port_forward_dialog_key(&key, key_char, window, cx)
+            }
+            ActiveShellDialog::PendingEditClose => {
+                self.handle_pending_edit_close_dialog_key(&key, key_char, window, cx)
+            }
+            ActiveShellDialog::WorkloadAction => {
+                self.handle_workload_action_dialog_key(&key, key_char, window, cx)
+            }
+            ActiveShellDialog::CommandPalette => {
+                self.handle_command_palette_dialog_key(&key, key_char, window, cx)
+            }
+        }
+    }
+
+    fn handle_add_cluster_dialog_key(
+        &mut self,
+        key: &str,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.add_cluster.is_open {
+            return;
+        }
+        match self.add_cluster.handle_key_input(key, shift) {
+            AddClusterKeyResult::CloseModal => {
+                self.dismiss_dialog_state(ActiveShellDialog::AddCluster, window, cx);
+            }
+            AddClusterKeyResult::Submit => self.submit_add_cluster(cx),
+            AddClusterKeyResult::Consumed => {
+                if key == "tab"
+                    && let (Some(field), Some(inputs)) =
+                        (self.add_cluster.focused_field, &self.add_cluster_inputs)
+                {
+                    inputs.focus_field(field, window, cx);
+                }
+                cx.notify();
+            }
+            AddClusterKeyResult::Ignored => {}
+        }
+    }
+
+    fn handle_port_forward_dialog_key(
+        &mut self,
+        key: &str,
+        key_char: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let res = self
+            .port_forward_modal
+            .as_mut()
+            .map(|m| m.handle_key_input(key, key_char))
+            .unwrap_or(PortForwardModalKeyResult::Ignored);
+        match res {
+            PortForwardModalKeyResult::Cancel => {
+                self.dismiss_dialog_state(ActiveShellDialog::PortForward, window, cx);
+            }
+            PortForwardModalKeyResult::Submit => self.submit_port_forward_modal(cx),
+            PortForwardModalKeyResult::Handled => {
+                if key == "tab"
+                    && let Some(field) = self.port_forward_modal.as_ref().map(|m| m.active_field)
+                {
+                    self.focus_port_forward_field(field, window, cx);
+                }
+                cx.notify();
+            }
+            PortForwardModalKeyResult::Ignored => {}
+        }
+    }
+
+    fn handle_pending_edit_close_dialog_key(
+        &mut self,
+        key: &str,
+        key_char: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let res = self
+            .pending_edit_close
+            .as_mut()
+            .map(|(_, d)| d.handle_key_input(key, key_char))
+            .unwrap_or(ConfirmDialogKeyResult::Ignored);
+        match res {
+            ConfirmDialogKeyResult::Cancel => {
+                self.dismiss_dialog_state(ActiveShellDialog::PendingEditClose, window, cx);
+            }
+            ConfirmDialogKeyResult::Submit => self.confirm_pending_edit_close(cx),
+            ConfirmDialogKeyResult::Handled => cx.notify(),
+            ConfirmDialogKeyResult::Ignored => {}
+        }
+    }
+
+    fn handle_workload_action_dialog_key(
+        &mut self,
+        key: &str,
+        key_char: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.workload_action_modal.is_open() {
+            return;
+        }
+        match self.workload_action_modal.handle_key_input(key, key_char) {
+            WorkloadActionModalKeyResult::Cancel => {
+                self.dismiss_dialog_state(ActiveShellDialog::WorkloadAction, window, cx);
+            }
+            WorkloadActionModalKeyResult::Submit => self.submit_workload_action_modal(cx),
+            WorkloadActionModalKeyResult::Handled => cx.notify(),
+            WorkloadActionModalKeyResult::Ignored => {}
+        }
+    }
+
+    fn handle_command_palette_dialog_key(
+        &mut self,
+        key: &str,
+        key_char: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.command_palette.is_open {
+            return;
+        }
+        let catalog = build_command_palette_items(
+            &self.state.clusters,
+            self.state.active_cluster_id.as_deref(),
+            &self.resources.namespaces,
+            self.tabs.active_view(),
+        );
+        let filtered = self.command_palette.filter_items(&catalog);
+        match self
+            .command_palette
+            .handle_key_input(key, key_char, filtered.len())
+        {
+            CommandPaletteKeyResult::Close => {
+                self.dismiss_dialog_state(ActiveShellDialog::CommandPalette, window, cx);
+            }
+            CommandPaletteKeyResult::Execute(idx) => {
+                if let Some(item) = filtered.get(idx) {
+                    self.execute_command_palette_action(item.action.clone(), window, cx);
+                }
+            }
+            CommandPaletteKeyResult::Handled => cx.notify(),
+            CommandPaletteKeyResult::Ignored => {}
+        }
+    }
+
+    fn focus_initial_dialog_target(
+        &self,
+        kind: ActiveShellDialog,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        match kind {
+            ActiveShellDialog::CommandPalette => {
+                self.command_palette_focus.focus(window, cx);
+            }
+            ActiveShellDialog::PortForward => {
+                if let Some(modal) = &self.port_forward_modal {
+                    self.focus_port_forward_field(modal.active_field, window, cx);
+                } else {
+                    self.dialog_focus_handle.focus(window, cx);
+                }
+            }
+            ActiveShellDialog::AddCluster
+            | ActiveShellDialog::PendingEditClose
+            | ActiveShellDialog::WorkloadAction => {
+                self.dialog_focus_handle.focus(window, cx);
+            }
+        }
+    }
+
+    pub(crate) fn sync_window_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.root::<gpui::base::Root>().is_none() {
+            return;
+        }
+
+        let desired = self.desired_active_dialog();
+        if desired == self.mounted_dialog {
+            return;
+        }
+
+        let had_previous = self.mounted_dialog.is_some();
+        let Some(kind) = desired else {
+            self.mounted_dialog = None;
+            window.defer(cx, |window, cx| {
+                if window.has_active_dialog(cx) {
+                    window.close_dialog(cx);
+                }
+            });
+            return;
+        };
+
+        self.mounted_dialog = Some(kind);
+        let shell_entity = cx.entity().clone();
+        let host_focus = self.dialog_focus_handle.clone();
+        let host_view =
+            cx.new(|cx| ShellDialogHostView::new(shell_entity.clone(), kind, host_focus, cx));
+
+        window.defer(cx, move |window, cx| {
+            if shell_entity.read(cx).mounted_dialog != Some(kind) {
+                return;
+            }
+            if had_previous && window.has_active_dialog(cx) {
+                window.close_dialog(cx);
+            }
+
+            let initial_focus = Rc::new(Cell::new(true));
+            window.open_dialog(cx, move |dialog, window, cx| {
+                if initial_focus.replace(false) {
+                    shell_entity.update(cx, |shell, cx| {
+                        shell.focus_initial_dialog_target(kind, window, cx);
+                    });
+                }
+                configure_shell_dialog(dialog, kind, &shell_entity, &host_view)
+            });
+        });
+    }
+}
+
+fn configure_shell_dialog(
+    dialog: Dialog,
+    kind: ActiveShellDialog,
+    shell_entity: &Entity<OrbitShell>,
+    host_view: &Entity<ShellDialogHostView>,
+) -> Dialog {
+    let spec = dialog_layout_spec(kind);
+    let shell_cancel = shell_entity.clone();
+    let shell_close = shell_entity.clone();
+
+    let mut dialog = dialog
+        .p_0()
+        .close_button(false)
+        .width(px(spec.width_px))
+        .overlay(true)
+        .overlay_closable(true)
+        .keyboard(true)
+        .on_ok(|_, _, _| false)
+        .on_cancel(move |_, window, cx| {
+            shell_cancel.update(cx, |shell, cx| {
+                if !shell.can_dismiss_dialog(kind) {
+                    return false;
+                }
+                shell.dismiss_dialog_state(kind, window, cx);
+                shell.mounted_dialog = None;
+                true
+            })
+        })
+        .on_close(move |_, window, cx| {
+            shell_close.update(cx, |shell, cx| {
+                if shell.mounted_dialog == Some(kind) {
+                    shell.dismiss_dialog_state(kind, window, cx);
+                    shell.mounted_dialog = None;
+                }
+            });
+        })
+        .child(host_view.clone());
+
+    if spec.centered {
+        dialog = dialog.centered();
+    } else if let Some(top) = spec.margin_top_px {
+        dialog = dialog.margin_top(px(top));
+    }
+    dialog
+}
