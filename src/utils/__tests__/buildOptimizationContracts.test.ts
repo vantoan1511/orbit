@@ -123,7 +123,7 @@ function normalizeNeeds(needs: string | string[] | undefined): string[] {
 }
 
 describe('GitHub Actions CI & Release Workflow Optimization Contracts', () => {
-  it('.github/workflows/ci.yml defines path-aware parallel frontend & rust jobs with dependency warming and sidecar artifact handoff', () => {
+  it('.github/workflows/ci.yml defines path-aware parallel frontend & rust jobs with dependency warming and stubbed sidecar parallelism', () => {
     const ci = readYaml<GitHubWorkflow>('.github/workflows/ci.yml')
     const jobs = ci.jobs ?? {}
 
@@ -133,16 +133,26 @@ describe('GitHub Actions CI & Release Workflow Optimization Contracts', () => {
     assert.equal(shiftLeft['runs-on'], 'ubuntu-latest')
     assert.deepEqual(normalizeNeeds(shiftLeft.needs), [])
 
-    // changes job: dorny/paths-filter@v3 with frontend and rust outputs
+    // changes job: conditional push checkout + dorny/paths-filter@v3 with frontend and rust outputs
     const changes = jobs.changes
     assert.ok(changes, 'ci.yml must define a changes job')
     assert.equal(changes['runs-on'], 'ubuntu-latest')
     assert.deepEqual(normalizeNeeds(changes.needs), [])
     assert.ok(changes.outputs?.frontend, 'changes job must expose frontend output')
     assert.ok(changes.outputs?.rust, 'changes job must expose rust output')
-    const filterStep = (changes.steps ?? []).find((s) => s.uses === 'dorny/paths-filter@v3')
-    assert.ok(filterStep, 'changes job must use dorny/paths-filter@v3')
-    assert.match(String(filterStep.if ?? ''), /github\.event_name\s*==\s*'pull_request'/)
+    const changesSteps = changes.steps ?? []
+    const checkoutIdx = changesSteps.findIndex((s) => s.uses === 'actions/checkout@v4')
+    assert.ok(checkoutIdx !== -1, 'changes job must checkout repo for push path filtering')
+    const checkoutStep = changesSteps[checkoutIdx]
+    assert.match(String(checkoutStep.if ?? ''), /github\.event_name\s*==\s*'push'/)
+    assert.equal(checkoutStep.with?.['fetch-depth'], 0)
+    const filterIdx = changesSteps.findIndex((s) => s.uses === 'dorny/paths-filter@v3')
+    assert.ok(filterIdx > checkoutIdx, 'changes job must run dorny/paths-filter@v3 after checkout')
+    const filterStep = changesSteps[filterIdx]
+    assert.match(
+      String(filterStep.if ?? ''),
+      /github\.event_name\s*==\s*'pull_request'\s*\|\|\s*github\.event_name\s*==\s*'push'/
+    )
 
     // deps-node job: needs changes, gated on workflow_dispatch || frontend == 'true', warms node_modules via composite action
     const depsNode = jobs['deps-node']
@@ -216,7 +226,7 @@ describe('GitHub Actions CI & Release Workflow Optimization Contracts', () => {
     assert.ok(fetchStep, 'deps-cargo must run cargo fetch --locked')
     assert.match(String(fetchStep.if ?? ''), /cache-hit\s*!=\s*'true'/)
 
-    // gpui-sidecar job: needs deps-cargo, setup-rust-env (setup-node: 'true', shared-key: rust-gpui-sidecar), builds & uploads artifact
+    // gpui-sidecar job: needs deps-cargo, setup-rust-env (setup-node: 'true', shared-key: rust-gpui-sidecar), builds without artifact upload
     const gpuiSidecar = jobs['gpui-sidecar']
     assert.ok(gpuiSidecar, 'ci.yml must define a gpui-sidecar job')
     assert.equal(gpuiSidecar['runs-on'], 'windows-latest')
@@ -226,26 +236,29 @@ describe('GitHub Actions CI & Release Workflow Optimization Contracts', () => {
     assert.ok(sidecarSetup, 'gpui-sidecar must use ./.github/actions/setup-rust-env')
     assert.equal(String(sidecarSetup.with?.['setup-node']), 'true')
     assert.equal(sidecarSetup.with?.['shared-key'], 'rust-gpui-sidecar')
-    const uploadStep = sidecarSteps.find((s) => s.uses === 'actions/upload-artifact@v4')
-    assert.ok(uploadStep, 'gpui-sidecar must upload artifact via actions/upload-artifact@v4')
-    assert.equal(uploadStep.with?.name, 'gpui-sidecar-debug')
-    assert.equal(uploadStep.with?.path, 'src-tauri/binaries/orbit-gpui-*.exe')
-    assert.equal(uploadStep.with?.['if-no-files-found'], 'error')
+    assert.ok(
+      !sidecarSteps.some((s) => s.uses === 'actions/upload-artifact@v4'),
+      'gpui-sidecar must not upload an unused sidecar artifact'
+    )
 
-    // parallel rust-clippy & rust-test jobs: need gpui-sidecar, download artifact, distinct shared-keys, zero npm ci
-    const rustJobs: Array<[string, string, string | undefined]> = [
-      ['rust-clippy', 'rust-clippy', 'clippy'],
-      ['rust-test', 'rust-test', undefined]
+    // parallel rust-clippy & rust-test jobs: need deps-cargo, stage stub sidecar, distinct shared-keys, zero npm ci
+    const rustJobs: Array<[string, string, string | undefined, string]> = [
+      ['rust-clippy', 'rust-clippy', 'clippy', 'cargo clippy'],
+      ['rust-test', 'rust-test', undefined, 'cargo test']
     ]
-    for (const [jobName, sharedKey, components] of rustJobs) {
+    for (const [jobName, sharedKey, components, cargoCommand] of rustJobs) {
       const job = jobs[jobName]
       assert.ok(job, `ci.yml must define a ${jobName} job`)
       assert.equal(job['runs-on'], 'windows-latest')
-      assert.deepEqual(normalizeNeeds(job.needs), ['gpui-sidecar'])
+      assert.deepEqual(normalizeNeeds(job.needs), ['deps-cargo'])
       const steps = job.steps ?? []
       assert.ok(
         !steps.some((s) => /\bnpm\s+ci\b/.test(s.run ?? '')),
         `${jobName} must not run npm ci`
+      )
+      assert.ok(
+        !steps.some((s) => s.uses === 'actions/download-artifact@v4'),
+        `${jobName} must not download sidecar artifact`
       )
       const setupStep = steps.find((s) => s.uses === './.github/actions/setup-rust-env')
       assert.ok(setupStep, `${jobName} must use ./.github/actions/setup-rust-env`)
@@ -253,13 +266,14 @@ describe('GitHub Actions CI & Release Workflow Optimization Contracts', () => {
       if (components) {
         assert.equal(setupStep.with?.components, components)
       }
-      const downloadStep = steps.find((s) => s.uses === 'actions/download-artifact@v4')
-      assert.ok(
-        downloadStep,
-        `${jobName} must download sidecar artifact via actions/download-artifact@v4`
+      const stubIdx = steps.findIndex((s) =>
+        (s.run ?? '').includes('src-tauri/binaries/orbit-gpui-x86_64-pc-windows-msvc.exe')
       )
-      assert.equal(downloadStep.with?.name, 'gpui-sidecar-debug')
-      assert.equal(downloadStep.with?.path, 'src-tauri/binaries')
+      const cargoIdx = steps.findIndex((s) => (s.run ?? '').includes(cargoCommand))
+      assert.ok(
+        stubIdx !== -1 && cargoIdx > stubIdx,
+        `${jobName} must stage GPUI sidecar stub before running ${cargoCommand}`
+      )
     }
   })
 
@@ -322,16 +336,33 @@ describe('GitHub Actions CI & Release Workflow Optimization Contracts', () => {
       'setup-rust-env must configure mozilla-actions/sccache-action'
     )
 
+    const envAndLinkerIdx = steps.findIndex((s) => (s.run ?? '').includes('RUSTC_WRAPPER=sccache'))
+    assert.ok(envAndLinkerIdx !== -1, 'setup-rust-env must configure sccache environment')
+
     const envAndLinkerScript = steps.map((s) => s.run ?? '').join('\n')
     assert.match(envAndLinkerScript, /RUSTC_WRAPPER=sccache/)
     assert.match(envAndLinkerScript, /SCCACHE_GHA_ENABLED=true/)
+    assert.match(envAndLinkerScript, /SCCACHE_IDLE_TIMEOUT=0/)
     assert.match(envAndLinkerScript, /CARGO_INCREMENTAL=0/)
     assert.match(envAndLinkerScript, /lld-link\.exe/)
     assert.match(envAndLinkerScript, /CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER/)
 
+    const startServerIdx = steps.findIndex(
+      (s) => s.shell === 'pwsh' && (s.run ?? '').includes('sccache --start-server')
+    )
+    assert.ok(
+      startServerIdx > envAndLinkerIdx,
+      'setup-rust-env must start sccache server with shell: pwsh after configuring sccache env'
+    )
+
     const rustCache = steps.find((s) => s.uses === 'swatinem/rust-cache@v2')
     assert.ok(rustCache, 'setup-rust-env must use swatinem/rust-cache@v2')
     assert.equal(rustCache.with?.['cache-on-failure'], true)
+    assert.equal(
+      rustCache.with?.['save-if'],
+      "${{ github.ref == 'refs/heads/main' }}",
+      'setup-rust-env rust-cache must only save on refs/heads/main'
+    )
   })
 
   it('.github/workflows/release.yml caches node_modules and cargo-deps, hardens rust-cache, and configures sccache + conditional lld-link before tauri:build', () => {

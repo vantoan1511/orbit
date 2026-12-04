@@ -38,20 +38,20 @@ describe('Shift-Left PR CI Workflow & verify_shift_left Contracts', () => {
     assert.ok(count > 50, `Expected more than 50 files inspected in CI mode, but found: ${count}`)
   })
 
-  it('ci.yml triggers on pull_request (main, release/**, hotfix/**, feat/**) and workflow_dispatch only, with cancel-in-progress: true', () => {
+  it('ci.yml triggers on pull_request, push to main, and workflow_dispatch, protecting main from concurrency cancellation', () => {
     const ci = readYaml<GitHubWorkflow>('.github/workflows/ci.yml')
 
     assert.deepEqual(ci.on?.pull_request?.branches, ['main', 'release/**', 'hotfix/**', 'feat/**'])
+    assert.deepEqual(ci.on?.push?.branches, ['main'])
     assert.ok(
       ci.on && 'workflow_dispatch' in ci.on,
       'ci.yml must support manual workflow_dispatch runs'
     )
-    assert.equal(ci.on?.push, undefined, 'ci.yml must not trigger on push events')
 
     assert.equal(
       ci.concurrency?.['cancel-in-progress'],
-      true,
-      'ci.yml must enable concurrency.cancel-in-progress: true'
+      "${{ github.ref != 'refs/heads/main' }}",
+      'ci.yml must protect refs/heads/main from concurrency cancellation'
     )
     assert.match(
       String(ci.concurrency?.group ?? ''),
