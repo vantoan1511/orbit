@@ -1,7 +1,18 @@
-use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use serde_json::{Map, Value};
 
 use crate::kubernetes::raw::{format_raw_resource_yaml, parse_resource_yaml};
+
+mod hpa;
+mod network;
+mod node;
+
+pub use hpa::{HpaFormValues, HpaMetricEntry, HpaMetricTargetType};
+pub use network::{
+    IngressFormValues, IngressPathEntry, IngressRuleGroupEntry, IngressTlsEntry, ServiceFormValues,
+    ServicePortEntry,
+};
+pub use node::{NodeFormValues, NodeTaintEntry};
 
 const STORAGE_CLASS_DEFAULT_ANNOTATION: &str = "storageclass.kubernetes.io/is-default-class";
 const STORAGE_CLASS_BETA_DEFAULT_ANNOTATION: &str =
@@ -350,6 +361,10 @@ pub enum EditFormModel {
     Job(JobFormValues),
     CronJob(CronJobFormValues),
     Pod(PodFormValues),
+    Service(ServiceFormValues),
+    Ingress(IngressFormValues),
+    Node(NodeFormValues),
+    HorizontalPodAutoscaler(HpaFormValues),
     MetadataFallback(MetadataFallbackFormValues),
 }
 
@@ -510,6 +525,20 @@ pub fn is_valid_k8s_label(name: &str) -> bool {
     is_valid_rfc1123_segment(trimmed)
 }
 
+pub fn is_valid_host(host: &str) -> bool {
+    let trimmed = host.trim();
+    if trimmed.is_empty() || trimmed.len() > 253 {
+        return false;
+    }
+    let remainder = trimmed.strip_prefix("*.").unwrap_or(trimmed);
+    if remainder.is_empty() || remainder.contains('*') {
+        return false;
+    }
+    remainder
+        .split('.')
+        .all(|seg| !seg.is_empty() && seg.len() <= 63 && is_valid_rfc1123_segment(seg))
+}
+
 pub fn is_valid_path(path: &str) -> bool {
     let trimmed = path.trim();
     trimmed.is_empty() || trimmed.starts_with('/')
@@ -517,9 +546,7 @@ pub fn is_valid_path(path: &str) -> bool {
 
 pub fn is_valid_port(port: &str) -> bool {
     let trimmed = port.trim();
-    trimmed
-        .parse::<u16>()
-        .is_ok_and(|p| p >= 1)
+    trimmed.parse::<u16>().is_ok_and(|p| p >= 1)
 }
 
 pub fn is_valid_cron(schedule: &str) -> bool {
@@ -665,7 +692,9 @@ fn extract_container_env(c: &Map<String, Value>) -> Vec<ContainerEnvEntry> {
 
 fn extract_container_form(c: &Map<String, Value>) -> ContainerFormValues {
     let res = c.get("resources").and_then(Value::as_object);
-    let req = res.and_then(|r| r.get("requests")).and_then(Value::as_object);
+    let req = res
+        .and_then(|r| r.get("requests"))
+        .and_then(Value::as_object);
     let lim = res.and_then(|r| r.get("limits")).and_then(Value::as_object);
 
     let ports = c
@@ -728,7 +757,10 @@ pub fn extract_pod_spec_form(
         .to_string();
     let termination_grace_period_seconds = pod_spec
         .and_then(|s| s.get("terminationGracePeriodSeconds"))
-        .and_then(|v| v.as_u64().or_else(|| v.as_i64().and_then(|n| u64::try_from(n).ok())))
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_i64().and_then(|n| u64::try_from(n).ok()))
+        })
         .map(|n| n.to_string())
         .unwrap_or_else(|| "30".to_string());
     let dns_policy = pod_spec
@@ -839,23 +871,38 @@ fn apply_container_env(c_map: &mut Map<String, Value>, environments: &[Container
                     }
                     EnvSourceType::ConfigMapKey => {
                         let mut key_ref = Map::new();
-                        key_ref.insert("name".to_string(), Value::String(entry.ref_name.trim().to_string()));
-                        key_ref.insert("key".to_string(), Value::String(entry.ref_key.trim().to_string()));
+                        key_ref.insert(
+                            "name".to_string(),
+                            Value::String(entry.ref_name.trim().to_string()),
+                        );
+                        key_ref.insert(
+                            "key".to_string(),
+                            Value::String(entry.ref_key.trim().to_string()),
+                        );
                         let mut vf = Map::new();
                         vf.insert("configMapKeyRef".to_string(), Value::Object(key_ref));
                         item.insert("valueFrom".to_string(), Value::Object(vf));
                     }
                     EnvSourceType::SecretKey => {
                         let mut key_ref = Map::new();
-                        key_ref.insert("name".to_string(), Value::String(entry.ref_name.trim().to_string()));
-                        key_ref.insert("key".to_string(), Value::String(entry.ref_key.trim().to_string()));
+                        key_ref.insert(
+                            "name".to_string(),
+                            Value::String(entry.ref_name.trim().to_string()),
+                        );
+                        key_ref.insert(
+                            "key".to_string(),
+                            Value::String(entry.ref_key.trim().to_string()),
+                        );
                         let mut vf = Map::new();
                         vf.insert("secretKeyRef".to_string(), Value::Object(key_ref));
                         item.insert("valueFrom".to_string(), Value::Object(vf));
                     }
                     EnvSourceType::FieldRef => {
                         let mut fr = Map::new();
-                        fr.insert("fieldPath".to_string(), Value::String(entry.field_path.trim().to_string()));
+                        fr.insert(
+                            "fieldPath".to_string(),
+                            Value::String(entry.field_path.trim().to_string()),
+                        );
                         let mut vf = Map::new();
                         vf.insert("fieldRef".to_string(), Value::Object(fr));
                         item.insert("valueFrom".to_string(), Value::Object(vf));
@@ -863,7 +910,10 @@ fn apply_container_env(c_map: &mut Map<String, Value>, environments: &[Container
                     EnvSourceType::ResourceFieldRef => {
                         let mut rfr = Map::new();
                         set_or_remove_trimmed_str(&mut rfr, "containerName", &entry.ref_name);
-                        rfr.insert("resource".to_string(), Value::String(entry.ref_key.trim().to_string()));
+                        rfr.insert(
+                            "resource".to_string(),
+                            Value::String(entry.ref_key.trim().to_string()),
+                        );
                         let mut vf = Map::new();
                         vf.insert("resourceFieldRef".to_string(), Value::Object(rfr));
                         item.insert("valueFrom".to_string(), Value::Object(vf));
@@ -911,10 +961,7 @@ fn apply_container_resources(c_map: &mut Map<String, Value>, res: &ContainerReso
     }
 }
 
-fn apply_container_form(
-    existing: Option<&Map<String, Value>>,
-    c: &ContainerFormValues,
-) -> Value {
+fn apply_container_form(existing: Option<&Map<String, Value>>, c: &ContainerFormValues) -> Value {
     let mut c_map = existing.cloned().unwrap_or_default();
     set_or_remove_trimmed_str(&mut c_map, "name", &c.name);
     set_or_remove_trimmed_str(&mut c_map, "image", &c.image);
@@ -973,7 +1020,11 @@ pub fn apply_pod_spec_form(pod_spec: &mut Map<String, Value>, form: &PodSpecForm
         &form.termination_grace_period_seconds,
     );
     set_or_remove_trimmed_str(pod_spec, "dnsPolicy", &form.dns_policy);
-    set_or_remove_map_field(pod_spec, "nodeSelector", kv_entries_to_map(&form.node_selector));
+    set_or_remove_map_field(
+        pod_spec,
+        "nodeSelector",
+        kv_entries_to_map(&form.node_selector),
+    );
     set_or_remove_bool(pod_spec, "hostNetwork", form.host_network);
     set_or_remove_bool(pod_spec, "hostPID", form.host_pid);
     set_or_remove_bool(pod_spec, "hostIPC", form.host_ipc);
@@ -1169,7 +1220,10 @@ fn clean_string_vec(items: &[String]) -> Vec<Value> {
         .collect()
 }
 
-fn ensure_object_mut<'a>(parent: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<String, Value> {
+fn ensure_object_mut<'a>(
+    parent: &'a mut Map<String, Value>,
+    key: &str,
+) -> &'a mut Map<String, Value> {
     let needs_init = !matches!(parent.get(key), Some(Value::Object(_)));
     if needs_init {
         parent.insert(key.to_string(), Value::Object(Map::new()));
@@ -1191,7 +1245,10 @@ fn extract_pv_source_summary(spec: Option<&Map<String, Value>>) -> String {
     }
     if let Some(csi) = spec.get("csi").and_then(Value::as_object) {
         let driver = csi.get("driver").and_then(Value::as_str).unwrap_or("-");
-        let handle = csi.get("volumeHandle").and_then(Value::as_str).unwrap_or("-");
+        let handle = csi
+            .get("volumeHandle")
+            .and_then(Value::as_str)
+            .unwrap_or("-");
         return format!("CSI: {driver} / {handle}");
     }
     if let Some(nfs) = spec.get("nfs").and_then(Value::as_object) {
@@ -1213,7 +1270,11 @@ fn extract_pv_claim_ref_summary(spec: Option<&Map<String, Value>>) -> String {
     else {
         return "-".to_string();
     };
-    let Some(name) = claim_ref.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+    let Some(name) = claim_ref
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    else {
         return "-".to_string();
     };
     match claim_ref
@@ -1263,7 +1324,9 @@ fn extract_template_fields(
     let tpl = template_parent
         .and_then(|s| s.get("template"))
         .and_then(Value::as_object);
-    let tpl_meta = tpl.and_then(|t| t.get("metadata")).and_then(Value::as_object);
+    let tpl_meta = tpl
+        .and_then(|t| t.get("metadata"))
+        .and_then(Value::as_object);
     let tpl_spec = tpl.and_then(|t| t.get("spec")).and_then(Value::as_object);
     (
         map_to_kv_entries(tpl_meta.and_then(|m| m.get("labels"))),
@@ -1569,7 +1632,9 @@ pub fn extract_edit_form(kind: &str, raw_data: &Value) -> EditFormModel {
             })
         }
         "Deployment" => {
-            let strategy = spec.and_then(|s| s.get("strategy")).and_then(Value::as_object);
+            let strategy = spec
+                .and_then(|s| s.get("strategy"))
+                .and_then(Value::as_object);
             let rolling = strategy
                 .and_then(|st| st.get("rollingUpdate"))
                 .and_then(Value::as_object);
@@ -1585,7 +1650,11 @@ pub fn extract_edit_form(kind: &str, raw_data: &Value) -> EditFormModel {
                 max_unavailable: int_or_str_quantity(rolling, "maxUnavailable", "25%"),
                 min_ready_seconds: int_or_default_str(spec, "minReadySeconds", "0"),
                 revision_history_limit: int_or_default_str(spec, "revisionHistoryLimit", "10"),
-                progress_deadline_seconds: int_or_default_str(spec, "progressDeadlineSeconds", "600"),
+                progress_deadline_seconds: int_or_default_str(
+                    spec,
+                    "progressDeadlineSeconds",
+                    "600",
+                ),
                 selector_labels: map_to_kv_entries(
                     spec.and_then(|s| s.get("selector"))
                         .and_then(|sel| sel.get("matchLabels")),
@@ -1737,6 +1806,12 @@ pub fn extract_edit_form(kind: &str, raw_data: &Value) -> EditFormModel {
             annotations: map_to_kv_entries(meta.and_then(|m| m.get("annotations"))),
             pod_spec: extract_pod_spec_form(spec, "Always"),
         }),
+        "Service" => EditFormModel::Service(network::extract_service_form(meta, spec)),
+        "Ingress" => EditFormModel::Ingress(network::extract_ingress_form(meta, spec)),
+        "Node" => EditFormModel::Node(node::extract_node_form(meta, spec)),
+        "HorizontalPodAutoscaler" => {
+            EditFormModel::HorizontalPodAutoscaler(hpa::extract_hpa_form(raw_data, meta, spec))
+        }
         _ => EditFormModel::MetadataFallback(MetadataFallbackFormValues {
             name: meta
                 .and_then(|m| m.get("name"))
@@ -1771,7 +1846,10 @@ pub fn apply_edit_form(raw_data: &Value, form: &EditFormModel) -> Value {
             let meta = ensure_object_mut(&mut root, "metadata");
             set_or_remove_map_field(meta, "labels", kv_entries_to_map(&secret.labels));
             set_or_remove_map_field(meta, "annotations", kv_entries_to_map(&secret.annotations));
-            root.insert("type".to_string(), Value::String(secret.secret_type.clone()));
+            root.insert(
+                "type".to_string(),
+                Value::String(secret.secret_type.clone()),
+            );
 
             let mut encoded_map = Map::new();
             for (k, raw_encoded) in &secret.preserved_binary_data {
@@ -1808,7 +1886,10 @@ pub fn apply_edit_form(raw_data: &Value, form: &EditFormModel) -> Value {
         EditFormModel::PersistentVolume(pv) => {
             let meta = ensure_object_mut(&mut root, "metadata");
             if !pv.name.trim().is_empty() {
-                meta.insert("name".to_string(), Value::String(pv.name.trim().to_string()));
+                meta.insert(
+                    "name".to_string(),
+                    Value::String(pv.name.trim().to_string()),
+                );
             }
             meta.remove("namespace");
             set_or_remove_map_field(meta, "labels", kv_entries_to_map(&pv.labels));
@@ -1851,13 +1932,19 @@ pub fn apply_edit_form(raw_data: &Value, form: &EditFormModel) -> Value {
             if clean_mount_options.is_empty() {
                 spec.remove("mountOptions");
             } else {
-                spec.insert("mountOptions".to_string(), Value::Array(clean_mount_options));
+                spec.insert(
+                    "mountOptions".to_string(),
+                    Value::Array(clean_mount_options),
+                );
             }
         }
         EditFormModel::PersistentVolumeClaim(pvc) => {
             let meta = ensure_object_mut(&mut root, "metadata");
             if !pvc.name.trim().is_empty() {
-                meta.insert("name".to_string(), Value::String(pvc.name.trim().to_string()));
+                meta.insert(
+                    "name".to_string(),
+                    Value::String(pvc.name.trim().to_string()),
+                );
             }
             if !pvc.namespace.trim().is_empty() {
                 meta.insert(
@@ -1879,7 +1966,10 @@ pub fn apply_edit_form(raw_data: &Value, form: &EditFormModel) -> Value {
         EditFormModel::StorageClass(sc) => {
             let meta = ensure_object_mut(&mut root, "metadata");
             if !sc.name.trim().is_empty() {
-                meta.insert("name".to_string(), Value::String(sc.name.trim().to_string()));
+                meta.insert(
+                    "name".to_string(),
+                    Value::String(sc.name.trim().to_string()),
+                );
             }
             meta.remove("namespace");
             set_or_remove_map_field(meta, "labels", kv_entries_to_map(&sc.labels));
@@ -1904,7 +1994,10 @@ pub fn apply_edit_form(raw_data: &Value, form: &EditFormModel) -> Value {
             if clean_mount_options.is_empty() {
                 root.remove("mountOptions");
             } else {
-                root.insert("mountOptions".to_string(), Value::Array(clean_mount_options));
+                root.insert(
+                    "mountOptions".to_string(),
+                    Value::Array(clean_mount_options),
+                );
             }
         }
         EditFormModel::Deployment(dep) => {
@@ -2049,6 +2142,10 @@ pub fn apply_edit_form(raw_data: &Value, form: &EditFormModel) -> Value {
             let spec = ensure_object_mut(&mut root, "spec");
             apply_pod_spec_form(spec, &pod.pod_spec);
         }
+        EditFormModel::Service(svc) => network::apply_service_form(&mut root, svc),
+        EditFormModel::Ingress(ing) => network::apply_ingress_form(&mut root, ing),
+        EditFormModel::Node(n) => node::apply_node_form(&mut root, n),
+        EditFormModel::HorizontalPodAutoscaler(h) => hpa::apply_hpa_form(&mut root, h),
         EditFormModel::MetadataFallback(fallback) => {
             let meta = ensure_object_mut(&mut root, "metadata");
             if !fallback.name.trim().is_empty() {
@@ -2057,7 +2154,12 @@ pub fn apply_edit_form(raw_data: &Value, form: &EditFormModel) -> Value {
                     Value::String(fallback.name.trim().to_string()),
                 );
             }
-            match fallback.namespace.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            match fallback
+                .namespace
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 Some(ns) => {
                     meta.insert("namespace".to_string(), Value::String(ns.to_string()));
                 }
@@ -2110,35 +2212,34 @@ pub fn validate_edit_form(form: &EditFormModel) -> Option<String> {
                 None
             }
         }
-        EditFormModel::Deployment(dep) => {
-            validate_non_negative_int_str(&dep.replicas, "Replicas")
-                .or_else(|| {
-                    validate_non_negative_int_str(&dep.min_ready_seconds, "Min ready seconds")
-                })
-                .or_else(|| {
-                    validate_non_negative_int_str(
-                        &dep.revision_history_limit,
-                        "Revision history limit",
+        EditFormModel::Deployment(dep) => validate_non_negative_int_str(&dep.replicas, "Replicas")
+            .or_else(|| validate_non_negative_int_str(&dep.min_ready_seconds, "Min ready seconds"))
+            .or_else(|| {
+                validate_non_negative_int_str(&dep.revision_history_limit, "Revision history limit")
+            })
+            .or_else(|| {
+                validate_non_negative_int_str(
+                    &dep.progress_deadline_seconds,
+                    "Progress deadline seconds",
+                )
+            })
+            .or_else(|| {
+                if dep.strategy_type == "RollingUpdate" && !is_valid_max_surge(&dep.max_surge) {
+                    Some(
+                        "Max surge must be a non-negative integer or percentage (0-100%)."
+                            .to_string(),
                     )
-                })
-                .or_else(|| {
-                    validate_non_negative_int_str(
-                        &dep.progress_deadline_seconds,
-                        "Progress deadline seconds",
+                } else if dep.strategy_type == "RollingUpdate"
+                    && !is_valid_max_unavailable(&dep.max_unavailable)
+                {
+                    Some(
+                        "Max unavailable must be a non-negative integer or percentage (0-100%)."
+                            .to_string(),
                     )
-                })
-                .or_else(|| {
-                    if dep.strategy_type == "RollingUpdate" && !is_valid_max_surge(&dep.max_surge) {
-                        Some("Max surge must be a non-negative integer or percentage (0-100%).".to_string())
-                    } else if dep.strategy_type == "RollingUpdate"
-                        && !is_valid_max_unavailable(&dep.max_unavailable)
-                    {
-                        Some("Max unavailable must be a non-negative integer or percentage (0-100%).".to_string())
-                    } else {
-                        validate_pod_spec_form(&dep.pod_spec)
-                    }
-                })
-        }
+                } else {
+                    validate_pod_spec_form(&dep.pod_spec)
+                }
+            }),
         EditFormModel::StatefulSet(sts) => {
             if sts.service_name.trim().is_empty() || !is_valid_k8s_name(&sts.service_name) {
                 return Some("Service name must be a valid Kubernetes RFC 1123 name.".to_string());
@@ -2164,42 +2265,32 @@ pub fn validate_edit_form(form: &EditFormModel) -> Option<String> {
                     }
                 })
         }
-        EditFormModel::DaemonSet(ds) => {
-            validate_non_negative_int_str(&ds.min_ready_seconds, "Min ready seconds")
-                .or_else(|| {
-                    validate_non_negative_int_str(
-                        &ds.revision_history_limit,
-                        "Revision history limit",
-                    )
-                })
-                .or_else(|| {
-                    if ds.strategy_type == "RollingUpdate"
-                        && !is_valid_max_unavailable(&ds.max_unavailable)
-                    {
-                        Some("Max unavailable must be a non-negative integer or percentage (0-100%).".to_string())
-                    } else if ds.strategy_type == "RollingUpdate"
-                        && !is_valid_max_surge(&ds.max_surge)
-                    {
-                        Some("Max surge must be a non-negative integer or percentage (0-100%).".to_string())
-                    } else {
-                        validate_pod_spec_form(&ds.pod_spec)
-                    }
-                })
-        }
-        EditFormModel::ReplicaSet(rs) => {
-            validate_non_negative_int_str(&rs.replicas, "Replicas")
-                .or_else(|| {
-                    validate_non_negative_int_str(&rs.min_ready_seconds, "Min ready seconds")
-                })
-                .or_else(|| validate_pod_spec_form(&rs.pod_spec))
-        }
+        EditFormModel::DaemonSet(ds) => validate_non_negative_int_str(
+            &ds.min_ready_seconds,
+            "Min ready seconds",
+        )
+        .or_else(|| {
+            validate_non_negative_int_str(&ds.revision_history_limit, "Revision history limit")
+        })
+        .or_else(|| {
+            if ds.strategy_type == "RollingUpdate" && !is_valid_max_unavailable(&ds.max_unavailable)
+            {
+                Some(
+                    "Max unavailable must be a non-negative integer or percentage (0-100%)."
+                        .to_string(),
+                )
+            } else if ds.strategy_type == "RollingUpdate" && !is_valid_max_surge(&ds.max_surge) {
+                Some("Max surge must be a non-negative integer or percentage (0-100%).".to_string())
+            } else {
+                validate_pod_spec_form(&ds.pod_spec)
+            }
+        }),
+        EditFormModel::ReplicaSet(rs) => validate_non_negative_int_str(&rs.replicas, "Replicas")
+            .or_else(|| validate_non_negative_int_str(&rs.min_ready_seconds, "Min ready seconds"))
+            .or_else(|| validate_pod_spec_form(&rs.pod_spec)),
         EditFormModel::Job(job) => {
             if job.completion_mode == "Indexed" {
-                let valid = job
-                    .completions
-                    .trim()
-                    .parse::<u64>()
-                    .is_ok_and(|n| n >= 1);
+                let valid = job.completions.trim().parse::<u64>().is_ok_and(|n| n >= 1);
                 if !valid {
                     return Some("Indexed Jobs require completions >= 1.".to_string());
                 }
@@ -2268,6 +2359,10 @@ pub fn validate_edit_form(form: &EditFormModel) -> Option<String> {
             .or_else(|| validate_pod_spec_form(&cj.pod_spec))
         }
         EditFormModel::Pod(pod) => validate_pod_spec_form(&pod.pod_spec),
+        EditFormModel::Service(svc) => network::validate_service_form(svc),
+        EditFormModel::Ingress(ing) => network::validate_ingress_form(ing),
+        EditFormModel::Node(n) => node::validate_node_form(n),
+        EditFormModel::HorizontalPodAutoscaler(h) => hpa::validate_hpa_form(h),
         EditFormModel::ConfigMap(_)
         | EditFormModel::Namespace(_)
         | EditFormModel::StorageClass(_)
@@ -2384,22 +2479,21 @@ mod tests {
 
     #[test]
     fn test_metadata_fallback_extract_apply_preserves_unmanaged_fields_and_cluster_scope() {
-        let cluster_node = json!({
-            "apiVersion": "v1",
-            "kind": "Node",
+        let cluster_role = json!({
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "ClusterRole",
             "metadata": {
-                "name": "worker-1",
+                "name": "cluster-viewer",
                 "resourceVersion": "999",
-                "labels": { "role": "worker" }
+                "labels": { "role": "viewer" }
             },
-            "spec": { "unschedulable": true },
-            "status": { "phase": "Running" }
+            "rules": [{ "apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list"] }]
         });
 
-        let mut form = extract_edit_form("Node", &cluster_node);
+        let mut form = extract_edit_form("ClusterRole", &cluster_role);
         match &mut form {
             EditFormModel::MetadataFallback(meta) => {
-                assert_eq!(meta.name, "worker-1");
+                assert_eq!(meta.name, "cluster-viewer");
                 assert_eq!(meta.namespace, None);
                 meta.labels.push(KeyValueEntry {
                     key: "zone".to_string(),
@@ -2409,12 +2503,11 @@ mod tests {
             other => panic!("expected MetadataFallback, got {other:?}"),
         }
 
-        let updated = apply_edit_form(&cluster_node, &form);
+        let updated = apply_edit_form(&cluster_role, &form);
         assert_eq!(updated["metadata"]["resourceVersion"], "999");
         assert!(updated["metadata"].get("namespace").is_none());
         assert_eq!(updated["metadata"]["labels"]["zone"], "us-east-1a");
-        assert_eq!(updated["spec"]["unschedulable"], true);
-        assert_eq!(updated["status"]["phase"], "Running");
+        assert_eq!(updated["rules"][0]["resources"][0], "pods");
     }
 
     #[test]
@@ -2474,9 +2567,17 @@ mod tests {
         match &mut form {
             EditFormModel::Secret(values) => {
                 assert_eq!(values.secret_type, "Opaque");
-                let username = values.data.iter().find(|e| e.key == "username").expect("username");
+                let username = values
+                    .data
+                    .iter()
+                    .find(|e| e.key == "username")
+                    .expect("username");
                 assert_eq!(username.value, "admin");
-                let password = values.data.iter().find(|e| e.key == "password").expect("password");
+                let password = values
+                    .data
+                    .iter()
+                    .find(|e| e.key == "password")
+                    .expect("password");
                 assert_eq!(password.value, "new-plain-password");
                 let host = values.data.iter().find(|e| e.key == "host").expect("host");
                 assert_eq!(host.value, "db.internal");
@@ -2492,7 +2593,10 @@ mod tests {
             updated["data"]["password"],
             BASE64_STANDARD.encode("new-plain-password")
         );
-        assert_eq!(updated["data"]["host"], BASE64_STANDARD.encode("db.internal"));
+        assert_eq!(
+            updated["data"]["host"],
+            BASE64_STANDARD.encode("db.internal")
+        );
     }
 
     #[test]
@@ -2517,7 +2621,10 @@ mod tests {
             EditFormModel::Secret(values) => {
                 assert_eq!(values.data.len(), 1);
                 assert_eq!(values.data[0].key, "note");
-                assert_eq!(values.preserved_binary_data.get("cert.der"), Some(&binary_b64));
+                assert_eq!(
+                    values.preserved_binary_data.get("cert.der"),
+                    Some(&binary_b64)
+                );
                 values.labels.push(KeyValueEntry {
                     key: "env".to_string(),
                     value: "prod".to_string(),
@@ -2554,7 +2661,10 @@ mod tests {
         }
 
         let updated = apply_edit_form(&ns, &form);
-        assert!(updated.get("spec").is_none(), "empty spec should be removed");
+        assert!(
+            updated.get("spec").is_none(),
+            "empty spec should be removed"
+        );
         assert_eq!(updated["status"]["phase"], "Active");
     }
 
@@ -2584,7 +2694,10 @@ mod tests {
         let pv_updated = apply_edit_form(&pv, &pv_form);
         assert!(pv_updated["metadata"].get("namespace").is_none());
         assert_eq!(pv_updated["spec"]["capacity"]["storage"], "20Gi");
-        assert_eq!(pv_updated["spec"]["persistentVolumeReclaimPolicy"], "Delete");
+        assert_eq!(
+            pv_updated["spec"]["persistentVolumeReclaimPolicy"],
+            "Delete"
+        );
         assert_eq!(pv_updated["spec"]["hostPath"]["path"], "/data");
 
         // PersistentVolumeClaim
@@ -2605,13 +2718,19 @@ mod tests {
             }
             other => panic!("expected PVC, got {other:?}"),
         }
-        assert!(validate_edit_form(&pvc_form).is_some(), "shrinking PVC must fail validation");
+        assert!(
+            validate_edit_form(&pvc_form).is_some(),
+            "shrinking PVC must fail validation"
+        );
         if let EditFormModel::PersistentVolumeClaim(v) = &mut pvc_form {
             v.storage_request = "15Gi".to_string();
         }
         assert!(validate_edit_form(&pvc_form).is_none());
         let pvc_updated = apply_edit_form(&pvc, &pvc_form);
-        assert_eq!(pvc_updated["spec"]["resources"]["requests"]["storage"], "15Gi");
+        assert_eq!(
+            pvc_updated["spec"]["resources"]["requests"]["storage"],
+            "15Gi"
+        );
         assert_eq!(pvc_updated["spec"]["storageClassName"], "gp3");
 
         // StorageClass
@@ -2644,9 +2763,11 @@ mod tests {
         assert!(sc_updated.get("spec").is_none());
         assert_eq!(sc_updated["allowVolumeExpansion"], true);
         assert_eq!(sc_updated["mountOptions"][0], "noatime");
-        assert!(sc_updated["metadata"]["annotations"]
-            .get(STORAGE_CLASS_DEFAULT_ANNOTATION)
-            .is_none());
+        assert!(
+            sc_updated["metadata"]["annotations"]
+                .get(STORAGE_CLASS_DEFAULT_ANNOTATION)
+                .is_none()
+        );
         assert_eq!(sc_updated["metadata"]["annotations"]["custom"], "keep");
     }
 
@@ -2882,11 +3003,26 @@ mod tests {
         assert_eq!(updated["metadata"]["uid"], "dep-uid");
         assert_eq!(updated["status"]["availableReplicas"], 3);
         assert_eq!(updated["spec"]["replicas"], 5);
-        assert_eq!(updated["spec"]["template"]["spec"]["volumes"][0]["name"], "cfg");
-        assert_eq!(updated["spec"]["template"]["spec"]["containers"][0]["image"], "nginx:1.27");
-        assert_eq!(updated["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["cpu"], "1000m");
-        assert_eq!(updated["spec"]["template"]["spec"]["containers"][0]["ports"][1]["containerPort"], 9090);
-        assert_eq!(updated["spec"]["template"]["spec"]["containers"][0]["volumeMounts"][0]["mountPath"], "/etc/nginx");
+        assert_eq!(
+            updated["spec"]["template"]["spec"]["volumes"][0]["name"],
+            "cfg"
+        );
+        assert_eq!(
+            updated["spec"]["template"]["spec"]["containers"][0]["image"],
+            "nginx:1.27"
+        );
+        assert_eq!(
+            updated["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["cpu"],
+            "1000m"
+        );
+        assert_eq!(
+            updated["spec"]["template"]["spec"]["containers"][0]["ports"][1]["containerPort"],
+            9090
+        );
+        assert_eq!(
+            updated["spec"]["template"]["spec"]["containers"][0]["volumeMounts"][0]["mountPath"],
+            "/etc/nginx"
+        );
     }
 
     #[test]
@@ -2923,7 +3059,10 @@ mod tests {
         }
         let sts_updated = apply_edit_form(&sts, &sts_form);
         assert_eq!(sts_updated["spec"]["replicas"], 4);
-        assert_eq!(sts_updated["spec"]["volumeClaimTemplates"][0]["metadata"]["name"], "data");
+        assert_eq!(
+            sts_updated["spec"]["volumeClaimTemplates"][0]["metadata"]["name"],
+            "data"
+        );
 
         // DaemonSet
         let ds = json!({
@@ -2944,7 +3083,10 @@ mod tests {
             other => panic!("expected DaemonSet, got {other:?}"),
         }
         let ds_updated = apply_edit_form(&ds, &ds_form);
-        assert_eq!(ds_updated["spec"]["updateStrategy"]["rollingUpdate"]["maxSurge"], "25%");
+        assert_eq!(
+            ds_updated["spec"]["updateStrategy"]["rollingUpdate"]["maxSurge"],
+            "25%"
+        );
         assert_eq!(ds_updated["spec"]["template"]["spec"]["hostNetwork"], true);
 
         // ReplicaSet
@@ -3056,13 +3198,15 @@ mod tests {
 
         let mut env_pod2 = extract_edit_form("Pod", &pod);
         if let EditFormModel::Pod(ref mut v) = env_pod2 {
-            v.pod_spec.containers[0].environments.push(ContainerEnvEntry {
-                source_type: EnvSourceType::ConfigMapKey,
-                name: "DB_HOST".to_string(),
-                ref_name: "cfg".to_string(),
-                ref_key: "".to_string(),
-                ..Default::default()
-            });
+            v.pod_spec.containers[0]
+                .environments
+                .push(ContainerEnvEntry {
+                    source_type: EnvSourceType::ConfigMapKey,
+                    name: "DB_HOST".to_string(),
+                    ref_name: "cfg".to_string(),
+                    ref_key: "".to_string(),
+                    ..Default::default()
+                });
         }
         assert!(validate_edit_form(&env_pod2).is_some());
     }

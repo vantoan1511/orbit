@@ -90,13 +90,26 @@ pub enum EditFormSubTab {
     PodSpec,
     Containers,
     Storage,
+    Selector,
+    Ports,
+    Rules,
+    Tls,
+    Taints,
+    Metrics,
 }
 
 fn initial_sub_tab_for_kind(kind: &str) -> EditFormSubTab {
     match kind {
-        "Deployment" | "StatefulSet" | "DaemonSet" | "ReplicaSet" | "Job" | "CronJob" => {
-            EditFormSubTab::General
-        }
+        "Deployment"
+        | "StatefulSet"
+        | "DaemonSet"
+        | "ReplicaSet"
+        | "Job"
+        | "CronJob"
+        | "Service"
+        | "Ingress"
+        | "Node"
+        | "HorizontalPodAutoscaler" => EditFormSubTab::General,
         "Pod" => EditFormSubTab::Metadata,
         _ => EditFormSubTab::Data,
     }
@@ -230,9 +243,10 @@ impl EditSessionState {
                         self.inline_error = Some(err.clone());
                         return Err(err);
                     }
-                    let base = self.raw_data.as_ref().ok_or_else(|| {
-                        "No resource manifest loaded for editing.".to_string()
-                    })?;
+                    let base = self
+                        .raw_data
+                        .as_ref()
+                        .ok_or_else(|| "No resource manifest loaded for editing.".to_string())?;
                     let updated = apply_edit_form(base, form);
                     self.raw_data = Some(updated.clone());
                     if let Ok(yaml) = format_editable_resource_yaml(&updated) {
@@ -240,9 +254,9 @@ impl EditSessionState {
                     }
                     updated
                 } else {
-                    self.raw_data.clone().ok_or_else(|| {
-                        "No resource manifest loaded for editing.".to_string()
-                    })?
+                    self.raw_data
+                        .clone()
+                        .ok_or_else(|| "No resource manifest loaded for editing.".to_string())?
                 }
             }
         };
@@ -273,7 +287,12 @@ impl EditSessionState {
         true
     }
 
-    pub fn apply_save_failed(&mut self, request_id: u64, message: String, is_conflict: bool) -> bool {
+    pub fn apply_save_failed(
+        &mut self,
+        request_id: u64,
+        message: String,
+        is_conflict: bool,
+    ) -> bool {
         if self.save_request_id != Some(request_id) {
             return false;
         }
@@ -430,7 +449,12 @@ impl EditTabEntities {
     }
 
     pub fn is_any_input_focused(&self, window: &Window, cx: &App) -> bool {
-        if self.yaml_editor.read(cx).focus_handle(cx).is_focused(window) {
+        if self
+            .yaml_editor
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+        {
             return true;
         }
         self.form_inputs
@@ -535,7 +559,12 @@ pub fn collect_form_input_specs(form: &EditFormModel) -> Vec<(String, String, &'
                 &pv.mount_options,
                 "e.g. hard, nfsvers=4.1",
             );
-            push_list_specs(&mut specs, "finalizers", &pv.finalizers, "e.g. kubernetes.io/pv-protection");
+            push_list_specs(
+                &mut specs,
+                "finalizers",
+                &pv.finalizers,
+                "e.g. kubernetes.io/pv-protection",
+            );
             push_kv_specs(&mut specs, "labels", &pv.labels, "Label key", "Label value");
             push_kv_specs(
                 &mut specs,
@@ -599,7 +628,10 @@ pub fn collect_form_input_specs(form: &EditFormModel) -> Vec<(String, String, &'
             );
         }
         other => {
-            crate::views::edit_workloads::collect_workload_input_specs(other, &mut specs);
+            let _ = crate::views::edit_workloads::collect_workload_input_specs(other, &mut specs)
+                || crate::views::edit_network::collect_network_input_specs(other, &mut specs)
+                || crate::views::edit_node::collect_node_input_specs(other, &mut specs)
+                || crate::views::edit_hpa::collect_hpa_input_specs(other, &mut specs);
         }
     }
     specs
@@ -613,7 +645,11 @@ pub(crate) fn push_kv_specs(
     val_placeholder: &'static str,
 ) {
     for (idx, entry) in entries.iter().enumerate() {
-        specs.push((format!("kv:{group}:{idx}:key"), entry.key.clone(), key_placeholder));
+        specs.push((
+            format!("kv:{group}:{idx}:key"),
+            entry.key.clone(),
+            key_placeholder,
+        ));
         specs.push((
             format!("kv:{group}:{idx}:value"),
             entry.value.clone(),
@@ -675,6 +711,15 @@ pub fn apply_input_value_to_form(form: &mut EditFormModel, field_id: &str, value
         }
         (EditFormModel::PersistentVolumeClaim(pvc), "pvc:storage_request") => {
             pvc.storage_request = value;
+        }
+        (other @ (EditFormModel::Service(_) | EditFormModel::Ingress(_)), _) => {
+            crate::views::edit_network::apply_network_input_value(other, field_id, value);
+        }
+        (other @ EditFormModel::Node(_), _) => {
+            crate::views::edit_node::apply_node_input_value(other, field_id, value);
+        }
+        (other @ EditFormModel::HorizontalPodAutoscaler(_), _) => {
+            crate::views::edit_hpa::apply_hpa_input_value(other, field_id, value);
         }
         (other, _) => {
             crate::views::edit_workloads::apply_workload_input_value(other, field_id, value);
@@ -850,34 +895,29 @@ pub fn render_edit_view(
         );
 
     let error_banner = session.active_error_banner().map(|message| {
-        div()
-            .w_full()
-            .px_4()
-            .pt_3()
-            .flex_shrink_0()
-            .child(
-                div()
-                    .w_full()
-                    .px_3()
-                    .py_2()
-                    .rounded(theme.style.radius_control)
-                    .bg(theme.semantic.danger.soft)
-                    .border_1()
-                    .border_color(theme.semantic.danger.solid)
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(render_icon(
-                        Icon::AlertTriangle,
-                        px(14.0),
-                        theme.semantic.danger.solid,
-                    ))
-                    .child(
-                        apply_text_step(div(), theme.typography.size_xs)
-                            .text_color(theme.text.primary)
-                            .child(message.to_string()),
-                    ),
-            )
+        div().w_full().px_4().pt_3().flex_shrink_0().child(
+            div()
+                .w_full()
+                .px_3()
+                .py_2()
+                .rounded(theme.style.radius_control)
+                .bg(theme.semantic.danger.soft)
+                .border_1()
+                .border_color(theme.semantic.danger.solid)
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(render_icon(
+                    Icon::AlertTriangle,
+                    px(14.0),
+                    theme.semantic.danger.solid,
+                ))
+                .child(
+                    apply_text_step(div(), theme.typography.size_xs)
+                        .text_color(theme.text.primary)
+                        .child(message.to_string()),
+                ),
+        )
     });
 
     let body = match &session.status {
@@ -1049,45 +1089,43 @@ fn render_form_mode_body(
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(v_form().child(field().label("Secret Type").required(true).child(
-                            render_input_or_placeholder(inputs, "secret:type", disabled, theme),
-                        )))
                         .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_1p5()
-                                .children(SECRET_TYPE_PRESETS.iter().map(|preset| {
-                                    let preset_str = (*preset).to_string();
-                                    let selected = secret.secret_type == *preset;
-                                    let mutate = Rc::clone(&callbacks.on_mutate_form);
-                                    let mut btn = Button::new(SharedString::from(format!(
-                                        "secret-type-preset-{preset}"
-                                    )))
-                                    .small()
-                                    .disabled(disabled)
-                                    .on_click(move |_, window, cx| {
-                                        let next = preset_str.clone();
-                                        mutate(
-                                            Box::new(move |model| {
-                                                if let EditFormModel::Secret(s) = model {
-                                                    s.secret_type = next;
-                                                }
-                                            }),
-                                            true,
-                                            window,
-                                            cx,
-                                        );
-                                    })
-                                    .child(*preset);
-                                    if selected {
-                                        btn = btn.primary();
-                                    } else {
-                                        btn = btn.outline();
-                                    }
-                                    btn
-                                })),
+                            v_form().child(field().label("Secret Type").required(true).child(
+                                render_input_or_placeholder(inputs, "secret:type", disabled, theme),
+                            )),
                         )
+                        .child(div().flex().flex_wrap().gap_1p5().children(
+                            SECRET_TYPE_PRESETS.iter().map(|preset| {
+                                let preset_str = (*preset).to_string();
+                                let selected = secret.secret_type == *preset;
+                                let mutate = Rc::clone(&callbacks.on_mutate_form);
+                                let mut btn = Button::new(SharedString::from(format!(
+                                    "secret-type-preset-{preset}"
+                                )))
+                                .small()
+                                .disabled(disabled)
+                                .on_click(move |_, window, cx| {
+                                    let next = preset_str.clone();
+                                    mutate(
+                                        Box::new(move |model| {
+                                            if let EditFormModel::Secret(s) = model {
+                                                s.secret_type = next;
+                                            }
+                                        }),
+                                        true,
+                                        window,
+                                        cx,
+                                    );
+                                })
+                                .child(*preset);
+                                if selected {
+                                    btn = btn.primary();
+                                } else {
+                                    btn = btn.outline();
+                                }
+                                btn
+                            }),
+                        ))
                         .into_any_element();
 
                     div()
@@ -1161,24 +1199,65 @@ fn render_form_mode_body(
             ))
             .into_any_element(),
         EditFormModel::PersistentVolume(pv) => {
-            let reclaim_buttons = div()
-                .flex()
-                .flex_wrap()
-                .gap_1p5()
-                .children(PV_RECLAIM_POLICIES.iter().map(|policy| {
-                    let policy_str = (*policy).to_string();
-                    let selected = pv.reclaim_policy == *policy;
-                    let mutate = Rc::clone(&callbacks.on_mutate_form);
-                    let mut btn =
-                        Button::new(SharedString::from(format!("pv-reclaim-{policy}")))
+            let reclaim_buttons =
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .children(PV_RECLAIM_POLICIES.iter().map(|policy| {
+                        let policy_str = (*policy).to_string();
+                        let selected = pv.reclaim_policy == *policy;
+                        let mutate = Rc::clone(&callbacks.on_mutate_form);
+                        let mut btn =
+                            Button::new(SharedString::from(format!("pv-reclaim-{policy}")))
+                                .small()
+                                .disabled(disabled)
+                                .on_click(move |_, window, cx| {
+                                    let next = policy_str.clone();
+                                    mutate(
+                                        Box::new(move |model| {
+                                            if let EditFormModel::PersistentVolume(v) = model {
+                                                v.reclaim_policy = next;
+                                            }
+                                        }),
+                                        false,
+                                        window,
+                                        cx,
+                                    );
+                                })
+                                .child(*policy);
+                        if selected {
+                            btn = btn.primary();
+                        } else {
+                            btn = btn.outline();
+                        }
+                        btn
+                    }));
+
+            let access_mode_buttons =
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .children(PV_ACCESS_MODES.iter().map(|mode| {
+                        let mode_str = (*mode).to_string();
+                        let selected = pv.access_modes.iter().any(|m| m == mode);
+                        let mutate = Rc::clone(&callbacks.on_mutate_form);
+                        let mut btn = Button::new(SharedString::from(format!("pv-access-{mode}")))
                             .small()
                             .disabled(disabled)
                             .on_click(move |_, window, cx| {
-                                let next = policy_str.clone();
+                                let target = mode_str.clone();
                                 mutate(
                                     Box::new(move |model| {
                                         if let EditFormModel::PersistentVolume(v) = model {
-                                            v.reclaim_policy = next;
+                                            if let Some(pos) =
+                                                v.access_modes.iter().position(|m| *m == target)
+                                            {
+                                                v.access_modes.remove(pos);
+                                            } else {
+                                                v.access_modes.push(target);
+                                            }
                                         }
                                     }),
                                     false,
@@ -1186,53 +1265,14 @@ fn render_form_mode_body(
                                     cx,
                                 );
                             })
-                            .child(*policy);
-                    if selected {
-                        btn = btn.primary();
-                    } else {
-                        btn = btn.outline();
-                    }
-                    btn
-                }));
-
-            let access_mode_buttons = div()
-                .flex()
-                .flex_wrap()
-                .gap_1p5()
-                .children(PV_ACCESS_MODES.iter().map(|mode| {
-                    let mode_str = (*mode).to_string();
-                    let selected = pv.access_modes.iter().any(|m| m == mode);
-                    let mutate = Rc::clone(&callbacks.on_mutate_form);
-                    let mut btn = Button::new(SharedString::from(format!("pv-access-{mode}")))
-                        .small()
-                        .disabled(disabled)
-                        .on_click(move |_, window, cx| {
-                            let target = mode_str.clone();
-                            mutate(
-                                Box::new(move |model| {
-                                    if let EditFormModel::PersistentVolume(v) = model {
-                                        if let Some(pos) =
-                                            v.access_modes.iter().position(|m| *m == target)
-                                        {
-                                            v.access_modes.remove(pos);
-                                        } else {
-                                            v.access_modes.push(target);
-                                        }
-                                    }
-                                }),
-                                false,
-                                window,
-                                cx,
-                            );
-                        })
-                        .child(*mode);
-                    if selected {
-                        btn = btn.primary();
-                    } else {
-                        btn = btn.outline();
-                    }
-                    btn
-                }));
+                            .child(*mode);
+                        if selected {
+                            btn = btn.primary();
+                        } else {
+                            btn = btn.outline();
+                        }
+                        btn
+                    }));
 
             let spec_form = div()
                 .flex()
@@ -1252,26 +1292,16 @@ fn render_form_mode_body(
                                     theme,
                                 )),
                         )
-                        .child(
-                            field()
-                                .label("Reclaim Policy")
-                                .child(reclaim_buttons),
-                        )
-                        .child(
-                            field()
-                                .label("Access Modes")
-                                .child(access_mode_buttons),
-                        )
-                        .child(
-                            field()
-                                .label("Storage Class Name")
-                                .child(render_input_or_placeholder(
-                                    inputs,
-                                    "pv:storage_class_name",
-                                    disabled,
-                                    theme,
-                                )),
-                        ),
+                        .child(field().label("Reclaim Policy").child(reclaim_buttons))
+                        .child(field().label("Access Modes").child(access_mode_buttons))
+                        .child(field().label("Storage Class Name").child(
+                            render_input_or_placeholder(
+                                inputs,
+                                "pv:storage_class_name",
+                                disabled,
+                                theme,
+                            ),
+                        )),
                 )
                 .child(render_string_list_section(
                     "mount_options",
@@ -1554,13 +1584,23 @@ fn render_form_mode_body(
                 .into_any_element()
         }
         other => crate::views::edit_workloads::render_workload_form_body(
-            session,
-            other,
-            inputs,
-            disabled,
-            theme,
-            callbacks,
+            session, other, inputs, disabled, theme, callbacks,
         )
+        .or_else(|| {
+            crate::views::edit_network::render_network_form_body(
+                session, other, inputs, disabled, theme, callbacks,
+            )
+        })
+        .or_else(|| {
+            crate::views::edit_node::render_node_form_body(
+                session, other, inputs, disabled, theme, callbacks,
+            )
+        })
+        .or_else(|| {
+            crate::views::edit_hpa::render_hpa_form_body(
+                session, other, inputs, disabled, theme, callbacks,
+            )
+        })
         .unwrap_or_else(|| div().into_any_element()),
     };
 
@@ -1604,12 +1644,199 @@ fn render_sub_tab_bar(
         .pb_2()
         .border_b_1()
         .border_color(theme.border.default)
-        .child(make_tab(EditFormSubTab::Data, data_label, "edit-subtab-data"))
+        .child(make_tab(
+            EditFormSubTab::Data,
+            data_label,
+            "edit-subtab-data",
+        ))
         .child(make_tab(
             EditFormSubTab::Metadata,
             meta_label,
             "edit-subtab-metadata",
         ))
+        .into_any_element()
+}
+
+pub(crate) fn render_multi_sub_tab_bar(
+    id_prefix: &'static str,
+    active: EditFormSubTab,
+    tabs: &[(EditFormSubTab, &'static str)],
+    theme: &OrbitTheme,
+    on_select: &EditSubTabCallback,
+) -> AnyElement {
+    let mut bar = div()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap_2()
+        .pb_2()
+        .border_b_1()
+        .border_color(theme.border.default);
+
+    for (idx, &(tab, label)) in tabs.iter().enumerate() {
+        let is_active = active == tab;
+        let cb = Rc::clone(on_select);
+        let mut btn = Button::new(SharedString::from(format!("{id_prefix}-{idx}")))
+            .small()
+            .on_click(move |_, window, cx| cb(tab, window, cx))
+            .child(label);
+        if is_active {
+            btn = btn.primary();
+        } else {
+            btn = btn.ghost();
+        }
+        bar = bar.child(btn);
+    }
+
+    bar.into_any_element()
+}
+
+pub(crate) fn render_option_pills<F>(
+    id_prefix: &str,
+    options: &[&'static str],
+    current: &str,
+    disabled: bool,
+    rebuild_inputs: bool,
+    on_mutate: &EditFormMutatorCallback,
+    make_updater: F,
+) -> AnyElement
+where
+    F: Fn(&'static str, &mut EditFormModel) + 'static,
+{
+    let updater = Rc::new(make_updater);
+    let mut row = div().flex().items_center().flex_wrap().gap_1p5();
+    for (idx, &opt) in options.iter().enumerate() {
+        let is_active = current == opt;
+        let cb = Rc::clone(on_mutate);
+        let upd = Rc::clone(&updater);
+        let mut btn = Button::new(SharedString::from(format!("{id_prefix}-{idx}")))
+            .xsmall()
+            .disabled(disabled)
+            .on_click(move |_, window, cx| {
+                let upd = Rc::clone(&upd);
+                cb(Box::new(move |m| upd(opt, m)), rebuild_inputs, window, cx);
+            })
+            .child(opt);
+        if is_active {
+            btn = btn.primary();
+        } else {
+            btn = btn.outline();
+        }
+        row = row.child(btn);
+    }
+    row.into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_repeatable_list_panel<F>(
+    title: &'static str,
+    add_btn_id: &'static str,
+    add_label: &'static str,
+    add_disabled: bool,
+    body: AnyElement,
+    theme: &OrbitTheme,
+    on_mutate: &EditFormMutatorCallback,
+    on_add: F,
+) -> AnyElement
+where
+    F: Fn(&mut EditFormModel) + 'static,
+{
+    let add_mutate = Rc::clone(on_mutate);
+    let on_add = Rc::new(on_add);
+    div()
+        .w_full()
+        .p_4()
+        .rounded(theme.style.radius_card)
+        .bg(theme.surface.bg_panel)
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    apply_text_step(div(), theme.typography.size_xs)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text.primary)
+                        .child(title),
+                )
+                .child(
+                    Button::new(add_btn_id)
+                        .outline()
+                        .small()
+                        .disabled(add_disabled)
+                        .on_click(move |_, window, cx| {
+                            let on_add = Rc::clone(&on_add);
+                            add_mutate(Box::new(move |m| on_add(m)), true, window, cx);
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
+                                .child(add_label),
+                        ),
+                ),
+        )
+        .child(body)
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_repeatable_item_card<F>(
+    title: String,
+    remove_btn_id: String,
+    disabled: bool,
+    use_panel_bg: bool,
+    body: AnyElement,
+    theme: &OrbitTheme,
+    on_mutate: &EditFormMutatorCallback,
+    on_remove: F,
+) -> AnyElement
+where
+    F: Fn(&mut EditFormModel) + 'static,
+{
+    let remove_mutate = Rc::clone(on_mutate);
+    let on_remove = Rc::new(on_remove);
+    div()
+        .w_full()
+        .p_3()
+        .rounded(theme.style.radius_control)
+        .bg(if use_panel_bg {
+            theme.surface.bg_panel
+        } else {
+            theme.surface.bg_app
+        })
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    apply_text_step(div(), theme.typography.size_xs)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text.secondary)
+                        .child(title),
+                )
+                .child(
+                    Button::new(SharedString::from(remove_btn_id))
+                        .ghost()
+                        .small()
+                        .disabled(disabled)
+                        .on_click(move |_, window, cx| {
+                            let on_remove = Rc::clone(&on_remove);
+                            remove_mutate(Box::new(move |m| on_remove(m)), true, window, cx);
+                        })
+                        .child(render_icon(Icon::Trash2, px(13.0), theme.text.muted)),
+                ),
+        )
+        .child(body)
         .into_any_element()
 }
 
@@ -1761,13 +1988,17 @@ pub(crate) fn render_kv_editor_section(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .child(render_input_or_placeholder(inputs, &key_id, disabled, theme)),
+                            .child(render_input_or_placeholder(
+                                inputs, &key_id, disabled, theme,
+                            )),
                     )
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .child(render_input_or_placeholder(inputs, &val_id, disabled, theme)),
+                            .child(render_input_or_placeholder(
+                                inputs, &val_id, disabled, theme,
+                            )),
                     )
                     .child(
                         Button::new(SharedString::from(format!("kv-remove-{group}-{idx}")))
@@ -1872,7 +2103,9 @@ pub(crate) fn render_string_list_section(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .child(render_input_or_placeholder(inputs, &item_id, disabled, theme)),
+                            .child(render_input_or_placeholder(
+                                inputs, &item_id, disabled, theme,
+                            )),
                     )
                     .child(
                         Button::new(SharedString::from(format!("list-remove-{group}-{idx}")))
@@ -1965,6 +2198,15 @@ fn kv_vec_mut<'a>(model: &'a mut EditFormModel, group: &str) -> Option<&'a mut V
         (EditFormModel::StorageClass(sc), "annotations") => Some(&mut sc.annotations),
         (EditFormModel::MetadataFallback(m), "labels") => Some(&mut m.labels),
         (EditFormModel::MetadataFallback(m), "annotations") => Some(&mut m.annotations),
+        (other @ (EditFormModel::Service(_) | EditFormModel::Ingress(_)), _) => {
+            crate::views::edit_network::network_kv_vec_mut(other, group)
+        }
+        (other @ EditFormModel::Node(_), _) => {
+            crate::views::edit_node::node_kv_vec_mut(other, group)
+        }
+        (other @ EditFormModel::HorizontalPodAutoscaler(_), _) => {
+            crate::views::edit_hpa::hpa_kv_vec_mut(other, group)
+        }
         (other, _) => crate::views::edit_workloads::workload_kv_vec_mut(other, group),
     }
 }
@@ -1992,6 +2234,9 @@ fn list_vec_mut<'a>(model: &'a mut EditFormModel, group: &str) -> Option<&'a mut
         (EditFormModel::PersistentVolume(pv), "mount_options") => Some(&mut pv.mount_options),
         (EditFormModel::PersistentVolume(pv), "finalizers") => Some(&mut pv.finalizers),
         (EditFormModel::StorageClass(sc), "mount_options") => Some(&mut sc.mount_options),
+        (other @ EditFormModel::Service(_), _) => {
+            crate::views::edit_network::network_list_vec_mut(other, group)
+        }
         (other, _) => crate::views::edit_workloads::workload_list_vec_mut(other, group),
     }
 }
@@ -2059,13 +2304,7 @@ mod tests {
     fn test_yaml_language_config_and_tree_sitter_yaml_highlighter_are_configured() {
         let config = yaml_language_config();
         assert_eq!(config.brackets.len(), 2);
-        assert_eq!(
-            config
-                .auto_closing_pairs
-                .as_ref()
-                .map(Vec::len),
-            Some(4)
-        );
+        assert_eq!(config.auto_closing_pairs.as_ref().map(Vec::len), Some(4));
         let rules = config
             .indentation_rules
             .as_ref()
@@ -2097,7 +2336,8 @@ mod tests {
 
     #[test]
     fn test_edit_session_defaults_to_form_mode_and_tracks_dirty_state() {
-        let mut session = EditSessionState::new(sample_target("ConfigMap", Some("default"), "cfg"), 1);
+        let mut session =
+            EditSessionState::new(sample_target("ConfigMap", Some("default"), "cfg"), 1);
         assert_eq!(session.mode, EditMode::Form);
         assert_eq!(session.status, EditTabStatus::Loading);
         assert!(!session.is_dirty());
@@ -2130,7 +2370,8 @@ mod tests {
 
     #[test]
     fn test_edit_session_blocks_switch_to_form_on_invalid_yaml_without_losing_edits() {
-        let mut session = EditSessionState::new(sample_target("ConfigMap", Some("default"), "cfg"), 1);
+        let mut session =
+            EditSessionState::new(sample_target("ConfigMap", Some("default"), "cfg"), 1);
         let raw = json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",
@@ -2156,7 +2397,8 @@ mod tests {
 
     #[test]
     fn test_edit_session_save_success_reloads_resource_version_and_resets_dirty() {
-        let mut session = EditSessionState::new(sample_target("ConfigMap", Some("default"), "cfg"), 1);
+        let mut session =
+            EditSessionState::new(sample_target("ConfigMap", Some("default"), "cfg"), 1);
         let raw = json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",
@@ -2198,7 +2440,8 @@ mod tests {
 
     #[test]
     fn test_edit_session_save_failure_and_conflict_preserve_unsaved_edits() {
-        let mut session = EditSessionState::new(sample_target("ConfigMap", Some("default"), "cfg"), 1);
+        let mut session =
+            EditSessionState::new(sample_target("ConfigMap", Some("default"), "cfg"), 1);
         let raw = json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",
@@ -2232,8 +2475,10 @@ mod tests {
 
     #[test]
     fn test_edit_session_pvc_expansion_and_pv_capacity_validation_disable_save() {
-        let mut pvc_session =
-            EditSessionState::new(sample_target("PersistentVolumeClaim", Some("default"), "data"), 1);
+        let mut pvc_session = EditSessionState::new(
+            sample_target("PersistentVolumeClaim", Some("default"), "data"),
+            1,
+        );
         let pvc_raw = json!({
             "apiVersion": "v1",
             "kind": "PersistentVolumeClaim",
@@ -2293,7 +2538,8 @@ mod tests {
 
     #[test]
     fn test_edit_session_ignores_stale_load_and_save_request_ids() {
-        let mut session = EditSessionState::new(sample_target("ConfigMap", Some("default"), "cfg"), 10);
+        let mut session =
+            EditSessionState::new(sample_target("ConfigMap", Some("default"), "cfg"), 10);
         let raw = json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",
@@ -2357,19 +2603,21 @@ mod tests {
             labels: Default::default(),
             annotations: Default::default(),
         };
-        assert!(has_edit(&crate::views::pods::build_pod_context_menu_entries(
-            &pod,
-            |_, _| {},
-            |_, _| {},
-            |_, _| {},
-            |_, _| {},
-            |_, _| {},
-            |_, _| {},
-            |_, _| {},
-            |_, _| {},
-            |_, _| {},
-            |_, _| {},
-        )));
+        assert!(has_edit(
+            &crate::views::pods::build_pod_context_menu_entries(
+                &pod,
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+            )
+        ));
 
         let hpa = HpaInfo {
             kind: "HorizontalPodAutoscaler".to_string(),
@@ -2394,15 +2642,17 @@ mod tests {
             labels: Default::default(),
             annotations: Default::default(),
         };
-        assert!(has_edit(&crate::views::hpas::build_hpa_context_menu_entries(
-            &hpa,
-            |_, _| {},
-            |_, _| {},
-            |_, _| {},
-            |_, _| {},
-            |_, _| {},
-            |_, _| {},
-        )));
+        assert!(has_edit(
+            &crate::views::hpas::build_hpa_context_menu_entries(
+                &hpa,
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+            )
+        ));
 
         assert!(has_edit(
             &crate::views::storage_classes::build_storage_class_context_menu_entries(
@@ -2582,12 +2832,24 @@ mod tests {
         session.apply_loaded(1, raw, yaml);
 
         let specs = collect_form_input_specs(session.form_model.as_ref().expect("form"));
-        assert!(specs.iter().any(|(id, val, _)| id == "workload:replicas" && val == "1"));
-        assert!(specs.iter().any(|(id, val, _)| id == "container:0:image" && val == "app:1.0"));
+        assert!(
+            specs
+                .iter()
+                .any(|(id, val, _)| id == "workload:replicas" && val == "1")
+        );
+        assert!(
+            specs
+                .iter()
+                .any(|(id, val, _)| id == "container:0:image" && val == "app:1.0")
+        );
 
         session.update_form_model(
             |form| {
-                apply_input_value_to_form(form, "container:0:working_dir", "relative/dir".to_string());
+                apply_input_value_to_form(
+                    form,
+                    "container:0:working_dir",
+                    "relative/dir".to_string(),
+                );
             },
             false,
         );
@@ -2595,8 +2857,10 @@ mod tests {
         assert!(!session.can_save());
 
         let specs_after = collect_form_input_specs(session.form_model.as_ref().expect("form"));
-        assert!(specs_after
-            .iter()
-            .any(|(id, val, _)| id == "container:0:working_dir" && val == "relative/dir"));
+        assert!(
+            specs_after
+                .iter()
+                .any(|(id, val, _)| id == "container:0:working_dir" && val == "relative/dir")
+        );
     }
 }

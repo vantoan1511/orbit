@@ -4,6 +4,9 @@ pub mod cronjobs;
 pub mod daemonsets;
 pub mod deployments;
 pub mod edit;
+pub mod edit_hpa;
+pub mod edit_network;
+pub mod edit_node;
 pub mod edit_workloads;
 pub mod events;
 pub mod hpas;
@@ -1068,7 +1071,10 @@ mod tests {
         );
 
         let resource_views: [(&str, &str); 24] = [
-            ("admission_webhooks.rs", include_str!("admission_webhooks.rs")),
+            (
+                "admission_webhooks.rs",
+                include_str!("admission_webhooks.rs"),
+            ),
             ("configmaps.rs", include_str!("configmaps.rs")),
             ("cronjobs.rs", include_str!("cronjobs.rs")),
             ("daemonsets.rs", include_str!("daemonsets.rs")),
@@ -1084,7 +1090,10 @@ mod tests {
                 "persistent_volume_claims.rs",
                 include_str!("persistent_volume_claims.rs"),
             ),
-            ("persistent_volumes.rs", include_str!("persistent_volumes.rs")),
+            (
+                "persistent_volumes.rs",
+                include_str!("persistent_volumes.rs"),
+            ),
             ("pod_security.rs", include_str!("pod_security.rs")),
             ("pods.rs", include_str!("pods.rs")),
             ("port_forward.rs", include_str!("port_forward.rs")),
@@ -1128,7 +1137,10 @@ mod tests {
         );
 
         let resource_views: [(&str, &str); 24] = [
-            ("admission_webhooks.rs", include_str!("admission_webhooks.rs")),
+            (
+                "admission_webhooks.rs",
+                include_str!("admission_webhooks.rs"),
+            ),
             ("configmaps.rs", include_str!("configmaps.rs")),
             ("cronjobs.rs", include_str!("cronjobs.rs")),
             ("daemonsets.rs", include_str!("daemonsets.rs")),
@@ -1144,7 +1156,10 @@ mod tests {
                 "persistent_volume_claims.rs",
                 include_str!("persistent_volume_claims.rs"),
             ),
-            ("persistent_volumes.rs", include_str!("persistent_volumes.rs")),
+            (
+                "persistent_volumes.rs",
+                include_str!("persistent_volumes.rs"),
+            ),
             ("pod_security.rs", include_str!("pod_security.rs")),
             ("pods.rs", include_str!("pods.rs")),
             ("port_forward.rs", include_str!("port_forward.rs")),
