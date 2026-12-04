@@ -47,6 +47,7 @@ runs:
       run: |
         "RUSTC_WRAPPER=sccache" >> $env:GITHUB_ENV
         "SCCACHE_GHA_ENABLED=true" >> $env:GITHUB_ENV
+        "SCCACHE_IDLE_TIMEOUT=0" >> $env:GITHUB_ENV
         "CARGO_INCREMENTAL=0" >> $env:GITHUB_ENV
 
         $llvmBin = "C:\Program Files\LLVM\bin"
@@ -62,6 +63,10 @@ runs:
           Write-Output "lld-link.exe not found; falling back to default MSVC link.exe"
         }
 
+    - name: Start sccache server
+      shell: pwsh
+      run: sccache --start-server
+
     - name: Rust Cache
       uses: swatinem/rust-cache@v2
       with:
@@ -69,3 +74,4 @@ runs:
           . -> target
         shared-key: ${{ inputs.shared-key }}
         cache-on-failure: true
+        save-if: ${{ github.ref == 'refs/heads/main' }}

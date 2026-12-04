@@ -7,11 +7,14 @@ on:
       - 'release/**'
       - 'hotfix/**'
       - 'feat/**'
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -33,9 +36,14 @@ jobs:
       frontend: ${{ steps.filter.outputs.frontend }}
       rust: ${{ steps.filter.outputs.rust }}
     steps:
+      - name: Checkout for Push Path Filtering
+        if: github.event_name == 'push'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Filter Changed Paths
         id: filter
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         uses: dorny/paths-filter@v3
         with:
           filters: |
@@ -160,13 +168,6 @@ jobs:
           shared-key: rust-gpui-sidecar
       - name: Build GPUI Sidecar (Debug)
         run: npm run gpui:build:dev
-      - name: Upload GPUI Sidecar Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: gpui-sidecar-debug
-          path: src-tauri/binaries/orbit-gpui-*.exe
-          retention-days: 1
-          if-no-files-found: error
       - name: Show sccache stats
         if: always()
         continue-on-error: true
@@ -175,7 +176,7 @@ jobs:
   rust-clippy:
     name: Rust Workspace Clippy
     runs-on: windows-latest
-    needs: gpui-sidecar
+    needs: deps-cargo
     steps:
       - uses: actions/checkout@v4
       - name: Setup Rust Environment
@@ -183,11 +184,11 @@ jobs:
         with:
           components: clippy
           shared-key: rust-clippy
-      - name: Download GPUI Sidecar Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: gpui-sidecar-debug
-          path: src-tauri/binaries
+      - name: Stage GPUI Sidecar Stub
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "src-tauri/binaries" | Out-Null
+          Set-Content -Path "src-tauri/binaries/orbit-gpui-x86_64-pc-windows-msvc.exe" -Value "ci-stub" -NoNewline
       - name: Rust Workspace Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Show sccache stats
@@ -198,18 +199,18 @@ jobs:
   rust-test:
     name: Rust Workspace Tests
     runs-on: windows-latest
-    needs: gpui-sidecar
+    needs: deps-cargo
     steps:
       - uses: actions/checkout@v4
       - name: Setup Rust Environment
         uses: ./.github/actions/setup-rust-env
         with:
           shared-key: rust-test
-      - name: Download GPUI Sidecar Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: gpui-sidecar-debug
-          path: src-tauri/binaries
+      - name: Stage GPUI Sidecar Stub
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "src-tauri/binaries" | Out-Null
+          Set-Content -Path "src-tauri/binaries/orbit-gpui-x86_64-pc-windows-msvc.exe" -Value "ci-stub" -NoNewline
       - name: Rust Workspace Tests
         run: cargo test --workspace
       - name: Show sccache stats
