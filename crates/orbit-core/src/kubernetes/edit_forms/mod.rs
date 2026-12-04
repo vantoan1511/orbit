@@ -3,16 +3,30 @@ use serde_json::{Map, Value};
 
 use crate::kubernetes::raw::{format_raw_resource_yaml, parse_resource_yaml};
 
+mod admission_webhook;
 mod hpa;
 mod network;
+mod network_policy;
 mod node;
+mod quota;
 
+pub use admission_webhook::{
+    WebhookClientConfigMode, WebhookConfigFormValues, WebhookEntry, WebhookRuleEntry,
+};
 pub use hpa::{HpaFormValues, HpaMetricEntry, HpaMetricTargetType};
 pub use network::{
     IngressFormValues, IngressPathEntry, IngressRuleGroupEntry, IngressTlsEntry, ServiceFormValues,
     ServicePortEntry,
 };
+pub use network_policy::{
+    NetworkPolicyFormValues, NetworkPolicyPeerEntry, NetworkPolicyPortEntry,
+    NetworkPolicyRuleEntry, is_valid_cidr, is_valid_np_port,
+};
 pub use node::{NodeFormValues, NodeTaintEntry};
+pub use quota::{
+    LIMIT_RANGE_TYPES, LimitRangeFormValues, LimitRangeItemEntry, RESOURCE_QUOTA_SCOPES,
+    ResourceQuotaFormValues, is_valid_k8s_quantity,
+};
 
 const STORAGE_CLASS_DEFAULT_ANNOTATION: &str = "storageclass.kubernetes.io/is-default-class";
 const STORAGE_CLASS_BETA_DEFAULT_ANNOTATION: &str =
@@ -365,6 +379,10 @@ pub enum EditFormModel {
     Ingress(IngressFormValues),
     Node(NodeFormValues),
     HorizontalPodAutoscaler(HpaFormValues),
+    NetworkPolicy(NetworkPolicyFormValues),
+    ResourceQuota(ResourceQuotaFormValues),
+    LimitRange(LimitRangeFormValues),
+    AdmissionWebhook(WebhookConfigFormValues),
     MetadataFallback(MetadataFallbackFormValues),
 }
 
@@ -1812,6 +1830,18 @@ pub fn extract_edit_form(kind: &str, raw_data: &Value) -> EditFormModel {
         "HorizontalPodAutoscaler" => {
             EditFormModel::HorizontalPodAutoscaler(hpa::extract_hpa_form(raw_data, meta, spec))
         }
+        "NetworkPolicy" => {
+            EditFormModel::NetworkPolicy(network_policy::extract_network_policy_form(meta, spec))
+        }
+        "ResourceQuota" => {
+            EditFormModel::ResourceQuota(quota::extract_resource_quota_form(meta, spec))
+        }
+        "LimitRange" => EditFormModel::LimitRange(quota::extract_limit_range_form(meta, spec)),
+        "MutatingWebhookConfiguration" | "ValidatingWebhookConfiguration" => {
+            EditFormModel::AdmissionWebhook(admission_webhook::extract_admission_webhook_form(
+                kind, raw_data, meta,
+            ))
+        }
         _ => EditFormModel::MetadataFallback(MetadataFallbackFormValues {
             name: meta
                 .and_then(|m| m.get("name"))
@@ -2146,6 +2176,14 @@ pub fn apply_edit_form(raw_data: &Value, form: &EditFormModel) -> Value {
         EditFormModel::Ingress(ing) => network::apply_ingress_form(&mut root, ing),
         EditFormModel::Node(n) => node::apply_node_form(&mut root, n),
         EditFormModel::HorizontalPodAutoscaler(h) => hpa::apply_hpa_form(&mut root, h),
+        EditFormModel::NetworkPolicy(np) => {
+            network_policy::apply_network_policy_form(&mut root, np)
+        }
+        EditFormModel::ResourceQuota(rq) => quota::apply_resource_quota_form(&mut root, rq),
+        EditFormModel::LimitRange(lr) => quota::apply_limit_range_form(&mut root, lr),
+        EditFormModel::AdmissionWebhook(wh) => {
+            admission_webhook::apply_admission_webhook_form(&mut root, wh)
+        }
         EditFormModel::MetadataFallback(fallback) => {
             let meta = ensure_object_mut(&mut root, "metadata");
             if !fallback.name.trim().is_empty() {
@@ -2265,26 +2303,34 @@ pub fn validate_edit_form(form: &EditFormModel) -> Option<String> {
                     }
                 })
         }
-        EditFormModel::DaemonSet(ds) => validate_non_negative_int_str(
-            &ds.min_ready_seconds,
-            "Min ready seconds",
-        )
-        .or_else(|| {
-            validate_non_negative_int_str(&ds.revision_history_limit, "Revision history limit")
-        })
-        .or_else(|| {
-            if ds.strategy_type == "RollingUpdate" && !is_valid_max_unavailable(&ds.max_unavailable)
-            {
-                Some(
+        EditFormModel::DaemonSet(ds) => {
+            validate_non_negative_int_str(&ds.min_ready_seconds, "Min ready seconds")
+                .or_else(|| {
+                    validate_non_negative_int_str(
+                        &ds.revision_history_limit,
+                        "Revision history limit",
+                    )
+                })
+                .or_else(|| {
+                    if ds.strategy_type == "RollingUpdate"
+                        && !is_valid_max_unavailable(&ds.max_unavailable)
+                    {
+                        Some(
                     "Max unavailable must be a non-negative integer or percentage (0-100%)."
                         .to_string(),
                 )
-            } else if ds.strategy_type == "RollingUpdate" && !is_valid_max_surge(&ds.max_surge) {
-                Some("Max surge must be a non-negative integer or percentage (0-100%).".to_string())
-            } else {
-                validate_pod_spec_form(&ds.pod_spec)
-            }
-        }),
+                    } else if ds.strategy_type == "RollingUpdate"
+                        && !is_valid_max_surge(&ds.max_surge)
+                    {
+                        Some(
+                            "Max surge must be a non-negative integer or percentage (0-100%)."
+                                .to_string(),
+                        )
+                    } else {
+                        validate_pod_spec_form(&ds.pod_spec)
+                    }
+                })
+        }
         EditFormModel::ReplicaSet(rs) => validate_non_negative_int_str(&rs.replicas, "Replicas")
             .or_else(|| validate_non_negative_int_str(&rs.min_ready_seconds, "Min ready seconds"))
             .or_else(|| validate_pod_spec_form(&rs.pod_spec)),
@@ -2363,6 +2409,12 @@ pub fn validate_edit_form(form: &EditFormModel) -> Option<String> {
         EditFormModel::Ingress(ing) => network::validate_ingress_form(ing),
         EditFormModel::Node(n) => node::validate_node_form(n),
         EditFormModel::HorizontalPodAutoscaler(h) => hpa::validate_hpa_form(h),
+        EditFormModel::NetworkPolicy(np) => network_policy::validate_network_policy_form(np),
+        EditFormModel::ResourceQuota(rq) => quota::validate_resource_quota_form(rq),
+        EditFormModel::LimitRange(lr) => quota::validate_limit_range_form(lr),
+        EditFormModel::AdmissionWebhook(wh) => {
+            admission_webhook::validate_admission_webhook_form(wh)
+        }
         EditFormModel::ConfigMap(_)
         | EditFormModel::Namespace(_)
         | EditFormModel::StorageClass(_)
