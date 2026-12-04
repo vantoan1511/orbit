@@ -413,6 +413,7 @@ pub fn build_event_context_menu_entries(
 pub fn render_events_view(
     state: &EventsState,
     namespaces: &NamespaceFilterState,
+    namespace_control: Option<AnyElement>,
     theme: &OrbitTheme,
     on_sort: impl 'static + Fn(SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
@@ -462,7 +463,7 @@ pub fn render_events_view(
 
     let header = render_resource_view_header(
         count_label,
-        Some(ns_filter),
+        namespace_control,
         if enhancements.is_some() {
             None
         } else {

@@ -50,7 +50,6 @@ use orbit_core::kubernetes::models::{ContainerImageInfo, EventInfo};
 use crate::components::status_badge::{StatusBadgeVariant, render_status_badge_from_str};
 use crate::components::tooltip::TextTooltip;
 use crate::icons::render_icon;
-use crate::state::ViewNamespaceFilter;
 use crate::theme::{OrbitTheme, apply_text_step};
 
 pub fn parse_age_seconds(age: &str) -> u64 {
@@ -201,23 +200,10 @@ pub fn render_images_cell(id: ElementId, images: &[String], theme: &OrbitTheme) 
 
 pub fn render_resource_view_header(
     count_label: impl Into<SharedString>,
-    namespace_filter: Option<ViewNamespaceFilter<'_>>,
+    namespace_control: Option<AnyElement>,
     extra_controls: Option<AnyElement>,
     theme: &OrbitTheme,
 ) -> AnyElement {
-    let namespace_chip = namespace_filter
-        .filter(|ns| !ns.is_all_namespaces())
-        .map(|ns| {
-            apply_text_step(div(), theme.typography.size_xs)
-                .px_2()
-                .py_0p5()
-                .rounded(theme.style.radius_control)
-                .bg(theme.accent.soft)
-                .text_color(theme.accent.accent)
-                .font_weight(FontWeight::MEDIUM)
-                .child(format!("Namespace: {}", ns.summary_label()))
-        });
-
     div()
         .w_full()
         .px_4()
@@ -239,7 +225,7 @@ pub fn render_resource_view_header(
                         .text_color(theme.text.muted)
                         .child(count_label.into()),
                 )
-                .when_some(namespace_chip, |el, chip| el.child(chip)),
+                .when_some(namespace_control, |el, control| el.child(control)),
         )
         .when_some(extra_controls, |el, controls| el.child(controls))
         .into_any_element()
@@ -1212,5 +1198,99 @@ mod tests {
                 && !pf_toolbar.contains("w(px(200.0))"),
             "port_forward.rs toolbar must not use ad-hoc 24px/26px/200px control dimensions"
         );
+    }
+
+    #[test]
+    fn test_resource_view_header_uses_interactive_namespace_control_for_namespaced_views_only() {
+        let mod_src = include_str!("mod.rs");
+        let Some(header_fn_start) = mod_src.find("pub fn render_resource_view_header(") else {
+            unreachable!("render_resource_view_header must exist");
+        };
+        let Some(header_fn_end) =
+            mod_src[header_fn_start..].find("pub fn render_resource_error_banner(")
+        else {
+            unreachable!("render_resource_error_banner must follow render_resource_view_header");
+        };
+        let header_fn = &mod_src[header_fn_start..header_fn_start + header_fn_end];
+
+        assert!(
+            header_fn.contains("namespace_control: Option<AnyElement>"),
+            "render_resource_view_header must accept namespace_control: Option<AnyElement>"
+        );
+        assert!(
+            !header_fn.contains("format!(\"Namespace:"),
+            "render_resource_view_header must not render a passive Namespace chip"
+        );
+
+        let non_namespaced_views: [(&str, &str); 6] = [
+            (
+                "admission_webhooks.rs",
+                include_str!("admission_webhooks.rs"),
+            ),
+            ("namespaces.rs", include_str!("namespaces.rs")),
+            ("nodes.rs", include_str!("nodes.rs")),
+            (
+                "persistent_volumes.rs",
+                include_str!("persistent_volumes.rs"),
+            ),
+            ("port_forward.rs", include_str!("port_forward.rs")),
+            ("storage_classes.rs", include_str!("storage_classes.rs")),
+        ];
+
+        for (file, src) in non_namespaced_views {
+            let Some(call_idx) = src.find("render_resource_view_header(") else {
+                unreachable!("{file} must call render_resource_view_header");
+            };
+            let call_end = src[call_idx..]
+                .find(");")
+                .map(|offset| call_idx + offset)
+                .unwrap_or(src.len());
+            let call_snippet = &src[call_idx..call_end];
+            assert!(
+                !call_snippet.contains("namespace_control")
+                    && !call_snippet.contains("ns_filter")
+                    && call_snippet.contains(", None,"),
+                "{file} is non-namespaced and must pass None as the second argument to render_resource_view_header"
+            );
+        }
+
+        let namespaced_views: [(&str, &str); 18] = [
+            ("configmaps.rs", include_str!("configmaps.rs")),
+            ("cronjobs.rs", include_str!("cronjobs.rs")),
+            ("daemonsets.rs", include_str!("daemonsets.rs")),
+            ("deployments.rs", include_str!("deployments.rs")),
+            ("events.rs", include_str!("events.rs")),
+            ("hpas.rs", include_str!("hpas.rs")),
+            ("ingresses.rs", include_str!("ingresses.rs")),
+            ("jobs.rs", include_str!("jobs.rs")),
+            ("network_policies.rs", include_str!("network_policies.rs")),
+            (
+                "persistent_volume_claims.rs",
+                include_str!("persistent_volume_claims.rs"),
+            ),
+            ("pod_security.rs", include_str!("pod_security.rs")),
+            ("pods.rs", include_str!("pods.rs")),
+            ("replicasets.rs", include_str!("replicasets.rs")),
+            ("resource_quotas.rs", include_str!("resource_quotas.rs")),
+            ("secrets.rs", include_str!("secrets.rs")),
+            ("security_overview.rs", include_str!("security_overview.rs")),
+            ("services.rs", include_str!("services.rs")),
+            ("statefulsets.rs", include_str!("statefulsets.rs")),
+        ];
+
+        for (file, src) in namespaced_views {
+            let Some(call_idx) = src.find("render_resource_view_header(") else {
+                unreachable!("{file} must call render_resource_view_header");
+            };
+            let call_end = src[call_idx..]
+                .find(");")
+                .map(|offset| call_idx + offset)
+                .unwrap_or(src.len());
+            let call_snippet = &src[call_idx..call_end];
+            assert!(
+                call_snippet.contains("namespace_control"),
+                "{file} is namespaced and must pass namespace_control to render_resource_view_header"
+            );
+        }
     }
 }

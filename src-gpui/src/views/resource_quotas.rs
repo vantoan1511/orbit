@@ -317,6 +317,7 @@ type KindFilterCallback = Rc<dyn Fn(ResourceQuotaKindFilter, &mut Window, &mut A
 pub fn render_resource_quotas_view(
     state: &ResourceQuotasState,
     namespaces: &NamespaceFilterState,
+    namespace_control: Option<AnyElement>,
     theme: &OrbitTheme,
     on_kind_filter: impl 'static + Fn(ResourceQuotaKindFilter, &mut Window, &mut App),
     on_sort: impl 'static + Fn(SharedString, &ClickEvent, &mut Window, &mut App),
@@ -409,7 +410,7 @@ pub fn render_resource_quotas_view(
 
     let header = render_resource_view_header(
         count_label,
-        Some(ns_filter),
+        namespace_control,
         Some(kind_chips.into_any_element()),
         theme,
     );

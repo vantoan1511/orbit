@@ -425,6 +425,7 @@ pub fn cached_filtered_pods(
 pub fn render_pods_view(
     state: &PodsState,
     namespaces: &NamespaceFilterState,
+    namespace_control: Option<AnyElement>,
     theme: &OrbitTheme,
     on_sort: impl 'static + Fn(SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
@@ -448,7 +449,7 @@ pub fn render_pods_view(
         format!("{visible_count} of {total_count} pods")
     };
 
-    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
+    let header = render_resource_view_header(count_label, namespace_control, None, theme);
 
     let error_banner = state.error_message.as_ref().map(|message| {
         render_resource_error_banner(

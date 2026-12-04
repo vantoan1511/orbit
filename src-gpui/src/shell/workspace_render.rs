@@ -392,6 +392,7 @@ impl OrbitShell {
                 views::deployments::render_deployments_view(
                     &self.resources.deployments,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -637,6 +638,7 @@ impl OrbitShell {
                 views::statefulsets::render_statefulsets_view(
                     &self.resources.statefulsets,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -864,6 +866,7 @@ impl OrbitShell {
                 views::replicasets::render_replicasets_view(
                     &self.resources.replicasets,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -1070,6 +1073,7 @@ impl OrbitShell {
                 views::daemonsets::render_daemonsets_view(
                     &self.resources.daemonsets,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -1251,6 +1255,7 @@ impl OrbitShell {
                 views::jobs::render_jobs_view(
                     &self.resources.jobs,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -1433,6 +1438,7 @@ impl OrbitShell {
                 views::cronjobs::render_cronjobs_view(
                     &self.resources.cronjobs,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -1646,6 +1652,7 @@ impl OrbitShell {
                 views::pods::render_pods_view(
                     &self.resources.pods,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -1806,6 +1813,7 @@ impl OrbitShell {
                 views::hpas::render_hpas_view(
                     &self.resources.list_views.hpas,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -2021,6 +2029,7 @@ impl OrbitShell {
                 views::services::render_services_view(
                     &self.resources.services,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -2201,6 +2210,7 @@ impl OrbitShell {
                 views::ingresses::render_ingresses_view(
                     &self.resources.ingresses,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -2595,6 +2605,7 @@ impl OrbitShell {
                 views::network_policies::render_network_policies_view(
                     &self.resources.network_policies,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -2793,6 +2804,7 @@ impl OrbitShell {
                 views::configmaps::render_configmaps_view(
                     &self.resources.configmaps,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -2970,6 +2982,7 @@ impl OrbitShell {
                 views::secrets::render_secrets_view(
                     &self.resources.secrets,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -3314,6 +3327,7 @@ impl OrbitShell {
                 views::persistent_volume_claims::render_persistent_volume_claims_view(
                     &self.resources.persistent_volume_claims,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -3628,6 +3642,7 @@ impl OrbitShell {
                 views::pod_security::render_pod_security_view(
                     &self.resources.pod_security,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -3838,6 +3853,7 @@ impl OrbitShell {
                 views::resource_quotas::render_resource_quotas_view(
                     &self.resources.resource_quotas,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_kind_filter,
                     on_sort,
@@ -4184,6 +4200,7 @@ impl OrbitShell {
                 views::security_overview::render_security_overview_view(
                     &self.resources.list_views.security_overview,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
@@ -4358,6 +4375,7 @@ impl OrbitShell {
                 views::events::render_events_view(
                     &self.resources.events,
                     &self.resources.namespaces,
+                    Some(self.render_namespace_trigger_control(theme, cx)),
                     theme,
                     on_sort,
                     on_row_click,
