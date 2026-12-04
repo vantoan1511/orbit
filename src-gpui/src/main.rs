@@ -476,7 +476,7 @@ pub fn namespace_trigger_presentation(
     }
 }
 
-pub fn should_show_namespace_trigger(
+pub fn should_show_in_view_namespace_trigger(
     connection_state: &ClusterConnectionState,
     active_tab: Option<&navigation::WorkspaceTab>,
 ) -> bool {
@@ -4502,7 +4502,7 @@ impl OrbitShell {
             .into_any_element()
     }
 
-    fn render_namespace_trigger_control(
+    pub(crate) fn render_namespace_trigger_control(
         &self,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
@@ -4661,13 +4661,6 @@ impl OrbitShell {
             .items_center()
             .gap_1p5()
             .child(cluster_control)
-            .when(
-                should_show_namespace_trigger(
-                    &self.state.connection_state,
-                    self.tabs.active_tab().as_ref(),
-                ),
-                |el| el.child(self.render_namespace_trigger_control(&theme, cx)),
-            )
             .into_any_element()
     }
 
@@ -5381,55 +5374,74 @@ impl OrbitShell {
             .into_any_element()
     }
 
-    fn render_workspace_view_header(&self, theme: &OrbitTheme) -> AnyElement {
+    fn render_workspace_view_header(
+        &self,
+        theme: &OrbitTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let view = self.sidebar.active_view;
         let resource_kind = should_show_header_kind_badge(view)
             .then(|| view.resource_kind())
             .flatten();
+        let show_namespace_trigger = should_show_in_view_namespace_trigger(
+            &self.state.connection_state,
+            self.tabs.active_tab().as_ref(),
+        );
 
         div()
+            .w_full()
             .flex()
-            .flex_col()
-            .gap_1()
+            .items_start()
+            .justify_between()
+            .gap_3()
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap_2()
+                    .flex_col()
+                    .gap_1()
                     .child(
-                        apply_text_step(div(), theme.typography.size_lg)
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text.primary)
-                            .child(view.label()),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                apply_text_step(div(), theme.typography.size_lg)
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(theme.text.primary)
+                                    .child(view.label()),
+                            )
+                            .when_some(resource_kind, |el, kind| {
+                                let color = theme.k8s_color(kind);
+                                el.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded(theme.style.radius_control)
+                                        .bg(theme.surface.bg_panel)
+                                        .border_1()
+                                        .border_color(theme.border.default)
+                                        .child(render_icon(view.icon(), px(12.0), color))
+                                        .child(
+                                            apply_text_step(div(), theme.typography.size_2xs)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.text.secondary)
+                                                .child(format!("{kind:?}")),
+                                        ),
+                                )
+                            }),
                     )
-                    .when_some(resource_kind, |el, kind| {
-                        let color = theme.k8s_color(kind);
-                        el.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .px_2()
-                                .py_0p5()
-                                .rounded(theme.style.radius_control)
-                                .bg(theme.surface.bg_panel)
-                                .border_1()
-                                .border_color(theme.border.default)
-                                .child(render_icon(view.icon(), px(12.0), color))
-                                .child(
-                                    apply_text_step(div(), theme.typography.size_2xs)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.text.secondary)
-                                        .child(format!("{kind:?}")),
-                                ),
-                        )
-                    }),
+                    .child(
+                        apply_text_step(div(), theme.typography.size_xs)
+                            .text_color(theme.text.secondary)
+                            .child(view.description()),
+                    ),
             )
-            .child(
-                apply_text_step(div(), theme.typography.size_xs)
-                    .text_color(theme.text.secondary)
-                    .child(view.description()),
-            )
+            .when(show_namespace_trigger, |el| {
+                el.child(self.render_namespace_trigger_control(theme, cx))
+            })
             .into_any_element()
     }
 
@@ -6143,7 +6155,7 @@ impl OrbitShell {
                             .as_ref()
                             .is_some_and(WorkspaceTab::is_ephemeral),
                     ),
-                    |el| el.child(self.render_workspace_view_header(&theme)),
+                    |el| el.child(self.render_workspace_view_header(&theme, cx)),
                 )
                 .child(body)
         };

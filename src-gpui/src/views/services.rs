@@ -424,6 +424,7 @@ pub fn cached_filtered_services(
 pub fn render_services_view(
     state: &ServicesState,
     namespaces: &NamespaceFilterState,
+    namespace_control: Option<AnyElement>,
     theme: &OrbitTheme,
     on_sort: impl 'static + Fn(SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
@@ -492,7 +493,7 @@ pub fn render_services_view(
 
     let header = render_resource_view_header(
         count_label,
-        Some(ns_filter),
+        namespace_control,
         if enhancements.is_some() {
             None
         } else {

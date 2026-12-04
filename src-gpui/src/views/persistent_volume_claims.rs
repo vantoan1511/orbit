@@ -330,6 +330,7 @@ pub fn build_persistent_volume_claim_context_menu_entries(
 pub fn render_persistent_volume_claims_view(
     state: &PersistentVolumeClaimsState,
     namespaces: &NamespaceFilterState,
+    namespace_control: Option<AnyElement>,
     theme: &OrbitTheme,
     on_sort: impl 'static + Fn(SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
@@ -369,7 +370,7 @@ pub fn render_persistent_volume_claims_view(
         format!("{visible_count} of {total_count} claims")
     };
 
-    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
+    let header = render_resource_view_header(count_label, namespace_control, None, theme);
 
     let error_banner = if presentation_mode == PersistentVolumeClaimsPresentationMode::Table {
         state.error_message.as_ref().map(|message| {

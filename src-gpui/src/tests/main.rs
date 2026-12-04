@@ -207,18 +207,18 @@ fn test_namespace_trigger_visibility_and_indicators_preserved() {
     use orbit_core::kubernetes::models::NamespaceInfo;
 
     let pods_tab = WorkspaceTab::View(WorkspaceView::Pods);
-    assert!(!should_show_namespace_trigger(
+    assert!(!should_show_in_view_namespace_trigger(
         &ClusterConnectionState::Disconnected,
         Some(&pods_tab),
     ));
-    assert!(!should_show_namespace_trigger(
+    assert!(!should_show_in_view_namespace_trigger(
         &ClusterConnectionState::Connecting {
             cluster_id: "prod".to_string(),
             display_name: "Prod".to_string(),
         },
         Some(&pods_tab),
     ));
-    assert!(!should_show_namespace_trigger(
+    assert!(!should_show_in_view_namespace_trigger(
         &ClusterConnectionState::Unreachable {
             cluster_id: "prod".to_string(),
             display_name: "Prod".to_string(),
@@ -227,7 +227,7 @@ fn test_namespace_trigger_visibility_and_indicators_preserved() {
         },
         Some(&pods_tab),
     ));
-    assert!(!should_show_namespace_trigger(
+    assert!(!should_show_in_view_namespace_trigger(
         &ClusterConnectionState::Error {
             cluster_id: Some("prod".to_string()),
             display_name: Some("Prod".to_string()),
@@ -240,20 +240,35 @@ fn test_namespace_trigger_visibility_and_indicators_preserved() {
         display_name: "Prod".to_string(),
         k8s_version: Some("v1.31.1".to_string()),
     };
-    assert!(should_show_namespace_trigger(&connected, Some(&pods_tab)));
-    assert!(!should_show_namespace_trigger(
-        &connected,
-        Some(&WorkspaceTab::View(WorkspaceView::Nodes)),
-    ));
-    assert!(!should_show_namespace_trigger(
-        &connected,
-        Some(&WorkspaceTab::View(WorkspaceView::Namespaces)),
-    ));
-    assert!(!should_show_namespace_trigger(
-        &connected,
-        Some(&WorkspaceTab::View(WorkspaceView::Overview)),
-    ));
-    assert!(!should_show_namespace_trigger(
+    for namespaced in [
+        WorkspaceView::Pods,
+        WorkspaceView::WorkloadsOverview,
+        WorkspaceView::StorageOverview,
+    ] {
+        assert!(
+            should_show_in_view_namespace_trigger(&connected, Some(&WorkspaceTab::View(namespaced))),
+            "{namespaced:?} must show the in-view namespace trigger"
+        );
+    }
+    for non_namespaced in [
+        WorkspaceView::Overview,
+        WorkspaceView::Nodes,
+        WorkspaceView::Namespaces,
+        WorkspaceView::PortForward,
+        WorkspaceView::PersistentVolumes,
+        WorkspaceView::StorageClasses,
+        WorkspaceView::AdmissionWebhooks,
+        WorkspaceView::Settings,
+    ] {
+        assert!(
+            !should_show_in_view_namespace_trigger(
+                &connected,
+                Some(&WorkspaceTab::View(non_namespaced)),
+            ),
+            "{non_namespaced:?} must not show the in-view namespace trigger"
+        );
+    }
+    assert!(!should_show_in_view_namespace_trigger(
         &connected,
         Some(&WorkspaceTab::Logs(LogsTabTarget {
             kind: "Pod".to_string(),
@@ -261,7 +276,7 @@ fn test_namespace_trigger_visibility_and_indicators_preserved() {
             name: "api-0".to_string(),
         })),
     ));
-    assert!(!should_show_namespace_trigger(
+    assert!(!should_show_in_view_namespace_trigger(
         &connected,
         Some(&WorkspaceTab::Edit(EditTabTarget {
             kind: "Deployment".to_string(),
@@ -269,7 +284,7 @@ fn test_namespace_trigger_visibility_and_indicators_preserved() {
             name: "api".to_string(),
         })),
     ));
-    assert!(!should_show_namespace_trigger(&connected, None));
+    assert!(!should_show_in_view_namespace_trigger(&connected, None));
 
     let theme = OrbitTheme::from_config(&OrbitConfig::default(), WindowAppearance::Dark);
     let mut ns_state = NamespaceFilterState::default();
@@ -317,6 +332,28 @@ fn test_namespace_trigger_visibility_and_indicators_preserved() {
         namespace_trigger_presentation(&ns_state, Some(WorkspaceView::Pods), &theme);
     assert!(loaded_filtered.is_filtered);
     assert_eq!(loaded_filtered.indicator_color, theme.accent.accent);
+}
+
+#[test]
+fn test_titlebar_left_controls_does_not_render_namespace_trigger() {
+    let main_src = include_str!("../main.rs");
+    let fn_start = main_src
+        .find("fn render_titlebar_left_controls(")
+        .expect("render_titlebar_left_controls must exist");
+    let fn_end = main_src[fn_start..]
+        .find("fn render_titlebar_right_controls(")
+        .expect("render_titlebar_right_controls must follow render_titlebar_left_controls");
+    let fn_body = &main_src[fn_start..fn_start + fn_end];
+
+    assert!(
+        !fn_body.contains("render_namespace_trigger_control"),
+        "render_titlebar_left_controls must not render the namespace trigger control"
+    );
+    assert!(
+        !fn_body.contains("should_show_namespace_trigger")
+            && !fn_body.contains("should_show_in_view_namespace_trigger"),
+        "render_titlebar_left_controls must not check namespace trigger visibility"
+    );
 }
 
 #[test]
@@ -7873,6 +7910,244 @@ fn test_namespace_dropdown_auto_focuses_text_input_filters_and_closes_on_escape(
             assert_eq!(view.read(cx).resources.namespaces.search_query, "");
             assert_eq!(ns_input.read(cx).value().as_ref(), "");
             assert!(view.read(cx).focus_handle.is_focused(window));
+        });
+    });
+}
+
+#[gpui::test]
+fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_on_tab_or_cluster_switch(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::test::TestWindowExt as _;
+
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    cx.update(|cx| {
+        view.update(cx, |shell, cx| {
+            shell.state.clusters = vec![
+                ClusterInfo {
+                    id: "test-ctx".to_string(),
+                    name: "test-ctx".to_string(),
+                    status: "connected".to_string(),
+                    alias: None,
+                    tags: Vec::new(),
+                    color: None,
+                    description: None,
+                    server_url: Some("https://127.0.0.1:6443".to_string()),
+                },
+                ClusterInfo {
+                    id: "staging-ctx".to_string(),
+                    name: "staging-ctx".to_string(),
+                    status: "disconnected".to_string(),
+                    alias: None,
+                    tags: Vec::new(),
+                    color: None,
+                    description: None,
+                    server_url: Some("https://127.0.0.1:6444".to_string()),
+                },
+            ];
+            shell.state.active_cluster_id = Some("test-ctx".to_string());
+            shell.state.connection_state = ClusterConnectionState::Connected {
+                cluster_id: "test-ctx".to_string(),
+                display_name: "test-ctx".to_string(),
+                k8s_version: Some("v1.31.0".to_string()),
+            };
+            let _ = shell
+                .resources
+                .namespaces
+                .begin_load_for_cluster("test-ctx");
+            shell.resources.namespaces.apply_loaded(
+                "test-ctx",
+                1,
+                ["default", "kube-system", "prod-api"]
+                    .into_iter()
+                    .map(|name| orbit_core::kubernetes::models::NamespaceInfo {
+                        name: name.to_string(),
+                        status: "Active".to_string(),
+                        is_system: name == "kube-system",
+                        age: "1d".to_string(),
+                        labels: Default::default(),
+                        annotations: Default::default(),
+                        uid: format!("uid-{name}"),
+                        created: "2026-01-01T00:00:00Z".to_string(),
+                    })
+                    .collect(),
+            );
+            shell.tabs.activate_cluster("test-ctx");
+            shell.select_workspace_view(WorkspaceView::Pods, cx);
+        });
+    });
+
+    // 1. Pods (full-bleed namespaced) renders namespace trigger in-view (below titlebar).
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            let titlebar_left = window.find("orbit-titlebar-left-slot").bounds();
+            let ns_btn = window
+                .try_find("namespace-selector-btn")
+                .expect("Pods must render in-view namespace-selector-btn");
+            assert!(
+                ns_btn.bounds().top() >= titlebar_left.bottom(),
+                "namespace-selector-btn must render below the global titlebar"
+            );
+
+            // Open dropdown and select "prod-api" on Pods.
+            view.update(cx, |shell, cx| {
+                shell.toggle_namespace_dropdown(window, cx);
+                let updated = shell
+                    .resources
+                    .namespaces
+                    .toggle_namespace_for_view(WorkspaceView::Pods, "prod-api");
+                assert!(updated.is_some());
+            });
+            assert!(view.read(cx).resources.namespaces.dropdown_open);
+        });
+    });
+
+    // 2. Switching to WorkloadsOverview (non-full-bleed namespaced) closes dropdown,
+    //    preserves Pods' independent selection, and renders the trigger in-view.
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.select_workspace_view(WorkspaceView::WorkloadsOverview, cx);
+            });
+            window.render_frame(cx);
+
+            let shell_read = view.read(cx);
+            assert!(!shell_read.resources.namespaces.dropdown_open);
+            assert_eq!(
+                shell_read
+                    .resources
+                    .namespaces
+                    .view_filter(WorkspaceView::Pods)
+                    .summary_label(),
+                "prod-api"
+            );
+            assert!(
+                shell_read
+                    .resources
+                    .namespaces
+                    .view_filter(WorkspaceView::WorkloadsOverview)
+                    .is_all_namespaces()
+            );
+
+            let titlebar_left = window.find("orbit-titlebar-left-slot").bounds();
+            let ns_btn = window
+                .try_find("namespace-selector-btn")
+                .expect("WorkloadsOverview must render in-view namespace-selector-btn");
+            assert!(ns_btn.bounds().top() >= titlebar_left.bottom());
+
+            // Command Palette namespace filtering operates on active namespaced tab view.
+            view.update(cx, |shell, cx| {
+                shell.execute_command_palette_action(
+                    CommandPaletteAction::ToggleNamespace("default".to_string()),
+                    window,
+                    cx,
+                );
+            });
+            assert_eq!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .view_filter(WorkspaceView::WorkloadsOverview)
+                    .summary_label(),
+                "default"
+            );
+            assert_eq!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .view_filter(WorkspaceView::Pods)
+                    .summary_label(),
+                "prod-api"
+            );
+
+            // Reset to All Namespaces via Command Palette.
+            view.update(cx, |shell, cx| {
+                shell.execute_command_palette_action(
+                    CommandPaletteAction::SelectAllNamespaces,
+                    window,
+                    cx,
+                );
+            });
+            assert!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .view_filter(WorkspaceView::WorkloadsOverview)
+                    .is_all_namespaces()
+            );
+        });
+    });
+
+    // 3. StorageOverview (non-full-bleed namespaced) renders namespace trigger in-view.
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.select_workspace_view(WorkspaceView::StorageOverview, cx);
+            });
+            window.render_frame(cx);
+            let titlebar_left = window.find("orbit-titlebar-left-slot").bounds();
+            let ns_btn = window
+                .try_find("namespace-selector-btn")
+                .expect("StorageOverview must render in-view namespace-selector-btn");
+            assert!(ns_btn.bounds().top() >= titlebar_left.bottom());
+        });
+    });
+
+    // 4. Non-namespaced views (Nodes, Overview, PortForward) never render namespace trigger.
+    for non_namespaced in [
+        WorkspaceView::Nodes,
+        WorkspaceView::Overview,
+        WorkspaceView::PortForward,
+    ] {
+        cx.update(|cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.select_workspace_view(non_namespaced, cx);
+                });
+                window.render_frame(cx);
+                assert!(
+                    window.try_find("namespace-selector-btn").is_none(),
+                    "{non_namespaced:?} must not render namespace-selector-btn"
+                );
+            });
+        });
+    }
+
+    // 5. Switching clusters closes any open namespace dropdown.
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.select_workspace_view(WorkspaceView::Pods, cx);
+                shell.toggle_namespace_dropdown(window, cx);
+            });
+            assert!(view.read(cx).resources.namespaces.dropdown_open);
+            view.update(cx, |shell, cx| {
+                shell.select_cluster("staging-ctx", cx);
+            });
+            assert!(!view.read(cx).resources.namespaces.dropdown_open);
         });
     });
 }

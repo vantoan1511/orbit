@@ -210,8 +210,7 @@ pub fn render_port_forward_view(
     let toolbar =
         render_port_forward_toolbar(state, all_visible_selected, &visible_ids, theme, &callbacks);
 
-    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::PortForward);
-    let header = render_resource_view_header(count_label, Some(ns_filter), None, theme);
+    let header = render_resource_view_header(count_label, None, None, theme);
 
     let on_refresh_rc = callbacks.on_refresh.clone();
     let error_banner = state.error_message.as_ref().map(|message| {
