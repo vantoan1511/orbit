@@ -2438,7 +2438,7 @@ impl OrbitShell {
                 let stop_all_entity = cx.entity().clone();
                 let on_stop_all = std::rc::Rc::new(move |_window: &mut Window, cx: &mut App| {
                     stop_all_entity.update(cx, |shell, cx| {
-                        shell.stop_all_port_forwards(cx);
+                        shell.request_stop_all_port_forwards(cx);
                     });
                 });
 

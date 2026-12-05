@@ -10,6 +10,7 @@ impl OrbitShell {
             || self.port_forward_modal.is_some()
             || self.workload_action_modal.is_open()
             || self.pending_edit_close.is_some()
+            || self.pending_stop_all_port_forwards.is_some()
             || self.command_palette.is_open
             || self.tabs.picker_open
             || self.resources.namespaces.dropdown_open

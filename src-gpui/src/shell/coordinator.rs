@@ -1284,6 +1284,33 @@ pub fn build_unsaved_changes_confirm_dialog(
     })
 }
 
+pub fn build_stop_all_port_forwards_confirm_dialog(
+    cluster_name: &str,
+    active_count: usize,
+) -> ConfirmDialogState {
+    let tunnel_summary = if active_count == 1 {
+        "1 active tunnel".to_string()
+    } else {
+        format!("{active_count} active tunnels")
+    };
+
+    ConfirmDialogState::new(ConfirmDialogSpec {
+        cluster_name: cluster_name.to_string(),
+        kind: "Port Forwards".to_string(),
+        namespace: String::new(),
+        name: tunnel_summary.clone(),
+        title: "Stop All Port Forwards".to_string(),
+        description: format!(
+            "Stops {tunnel_summary} on this cluster and disconnects any local clients using them."
+        ),
+        submit_label: "Stop All".to_string(),
+        submitting_label: "Stopping...".to_string(),
+        icon: lucide_icons::Icon::Unplug,
+        destructive: true,
+        requires_typed_confirmation: false,
+    })
+}
+
 fn refresh_commands_for_resource_kind(
     resources: &mut WorkspaceResourcesState,
     kind: &str,
@@ -2695,6 +2722,30 @@ mod tests {
         assert_eq!(dialog.spec.title, "Unsaved Changes");
         assert_eq!(dialog.spec.submit_label, "Discard Changes");
         assert!(!dialog.spec.requires_typed_confirmation);
+    }
+
+    #[test]
+    fn test_build_stop_all_port_forwards_confirm_dialog_copy_and_flags() {
+        let single = build_stop_all_port_forwards_confirm_dialog("prod", 1);
+        assert_eq!(single.spec.cluster_name, "prod");
+        assert_eq!(single.spec.kind, "Port Forwards");
+        assert_eq!(single.spec.namespace, "");
+        assert_eq!(single.spec.name, "1 active tunnel");
+        assert_eq!(single.spec.title, "Stop All Port Forwards");
+        assert_eq!(single.spec.submit_label, "Stop All");
+        assert_eq!(single.spec.submitting_label, "Stopping...");
+        assert!(single.spec.destructive);
+        assert!(!single.spec.requires_typed_confirmation);
+        assert!(single.can_submit());
+        assert!(single.spec.description.contains("1 active tunnel"));
+
+        let plural = build_stop_all_port_forwards_confirm_dialog("staging", 3);
+        assert_eq!(plural.spec.cluster_name, "staging");
+        assert_eq!(plural.spec.name, "3 active tunnels");
+        assert!(plural.spec.description.contains("3 active tunnels"));
+        assert!(plural.spec.destructive);
+        assert!(!plural.spec.requires_typed_confirmation);
+        assert!(plural.can_submit());
     }
 
     #[test]
