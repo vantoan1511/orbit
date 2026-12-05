@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::components::{
     CommandPaletteKeyResult, ConfirmDialogKeyResult, PortForwardModalKeyResult,
-    WorkloadActionDialogState, WorkloadActionModalKeyResult, build_command_palette_items,
+    WorkloadActionDialogState, WorkloadActionModalKeyResult,
 };
 use crate::state::AddClusterKeyResult;
 use crate::{OpenCommandPalette, OrbitShell};
@@ -342,12 +342,7 @@ impl OrbitShell {
         if !self.command_palette.is_open {
             return;
         }
-        let catalog = build_command_palette_items(
-            &self.state.clusters,
-            self.state.active_cluster_id.as_deref(),
-            &self.resources.namespaces,
-            self.tabs.active_view(),
-        );
+        let catalog = self.build_search_everywhere_catalog();
         let filtered = self.command_palette.filter_items(&catalog);
         match self
             .command_palette
@@ -361,7 +356,14 @@ impl OrbitShell {
                     self.execute_command_palette_action(item.action.clone(), window, cx);
                 }
             }
-            CommandPaletteKeyResult::Handled => cx.notify(),
+            CommandPaletteKeyResult::Handled => {
+                if key == "tab" {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    self.command_palette_focus.focus(window, cx);
+                }
+                cx.notify();
+            }
             CommandPaletteKeyResult::Ignored => {}
         }
     }

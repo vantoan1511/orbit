@@ -30,14 +30,15 @@ use tokio::sync::mpsc;
 use crate::bridge::{ClusterBridge, start_cluster_bridge};
 use crate::components::{
     ActionToastKind, ActionToastState, ActiveShellDrawer, AddClusterInputs,
-    AddClusterModalCallbacks, CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteState,
-    ConfirmDialogCallbacks,
+    AddClusterModalCallbacks, CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteItem,
+    CommandPaletteState, ConfirmDialogCallbacks,
     ConfirmDialogState, ContextMenuEntry, ContextMenuState,
     InlineEditCommit, InlineEditState, InlineEditViewProps, MACOS_TRAFFIC_LIGHT_Y,
     NotificationCenterState, NotificationDrawerCallbacks,
     NotificationSeverity, PortForwardInputs, PortForwardModalCallbacks, PortForwardModalField,
     PortForwardModalState, PortForwardResourceOption,
-    ProfileDrawerCallbacks, ResourceDrawerState, TITLEBAR_CONTROL_HEIGHT, TabBarCallbacks,
+    ProfileDrawerCallbacks, ResourceDrawerState, ResourceDrawerTabId, TITLEBAR_CONTROL_HEIGHT,
+    TabBarCallbacks,
     TabContextMenuCallbacks, TabPickerCallbacks, TextInputProps, TextTooltip, TitlebarSlots,
     WorkloadActionDialogState, WorkloadActionModalCallbacks,
     WorkloadActionModalState, build_command_palette_items, build_popup_menu,
@@ -153,7 +154,7 @@ pub fn resolve_global_workspace_shortcut(
     text_input_focused: bool,
 ) -> Option<GlobalWorkspaceShortcut> {
     let has_primary_mod = (ctrl || platform) && !alt;
-    if has_primary_mod && key.eq_ignore_ascii_case("k") {
+    if has_primary_mod && (key.eq_ignore_ascii_case("k") || key.eq_ignore_ascii_case("p")) {
         return Some(GlobalWorkspaceShortcut::ToggleCommandPalette);
     }
     if has_primary_mod && key.eq_ignore_ascii_case("b") {
@@ -5717,6 +5718,15 @@ impl OrbitShell {
         cx.notify();
     }
 
+    pub(crate) fn build_search_everywhere_catalog(&self) -> Vec<CommandPaletteItem> {
+        build_command_palette_items(
+            &self.state.clusters,
+            self.state.active_cluster_id.as_deref(),
+            &self.resources,
+            self.tabs.active_view(),
+        )
+    }
+
     fn execute_command_palette_action(
         &mut self,
         action: CommandPaletteAction,
@@ -5726,6 +5736,10 @@ impl OrbitShell {
         self.command_palette.close();
         self.focus_handle.focus(window, cx);
         match action {
+            CommandPaletteAction::OpenResource { view, target } => {
+                self.select_workspace_view(view, cx);
+                self.open_resource_drawer(target, ResourceDrawerTabId::Overview, cx);
+            }
             CommandPaletteAction::NavigateView(view) => {
                 self.select_workspace_view(view, cx);
             }
@@ -5779,15 +5793,11 @@ impl OrbitShell {
             return None;
         }
         let theme = OrbitTheme::get(cx).clone();
-        let catalog = build_command_palette_items(
-            &self.state.clusters,
-            self.state.active_cluster_id.as_deref(),
-            &self.resources.namespaces,
-            self.tabs.active_view(),
-        );
+        let catalog = self.build_search_everywhere_catalog();
         let filtered = self.command_palette.filter_items(&catalog);
         let exec_entity = cx.entity().clone();
         let clear_entity = cx.entity().clone();
+        let category_entity = cx.entity().clone();
         Some(render_command_palette_overlay(
             &self.command_palette,
             &filtered,
@@ -5803,6 +5813,13 @@ impl OrbitShell {
                 on_clear_query: std::rc::Rc::new(move |window, cx| {
                     clear_entity.update(cx, |shell, cx| {
                         shell.command_palette.clear_query();
+                        shell.command_palette_focus.focus(window, cx);
+                        cx.notify();
+                    });
+                }),
+                on_select_category: std::rc::Rc::new(move |category, window, cx| {
+                    category_entity.update(cx, |shell, cx| {
+                        shell.command_palette.set_category_filter(category);
                         shell.command_palette_focus.focus(window, cx);
                         cx.notify();
                     });
@@ -6808,6 +6825,8 @@ fn main() -> std::process::ExitCode {
         cx.bind_keys([
             gpui::KeyBinding::new("ctrl-k", OpenCommandPalette, None),
             gpui::KeyBinding::new("cmd-k", OpenCommandPalette, None),
+            gpui::KeyBinding::new("ctrl-p", OpenCommandPalette, None),
+            gpui::KeyBinding::new("cmd-p", OpenCommandPalette, None),
             gpui::KeyBinding::new("ctrl-b", ToggleSidebar, None),
             gpui::KeyBinding::new("cmd-b", ToggleSidebar, None),
         ]);
