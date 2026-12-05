@@ -42,7 +42,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, Sizable as _,
+    Disableable as _, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
 };
 use gpui::{
@@ -513,9 +513,10 @@ pub fn render_add_resource_button(
     Button::new(id)
         .primary()
         .small()
+        .icon(IconName::Plus)
+        .label("Add")
         .disabled(disabled)
         .on_click(move |_, window, cx| on_click(window, cx))
-        .child("Add")
         .into_any_element()
 }
 
@@ -1425,7 +1426,10 @@ mod tests {
     }
 
     #[test]
-    fn test_render_add_resource_button_uses_gpui_kit_button_variant_without_icon() {
+    fn test_render_add_resource_button_uses_gpui_kit_button_variant_and_icon() {
+        use gpui::AssetSource as _;
+        use gpui::component::IconNamed as _;
+
         let mod_src = include_str!("mod.rs");
         let Some(fn_start) = mod_src.find("pub fn render_add_resource_button(") else {
             unreachable!("render_add_resource_button must exist");
@@ -1438,10 +1442,16 @@ mod tests {
         assert!(snippet.contains("Button::new(id)"));
         assert!(snippet.contains(".primary()"));
         assert!(snippet.contains(".small()"));
+        assert!(snippet.contains(".icon(IconName::Plus)"));
+        assert!(snippet.contains(".label(\"Add\")"));
         assert!(snippet.contains(".disabled(disabled)"));
-        assert!(snippet.contains(".child(\"Add\")"));
-        assert!(!snippet.contains("render_icon("));
-        assert!(!snippet.contains("Icon::Plus"));
+
+        let assets = gpui::assets::Assets;
+        let path = IconName::Plus.path();
+        let Ok(Some(bytes)) = assets.load(path.as_ref()) else {
+            unreachable!("IconName::Plus SVG asset must exist in gpui::assets::Assets");
+        };
+        assert!(!bytes.is_empty());
     }
 
     #[test]
