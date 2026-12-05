@@ -6222,6 +6222,26 @@ fn test_global_shortcut_guard_blocks_slash_and_r_when_text_input_active() {
 }
 
 #[test]
+fn test_global_workspace_shortcut_maps_ctrl_or_cmd_p_to_command_palette() {
+    assert_eq!(
+        resolve_global_workspace_shortcut("p", Some("p"), true, false, false, false),
+        Some(GlobalWorkspaceShortcut::ToggleCommandPalette)
+    );
+    assert_eq!(
+        resolve_global_workspace_shortcut("p", Some("p"), false, true, false, true),
+        Some(GlobalWorkspaceShortcut::ToggleCommandPalette)
+    );
+    assert_eq!(
+        resolve_global_workspace_shortcut("p", Some("p"), true, false, true, false),
+        None
+    );
+    assert_eq!(
+        resolve_global_workspace_shortcut("p", Some("p"), false, false, false, false),
+        None
+    );
+}
+
+#[test]
 fn test_shortcut_hint_labels_adapt_to_platform() {
     assert_eq!(primary_shortcut_label_for_os("K", true), "⌘K");
     assert_eq!(primary_shortcut_label_for_os("K", false), "Ctrl+K");
