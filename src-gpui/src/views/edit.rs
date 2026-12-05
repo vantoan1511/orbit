@@ -19,10 +19,11 @@ use gpui::{
 use lucide_icons::Icon;
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, EditMode, KeyValueEntry, apply_edit_form, extract_edit_form,
-    format_editable_resource_yaml, merge_preserved_server_fields, transition_edit_mode,
-    validate_edit_form,
+    format_editable_resource_yaml, is_valid_k8s_label, is_valid_k8s_name,
+    merge_preserved_server_fields, transition_edit_mode, validate_edit_form,
 };
-use orbit_core::kubernetes::raw::parse_resource_yaml;
+use orbit_core::kubernetes::models::ResourceApiScope;
+use orbit_core::kubernetes::raw::{parse_resource_yaml, resolve_resource_scope};
 use serde_json::Value;
 
 use crate::icons::render_icon;
@@ -146,15 +147,49 @@ pub struct EditSessionState {
     pub yaml_content: String,
     pub raw_data: Option<Value>,
     pub form_model: Option<EditFormModel>,
+    pub create_name: String,
+    pub create_namespace: Option<String>,
     pub yaml_parse_error: Option<String>,
     pub inline_error: Option<String>,
     pub form_validation_error: Option<String>,
     pub form_structure_revision: u64,
 }
 
+fn is_namespaced_kind(kind: &str) -> bool {
+    resolve_resource_scope(kind) == Some(ResourceApiScope::Namespaced)
+}
+
+fn apply_create_metadata(
+    raw: &mut Value,
+    name: &str,
+    namespace: Option<&str>,
+    namespaced: bool,
+) {
+    let Some(root) = raw.as_object_mut() else {
+        return;
+    };
+    let meta = root
+        .entry("metadata".to_string())
+        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+    if !meta.is_object() {
+        *meta = Value::Object(serde_json::Map::new());
+    }
+    if let Some(meta_map) = meta.as_object_mut() {
+        meta_map.insert("name".to_string(), Value::String(name.trim().to_string()));
+        if namespaced {
+            let ns = namespace.unwrap_or("").trim().to_string();
+            meta_map.insert("namespace".to_string(), Value::String(ns));
+        } else {
+            meta_map.remove("namespace");
+        }
+    }
+}
+
 impl EditSessionState {
     pub fn new(target: EditTabTarget, load_request_id: u64) -> Self {
         let active_sub_tab = initial_sub_tab_for_kind(&target.kind);
+        let create_name = target.name.clone();
+        let create_namespace = target.namespace.clone();
         Self {
             target,
             mode: EditMode::Form,
@@ -167,11 +202,172 @@ impl EditSessionState {
             yaml_content: String::new(),
             raw_data: None,
             form_model: None,
+            create_name,
+            create_namespace,
             yaml_parse_error: None,
             inline_error: None,
             form_validation_error: None,
             form_structure_revision: 0,
         }
+    }
+
+    pub fn new_create(target: EditTabTarget, mut manifest: Value) -> Self {
+        let active_sub_tab = initial_sub_tab_for_kind(&target.kind);
+        let namespaced = is_namespaced_kind(&target.kind);
+        let create_name = manifest
+            .get("metadata")
+            .and_then(|m| m.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let create_namespace = if namespaced {
+            let ns = manifest
+                .get("metadata")
+                .and_then(|m| m.get("namespace"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| target.namespace.clone())
+                .unwrap_or_else(|| "default".to_string());
+            Some(ns)
+        } else {
+            None
+        };
+        apply_create_metadata(
+            &mut manifest,
+            &create_name,
+            create_namespace.as_deref(),
+            namespaced,
+        );
+        let editable_yaml = format_editable_resource_yaml(&manifest).unwrap_or_default();
+        let form = extract_edit_form(&target.kind, &manifest);
+        let mut session = Self {
+            target,
+            mode: EditMode::Form,
+            status: EditTabStatus::Ready,
+            active_sub_tab,
+            active_container_index: 0,
+            load_request_id: 0,
+            save_request_id: None,
+            initial_yaml: editable_yaml.clone(),
+            yaml_content: editable_yaml,
+            raw_data: Some(manifest),
+            form_model: Some(form),
+            create_name,
+            create_namespace,
+            yaml_parse_error: None,
+            inline_error: None,
+            form_validation_error: None,
+            form_structure_revision: 1,
+        };
+        session.recompute_form_validation_error();
+        session
+    }
+
+    pub fn is_create(&self) -> bool {
+        self.target.is_create()
+    }
+
+    pub fn validate_create_metadata(&self) -> Option<String> {
+        if !self.is_create() {
+            return None;
+        }
+        let name = self.create_name.trim();
+        if name.is_empty() {
+            return Some("Resource name is required.".to_string());
+        }
+        if !is_valid_k8s_name(name) {
+            return Some("Resource name must be a valid Kubernetes RFC 1123 name.".to_string());
+        }
+        if is_namespaced_kind(&self.target.kind) {
+            let ns = self.create_namespace.as_deref().map(str::trim).unwrap_or("");
+            if ns.is_empty() {
+                return Some("Namespace is required.".to_string());
+            }
+            if !is_valid_k8s_label(ns) {
+                return Some("Namespace must be a valid Kubernetes label name.".to_string());
+            }
+        }
+        None
+    }
+
+    fn recompute_form_validation_error(&mut self) {
+        let meta_err = self.validate_create_metadata();
+        let form_err = self.form_model.as_ref().and_then(validate_edit_form);
+        self.form_validation_error = meta_err.or(form_err);
+    }
+
+    fn sync_create_metadata_from_raw(&mut self) {
+        if !self.is_create() {
+            return;
+        }
+        let meta = self
+            .raw_data
+            .as_ref()
+            .and_then(|r| r.get("metadata"))
+            .and_then(Value::as_object);
+        self.create_name = meta
+            .and_then(|m| m.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if is_namespaced_kind(&self.target.kind) {
+            self.create_namespace = Some(
+                meta.and_then(|m| m.get("namespace"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            );
+        } else {
+            self.create_namespace = None;
+        }
+    }
+
+    pub fn update_create_name(&mut self, name: String) {
+        if !self.is_create() {
+            return;
+        }
+        self.create_name = name;
+        self.sync_create_metadata_to_raw();
+    }
+
+    pub fn update_create_namespace(&mut self, namespace: String) {
+        if !self.is_create() || !is_namespaced_kind(&self.target.kind) {
+            return;
+        }
+        self.create_namespace = Some(namespace);
+        self.sync_create_metadata_to_raw();
+    }
+
+    fn sync_create_metadata_to_raw(&mut self) {
+        let namespaced = is_namespaced_kind(&self.target.kind);
+        if let Some(raw) = self.raw_data.as_mut() {
+            apply_create_metadata(
+                raw,
+                &self.create_name,
+                self.create_namespace.as_deref(),
+                namespaced,
+            );
+            if let Ok(yaml) = format_editable_resource_yaml(raw) {
+                self.yaml_content = yaml;
+            }
+        }
+        self.recompute_form_validation_error();
+        self.yaml_parse_error = None;
+        self.inline_error = None;
+    }
+
+    pub fn resolved_create_namespace(&self) -> Option<String> {
+        if !is_namespaced_kind(&self.target.kind) {
+            return None;
+        }
+        self.create_namespace
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| self.target.namespace.clone())
     }
 
     fn clamp_active_container_index(&mut self) {
@@ -232,12 +428,24 @@ impl EditSessionState {
         let payload = match self.mode {
             EditMode::Yaml => match parse_resource_yaml(&self.yaml_content) {
                 Ok(parsed) => {
-                    let merged = match self.raw_data.as_ref() {
-                        Some(snapshot) => merge_preserved_server_fields(&parsed, snapshot),
-                        None => parsed,
+                    let merged = if self.is_create() {
+                        parsed
+                    } else {
+                        match self.raw_data.as_ref() {
+                            Some(snapshot) => merge_preserved_server_fields(&parsed, snapshot),
+                            None => parsed,
+                        }
                     };
                     self.raw_data = Some(merged.clone());
                     self.yaml_parse_error = None;
+                    if self.is_create() {
+                        self.sync_create_metadata_from_raw();
+                        if let Some(err) = self.validate_create_metadata() {
+                            self.form_validation_error = Some(err.clone());
+                            self.inline_error = Some(err.clone());
+                            return Err(err);
+                        }
+                    }
                     merged
                 }
                 Err(err) => {
@@ -247,6 +455,11 @@ impl EditSessionState {
                 }
             },
             EditMode::Form => {
+                if let Some(err) = self.validate_create_metadata() {
+                    self.form_validation_error = Some(err.clone());
+                    self.inline_error = Some(err.clone());
+                    return Err(err);
+                }
                 if let Some(form) = self.form_model.as_ref() {
                     if let Some(err) = validate_edit_form(form) {
                         self.form_validation_error = Some(err.clone());
@@ -257,7 +470,15 @@ impl EditSessionState {
                         .raw_data
                         .as_ref()
                         .ok_or_else(|| "No resource manifest loaded for editing.".to_string())?;
-                    let updated = apply_edit_form(base, form);
+                    let mut updated = apply_edit_form(base, form);
+                    if self.is_create() {
+                        apply_create_metadata(
+                            &mut updated,
+                            &self.create_name,
+                            self.create_namespace.as_deref(),
+                            is_namespaced_kind(&self.target.kind),
+                        );
+                    }
                     self.raw_data = Some(updated.clone());
                     if let Ok(yaml) = format_editable_resource_yaml(&updated) {
                         self.yaml_content = yaml;
@@ -329,9 +550,12 @@ impl EditSessionState {
                 self.mode = transition.mode;
                 self.raw_data = Some(transition.raw_data);
                 self.yaml_content = transition.yaml_content;
+                if self.is_create() {
+                    self.sync_create_metadata_from_raw();
+                }
                 if let Some(form) = transition.form_model {
-                    self.form_validation_error = validate_edit_form(&form);
                     self.form_model = Some(form);
+                    self.recompute_form_validation_error();
                     self.clamp_active_container_index();
                     self.form_structure_revision = self.form_structure_revision.wrapping_add(1);
                 }
@@ -352,11 +576,19 @@ impl EditSessionState {
         self.yaml_content = new_yaml;
         match parse_resource_yaml(&self.yaml_content) {
             Ok(parsed) => {
-                let merged = match self.raw_data.as_ref() {
-                    Some(snapshot) => merge_preserved_server_fields(&parsed, snapshot),
-                    None => parsed,
+                let merged = if self.is_create() {
+                    parsed
+                } else {
+                    match self.raw_data.as_ref() {
+                        Some(snapshot) => merge_preserved_server_fields(&parsed, snapshot),
+                        None => parsed,
+                    }
                 };
                 self.raw_data = Some(merged);
+                if self.is_create() {
+                    self.sync_create_metadata_from_raw();
+                    self.recompute_form_validation_error();
+                }
                 self.yaml_parse_error = None;
                 self.inline_error = None;
             }
@@ -374,14 +606,22 @@ impl EditSessionState {
             return;
         };
         mutator(form);
-        self.form_validation_error = validate_edit_form(form);
         if let Some(base) = self.raw_data.as_ref() {
-            let updated = apply_edit_form(base, form);
+            let mut updated = apply_edit_form(base, form);
+            if self.is_create() {
+                apply_create_metadata(
+                    &mut updated,
+                    &self.create_name,
+                    self.create_namespace.as_deref(),
+                    is_namespaced_kind(&self.target.kind),
+                );
+            }
             if let Ok(yaml) = format_editable_resource_yaml(&updated) {
                 self.yaml_content = yaml;
             }
             self.raw_data = Some(updated);
         }
+        self.recompute_form_validation_error();
         self.yaml_parse_error = None;
         self.inline_error = None;
         if structural_change {
@@ -396,7 +636,19 @@ impl EditSessionState {
     }
 
     pub fn can_save(&self) -> bool {
-        if self.status != EditTabStatus::Ready || !self.is_dirty() || self.raw_data.is_none() {
+        if self.status != EditTabStatus::Ready || self.raw_data.is_none() {
+            return false;
+        }
+        if self.is_create() {
+            if self.validate_create_metadata().is_some() {
+                return false;
+            }
+            return match self.mode {
+                EditMode::Yaml => self.yaml_parse_error.is_none(),
+                EditMode::Form => self.form_validation_error.is_none(),
+            };
+        }
+        if !self.is_dirty() {
             return false;
         }
         match self.mode {
@@ -485,6 +737,13 @@ impl EditTabEntry {
             entities: None,
         }
     }
+
+    pub fn new_create(target: EditTabTarget, manifest: Value) -> Self {
+        Self {
+            session: EditSessionState::new_create(target, manifest),
+            entities: None,
+        }
+    }
 }
 
 pub type EditActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -503,6 +762,30 @@ pub struct EditViewCallbacks {
     pub on_select_sub_tab: EditSubTabCallback,
     pub on_select_container: EditContainerSelectCallback,
     pub on_mutate_form: EditFormMutatorCallback,
+}
+
+pub fn collect_session_form_input_specs(
+    session: &EditSessionState,
+) -> Vec<(String, String, &'static str)> {
+    let mut specs = Vec::new();
+    if session.is_create() {
+        specs.push((
+            "create:name".to_string(),
+            session.create_name.clone(),
+            "e.g. my-resource",
+        ));
+        if is_namespaced_kind(&session.target.kind) {
+            specs.push((
+                "create:namespace".to_string(),
+                session.create_namespace.clone().unwrap_or_default(),
+                "e.g. default",
+            ));
+        }
+    }
+    if let Some(form) = session.form_model.as_ref() {
+        specs.extend(collect_form_input_specs(form));
+    }
+    specs
 }
 
 pub fn collect_form_input_specs(form: &EditFormModel) -> Vec<(String, String, &'static str)> {
@@ -791,7 +1074,11 @@ pub fn render_edit_view(
                             apply_text_step(div(), theme.typography.size_sm)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text.primary)
-                                .child(format!("Edit {kind}")),
+                                .child(if session.is_create() {
+                                    format!("Create {kind}")
+                                } else {
+                                    format!("Edit {kind}")
+                                }),
                         )
                         .when(is_dirty, |el| {
                             el.child(
@@ -904,6 +1191,8 @@ pub fn render_edit_view(
                                 .child(render_icon(
                                     if is_saving {
                                         Icon::LoaderCircle
+                                    } else if session.is_create() {
+                                        Icon::Plus
                                     } else {
                                         Icon::Save
                                     },
@@ -911,7 +1200,13 @@ pub fn render_edit_view(
                                     theme.text.primary,
                                 ))
                                 .child(if is_saving {
-                                    "Saving..."
+                                    if session.is_create() {
+                                        "Creating..."
+                                    } else {
+                                        "Saving..."
+                                    }
+                                } else if session.is_create() {
+                                    "Create"
                                 } else {
                                     "Save Changes"
                                 }),
@@ -1644,6 +1939,41 @@ fn render_form_mode_body(
         .unwrap_or_else(|| div().into_any_element()),
     };
 
+    let create_metadata_header = session.is_create().then(|| {
+        let mut form = v_form().child(
+            field()
+                .label("Name")
+                .required(true)
+                .description("Kubernetes RFC 1123 resource name.")
+                .child(render_input_or_placeholder(
+                    inputs,
+                    "create:name",
+                    disabled,
+                    theme,
+                )),
+        );
+        if is_namespaced_kind(&session.target.kind) {
+            form = form.child(
+                field()
+                    .label("Namespace")
+                    .required(true)
+                    .description("Target namespace for the new resource.")
+                    .child(render_input_or_placeholder(
+                        inputs,
+                        "create:namespace",
+                        disabled,
+                        theme,
+                    )),
+            );
+        }
+        render_two_col_section(
+            "Resource Identity",
+            "Specify the name and namespace for the new resource.",
+            theme,
+            form.into_any_element(),
+        )
+    });
+
     div()
         .id("edit-form-scroll-body")
         .flex_1()
@@ -1651,7 +1981,16 @@ fn render_form_mode_body(
         .w_full()
         .overflow_y_scroll()
         .p_6()
-        .child(div().max_w(px(960.0)).w_full().child(content))
+        .child(
+            div()
+                .max_w(px(960.0))
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_6()
+                .when_some(create_metadata_header, |el, header| el.child(header))
+                .child(content),
+        )
         .into_any_element()
 }
 
@@ -2383,11 +2722,7 @@ mod tests {
     }
 
     fn sample_target(kind: &str, ns: Option<&str>, name: &str) -> EditTabTarget {
-        EditTabTarget {
-            kind: kind.to_string(),
-            namespace: ns.map(str::to_string),
-            name: name.to_string(),
-        }
+        EditTabTarget::new_edit(kind, ns.map(str::to_string), name)
     }
 
     #[test]
@@ -2919,5 +3254,108 @@ mod tests {
                 .iter()
                 .any(|(id, val, _)| id == "container:0:working_dir" && val == "relative/dir")
         );
+    }
+
+    #[test]
+    fn test_edit_session_create_mode_initializes_ready_from_default_manifest() {
+        let manifest = orbit_core::kubernetes::edit_forms::default_resource_manifest(
+            "Deployment",
+            Some("staging"),
+        )
+        .expect("default deployment manifest");
+        let target = EditTabTarget::new_create("Deployment", Some("staging".to_string()));
+        let session = EditSessionState::new_create(target, manifest);
+
+        assert!(session.is_create());
+        assert_eq!(session.status, EditTabStatus::Ready);
+        assert_eq!(session.mode, EditMode::Form);
+        assert_eq!(session.create_name, "");
+        assert_eq!(session.create_namespace.as_deref(), Some("staging"));
+        assert!(session.form_model.is_some());
+        assert!(!session.can_save(), "empty name must block Create submission");
+
+        let specs = collect_session_form_input_specs(&session);
+        assert!(specs.iter().any(|(id, val, _)| id == "create:name" && val.is_empty()));
+        assert!(specs
+            .iter()
+            .any(|(id, val, _)| id == "create:namespace" && val == "staging"));
+    }
+
+    #[test]
+    fn test_edit_session_create_mode_preserves_name_and_namespace_across_form_yaml_switch() {
+        let manifest = orbit_core::kubernetes::edit_forms::default_resource_manifest(
+            "Deployment",
+            Some("default"),
+        )
+        .expect("default deployment manifest");
+        let target = EditTabTarget::new_create("Deployment", Some("default".to_string()));
+        let mut session = EditSessionState::new_create(target, manifest);
+
+        session.update_create_name("my-api".to_string());
+        session.update_create_namespace("prod".to_string());
+        assert!(session.can_save());
+
+        session.switch_mode(EditMode::Yaml).expect("Form -> YAML");
+        assert!(session.yaml_content.contains("name: my-api"));
+        assert!(session.yaml_content.contains("namespace: prod"));
+
+        let edited_yaml = session
+            .yaml_content
+            .replace("name: my-api", "name: my-api-v2")
+            .replace("namespace: prod", "namespace: qa");
+        session.update_yaml_from_editor(edited_yaml);
+        session.switch_mode(EditMode::Form).expect("YAML -> Form");
+
+        assert_eq!(session.create_name, "my-api-v2");
+        assert_eq!(session.create_namespace.as_deref(), Some("qa"));
+        assert!(session.can_save());
+    }
+
+    #[test]
+    fn test_edit_session_create_mode_validates_missing_name_and_begins_create_payload() {
+        let manifest = orbit_core::kubernetes::edit_forms::default_resource_manifest(
+            "Pod",
+            Some("default"),
+        )
+        .expect("default pod manifest");
+        let target = EditTabTarget::new_create("Pod", Some("default".to_string()));
+        let mut session = EditSessionState::new_create(target, manifest);
+
+        let err = session
+            .begin_save(10)
+            .expect_err("empty name should fail begin_save");
+        assert!(err.contains("name"), "unexpected error: {err}");
+        assert_eq!(session.status, EditTabStatus::Ready);
+
+        session.update_create_name("demo-pod".to_string());
+        assert!(session.can_save());
+
+        let payload = session.begin_save(11).expect("valid create should succeed");
+        assert_eq!(session.status, EditTabStatus::Saving);
+        assert_eq!(session.save_request_id, Some(11));
+        assert_eq!(payload["metadata"]["name"], "demo-pod");
+        assert_eq!(payload["metadata"]["namespace"], "default");
+    }
+
+    #[test]
+    fn test_edit_session_create_mode_removing_metadata_in_yaml_clears_name_and_blocks_create() {
+        let manifest = orbit_core::kubernetes::edit_forms::default_resource_manifest(
+            "Pod",
+            Some("default"),
+        )
+        .expect("default pod manifest");
+        let target = EditTabTarget::new_create("Pod", Some("default".to_string()));
+        let mut session = EditSessionState::new_create(target, manifest);
+
+        session.update_create_name("demo-pod".to_string());
+        assert!(session.can_save());
+
+        session.switch_mode(EditMode::Yaml).expect("Form -> YAML");
+        session.update_yaml_from_editor("apiVersion: v1\nkind: Pod\nspec: {}\n".to_string());
+
+        assert_eq!(session.create_name, "");
+        assert_eq!(session.create_namespace.as_deref(), Some(""));
+        assert!(!session.can_save());
+        assert!(session.begin_save(12).is_err());
     }
 }

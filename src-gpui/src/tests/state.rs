@@ -1710,16 +1710,8 @@ fn test_open_edit_tab_deduplicates_by_kind_namespace_and_name() {
     let mut tabs = WorkspaceTabsState::new();
     tabs.activate_cluster("cluster-a");
 
-    let cm_default = EditTabTarget {
-        kind: "ConfigMap".to_string(),
-        namespace: Some("default".to_string()),
-        name: "app-cfg".to_string(),
-    };
-    let cm_staging = EditTabTarget {
-        kind: "ConfigMap".to_string(),
-        namespace: Some("staging".to_string()),
-        name: "app-cfg".to_string(),
-    };
+    let cm_default = EditTabTarget::new_edit("ConfigMap", Some("default".to_string()), "app-cfg");
+    let cm_staging = EditTabTarget::new_edit("ConfigMap", Some("staging".to_string()), "app-cfg");
 
     assert!(tabs.open_edit_tab(cm_default.clone()));
     assert_eq!(tabs.open_tabs().len(), 2);
@@ -1744,21 +1736,9 @@ fn test_close_tab_variants_return_closed_edit_tabs_and_never_persist_edit_tabs()
     tabs.activate_cluster("cluster-a");
     tabs.open_tab(WorkspaceView::ConfigMaps);
 
-    let e1 = EditTabTarget {
-        kind: "ConfigMap".to_string(),
-        namespace: Some("default".to_string()),
-        name: "cfg-1".to_string(),
-    };
-    let e2 = EditTabTarget {
-        kind: "Secret".to_string(),
-        namespace: Some("default".to_string()),
-        name: "sec-2".to_string(),
-    };
-    let e3 = EditTabTarget {
-        kind: "StorageClass".to_string(),
-        namespace: None,
-        name: "fast".to_string(),
-    };
+    let e1 = EditTabTarget::new_edit("ConfigMap", Some("default".to_string()), "cfg-1");
+    let e2 = EditTabTarget::new_edit("Secret", Some("default".to_string()), "sec-2");
+    let e3 = EditTabTarget::new_edit("StorageClass", None, "fast");
 
     tabs.open_edit_tab(e1.clone());
     tabs.open_edit_tab(e2.clone());

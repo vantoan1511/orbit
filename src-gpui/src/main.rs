@@ -714,6 +714,7 @@ impl OrbitShell {
                                 &event,
                             );
                             if let Some((toast_info, edit_cmds)) = apply_edit_bridge_event(
+                                &mut shell.tabs,
                                 &mut shell.edit_tabs,
                                 &mut shell.resources,
                                 &mut shell.drawer,
@@ -2781,6 +2782,33 @@ impl OrbitShell {
         cx.notify();
     }
 
+    pub(crate) fn open_create_tab(
+        &mut self,
+        kind: &str,
+        default_namespace: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if open_create_tab_in_state(&mut self.tabs, &mut self.edit_tabs, kind, default_namespace) {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn workload_add_callback(
+        &self,
+        view: WorkspaceView,
+        kind: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<views::ActionCallback> {
+        self.active_cluster_id()?;
+        let entity = cx.entity().clone();
+        Some(std::rc::Rc::new(move |_, cx| {
+            entity.update(cx, |shell, cx| {
+                let ns = views::resolve_create_namespace(&shell.resources.namespaces, view);
+                shell.open_create_tab(kind, ns.as_deref(), cx);
+            });
+        }))
+    }
+
     fn reload_edit_tab(&mut self, target: &EditTabTarget, cx: &mut Context<Self>) {
         let Some(cluster_id) = self.active_cluster_id().map(str::to_string) else {
             return;
@@ -2806,13 +2834,13 @@ impl OrbitShell {
             return;
         };
         let request_id = self.next_edit_request_id;
-        let payload = match self.edit_tabs.get_mut(target) {
+        let (payload, resolved_create_ns) = match self.edit_tabs.get_mut(target) {
             Some(entry) => {
-                if !entry.session.is_dirty() {
+                if !entry.session.can_save() {
                     return;
                 }
                 match entry.session.begin_save(request_id) {
-                    Ok(raw_json) => raw_json,
+                    Ok(raw_json) => (raw_json, entry.session.resolved_create_namespace()),
                     Err(_) => {
                         cx.notify();
                         return;
@@ -2822,14 +2850,24 @@ impl OrbitShell {
             None => return,
         };
         self.next_edit_request_id = self.next_edit_request_id.saturating_add(1);
-        self.dispatch_command(ClusterBridgeCommand::ApplyResource {
-            cluster_id,
-            request_id,
-            kind: target.kind.clone(),
-            namespace: target.namespace.clone(),
-            name: target.name.clone(),
-            raw_json: payload,
-        });
+        if target.is_create() {
+            self.dispatch_command(ClusterBridgeCommand::CreateResource {
+                cluster_id,
+                request_id,
+                kind: target.kind.clone(),
+                namespace: resolved_create_ns,
+                raw_json: payload,
+            });
+        } else {
+            self.dispatch_command(ClusterBridgeCommand::ApplyResource {
+                cluster_id,
+                request_id,
+                kind: target.kind.clone(),
+                namespace: target.namespace.clone(),
+                name: target.name.clone(),
+                raw_json: payload,
+            });
+        }
         cx.notify();
     }
 
@@ -2846,12 +2884,7 @@ impl OrbitShell {
         };
         let yaml_snapshot = entry.session.yaml_content.clone();
         let form_revision = entry.session.form_structure_revision;
-        let form_specs = entry
-            .session
-            .form_model
-            .as_ref()
-            .map(views::edit::collect_form_input_specs)
-            .unwrap_or_default();
+        let form_specs = views::edit::collect_session_form_input_specs(&entry.session);
 
         if entry.entities.is_none() {
             let mut entities = views::edit::EditTabEntities::new(&yaml_snapshot, window, cx);
@@ -2902,14 +2935,20 @@ impl OrbitShell {
                         if matches!(event, InputEvent::Change) && !suppress.get() {
                             let val = input.read(cx).value().to_string();
                             if let Some(entry) = shell.edit_tabs.get_mut(&target_clone) {
-                                entry.session.update_form_model(
-                                    |model| {
-                                        views::edit::apply_input_value_to_form(
-                                            model, &key_clone, val,
-                                        );
-                                    },
-                                    false,
-                                );
+                                if key_clone == "create:name" {
+                                    entry.session.update_create_name(val);
+                                } else if key_clone == "create:namespace" {
+                                    entry.session.update_create_namespace(val);
+                                } else {
+                                    entry.session.update_form_model(
+                                        |model| {
+                                            views::edit::apply_input_value_to_form(
+                                                model, &key_clone, val,
+                                            );
+                                        },
+                                        false,
+                                    );
+                                }
                                 cx.notify();
                             }
                         }

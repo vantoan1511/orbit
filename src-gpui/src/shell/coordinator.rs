@@ -947,6 +947,8 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::ResourceForEditLoadFailed { .. }
         | ClusterBridgeEvent::ResourceApplied { .. }
         | ClusterBridgeEvent::ResourceApplyFailed { .. }
+        | ClusterBridgeEvent::ResourceCreated { .. }
+        | ClusterBridgeEvent::ResourceCreateFailed { .. }
         | ClusterBridgeEvent::AddClusterFailed { .. }
         | ClusterBridgeEvent::SettingsSaveFailed { .. }
         | ClusterBridgeEvent::WorkloadActionSucceeded { .. }
@@ -1144,11 +1146,7 @@ pub fn open_edit_tab_in_state(
         .map(str::trim)
         .filter(|ns| !ns.is_empty())
         .map(str::to_string);
-    let target = EditTabTarget {
-        kind: kind.to_string(),
-        namespace: normalized_ns.clone(),
-        name: name.to_string(),
-    };
+    let target = EditTabTarget::new_edit(kind, normalized_ns.clone(), name);
     let is_new = tabs.open_edit_tab(target.clone());
     if !is_new && edit_tabs.contains_key(&target) {
         return None;
@@ -1167,6 +1165,35 @@ pub fn open_edit_tab_in_state(
         namespace: normalized_ns,
         name: target.name,
     })
+}
+
+pub fn open_create_tab_in_state(
+    tabs: &mut WorkspaceTabsState,
+    edit_tabs: &mut HashMap<EditTabTarget, views::edit::EditTabEntry>,
+    kind: &str,
+    default_namespace: Option<&str>,
+) -> bool {
+    let Some(manifest) =
+        orbit_core::kubernetes::edit_forms::default_resource_manifest(kind, default_namespace)
+    else {
+        return false;
+    };
+    let normalized_ns = manifest
+        .get("metadata")
+        .and_then(|m| m.get("namespace"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|ns| !ns.is_empty())
+        .map(str::to_string);
+    let target = EditTabTarget::new_create(kind, normalized_ns);
+    let is_new = tabs.open_edit_tab(target.clone());
+    if is_new || !edit_tabs.contains_key(&target) {
+        edit_tabs.insert(
+            target.clone(),
+            views::edit::EditTabEntry::new_create(target, manifest),
+        );
+    }
+    true
 }
 
 pub fn cleanup_closed_edit_tabs_in_state(
@@ -1383,6 +1410,7 @@ fn refresh_commands_for_resource_kind(
 pub type EditBridgeEventOutcome = (Option<(u64, ActionToastKind)>, Vec<ClusterBridgeCommand>);
 
 pub fn apply_edit_bridge_event(
+    tabs: &mut WorkspaceTabsState,
     edit_tabs: &mut HashMap<EditTabTarget, views::edit::EditTabEntry>,
     resources: &mut WorkspaceResourcesState,
     drawer: &mut ResourceDrawerState,
@@ -1403,11 +1431,7 @@ pub fn apply_edit_bridge_event(
             if active_cluster_id != Some(cluster_id.as_str()) {
                 return None;
             }
-            let target = EditTabTarget {
-                kind: kind.clone(),
-                namespace: namespace.clone(),
-                name: name.clone(),
-            };
+            let target = EditTabTarget::new_edit(kind.clone(), namespace.clone(), name.clone());
             if let Some(entry) = edit_tabs.get_mut(&target) {
                 entry
                     .session
@@ -1426,11 +1450,7 @@ pub fn apply_edit_bridge_event(
             if active_cluster_id != Some(cluster_id.as_str()) {
                 return None;
             }
-            let target = EditTabTarget {
-                kind: kind.clone(),
-                namespace: namespace.clone(),
-                name: name.clone(),
-            };
+            let target = EditTabTarget::new_edit(kind.clone(), namespace.clone(), name.clone());
             if let Some(entry) = edit_tabs.get_mut(&target) {
                 entry
                     .session
@@ -1451,11 +1471,7 @@ pub fn apply_edit_bridge_event(
             if active_cluster_id != Some(cluster_id.as_str()) {
                 return None;
             }
-            let target = EditTabTarget {
-                kind: kind.clone(),
-                namespace: namespace.clone(),
-                name: name.clone(),
-            };
+            let target = EditTabTarget::new_edit(kind.clone(), namespace.clone(), name.clone());
             if let Some(entry) = edit_tabs.get_mut(&target) {
                 entry
                     .session
@@ -1486,11 +1502,7 @@ pub fn apply_edit_bridge_event(
             if active_cluster_id != Some(cluster_id.as_str()) {
                 return None;
             }
-            let target = EditTabTarget {
-                kind: kind.clone(),
-                namespace: namespace.clone(),
-                name: name.clone(),
-            };
+            let target = EditTabTarget::new_edit(kind.clone(), namespace.clone(), name.clone());
             if let Some(entry) = edit_tabs.get_mut(&target) {
                 entry
                     .session
@@ -1502,6 +1514,62 @@ pub fn apply_edit_bridge_event(
                 format!("Update {kind} Failed")
             };
             let toast_id = toast.show_error(title, message.clone());
+            Some((Some((toast_id, ActionToastKind::Error)), Vec::new()))
+        }
+        ClusterBridgeEvent::ResourceCreated {
+            cluster_id,
+            request_id,
+            kind,
+            namespace,
+            name,
+            raw_json,
+            yaml,
+            message,
+        } => {
+            if active_cluster_id != Some(cluster_id.as_str()) {
+                return None;
+            }
+            let matching_create_target = edit_tabs
+                .iter()
+                .find(|(_, entry)| {
+                    entry.session.is_create() && entry.session.save_request_id == Some(*request_id)
+                })
+                .map(|(target, _)| target.clone());
+            if let Some(create_target) = matching_create_target
+                && let Some(mut entry) = edit_tabs.remove(&create_target)
+            {
+                let edit_target =
+                    EditTabTarget::new_edit(kind.clone(), namespace.clone(), name.clone());
+                entry.session.target = edit_target.clone();
+                entry
+                    .session
+                    .apply_saved(*request_id, raw_json.clone(), yaml.clone());
+                entry.entities = None;
+                edit_tabs.insert(edit_target.clone(), entry);
+                tabs.replace_edit_tab(&create_target, edit_target);
+            }
+            let toast_id = toast.show_success(format!("Created {kind}"), message.clone());
+            let cmds = refresh_commands_for_resource_kind(resources, kind);
+            Some((Some((toast_id, ActionToastKind::Success)), cmds))
+        }
+        ClusterBridgeEvent::ResourceCreateFailed {
+            cluster_id,
+            request_id,
+            kind,
+            message,
+            ..
+        } => {
+            if active_cluster_id != Some(cluster_id.as_str()) {
+                return None;
+            }
+            if let Some(entry) = edit_tabs.values_mut().find(|entry| {
+                entry.session.is_create() && entry.session.save_request_id == Some(*request_id)
+            }) {
+                entry
+                    .session
+                    .apply_save_failed(*request_id, message.clone(), false);
+            }
+            let toast_id = toast.show_error(format!("Create {kind} Failed"), message.clone());
             Some((Some((toast_id, ActionToastKind::Error)), Vec::new()))
         }
         _ => None,
@@ -1899,6 +1967,21 @@ pub fn notification_from_bridge_event(
         } => Some((
             NotificationSeverity::Error,
             format!("Update failed: {kind} {name}"),
+            message.clone(),
+        )),
+        ClusterBridgeEvent::ResourceCreated {
+            kind,
+            name,
+            message,
+            ..
+        } => Some((
+            NotificationSeverity::Success,
+            format!("Created {kind} {name}"),
+            message.clone(),
+        )),
+        ClusterBridgeEvent::ResourceCreateFailed { kind, message, .. } => Some((
+            NotificationSeverity::Error,
+            format!("Create failed: {kind}"),
             message.clone(),
         )),
         ClusterBridgeEvent::PortForwardFailed { message, .. } => Some((
@@ -2368,11 +2451,7 @@ mod tests {
         ));
         assert_eq!(edit_tabs.len(), 1);
 
-        let target = EditTabTarget {
-            kind: "ConfigMap".to_string(),
-            namespace: Some("default".to_string()),
-            name: "app-cfg".to_string(),
-        };
+        let target = EditTabTarget::new_edit("ConfigMap", Some("default".to_string()), "app-cfg");
         let raw = serde_json::json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",
@@ -2430,11 +2509,7 @@ mod tests {
         };
         let mut toast = ActionToastState::default();
 
-        let target = EditTabTarget {
-            kind: "ConfigMap".to_string(),
-            namespace: Some("default".to_string()),
-            name: "app-cfg".to_string(),
-        };
+        let target = EditTabTarget::new_edit("ConfigMap", Some("default".to_string()), "app-cfg");
         let initial = serde_json::json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",
@@ -2471,6 +2546,7 @@ mod tests {
         };
 
         let (toast_info, cmds) = apply_edit_bridge_event(
+            &mut tabs,
             &mut edit_tabs,
             &mut resources,
             &mut drawer,
@@ -2508,11 +2584,7 @@ mod tests {
             "app-cfg",
         );
 
-        let target = EditTabTarget {
-            kind: "ConfigMap".to_string(),
-            namespace: Some("default".to_string()),
-            name: "app-cfg".to_string(),
-        };
+        let target = EditTabTarget::new_edit("ConfigMap", Some("default".to_string()), "app-cfg");
         let initial = serde_json::json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",
@@ -2547,6 +2619,7 @@ mod tests {
         };
 
         let (toast_info, cmds) = apply_edit_bridge_event(
+            &mut tabs,
             &mut edit_tabs,
             &mut resources,
             &mut drawer,
@@ -2585,11 +2658,7 @@ mod tests {
             "app-cfg",
         );
 
-        let target = EditTabTarget {
-            kind: "ConfigMap".to_string(),
-            namespace: Some("default".to_string()),
-            name: "app-cfg".to_string(),
-        };
+        let target = EditTabTarget::new_edit("ConfigMap", Some("default".to_string()), "app-cfg");
         let initial = serde_json::json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",
@@ -2626,5 +2695,173 @@ mod tests {
         assert_eq!(dialog.spec.title, "Unsaved Changes");
         assert_eq!(dialog.spec.submit_label, "Discard Changes");
         assert!(!dialog.spec.requires_typed_confirmation);
+    }
+
+    #[test]
+    fn test_open_create_tab_in_state_initializes_locally_without_bridge_load_and_prefills_namespace()
+    {
+        let mut tabs = WorkspaceTabsState::new();
+        tabs.activate_cluster("prod");
+        let mut edit_tabs = HashMap::new();
+
+        assert!(open_create_tab_in_state(
+            &mut tabs,
+            &mut edit_tabs,
+            "Deployment",
+            Some("staging"),
+        ));
+        let expected_target = EditTabTarget::new_create("Deployment", Some("staging".to_string()));
+        assert_eq!(
+            tabs.active_tab(),
+            Some(crate::navigation::WorkspaceTab::Edit(
+                expected_target.clone()
+            ))
+        );
+        let entry = edit_tabs.get(&expected_target).expect("create tab entry");
+        assert!(entry.session.is_create());
+        assert_eq!(entry.session.status, views::edit::EditTabStatus::Ready);
+        assert_eq!(entry.session.create_namespace.as_deref(), Some("staging"));
+        assert!(entry.session.form_model.is_some());
+
+        assert!(
+            !open_create_tab_in_state(&mut tabs, &mut edit_tabs, "Node", None),
+            "non-creatable Node kind should return false"
+        );
+    }
+
+    #[test]
+    fn test_resource_created_event_transitions_create_tab_to_edit_tab_and_emits_success_toast() {
+        let mut tabs = WorkspaceTabsState::new();
+        tabs.activate_cluster("prod");
+        let mut edit_tabs = HashMap::new();
+        assert!(open_create_tab_in_state(
+            &mut tabs,
+            &mut edit_tabs,
+            "Deployment",
+            Some("staging"),
+        ));
+
+        let create_target = EditTabTarget::new_create("Deployment", Some("staging".to_string()));
+        let entry = edit_tabs.get_mut(&create_target).expect("create entry");
+        entry.session.update_create_name("api-web".to_string());
+        entry.session.begin_save(99).expect("begin create save");
+
+        let mut resources = WorkspaceResourcesState::default();
+        let _ = resources.deployments.begin_load_for_cluster("prod");
+        let mut drawer = ResourceDrawerState::default();
+        let mut toast = ActionToastState::default();
+
+        let created = serde_json::json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {
+                "name": "api-web",
+                "namespace": "staging",
+                "uid": "uid-1",
+                "resourceVersion": "10"
+            },
+            "spec": { "replicas": 1 }
+        });
+        let created_yaml =
+            orbit_core::kubernetes::raw::format_raw_resource_yaml(&created).expect("yaml");
+        let event = ClusterBridgeEvent::ResourceCreated {
+            cluster_id: "prod".to_string(),
+            request_id: 99,
+            kind: "Deployment".to_string(),
+            namespace: Some("staging".to_string()),
+            name: "api-web".to_string(),
+            raw_json: created,
+            yaml: created_yaml,
+            message: "Created Deployment 'staging/api-web'.".to_string(),
+        };
+
+        let (toast_info, cmds) = apply_edit_bridge_event(
+            &mut tabs,
+            &mut edit_tabs,
+            &mut resources,
+            &mut drawer,
+            &mut toast,
+            Some("prod"),
+            &event,
+        )
+        .expect("event handled");
+
+        assert!(matches!(toast_info, Some((_, ActionToastKind::Success))));
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, ClusterBridgeCommand::LoadDeployments { .. })),
+            "expected Deployment list refresh command"
+        );
+
+        let expected_edit_target =
+            EditTabTarget::new_edit("Deployment", Some("staging".to_string()), "api-web");
+        assert!(!edit_tabs.contains_key(&create_target));
+        let transitioned = edit_tabs
+            .get(&expected_edit_target)
+            .expect("transitioned edit entry");
+        assert!(!transitioned.session.is_create());
+        assert_eq!(transitioned.session.target, expected_edit_target);
+        assert!(!transitioned.session.is_dirty());
+        assert_eq!(
+            tabs.active_tab(),
+            Some(crate::navigation::WorkspaceTab::Edit(expected_edit_target))
+        );
+    }
+
+    #[test]
+    fn test_resource_create_failed_event_keeps_create_tab_open_with_error() {
+        let mut tabs = WorkspaceTabsState::new();
+        tabs.activate_cluster("prod");
+        let mut edit_tabs = HashMap::new();
+        assert!(open_create_tab_in_state(
+            &mut tabs,
+            &mut edit_tabs,
+            "Pod",
+            Some("default"),
+        ));
+
+        let create_target = EditTabTarget::new_create("Pod", Some("default".to_string()));
+        let entry = edit_tabs.get_mut(&create_target).expect("create entry");
+        entry.session.update_create_name("bad-pod".to_string());
+        entry.session.begin_save(101).expect("begin create save");
+
+        let mut resources = WorkspaceResourcesState::default();
+        let mut drawer = ResourceDrawerState::default();
+        let mut toast = ActionToastState::default();
+
+        let event = ClusterBridgeEvent::ResourceCreateFailed {
+            cluster_id: "prod".to_string(),
+            request_id: 101,
+            kind: "Pod".to_string(),
+            namespace: Some("default".to_string()),
+            message: "pods \"bad-pod\" already exists".to_string(),
+        };
+
+        let (toast_info, cmds) = apply_edit_bridge_event(
+            &mut tabs,
+            &mut edit_tabs,
+            &mut resources,
+            &mut drawer,
+            &mut toast,
+            Some("prod"),
+            &event,
+        )
+        .expect("event handled");
+
+        assert!(matches!(toast_info, Some((_, ActionToastKind::Error))));
+        assert!(cmds.is_empty());
+        let session = &edit_tabs
+            .get(&create_target)
+            .expect("create tab remains open")
+            .session;
+        assert!(session.is_create());
+        assert_eq!(session.status, views::edit::EditTabStatus::Ready);
+        assert_eq!(session.create_name, "bad-pod");
+        assert!(
+            session
+                .inline_error
+                .as_deref()
+                .is_some_and(|e| e.contains("already exists"))
+        );
     }
 }

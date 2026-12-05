@@ -9,6 +9,7 @@ mod network;
 mod network_policy;
 mod node;
 mod quota;
+mod templates;
 
 pub use admission_webhook::{
     WebhookClientConfigMode, WebhookConfigFormValues, WebhookEntry, WebhookRuleEntry,
@@ -27,6 +28,7 @@ pub use quota::{
     LIMIT_RANGE_TYPES, LimitRangeFormValues, LimitRangeItemEntry, RESOURCE_QUOTA_SCOPES,
     ResourceQuotaFormValues, is_valid_k8s_quantity,
 };
+pub use templates::default_resource_manifest;
 
 const STORAGE_CLASS_DEFAULT_ANNOTATION: &str = "storageclass.kubernetes.io/is-default-class";
 const STORAGE_CLASS_BETA_DEFAULT_ANNOTATION: &str =

@@ -20,8 +20,9 @@ use crate::state::{NamespaceFilterState, PodsLoadStatus, PodsState};
 use crate::theme::{OrbitTheme, apply_text_step};
 pub use crate::views::{
     nonzero_metric_text_color, numeric_metric_text_color, parse_age_seconds, render_action_button,
-    render_ratio_metric_cell, render_resource_error_banner, render_resource_error_state,
-    render_resource_table_layout, render_resource_view_header, render_truncated_cell, table_numeric_font,
+    render_add_resource_button, render_ratio_metric_cell, render_resource_error_banner,
+    render_resource_error_state, render_resource_table_layout, render_resource_view_header,
+    render_truncated_cell, table_numeric_font,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -435,6 +436,7 @@ pub fn render_pods_view(
     on_row_context_menu: impl 'static
     + Fn(SharedString, &PodInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    on_add: Option<super::ActionCallback>,
     enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = pod_columns();
@@ -451,7 +453,13 @@ pub fn render_pods_view(
         format!("{visible_count} of {total_count} pods")
     };
 
-    let header = render_resource_view_header(count_label, namespace_control, None, theme);
+    let add_button = render_add_resource_button(
+        "pods-add-btn",
+        on_add.is_none(),
+        on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
+    );
+    let header =
+        render_resource_view_header(count_label, namespace_control, Some(add_button), theme);
 
     let error_banner = state.error_message.as_ref().map(|message| {
         render_resource_error_banner(

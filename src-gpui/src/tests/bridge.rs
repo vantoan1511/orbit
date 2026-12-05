@@ -2085,3 +2085,50 @@ async fn test_forward_log_stream_messages_flushes_pending_before_error_and_ended
     ));
     let _ = fwd.await;
 }
+
+#[tokio::test]
+async fn test_create_resource_without_active_client_emits_create_failed() {
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    handle_bridge_command(
+        ClusterBridgeCommand::CreateResource {
+            cluster_id: "missing-ctx".to_string(),
+            request_id: 42,
+            kind: "Deployment".to_string(),
+            namespace: Some("default".to_string()),
+            raw_json: serde_json::json!({
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "metadata": { "name": "web", "namespace": "default" }
+            }),
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+
+    let event = event_rx
+        .recv()
+        .await
+        .expect("Expected ResourceCreateFailed event");
+    match event {
+        ClusterBridgeEvent::ResourceCreateFailed {
+            cluster_id,
+            request_id,
+            kind,
+            namespace,
+            message,
+        } => {
+            assert_eq!(cluster_id, "missing-ctx");
+            assert_eq!(request_id, 42);
+            assert_eq!(kind, "Deployment");
+            assert_eq!(namespace.as_deref(), Some("default"));
+            assert!(
+                message.contains("No active Kubernetes client"),
+                "unexpected error message: {message}"
+            );
+        }
+        other => panic!("Expected ResourceCreateFailed, got {other:?}"),
+    }
+}

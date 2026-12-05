@@ -662,6 +662,246 @@ pub async fn apply_resource(
     }
 }
 
+pub fn is_creatable_resource_kind(kind: &str) -> bool {
+    kind != "Node" && resolve_resource_scope(kind).is_some()
+}
+
+const CREATE_STRIPPED_METADATA_FIELDS: &[&str] = &[
+    "uid",
+    "resourceVersion",
+    "generation",
+    "creationTimestamp",
+    "managedFields",
+    "selfLink",
+];
+
+fn sanitize_manifest_for_create(raw_json: &mut Value) {
+    if let Some(root) = raw_json.as_object_mut() {
+        root.remove("status");
+        if let Some(meta) = root.get_mut("metadata").and_then(Value::as_object_mut) {
+            for field in CREATE_STRIPPED_METADATA_FIELDS {
+                meta.remove(*field);
+            }
+        }
+    }
+}
+
+async fn create_namespaced_raw<K>(
+    client: &Client,
+    namespace: &str,
+    kind: &str,
+    raw_json: Value,
+) -> Result<Value, kube::Error>
+where
+    K: kube::Resource<Scope = k8s_openapi::NamespaceResourceScope, DynamicType = ()>
+        + Clone
+        + serde::de::DeserializeOwned
+        + serde::Serialize
+        + std::fmt::Debug,
+{
+    let api: Api<K> = Api::namespaced(client.clone(), namespace);
+    let parsed: K = serde_json::from_value(raw_json).map_err(|e| {
+        api_error(
+            "Failure",
+            format!("Failed to parse {kind}: {e}"),
+            "BadRequest",
+            400,
+        )
+    })?;
+    let created = api.create(&PostParams::default(), &parsed).await?;
+    to_json_val(&created, kind)
+}
+
+async fn create_cluster_raw<K>(
+    client: &Client,
+    kind: &str,
+    raw_json: Value,
+) -> Result<Value, kube::Error>
+where
+    K: kube::Resource<Scope = k8s_openapi::ClusterResourceScope, DynamicType = ()>
+        + Clone
+        + serde::de::DeserializeOwned
+        + serde::Serialize
+        + std::fmt::Debug,
+{
+    let api: Api<K> = Api::all(client.clone());
+    let parsed: K = serde_json::from_value(raw_json).map_err(|e| {
+        api_error(
+            "Failure",
+            format!("Failed to parse {kind}: {e}"),
+            "BadRequest",
+            400,
+        )
+    })?;
+    let created = api.create(&PostParams::default(), &parsed).await?;
+    to_json_val(&created, kind)
+}
+
+pub async fn create_resource(
+    client: &Client,
+    namespace: Option<&str>,
+    kind: &str,
+    mut raw_json: Value,
+) -> Result<Value, kube::Error> {
+    if !is_creatable_resource_kind(kind) {
+        return Err(api_error(
+            "Failure",
+            format!("Unsupported create resource kind: {kind}"),
+            "BadRequest",
+            400,
+        ));
+    }
+
+    if !raw_json.is_object() {
+        return Err(api_error(
+            "Failure",
+            format!("Resource manifest must be a JSON object for {kind}"),
+            "BadRequest",
+            400,
+        ));
+    }
+
+    let name = raw_json
+        .get("metadata")
+        .and_then(|m| m.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|n| !n.is_empty());
+    if name.is_none() {
+        return Err(api_error(
+            "Failure",
+            format!("Resource metadata.name is required for {kind}"),
+            "BadRequest",
+            400,
+        ));
+    }
+
+    sanitize_manifest_for_create(&mut raw_json);
+
+    let resolved_ns = namespace
+        .map(str::trim)
+        .filter(|ns| !ns.is_empty())
+        .or_else(|| {
+            raw_json
+                .get("metadata")
+                .and_then(|m| m.get("namespace"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|ns| !ns.is_empty())
+        })
+        .map(str::to_string);
+
+    let require_namespace = || -> Result<&str, kube::Error> {
+        resolved_ns.as_deref().ok_or_else(|| {
+            api_error(
+                "Failure",
+                format!("Namespace is required for {kind}"),
+                "BadRequest",
+                400,
+            )
+        })
+    };
+
+    match kind {
+        "Pod" => create_namespaced_raw::<Pod>(client, require_namespace()?, kind, raw_json).await,
+        "Deployment" => {
+            create_namespaced_raw::<Deployment>(client, require_namespace()?, kind, raw_json).await
+        }
+        "StatefulSet" => {
+            create_namespaced_raw::<StatefulSet>(client, require_namespace()?, kind, raw_json).await
+        }
+        "DaemonSet" => {
+            create_namespaced_raw::<DaemonSet>(client, require_namespace()?, kind, raw_json).await
+        }
+        "ReplicaSet" => {
+            create_namespaced_raw::<ReplicaSet>(client, require_namespace()?, kind, raw_json).await
+        }
+        "Job" => create_namespaced_raw::<Job>(client, require_namespace()?, kind, raw_json).await,
+        "CronJob" => {
+            create_namespaced_raw::<CronJob>(client, require_namespace()?, kind, raw_json).await
+        }
+        "Service" => {
+            create_namespaced_raw::<Service>(client, require_namespace()?, kind, raw_json).await
+        }
+        "ConfigMap" => {
+            create_namespaced_raw::<ConfigMap>(client, require_namespace()?, kind, raw_json).await
+        }
+        "Secret" => {
+            create_namespaced_raw::<Secret>(client, require_namespace()?, kind, raw_json).await
+        }
+        "PersistentVolumeClaim" => {
+            create_namespaced_raw::<PersistentVolumeClaim>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+            )
+            .await
+        }
+        "NetworkPolicy" => {
+            create_namespaced_raw::<NetworkPolicy>(client, require_namespace()?, kind, raw_json)
+                .await
+        }
+        "Ingress" => {
+            create_namespaced_raw::<Ingress>(client, require_namespace()?, kind, raw_json).await
+        }
+        "HorizontalPodAutoscaler" => {
+            create_namespaced_raw::<HorizontalPodAutoscaler>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+            )
+            .await
+        }
+        "ResourceQuota" => {
+            create_namespaced_raw::<ResourceQuota>(client, require_namespace()?, kind, raw_json)
+                .await
+        }
+        "LimitRange" => {
+            create_namespaced_raw::<LimitRange>(client, require_namespace()?, kind, raw_json).await
+        }
+        "Namespace" => create_cluster_raw::<Namespace>(client, kind, raw_json).await,
+        "PersistentVolume" => create_cluster_raw::<PersistentVolume>(client, kind, raw_json).await,
+        "StorageClass" => create_cluster_raw::<StorageClass>(client, kind, raw_json).await,
+        "ValidatingWebhookConfiguration" => {
+            create_cluster_raw::<ValidatingWebhookConfiguration>(client, kind, raw_json).await
+        }
+        "MutatingWebhookConfiguration" => {
+            create_cluster_raw::<MutatingWebhookConfiguration>(client, kind, raw_json).await
+        }
+        _ => Err(api_error(
+            "Failure",
+            format!("Unsupported create resource kind: {kind}"),
+            "BadRequest",
+            400,
+        )),
+    }
+}
+
+pub async fn create_resource_with_timeout(
+    client: &Client,
+    namespace: Option<&str>,
+    kind: &str,
+    raw_json: Value,
+) -> Result<(Value, String), String> {
+    let created = tokio::time::timeout(
+        RESOURCE_APPLY_TIMEOUT,
+        create_resource(client, namespace, kind, raw_json),
+    )
+    .await
+    .map_err(|_| {
+        format!(
+            "Timed out after {}s creating {kind}",
+            RESOURCE_APPLY_TIMEOUT.as_secs()
+        )
+    })?
+    .map_err(|e| format!("Failed to create {kind}: {e}"))?;
+
+    let yaml = format_raw_resource_yaml(&created)?;
+    Ok((created, yaml))
+}
+
 pub fn parse_resource_yaml(yaml_content: &str) -> Result<Value, String> {
     if yaml_content.trim().is_empty() {
         return Err("YAML content cannot be empty".to_string());
@@ -998,5 +1238,152 @@ mod tests {
         .await;
         assert!(invalid_json.is_err());
         assert!(invalid_json.unwrap_err().to_string().contains("Failed to parse"));
+    }
+
+    #[test]
+    fn test_is_creatable_resource_kind_accepts_21_kinds_and_rejects_node_and_unknown() {
+        let creatable = [
+            "Pod",
+            "Deployment",
+            "StatefulSet",
+            "DaemonSet",
+            "ReplicaSet",
+            "Job",
+            "CronJob",
+            "Service",
+            "Ingress",
+            "NetworkPolicy",
+            "HorizontalPodAutoscaler",
+            "ConfigMap",
+            "Secret",
+            "PersistentVolumeClaim",
+            "ResourceQuota",
+            "LimitRange",
+            "PersistentVolume",
+            "StorageClass",
+            "Namespace",
+            "MutatingWebhookConfiguration",
+            "ValidatingWebhookConfiguration",
+        ];
+        assert_eq!(creatable.len(), 21);
+        for kind in creatable {
+            assert!(
+                is_creatable_resource_kind(kind),
+                "expected {kind} to be creatable"
+            );
+        }
+
+        assert!(!is_creatable_resource_kind("Node"));
+        assert!(!is_creatable_resource_kind("Policy"));
+        assert!(!is_creatable_resource_kind("UnknownKind"));
+        assert!(!is_creatable_resource_kind(""));
+    }
+
+    #[tokio::test]
+    async fn test_create_resource_rejects_unsupported_kind_node_missing_namespace_empty_name_and_non_object()
+    {
+        let uri: http::Uri = "http://127.0.0.1:1".parse().expect("valid uri");
+        let config = kube::Config::new(uri);
+        let client = kube::Client::try_from(config).expect("valid dummy client");
+
+        let unsupported = create_resource(
+            &client,
+            Some("default"),
+            "CustomThing",
+            json!({ "kind": "CustomThing", "metadata": { "name": "foo" } }),
+        )
+        .await;
+        assert!(unsupported.is_err());
+        assert!(unsupported.unwrap_err().to_string().contains("Unsupported"));
+
+        let node = create_resource(
+            &client,
+            None,
+            "Node",
+            json!({ "apiVersion": "v1", "kind": "Node", "metadata": { "name": "node-1" } }),
+        )
+        .await;
+        assert!(node.is_err());
+        assert!(node.unwrap_err().to_string().contains("Unsupported"));
+
+        let non_object =
+            create_resource(&client, Some("default"), "ConfigMap", json!(["not-obj"])).await;
+        assert!(non_object.is_err());
+        assert!(non_object.unwrap_err().to_string().contains("object"));
+
+        let empty_name = create_resource(
+            &client,
+            Some("default"),
+            "ConfigMap",
+            json!({ "apiVersion": "v1", "kind": "ConfigMap", "metadata": { "name": "   " } }),
+        )
+        .await;
+        assert!(empty_name.is_err());
+        assert!(empty_name.unwrap_err().to_string().contains("name"));
+
+        let missing_ns = create_resource(
+            &client,
+            None,
+            "ConfigMap",
+            json!({ "apiVersion": "v1", "kind": "ConfigMap", "metadata": { "name": "cfg" } }),
+        )
+        .await;
+        assert!(missing_ns.is_err());
+        assert!(missing_ns.unwrap_err().to_string().contains("Namespace"));
+
+        let invalid_payload = create_resource(
+            &client,
+            Some("default"),
+            "ConfigMap",
+            json!({
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": { "name": "cfg", "labels": "not-a-map" }
+            }),
+        )
+        .await;
+        assert!(invalid_payload.is_err());
+        assert!(invalid_payload
+            .unwrap_err()
+            .to_string()
+            .contains("Failed to parse"));
+    }
+
+    #[test]
+    fn test_sanitize_manifest_for_create_strips_server_metadata_and_status() {
+        let mut manifest = json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {
+                "name": "cfg",
+                "namespace": "default",
+                "uid": "123",
+                "resourceVersion": "42",
+                "generation": 2,
+                "creationTimestamp": "2026-01-01T00:00:00Z",
+                "managedFields": [],
+                "selfLink": "/api/v1/namespaces/default/configmaps/cfg",
+                "labels": { "app": "demo" }
+            },
+            "status": { "phase": "Active" },
+            "data": { "k": "v" }
+        });
+
+        sanitize_manifest_for_create(&mut manifest);
+        assert!(manifest.get("status").is_none());
+        let meta = manifest["metadata"].as_object().expect("metadata object");
+        assert_eq!(meta.get("name").and_then(Value::as_str), Some("cfg"));
+        assert_eq!(meta.get("namespace").and_then(Value::as_str), Some("default"));
+        assert!(meta.get("labels").is_some());
+        for stripped in [
+            "uid",
+            "resourceVersion",
+            "generation",
+            "creationTimestamp",
+            "managedFields",
+            "selfLink",
+        ] {
+            assert!(meta.get(stripped).is_none(), "{stripped} should be stripped");
+        }
     }
 }

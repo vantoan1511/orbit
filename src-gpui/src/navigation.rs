@@ -170,29 +170,70 @@ impl LogsTabTarget {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum EditTabMode {
+    #[default]
+    Edit,
+    Create,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EditTabTarget {
     pub kind: String,
     pub namespace: Option<String>,
     pub name: String,
+    pub mode: EditTabMode,
 }
 
 impl EditTabTarget {
+    pub fn new_edit(
+        kind: impl Into<String>,
+        namespace: Option<String>,
+        name: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind: kind.into(),
+            namespace: namespace
+                .map(|ns| ns.trim().to_string())
+                .filter(|ns| !ns.is_empty()),
+            name: name.into(),
+            mode: EditTabMode::Edit,
+        }
+    }
+
+    pub fn new_create(kind: impl Into<String>, default_namespace: Option<String>) -> Self {
+        Self {
+            kind: kind.into(),
+            namespace: default_namespace
+                .map(|ns| ns.trim().to_string())
+                .filter(|ns| !ns.is_empty()),
+            name: String::new(),
+            mode: EditTabMode::Create,
+        }
+    }
+
+    pub fn is_create(&self) -> bool {
+        self.mode == EditTabMode::Create
+    }
+
     pub fn tab_id(&self) -> String {
-        format!(
-            "edit:{}:{}:{}",
-            self.kind,
-            self.namespace
-                .as_deref()
-                .map(str::trim)
-                .filter(|ns| !ns.is_empty())
-                .unwrap_or("_cluster"),
-            self.name
-        )
+        let ns = self
+            .namespace
+            .as_deref()
+            .map(str::trim)
+            .filter(|ns| !ns.is_empty())
+            .unwrap_or("_cluster");
+        match self.mode {
+            EditTabMode::Edit => format!("edit:{}:{}:{}", self.kind, ns, self.name),
+            EditTabMode::Create => format!("create:{}:{}", self.kind, ns),
+        }
     }
 
     pub fn tab_label(&self) -> String {
-        format!("Edit {}", self.name)
+        match self.mode {
+            EditTabMode::Edit => format!("Edit {}", self.name),
+            EditTabMode::Create => format!("New {}", self.kind),
+        }
     }
 
     pub fn is_cluster_scoped(&self) -> bool {
@@ -203,14 +244,16 @@ impl EditTabTarget {
     }
 
     pub fn subtitle(&self) -> String {
-        match self
+        let ns = self
             .namespace
             .as_deref()
             .map(str::trim)
-            .filter(|ns| !ns.is_empty())
-        {
-            Some(ns) => format!("{ns} / {}", self.name),
-            None => format!("Cluster-scoped / {}", self.name),
+            .filter(|ns| !ns.is_empty());
+        match (self.mode, ns) {
+            (EditTabMode::Edit, Some(ns)) => format!("{ns} / {}", self.name),
+            (EditTabMode::Edit, None) => format!("Cluster-scoped / {}", self.name),
+            (EditTabMode::Create, Some(ns)) => format!("{ns} / New {}", self.kind),
+            (EditTabMode::Create, None) => format!("Cluster-scoped / New {}", self.kind),
         }
     }
 }
@@ -243,6 +286,7 @@ impl WorkspaceTab {
         match self {
             Self::View(view) => view.icon(),
             Self::Logs(_) => Icon::ScrollText,
+            Self::Edit(target) if target.is_create() => Icon::Plus,
             Self::Edit(_) => Icon::Pencil,
         }
     }
@@ -692,11 +736,8 @@ mod tests {
 
     #[test]
     fn test_edit_tab_target_id_label_and_cluster_scoped_subtitle() {
-        let namespaced = EditTabTarget {
-            kind: "ConfigMap".to_string(),
-            namespace: Some("default".to_string()),
-            name: "app-config".to_string(),
-        };
+        let namespaced =
+            EditTabTarget::new_edit("ConfigMap", Some("default".to_string()), "app-config");
         assert_eq!(namespaced.tab_id(), "edit:ConfigMap:default:app-config");
         assert_eq!(namespaced.tab_label(), "Edit app-config");
         assert_eq!(namespaced.subtitle(), "default / app-config");
@@ -711,11 +752,7 @@ mod tests {
         assert_eq!(tab.as_logs(), None);
         assert!(tab.is_ephemeral());
 
-        let cluster = EditTabTarget {
-            kind: "StorageClass".to_string(),
-            namespace: None,
-            name: "fast-ssd".to_string(),
-        };
+        let cluster = EditTabTarget::new_edit("StorageClass", None, "fast-ssd");
         assert_eq!(cluster.tab_id(), "edit:StorageClass:_cluster:fast-ssd");
         assert_eq!(cluster.subtitle(), "Cluster-scoped / fast-ssd");
         assert!(cluster.is_cluster_scoped());
@@ -1049,11 +1086,34 @@ mod tests {
             name: "api-0".to_string(),
         })
         .supports_namespace_filter());
-        assert!(!WorkspaceTab::Edit(EditTabTarget {
-            kind: "Deployment".to_string(),
-            namespace: Some("default".to_string()),
-            name: "api".to_string(),
-        })
+        assert!(!WorkspaceTab::Edit(EditTabTarget::new_edit(
+            "Deployment",
+            Some("default".to_string()),
+            "api",
+        ))
         .supports_namespace_filter());
+    }
+
+    #[test]
+    fn test_edit_tab_target_create_mode_identity_label_and_icon() {
+        let create_ns = EditTabTarget::new_create("Deployment", Some("staging".to_string()));
+        assert!(create_ns.is_create());
+        assert_eq!(create_ns.tab_id(), "create:Deployment:staging");
+        assert_eq!(create_ns.tab_label(), "New Deployment");
+        assert_eq!(create_ns.subtitle(), "staging / New Deployment");
+        let create_tab = WorkspaceTab::Edit(create_ns.clone());
+        assert!(matches!(create_tab.icon(), Icon::Plus));
+        assert!(create_tab.is_ephemeral());
+
+        let create_cluster = EditTabTarget::new_create("StorageClass", None);
+        assert_eq!(create_cluster.tab_id(), "create:StorageClass:_cluster");
+        assert_eq!(create_cluster.tab_label(), "New StorageClass");
+        assert_eq!(create_cluster.subtitle(), "Cluster-scoped / New StorageClass");
+
+        let edit_target = EditTabTarget::new_edit("Deployment", Some("staging".to_string()), "");
+        assert!(!edit_target.is_create());
+        assert_ne!(create_ns, edit_target);
+        assert_ne!(create_ns.tab_id(), edit_target.tab_id());
+        assert!(matches!(WorkspaceTab::Edit(edit_target).icon(), Icon::Pencil));
     }
 }

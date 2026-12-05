@@ -41,6 +41,10 @@ pub mod workloads_overview;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use gpui::component::{
+    Disableable as _, IconName, Sizable as _,
+    button::{Button, ButtonVariants as _},
+};
 use gpui::{
     AnyElement, App, ElementId, FontWeight, Rgba, SharedString, Window, div, prelude::*, px,
 };
@@ -51,6 +55,8 @@ use crate::components::context_menu::{ContextMenuEntry, ContextMenuItem};
 use crate::components::status_badge::{StatusBadgeVariant, render_status_badge_from_str};
 use crate::components::tooltip::TextTooltip;
 use crate::icons::render_icon;
+use crate::navigation::WorkspaceView;
+use crate::state::NamespaceFilterState;
 use crate::theme::{OrbitTheme, apply_text_step};
 
 pub fn parse_age_seconds(age: &str) -> u64 {
@@ -484,6 +490,35 @@ pub fn render_ratio_metric_cell(
 
 pub type ActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type ValueCallback<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
+
+pub fn resolve_create_namespace(
+    namespaces: &NamespaceFilterState,
+    view: WorkspaceView,
+) -> Option<String> {
+    let selected = namespaces.view_filter(view).selected;
+    if selected.len() == 1
+        && let Some(ns) = selected.first()
+        && !ns.trim().is_empty()
+    {
+        return Some(ns.trim().to_string());
+    }
+    Some("default".to_string())
+}
+
+pub fn render_add_resource_button(
+    id: &'static str,
+    disabled: bool,
+    on_click: ActionCallback,
+) -> AnyElement {
+    Button::new(id)
+        .primary()
+        .small()
+        .icon(IconName::Plus)
+        .label("Add")
+        .disabled(disabled)
+        .on_click(move |_, window, cx| on_click(window, cx))
+        .into_any_element()
+}
 
 pub fn render_action_button(
     id: &'static str,
@@ -1362,5 +1397,92 @@ mod tests {
         assert!(matches!(item.icon, Some(Icon::Copy)));
         assert!(item.disabled);
         assert!(item.on_select.is_none());
+    }
+
+    #[test]
+    fn test_resolve_create_namespace_uses_single_selected_or_defaults_to_default() {
+        let mut ns_state = NamespaceFilterState::default();
+        let _ = ns_state.begin_load_for_cluster("prod");
+        assert_eq!(
+            resolve_create_namespace(&ns_state, WorkspaceView::Deployments),
+            Some("default".to_string())
+        );
+
+        let _ = ns_state.toggle_namespace_for_view(WorkspaceView::Deployments, "staging");
+        assert_eq!(
+            resolve_create_namespace(&ns_state, WorkspaceView::Deployments),
+            Some("staging".to_string())
+        );
+        assert_eq!(
+            resolve_create_namespace(&ns_state, WorkspaceView::Pods),
+            Some("default".to_string())
+        );
+
+        let _ = ns_state.toggle_namespace_for_view(WorkspaceView::Deployments, "prod");
+        assert_eq!(
+            resolve_create_namespace(&ns_state, WorkspaceView::Deployments),
+            Some("default".to_string())
+        );
+    }
+
+    #[test]
+    fn test_render_add_resource_button_uses_gpui_kit_button_variant_and_icon() {
+        use gpui::AssetSource as _;
+        use gpui::component::IconNamed as _;
+
+        let mod_src = include_str!("mod.rs");
+        let Some(fn_start) = mod_src.find("pub fn render_add_resource_button(") else {
+            unreachable!("render_add_resource_button must exist");
+        };
+        let Some(fn_end) = mod_src[fn_start..].find("pub fn render_action_button(") else {
+            unreachable!("render_action_button follows render_add_resource_button");
+        };
+        let snippet = &mod_src[fn_start..fn_start + fn_end];
+
+        assert!(snippet.contains("Button::new(id)"));
+        assert!(snippet.contains(".primary()"));
+        assert!(snippet.contains(".small()"));
+        assert!(snippet.contains(".icon(IconName::Plus)"));
+        assert!(snippet.contains(".label(\"Add\")"));
+        assert!(snippet.contains(".disabled(disabled)"));
+
+        let assets = gpui::assets::Assets;
+        let path = IconName::Plus.path();
+        let Ok(Some(bytes)) = assets.load(path.as_ref()) else {
+            unreachable!("IconName::Plus SVG asset must exist in gpui::assets::Assets");
+        };
+        assert!(!bytes.is_empty());
+    }
+
+    #[test]
+    fn test_all_seven_workloads_views_pass_add_resource_button_to_header() {
+        let workloads_views: [(&str, &str); 7] = [
+            ("pods.rs", include_str!("pods.rs")),
+            ("deployments.rs", include_str!("deployments.rs")),
+            ("statefulsets.rs", include_str!("statefulsets.rs")),
+            ("daemonsets.rs", include_str!("daemonsets.rs")),
+            ("replicasets.rs", include_str!("replicasets.rs")),
+            ("jobs.rs", include_str!("jobs.rs")),
+            ("cronjobs.rs", include_str!("cronjobs.rs")),
+        ];
+
+        for (file, src) in workloads_views {
+            assert!(
+                src.contains("render_add_resource_button("),
+                "{file} must build the Add button using render_add_resource_button"
+            );
+            let Some(call_idx) = src.find("render_resource_view_header(") else {
+                unreachable!("{file} must call render_resource_view_header");
+            };
+            let call_end = src[call_idx..]
+                .find(");")
+                .map(|offset| call_idx + offset)
+                .unwrap_or(src.len());
+            let call_snippet = &src[call_idx..call_end];
+            assert!(
+                call_snippet.contains("Some(add_button)"),
+                "{file} must pass Some(add_button) into render_resource_view_header"
+            );
+        }
     }
 }
