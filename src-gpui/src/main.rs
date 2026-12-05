@@ -29,13 +29,14 @@ use tokio::sync::mpsc;
 
 use crate::bridge::{ClusterBridge, start_cluster_bridge};
 use crate::components::{
-    ActionToastKind, ActionToastState, ActiveShellDrawer, AddClusterInputs,
+    ActionToastState, ActiveShellDrawer, AddClusterInputs,
     AddClusterModalCallbacks, CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteItem,
     CommandPaletteState, ConfirmDialogCallbacks,
     ConfirmDialogState, ContextMenuEntry, ContextMenuState,
     InlineEditCommit, InlineEditState, InlineEditViewProps, MACOS_TRAFFIC_LIGHT_Y,
     NotificationCenterState, NotificationDrawerCallbacks,
-    NotificationSeverity, PortForwardInputs, PortForwardModalCallbacks, PortForwardModalField,
+    NotificationSeverity, OrbitActionToast, PortForwardInputs, PortForwardModalCallbacks,
+    PortForwardModalField,
     PortForwardModalState, PortForwardResourceOption,
     ProfileDrawerCallbacks, ResourceDrawerState, ResourceDrawerTabId, TITLEBAR_CONTROL_HEIGHT,
     TabBarCallbacks,
@@ -46,7 +47,7 @@ use crate::components::{
     extract_ports_from_deployment, extract_ports_from_pod, extract_ports_from_replicaset,
     extract_ports_from_service, extract_ports_from_statefulset, focus_and_select_all_text_input,
     notifications_tooltip,
-    parse_hex_color, render_action_toast_overlay, render_add_cluster_modal,
+    parse_hex_color, render_add_cluster_modal,
     render_command_palette_overlay, render_confirm_dialog, render_context_menu_overlay,
     render_custom_titlebar, render_notification_drawer, render_port_forward_modal,
     render_profile_drawer, render_tab_resource_picker_overlay, render_text_input,
@@ -680,7 +681,7 @@ impl OrbitShell {
                                 shell.add_cluster_subscriptions.clear();
                             }
                             apply_drawer_lifecycle_for_event(&mut shell.drawer, &event);
-                            if let Some((toast_id, toast_kind, refresh_cmds)) =
+                            if let Some((_, _, refresh_cmds)) =
                                 apply_workload_action_event(
                                     shell.state.active_cluster_id.as_deref(),
                                     &mut shell.workload_action_modal,
@@ -693,7 +694,6 @@ impl OrbitShell {
                                 for cmd in refresh_cmds {
                                     shell.dispatch_command(cmd);
                                 }
-                                shell.schedule_toast_dismiss(toast_id, toast_kind, cx);
                             }
                             if matches!(
                                 event,
@@ -715,7 +715,7 @@ impl OrbitShell {
                                 shell.state.active_cluster_id.as_deref(),
                                 &event,
                             );
-                            if let Some((toast_info, edit_cmds)) = apply_edit_bridge_event(
+                            if let Some((_, edit_cmds)) = apply_edit_bridge_event(
                                 &mut shell.tabs,
                                 &mut shell.edit_tabs,
                                 &mut shell.resources,
@@ -727,11 +727,8 @@ impl OrbitShell {
                                 for cmd in edit_cmds {
                                     shell.dispatch_command(cmd);
                                 }
-                                if let Some((toast_id, toast_kind)) = toast_info {
-                                    shell.schedule_toast_dismiss(toast_id, toast_kind, cx);
-                                }
                             }
-                            if let Some((pf_cmds, toast_info)) = apply_port_forward_event(
+                            if let Some((pf_cmds, _)) = apply_port_forward_event(
                                 &mut shell.resources.port_forwards,
                                 &mut shell.port_forward_modal,
                                 &mut shell.action_toast,
@@ -742,9 +739,6 @@ impl OrbitShell {
                                 }
                                 for cmd in pf_cmds {
                                     shell.dispatch_command(cmd);
-                                }
-                                if let Some((toast_id, toast_kind)) = toast_info {
-                                    shell.schedule_toast_dismiss(toast_id, toast_kind, cx);
                                 }
                             }
                             let is_cluster_connected =
@@ -1427,22 +1421,19 @@ impl OrbitShell {
         cx.notify();
     }
 
-    fn schedule_toast_dismiss(&self, toast_id: u64, kind: ActionToastKind, cx: &mut Context<Self>) {
-        let secs = match kind {
-            ActionToastKind::Success => 4,
-            ActionToastKind::Error => 7,
-        };
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(secs))
-                .await;
-            let _ = this.update(cx, |shell, cx| {
-                if shell.action_toast.dismiss_if_id(toast_id) {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+    fn sync_window_notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui::component::WindowExt as _;
+
+        if window.root::<gpui::base::Root>().flatten().is_none() {
+            return;
+        }
+
+        if self.action_toast.take_clear_requested() {
+            window.remove_notification::<OrbitActionToast>(cx);
+        }
+        for toast in self.action_toast.drain_pending() {
+            window.push_notification(toast.to_notification(), cx);
+        }
     }
 
     fn render_workload_action_modal_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1803,10 +1794,8 @@ impl OrbitShell {
     fn copy_port_forward_url(&mut self, local_port: u16, cx: &mut Context<Self>) {
         let url = views::port_forward::format_port_forward_url(local_port);
         cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-        let toast_id = self
-            .action_toast
+        self.action_toast
             .show_success("Copied URL", format!("Copied {url} to clipboard"));
-        self.schedule_toast_dismiss(toast_id, ActionToastKind::Success, cx);
         cx.notify();
     }
 
@@ -1815,10 +1804,8 @@ impl OrbitShell {
             return;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-        let toast_id = self
-            .action_toast
+        self.action_toast
             .show_success("Copied Image", format!("Copied {text} to clipboard"));
-        self.schedule_toast_dismiss(toast_id, ActionToastKind::Success, cx);
         cx.notify();
     }
 
@@ -1971,22 +1958,6 @@ impl OrbitShell {
         };
 
         Some(render_port_forward_modal(modal, inputs, &theme, &callbacks))
-    }
-
-    fn render_action_toast_overlay_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.action_toast.current()?;
-        let theme = OrbitTheme::get(cx).clone();
-        let entity = cx.entity().clone();
-        render_action_toast_overlay(
-            &self.action_toast,
-            &theme,
-            std::rc::Rc::new(move |_, cx| {
-                entity.update(cx, |shell, cx| {
-                    shell.action_toast.dismiss();
-                    cx.notify();
-                });
-            }),
-        )
     }
 
     fn open_context_menu(
@@ -3224,8 +3195,7 @@ impl OrbitShell {
                     "Export Logs Failed",
                     err.clone(),
                 );
-                let id = self.action_toast.show_error("Export Logs Failed", err);
-                self.schedule_toast_dismiss(id, ActionToastKind::Error, cx);
+                self.action_toast.show_error("Export Logs Failed", err);
                 cx.notify();
                 return;
             }
@@ -3251,8 +3221,7 @@ impl OrbitShell {
                             "Logs Exported",
                             msg.clone(),
                         );
-                        let id = shell.action_toast.show_success("Logs Exported", msg);
-                        shell.schedule_toast_dismiss(id, ActionToastKind::Success, cx);
+                        shell.action_toast.show_success("Logs Exported", msg);
                     }
                     Err(err) => {
                         let msg = format!("Failed to write file: {err}");
@@ -3261,8 +3230,7 @@ impl OrbitShell {
                             "Export Logs Failed",
                             msg.clone(),
                         );
-                        let id = shell.action_toast.show_error("Export Logs Failed", msg);
-                        shell.schedule_toast_dismiss(id, ActionToastKind::Error, cx);
+                        shell.action_toast.show_error("Export Logs Failed", msg);
                     }
                 }
                 cx.notify();
@@ -3276,10 +3244,8 @@ impl OrbitShell {
             let text = s.copy_text();
             if !text.is_empty() {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
-                let id = self
-                    .action_toast
+                self.action_toast
                     .show_success("Copied Logs", "Copied log lines to clipboard");
-                self.schedule_toast_dismiss(id, ActionToastKind::Success, cx);
                 cx.notify();
             }
         }
@@ -6391,6 +6357,7 @@ impl OrbitShell {
 impl Render for OrbitShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_window_dialog(window, cx);
+        self.sync_window_notifications(window, cx);
         let theme = OrbitTheme::get(cx).clone();
         let viewport = window.viewport_size();
         let dismiss_entity = cx.entity().clone();
@@ -6806,9 +6773,6 @@ impl Render for OrbitShell {
                     |this, _window, _cx| this.settings_dropdown.close(),
                     cx,
                 ))
-            })
-            .when_some(self.render_action_toast_overlay_view(cx), |el, overlay| {
-                el.child(overlay)
             })
             .when(self.tabs.picker_open, |el| {
                 let select_entity = cx.entity().clone();

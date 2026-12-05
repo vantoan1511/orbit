@@ -18,9 +18,7 @@ pub mod tooltip;
 pub mod workload_action_modal;
 pub mod yaml_viewer;
 
-pub use action_toast::{
-    ActionToast, ActionToastKind, ActionToastState, render_action_toast_overlay,
-};
+pub use action_toast::{ActionToast, ActionToastKind, ActionToastState, OrbitActionToast};
 pub use add_cluster_modal::{
     AddClusterInputs, AddClusterModalCallbacks, parse_hex_color, render_add_cluster_modal,
 };
