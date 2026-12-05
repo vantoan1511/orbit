@@ -33,6 +33,7 @@ const ADAPTED_COMPONENTS = [
   'src/components/layout/tabs/AppTabBar.vue',
   'src/components/layout/tabs/AppTabItem.vue',
   'src/components/layout/AppFooter.vue',
+  'src/components/layout/GpuiReleaseBanner.vue',
   'src/views/OfflineClusterView.vue',
   'src/App.vue',
   'src/components/layout/AppLayout.vue',

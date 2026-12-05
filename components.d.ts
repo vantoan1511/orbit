@@ -75,6 +75,7 @@ declare module 'vue' {
     FooterStatusAction: typeof import('./src/components/layout/FooterStatusAction.vue')['default']
     GeneralSettingsForm: typeof import('./src/components/settings/GeneralSettingsForm.vue')['default']
     GenericResourceTable: typeof import('./src/components/shared/GenericResourceTable.vue')['default']
+    GpuiReleaseBanner: typeof import('./src/components/layout/GpuiReleaseBanner.vue')['default']
     HealthOverview: typeof import('./src/components/dashboard/HealthOverview.vue')['default']
     HighlightedText: typeof import('./src/components/shared/HighlightedText.vue')['default']
     HpaDetailsDrawer: typeof import('./src/components/workloads/HpaDetailsDrawer.vue')['default']

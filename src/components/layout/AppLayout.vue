@@ -26,6 +26,7 @@ import AppTabBar from './tabs/AppTabBar.vue'
 import AppTabResourcePicker from './tabs/AppTabResourcePicker.vue'
 import AppTitleBar from './AppTitleBar.vue'
 import EmptyWorkspaceView from './tabs/EmptyWorkspaceView.vue'
+import GpuiReleaseBanner from './GpuiReleaseBanner.vue'
 import TerminalPanel from '@/components/terminal/TerminalPanel.vue'
 
 const k8sStore = useKubernetesStore()
@@ -235,6 +236,8 @@ onUnmounted(() => {
 
           <!-- Main Content Area -->
           <div class="flex-1 flex flex-col h-full overflow-hidden">
+            <GpuiReleaseBanner />
+
             <!-- Top Main Tabs -->
             <AppTabBar v-if="k8sStore.activeClusterId !== null" />
 
