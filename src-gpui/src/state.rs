@@ -4285,6 +4285,49 @@ impl WorkspaceResourcesState {
             _ => self.list_views.load_command(view, cluster_id),
         }
     }
+
+    /// Dispatches non-blocking background loads for any Search Everywhere resource
+    /// collections that have not yet been loaded for `cluster_id`.
+    pub fn begin_search_everywhere_loads(&mut self, cluster_id: &str) -> Vec<ClusterBridgeCommand> {
+        let mut commands = Vec::new();
+        macro_rules! load_if_needed {
+            ($state:expr) => {
+                if $state.needs_load_for_cluster(cluster_id) {
+                    commands.push($state.begin_load_for_cluster(cluster_id));
+                }
+            };
+        }
+        load_if_needed!(self.pods);
+        load_if_needed!(self.deployments);
+        load_if_needed!(self.statefulsets);
+        load_if_needed!(self.daemonsets);
+        load_if_needed!(self.replicasets);
+        load_if_needed!(self.jobs);
+        load_if_needed!(self.cronjobs);
+        load_if_needed!(self.services);
+        load_if_needed!(self.ingresses);
+        load_if_needed!(self.network_policies);
+        load_if_needed!(self.configmaps);
+        load_if_needed!(self.secrets);
+        load_if_needed!(self.persistent_volumes);
+        load_if_needed!(self.persistent_volume_claims);
+        load_if_needed!(self.nodes);
+        load_if_needed!(self.resource_quotas);
+        load_if_needed!(self.list_views.hpas);
+        load_if_needed!(self.list_views.storage_classes);
+        load_if_needed!(self.list_views.admission_webhooks);
+        commands
+    }
+
+    pub fn is_loading_search_resources(&self) -> bool {
+        self.pods.status == PodsLoadStatus::Loading
+            || self.deployments.status == DeploymentsLoadStatus::Loading
+            || self.services.status == ServicesLoadStatus::Loading
+            || self.nodes.status == NodesLoadStatus::Loading
+            || self.configmaps.status == ConfigMapsLoadStatus::Loading
+            || self.secrets.status == SecretsLoadStatus::Loading
+            || self.ingresses.status == IngressesLoadStatus::Loading
+    }
 }
 
 #[cfg(test)]

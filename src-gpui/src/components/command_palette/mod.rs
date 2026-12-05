@@ -19,7 +19,6 @@ pub const EMPTY_QUERY_RESOURCE_CAP: usize = 15;
 pub type CommandPaletteActionCallback = Rc<dyn Fn(CommandPaletteAction, &mut Window, &mut App)>;
 pub type CommandPaletteCategoryCallback =
     Rc<dyn Fn(Option<CommandPaletteCategory>, &mut Window, &mut App)>;
-pub type CommandPaletteVoidCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandPaletteCategory {
@@ -131,6 +130,13 @@ impl CommandPaletteState {
         } else {
             self.open();
             true
+        }
+    }
+
+    pub fn set_query(&mut self, query: String) {
+        if self.query != query {
+            self.query = query;
+            self.selected_index = 0;
         }
     }
 
@@ -796,7 +802,6 @@ pub fn build_command_palette_items(
 #[derive(Clone)]
 pub struct CommandPaletteCallbacks {
     pub on_execute: CommandPaletteActionCallback,
-    pub on_clear_query: CommandPaletteVoidCallback,
     pub on_select_category: CommandPaletteCategoryCallback,
 }
 

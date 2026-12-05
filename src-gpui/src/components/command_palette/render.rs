@@ -1,13 +1,15 @@
-use gpui::{AnyElement, FocusHandle, FontWeight, MouseButton, div, prelude::*, px};
+use gpui::{
+    AnyElement, Entity, FontWeight, MouseButton, component::input::InputState, div, prelude::*, px,
+};
 use lucide_icons::Icon;
 
+use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
 
 use super::{
     CommandPaletteActionCallback, CommandPaletteCallbacks, CommandPaletteCategory,
     CommandPaletteCategoryCallback, CommandPaletteItem, CommandPaletteState,
-    CommandPaletteVoidCallback,
 };
 
 fn render_category_chip(
@@ -57,95 +59,19 @@ fn render_category_chip(
         .into_any_element()
 }
 
-fn render_search_header(
-    query: &str,
-    theme: &OrbitTheme,
-    focus_handle: &FocusHandle,
-    is_focused: bool,
-    on_clear_query: CommandPaletteVoidCallback,
-) -> AnyElement {
-    let is_empty_query = query.is_empty();
-    let caret = || {
-        div()
-            .w(px(1.5))
-            .h(px(14.0))
-            .flex_shrink_0()
-            .bg(theme.accent.accent)
-    };
-    let search_text = if is_empty_query {
-        div()
-            .flex()
-            .items_center()
-            .gap_0p5()
-            .min_w_0()
-            .when(is_focused, |el| el.child(caret()))
-            .child(
-                apply_text_step(div(), theme.typography.size_sm)
-                    .text_color(theme.text.muted)
-                    .truncate()
-                    .child("Search resources, views, clusters, namespaces, or actions..."),
-            )
-    } else {
-        div()
-            .flex()
-            .items_center()
-            .min_w_0()
-            .child(
-                apply_text_step(div(), theme.typography.size_sm)
-                    .text_color(theme.text.primary)
-                    .truncate()
-                    .child(query.to_string()),
-            )
-            .when(is_focused, |el| el.child(caret()))
-    };
-
-    let input_focus = focus_handle.clone();
+fn render_search_header(search_input: &Entity<InputState>, theme: &OrbitTheme) -> AnyElement {
     div()
         .id("command-palette-input")
-        .track_focus(focus_handle)
-        .px_3p5()
-        .py_3()
+        .px_3()
+        .py_2()
         .border_b_1()
         .border_color(theme.border.default)
-        .flex()
-        .items_center()
-        .gap_2p5()
-        .cursor_text()
-        .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            input_focus.focus(window, cx);
-        })
-        .child(render_icon(
-            Icon::Search,
-            px(15.0),
-            if is_focused {
-                theme.accent.accent
-            } else {
-                theme.text.muted
-            },
+        .child(render_text_input(
+            TextInputProps::new("command-palette-search-input", search_input)
+                .prefix_icon(Icon::Search)
+                .cleanable(true),
+            theme,
         ))
-        .child(div().flex_1().min_w_0().child(search_text))
-        .when(!is_empty_query, |el| {
-            el.child(
-                div()
-                    .id("command-palette-clear-btn")
-                    .w(px(20.0))
-                    .h(px(20.0))
-                    .rounded(theme.style.radius_control)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.surface.bg_hover))
-                    .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        on_clear_query(window, cx);
-                    })
-                    .child(render_icon(Icon::X, px(12.0), theme.text.muted)),
-            )
-        })
         .into_any_element()
 }
 
@@ -314,16 +240,14 @@ pub fn render_command_palette_overlay(
     state: &CommandPaletteState,
     filtered_items: &[CommandPaletteItem],
     theme: &OrbitTheme,
-    focus_handle: &FocusHandle,
-    is_focused: bool,
+    search_input: &Entity<InputState>,
+    is_loading_resources: bool,
     callbacks: CommandPaletteCallbacks,
 ) -> AnyElement {
     let CommandPaletteCallbacks {
         on_execute,
-        on_clear_query,
         on_select_category,
     } = callbacks;
-    let card_focus = focus_handle.clone();
     let clamped_selected = if filtered_items.is_empty() {
         0
     } else {
@@ -340,6 +264,16 @@ pub fn render_command_palette_overlay(
         .p_1p5();
 
     if filtered_items.is_empty() {
+        let empty_text = if is_loading_resources
+            && state.query.trim().is_empty()
+            && matches!(
+                state.category_filter,
+                None | Some(CommandPaletteCategory::Resource)
+            ) {
+            "Loading cluster resources..."
+        } else {
+            "No matching commands or resources."
+        };
         list = list.child(
             div()
                 .px_3()
@@ -350,7 +284,7 @@ pub fn render_command_palette_overlay(
                 .child(
                     apply_text_step(div(), theme.typography.size_xs)
                         .text_color(theme.text.muted)
-                        .child("No matching commands or resources."),
+                        .child(empty_text),
                 ),
         );
     } else {
@@ -383,18 +317,11 @@ pub fn render_command_palette_overlay(
         .flex()
         .flex_col()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-            window.prevent_default();
+        .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
+            // Stop propagation without preventing default Input mouse focus/selection.
             cx.stop_propagation();
-            card_focus.focus(window, cx);
         })
-        .child(render_search_header(
-            &state.query,
-            theme,
-            focus_handle,
-            is_focused,
-            on_clear_query,
-        ))
+        .child(render_search_header(search_input, theme))
         .child(render_category_bar(
             state.category_filter,
             theme,

@@ -42,7 +42,7 @@ use crate::components::{
     TabContextMenuCallbacks, TabPickerCallbacks, TextInputProps, TextTooltip, TitlebarSlots,
     WorkloadActionDialogState, WorkloadActionModalCallbacks,
     WorkloadActionModalState, build_command_palette_items, build_popup_menu,
-    build_tab_context_menu_entries, clear_text_input, create_text_input_state,
+    build_tab_context_menu_entries, clear_text_input, create_text_input_state, focus_text_input,
     extract_ports_from_deployment, extract_ports_from_pod, extract_ports_from_replicaset,
     extract_ports_from_service, extract_ports_from_statefulset, focus_and_select_all_text_input,
     notifications_tooltip,
@@ -561,7 +561,7 @@ pub struct OrbitShell {
     log_search_focus: FocusHandle,
     _search_input_subscriptions: Vec<gpui::Subscription>,
     command_palette: CommandPaletteState,
-    command_palette_focus: FocusHandle,
+    command_palette_input: gpui::Entity<gpui::component::input::InputState>,
     command_tx: mpsc::UnboundedSender<ClusterBridgeCommand>,
     enable_experience_features: bool,
     resolved_system_is_dark: bool,
@@ -894,6 +894,30 @@ impl OrbitShell {
             )
         };
 
+        let command_palette_input = create_text_input_state(
+            "Search resources, views, clusters, namespaces, or actions...",
+            window,
+            cx,
+        );
+        let command_palette_sub = {
+            use gpui::component::input::InputEvent;
+            cx.subscribe_in(
+                &command_palette_input,
+                window,
+                |shell, input, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        let query = input.read(cx).value().to_string();
+                        shell.command_palette.set_query(query);
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        shell.execute_selected_command_palette_item(window, cx);
+                    }
+                    InputEvent::Focus | InputEvent::Blur => {}
+                },
+            )
+        };
+
         let mut shell = Self {
             state: ClusterSwitcherState::new(),
             sidebar: SidebarLayoutState::new(),
@@ -912,9 +936,14 @@ impl OrbitShell {
             inline_edit_input,
             suppress_inline_edit_blur: std::rc::Rc::new(std::cell::Cell::new(false)),
             log_search_focus: cx.focus_handle(),
-            _search_input_subscriptions: vec![namespace_sub, picker_sub, inline_edit_sub],
+            _search_input_subscriptions: vec![
+                namespace_sub,
+                picker_sub,
+                inline_edit_sub,
+                command_palette_sub,
+            ],
             command_palette: CommandPaletteState::default(),
-            command_palette_focus: cx.focus_handle(),
+            command_palette_input,
             command_tx,
             enable_experience_features: config.enable_experience_features(),
             resolved_system_is_dark,
@@ -5701,21 +5730,54 @@ impl OrbitShell {
         self.active_shell_drawer.close();
     }
 
+    pub(crate) fn ensure_search_everywhere_resources_loaded(&mut self) {
+        let ClusterConnectionState::Connected { cluster_id, .. } = &self.state.connection_state
+        else {
+            return;
+        };
+        let cluster_id = cluster_id.clone();
+        for cmd in self.resources.begin_search_everywhere_loads(&cluster_id) {
+            self.dispatch_command(cmd);
+        }
+    }
+
     fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.command_palette.is_open {
             self.close_command_palette(window, cx);
         } else {
             self.dismiss_overlays();
+            clear_text_input(&self.command_palette_input, window, cx);
             self.command_palette.open();
-            self.command_palette_focus.focus(window, cx);
+            self.ensure_search_everywhere_resources_loaded();
+            focus_text_input(&self.command_palette_input, window, cx);
             cx.notify();
         }
     }
 
     fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.command_palette.close();
+        clear_text_input(&self.command_palette_input, window, cx);
         self.focus_handle.focus(window, cx);
         cx.notify();
+    }
+
+    fn execute_selected_command_palette_item(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.command_palette.is_open {
+            return;
+        }
+        let catalog = self.build_search_everywhere_catalog();
+        let filtered = self.command_palette.filter_items(&catalog);
+        if filtered.is_empty() {
+            return;
+        }
+        let idx = self.command_palette.selected_index.min(filtered.len() - 1);
+        if let Some(item) = filtered.get(idx) {
+            self.execute_command_palette_action(item.action.clone(), window, cx);
+        }
     }
 
     pub(crate) fn build_search_everywhere_catalog(&self) -> Vec<CommandPaletteItem> {
@@ -5734,6 +5796,7 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) {
         self.command_palette.close();
+        clear_text_input(&self.command_palette_input, window, cx);
         self.focus_handle.focus(window, cx);
         match action {
             CommandPaletteAction::OpenResource { view, target } => {
@@ -5786,7 +5849,7 @@ impl OrbitShell {
 
     fn render_command_palette_overlay_view(
         &self,
-        window: &Window,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.command_palette.is_open {
@@ -5796,31 +5859,24 @@ impl OrbitShell {
         let catalog = self.build_search_everywhere_catalog();
         let filtered = self.command_palette.filter_items(&catalog);
         let exec_entity = cx.entity().clone();
-        let clear_entity = cx.entity().clone();
         let category_entity = cx.entity().clone();
         Some(render_command_palette_overlay(
             &self.command_palette,
             &filtered,
             &theme,
-            &self.command_palette_focus,
-            self.command_palette_focus.is_focused(window),
+            &self.command_palette_input,
+            self.resources.is_loading_search_resources(),
             CommandPaletteCallbacks {
                 on_execute: std::rc::Rc::new(move |action, window, cx| {
                     exec_entity.update(cx, |shell, cx| {
                         shell.execute_command_palette_action(action, window, cx);
                     });
                 }),
-                on_clear_query: std::rc::Rc::new(move |window, cx| {
-                    clear_entity.update(cx, |shell, cx| {
-                        shell.command_palette.clear_query();
-                        shell.command_palette_focus.focus(window, cx);
-                        cx.notify();
-                    });
-                }),
                 on_select_category: std::rc::Rc::new(move |category, window, cx| {
                     category_entity.update(cx, |shell, cx| {
                         shell.command_palette.set_category_filter(category);
-                        shell.command_palette_focus.focus(window, cx);
+                        shell.ensure_search_everywhere_resources_loaded();
+                        focus_text_input(&shell.command_palette_input, window, cx);
                         cx.notify();
                     });
                 }),

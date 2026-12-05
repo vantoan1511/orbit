@@ -844,3 +844,21 @@ fn test_search_everywhere_groups_non_empty_query_results_without_interleaving_ca
     }
     assert!(seen_categories.len() >= 2);
 }
+
+#[test]
+fn test_begin_search_everywhere_loads_dispatches_unloaded_collections_and_is_idempotent() {
+    let mut resources = WorkspaceResourcesState::default();
+    assert!(!resources.is_loading_search_resources());
+
+    let first_cmds = resources.begin_search_everywhere_loads("prod-ctx");
+    assert_eq!(
+        first_cmds.len(),
+        19,
+        "Expected non-blocking load commands for all 19 indexed resource collections"
+    );
+    assert!(resources.is_loading_search_resources());
+
+    // Calling again for the same cluster while loading/loaded must not re-dispatch
+    let second_cmds = resources.begin_search_everywhere_loads("prod-ctx");
+    assert!(second_cmds.is_empty());
+}
