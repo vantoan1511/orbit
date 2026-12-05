@@ -8,11 +8,7 @@ use crate::views::edit::{
 };
 
 fn target(kind: &str, ns: Option<&str>, name: &str) -> EditTabTarget {
-    EditTabTarget {
-        kind: kind.to_string(),
-        namespace: ns.map(ToOwned::to_owned),
-        name: name.to_string(),
-    }
+    EditTabTarget::new_edit(kind, ns.map(ToOwned::to_owned), name)
 }
 
 #[test]

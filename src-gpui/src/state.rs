@@ -183,6 +183,13 @@ pub enum ClusterBridgeCommand {
         name: String,
         raw_json: serde_json::Value,
     },
+    CreateResource {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        raw_json: serde_json::Value,
+    },
     SaveNamespaceSelection {
         cluster_id: String,
         view_id: String,
@@ -643,6 +650,23 @@ pub enum ClusterBridgeEvent {
         name: String,
         message: String,
         is_conflict: bool,
+    },
+    ResourceCreated {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        name: String,
+        raw_json: serde_json::Value,
+        yaml: String,
+        message: String,
+    },
+    ResourceCreateFailed {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        message: String,
     },
     SettingsSaveFailed {
         message: String,
@@ -3377,6 +3401,8 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::ResourceForEditLoadFailed { .. }
             | ClusterBridgeEvent::ResourceApplied { .. }
             | ClusterBridgeEvent::ResourceApplyFailed { .. }
+            | ClusterBridgeEvent::ResourceCreated { .. }
+            | ClusterBridgeEvent::ResourceCreateFailed { .. }
             | ClusterBridgeEvent::ResourceWatchUpdated { .. } => {}
         }
     }
@@ -3654,6 +3680,28 @@ impl WorkspaceTabsState {
         cluster.active_tab = Some(tab);
         self.pending_scroll_to_active = true;
         is_new
+    }
+
+    pub fn replace_edit_tab(&mut self, from: &EditTabTarget, to: EditTabTarget) {
+        let from_tab = WorkspaceTab::Edit(from.clone());
+        let to_tab = WorkspaceTab::Edit(to);
+        let Some(cluster) = self.current_cluster_mut() else {
+            return;
+        };
+        let to_already_open = cluster.open_tabs.contains(&to_tab);
+        if let Some(from_idx) = cluster.open_tabs.iter().position(|t| t == &from_tab) {
+            if to_already_open {
+                cluster.open_tabs.remove(from_idx);
+            } else {
+                cluster.open_tabs[from_idx] = to_tab.clone();
+            }
+        } else if !to_already_open {
+            cluster.open_tabs.push(to_tab.clone());
+        }
+        if cluster.active_tab.as_ref() == Some(&from_tab) {
+            cluster.active_tab = Some(to_tab);
+            self.pending_scroll_to_active = true;
+        }
     }
 
     pub fn tabs_closed_by_close_others(&self, keep: &WorkspaceTab) -> Vec<EditTabTarget> {

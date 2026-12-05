@@ -278,11 +278,11 @@ fn test_namespace_trigger_visibility_and_indicators_preserved() {
     ));
     assert!(!should_show_in_view_namespace_trigger(
         &connected,
-        Some(&WorkspaceTab::Edit(EditTabTarget {
-            kind: "Deployment".to_string(),
-            namespace: Some("default".to_string()),
-            name: "api".to_string(),
-        })),
+        Some(&WorkspaceTab::Edit(EditTabTarget::new_edit(
+            "Deployment",
+            Some("default".to_string()),
+            "api",
+        ))),
     ));
     assert!(!should_show_in_view_namespace_trigger(&connected, None));
 
@@ -8708,11 +8708,7 @@ fn test_desired_active_dialog_priority_order(cx: &mut gpui::TestAppContext) {
 
             shell.pending_edit_close = Some((
                 views::edit::PendingCloseTabsAction::CloseSingle(WorkspaceTab::Edit(
-                    EditTabTarget {
-                        kind: "Deployment".to_string(),
-                        namespace: Some("default".to_string()),
-                        name: "web".to_string(),
-                    },
+                    EditTabTarget::new_edit("Deployment", Some("default".to_string()), "web"),
                 )),
                 ConfirmDialogState::new(crate::components::ConfirmDialogSpec {
                     cluster_name: "test-ctx".to_string(),
@@ -9033,11 +9029,11 @@ fn test_add_cluster_port_forward_workload_and_confirm_modals_mount_in_dialog_lay
                 view.update(cx, |shell, cx| {
                     shell.pending_edit_close = Some((
                         views::edit::PendingCloseTabsAction::CloseSingle(WorkspaceTab::Edit(
-                            EditTabTarget {
-                                kind: "Deployment".to_string(),
-                                namespace: Some("default".to_string()),
-                                name: "web".to_string(),
-                            },
+                            EditTabTarget::new_edit(
+                                "Deployment",
+                                Some("default".to_string()),
+                                "web",
+                            ),
                         )),
                         ConfirmDialogState::new(crate::components::ConfirmDialogSpec {
                             cluster_name: "test-ctx".to_string(),
@@ -9169,4 +9165,100 @@ fn test_startup_config_runs_migration_before_load() {
     assert_eq!(config.theme_mode(), "light");
     assert_eq!(config.accent_color(), "emerald");
     assert_eq!(config.ui_style(), "paper");
+}
+
+#[gpui::test]
+fn test_workload_add_button_wiring_disables_without_cluster_and_opens_create_tab_with_namespace(
+    cx: &mut gpui::TestAppContext,
+) {
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, gpui::WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let (window, view) = cx
+        .update(|cx| {
+            gpui::init(cx);
+            gpui::open_window(options, cx, move |window, cx| {
+                let resolved_theme =
+                    OrbitTheme::from_config(&config_for_window, window.appearance());
+                apply_theme(resolved_theme, window, cx);
+                cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+            })
+        })
+        .expect("failed to open OrbitShell test window");
+
+    let workloads: [(WorkspaceView, &'static str); 7] = [
+        (WorkspaceView::Pods, "Pod"),
+        (WorkspaceView::Deployments, "Deployment"),
+        (WorkspaceView::StatefulSets, "StatefulSet"),
+        (WorkspaceView::DaemonSets, "DaemonSet"),
+        (WorkspaceView::ReplicaSets, "ReplicaSet"),
+        (WorkspaceView::Jobs, "Job"),
+        (WorkspaceView::CronJobs, "CronJob"),
+    ];
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                // Disconnected: all 7 workload views return None (button disabled)
+                view.update(cx, |shell, cx| {
+                    for (ws_view, kind) in workloads {
+                        assert!(
+                            shell.workload_add_callback(ws_view, kind, cx).is_none(),
+                            "{kind} add callback must be None when no active cluster is connected"
+                        );
+                    }
+                    // Connect active cluster and select a single namespace on Deployments
+                    shell.state.active_cluster_id = Some("prod".to_string());
+                    shell.tabs.activate_cluster("prod");
+                    let _ = shell.resources.namespaces.begin_load_for_cluster("prod");
+                    let _ = shell
+                        .resources
+                        .namespaces
+                        .toggle_namespace_for_view(WorkspaceView::Deployments, "staging");
+                });
+
+                // Connected: trigger each of the 7 workload callbacks
+                for (ws_view, kind) in workloads {
+                    let cb = view
+                        .update(cx, |shell, cx| shell.workload_add_callback(ws_view, kind, cx))
+                        .unwrap_or_else(|| panic!("{kind} add callback should be Some when connected"));
+                    cb(window, cx);
+
+                    let expected_ns = if ws_view == WorkspaceView::Deployments {
+                        "staging"
+                    } else {
+                        "default"
+                    };
+                    let expected_target = crate::navigation::EditTabTarget::new_create(
+                        kind,
+                        Some(expected_ns.to_string()),
+                    );
+                    let shell = view.read(cx);
+                    assert_eq!(
+                        shell.tabs.active_tab(),
+                        Some(WorkspaceTab::Edit(expected_target.clone())),
+                        "clicking Add on {kind} should open its Create tab"
+                    );
+                    let entry = shell
+                        .edit_tabs
+                        .get(&expected_target)
+                        .unwrap_or_else(|| panic!("expected Create entry for {kind}"));
+                    assert!(entry.session.is_create());
+                    assert_eq!(
+                        entry.session.create_namespace.as_deref(),
+                        Some(expected_ns),
+                        "expected prefilled namespace '{expected_ns}' for {kind}"
+                    );
+                }
+            })
+            .expect("window update");
+    });
 }

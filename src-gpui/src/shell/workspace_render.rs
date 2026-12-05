@@ -415,6 +415,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.workload_add_callback(WorkspaceView::Deployments, "Deployment", cx),
                     Some(self.table_enhancement_callbacks(WorkspaceView::Deployments, cx)),
                     Some(self.inline_edit_view_props(cx)),
                 )
@@ -666,6 +667,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.workload_add_callback(WorkspaceView::StatefulSets, "StatefulSet", cx),
                     Some(self.table_enhancement_callbacks(WorkspaceView::StatefulSets, cx)),
                     Some(self.inline_edit_view_props(cx)),
                 )
@@ -899,6 +901,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.workload_add_callback(WorkspaceView::ReplicaSets, "ReplicaSet", cx),
                     Some(self.table_enhancement_callbacks(WorkspaceView::ReplicaSets, cx)),
                     Some(self.inline_edit_view_props(cx)),
                 )
@@ -1111,6 +1114,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.workload_add_callback(WorkspaceView::DaemonSets, "DaemonSet", cx),
                     Some(self.table_enhancement_callbacks(WorkspaceView::DaemonSets, cx)),
                     Some(self.inline_edit_view_props(cx)),
                 )
@@ -1296,6 +1300,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.workload_add_callback(WorkspaceView::Jobs, "Job", cx),
                     Some(self.table_enhancement_callbacks(WorkspaceView::Jobs, cx)),
                 )
             }
@@ -1482,6 +1487,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.workload_add_callback(WorkspaceView::CronJobs, "CronJob", cx),
                     Some(self.table_enhancement_callbacks(WorkspaceView::CronJobs, cx)),
                 )
             }
@@ -1699,6 +1705,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.workload_add_callback(WorkspaceView::Pods, "Pod", cx),
                     Some(self.table_enhancement_callbacks(WorkspaceView::Pods, cx)),
                 )
             }

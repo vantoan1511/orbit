@@ -20,9 +20,10 @@ use crate::components::{
 use crate::state::{DaemonSetsLoadStatus, DaemonSetsState, NamespaceFilterState};
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
-    numeric_metric_text_color, parse_age_seconds, render_ratio_metric_cell,
-    render_resource_error_banner, render_resource_error_state, render_resource_table_layout, render_resource_view_header,
-    render_truncated_cell, table_numeric_font,
+    numeric_metric_text_color, parse_age_seconds, render_add_resource_button,
+    render_ratio_metric_cell, render_resource_error_banner, render_resource_error_state,
+    render_resource_table_layout, render_resource_view_header, render_truncated_cell,
+    table_numeric_font,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -369,6 +370,7 @@ pub fn render_daemonsets_view(
     on_row_context_menu: impl 'static
     + Fn(SharedString, &DaemonSetInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    on_add: Option<super::ActionCallback>,
     enhancements: Option<DataTableEnhancementCallbacks>,
     inline_edit: Option<InlineEditViewProps>,
 ) -> AnyElement {
@@ -386,7 +388,14 @@ pub fn render_daemonsets_view(
         format!("{visible_count} of {total_count} daemonsets")
     };
 
-    let header = render_resource_view_header(count_label, namespace_control, None, theme);
+    let add_button = render_add_resource_button(
+        "daemonsets-add-btn",
+        on_add.is_none(),
+        theme,
+        on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
+    );
+    let header =
+        render_resource_view_header(count_label, namespace_control, Some(add_button), theme);
 
     let error_banner = state.error_message.as_ref().map(|message| {
         render_resource_error_banner(
