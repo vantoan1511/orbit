@@ -508,7 +508,6 @@ pub fn resolve_create_namespace(
 pub fn render_add_resource_button(
     id: &'static str,
     disabled: bool,
-    theme: &OrbitTheme,
     on_click: ActionCallback,
 ) -> AnyElement {
     Button::new(id)
@@ -516,14 +515,7 @@ pub fn render_add_resource_button(
         .small()
         .disabled(disabled)
         .on_click(move |_, window, cx| on_click(window, cx))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .child(render_icon(Icon::Plus, px(13.0), theme.text.primary))
-                .child("Add"),
-        )
+        .child("Add")
         .into_any_element()
 }
 
@@ -1433,7 +1425,7 @@ mod tests {
     }
 
     #[test]
-    fn test_render_add_resource_button_uses_gpui_kit_button_and_plus_icon() {
+    fn test_render_add_resource_button_uses_gpui_kit_button_variant_without_icon() {
         let mod_src = include_str!("mod.rs");
         let Some(fn_start) = mod_src.find("pub fn render_add_resource_button(") else {
             unreachable!("render_add_resource_button must exist");
@@ -1444,9 +1436,12 @@ mod tests {
         let snippet = &mod_src[fn_start..fn_start + fn_end];
 
         assert!(snippet.contains("Button::new(id)"));
+        assert!(snippet.contains(".primary()"));
+        assert!(snippet.contains(".small()"));
         assert!(snippet.contains(".disabled(disabled)"));
-        assert!(snippet.contains("Icon::Plus"));
-        assert!(snippet.contains("\"Add\""));
+        assert!(snippet.contains(".child(\"Add\")"));
+        assert!(!snippet.contains("render_icon("));
+        assert!(!snippet.contains("Icon::Plus"));
     }
 
     #[test]

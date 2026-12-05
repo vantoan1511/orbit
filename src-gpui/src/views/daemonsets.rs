@@ -391,7 +391,6 @@ pub fn render_daemonsets_view(
     let add_button = render_add_resource_button(
         "daemonsets-add-btn",
         on_add.is_none(),
-        theme,
         on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
     );
     let header =
