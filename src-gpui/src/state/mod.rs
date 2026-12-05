@@ -1,0 +1,36 @@
+
+
+pub use crate::add_cluster_state::*;
+pub use crate::watch_state::*;
+
+mod bridge_types;
+mod cluster_switcher;
+mod events;
+mod list_views;
+mod namespace;
+mod overview;
+mod port_forwards;
+mod quotas;
+mod resources;
+mod services;
+mod storage;
+mod tabs;
+mod workloads_overview;
+
+pub use bridge_types::*;
+pub use cluster_switcher::*;
+pub use events::*;
+pub use list_views::*;
+pub use namespace::*;
+pub use overview::*;
+pub use port_forwards::*;
+pub use quotas::*;
+pub use resources::*;
+pub use services::*;
+pub use storage::*;
+pub use tabs::*;
+pub use workloads_overview::*;
+
+#[cfg(test)]
+#[path = "../tests/state.rs"]
+mod tests;
