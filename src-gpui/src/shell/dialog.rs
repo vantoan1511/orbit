@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::component::WindowExt as _;
-use gpui::component::dialog::Dialog;
+use gpui::component::dialog::{AlertDialog, Dialog};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Window, div,
     prelude::*, px,
@@ -20,8 +20,19 @@ pub enum ActiveShellDialog {
     AddCluster,
     PortForward,
     PendingEditClose,
-    WorkloadAction,
+    WorkloadScale,
+    WorkloadConfirm,
+    StopAllPortForwards,
     CommandPalette,
+}
+
+pub fn is_alert_dialog(kind: ActiveShellDialog) -> bool {
+    matches!(
+        kind,
+        ActiveShellDialog::PendingEditClose
+            | ActiveShellDialog::WorkloadConfirm
+            | ActiveShellDialog::StopAllPortForwards
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,13 +54,14 @@ pub fn dialog_layout_spec(kind: ActiveShellDialog) -> ShellDialogLayoutSpec {
             centered: true,
             margin_top_px: None,
         },
-        ActiveShellDialog::PendingEditClose | ActiveShellDialog::WorkloadAction => {
-            ShellDialogLayoutSpec {
-                width_px: 420.0,
-                centered: true,
-                margin_top_px: None,
-            }
-        }
+        ActiveShellDialog::PendingEditClose
+        | ActiveShellDialog::WorkloadScale
+        | ActiveShellDialog::WorkloadConfirm
+        | ActiveShellDialog::StopAllPortForwards => ShellDialogLayoutSpec {
+            width_px: 420.0,
+            centered: true,
+            margin_top_px: None,
+        },
         ActiveShellDialog::CommandPalette => ShellDialogLayoutSpec {
             width_px: 560.0,
             centered: false,
@@ -137,12 +149,20 @@ impl OrbitShell {
             Some(ActiveShellDialog::PortForward)
         } else if self.pending_edit_close.is_some() {
             Some(ActiveShellDialog::PendingEditClose)
-        } else if self.workload_action_modal.is_open() {
-            Some(ActiveShellDialog::WorkloadAction)
-        } else if self.command_palette.is_open {
-            Some(ActiveShellDialog::CommandPalette)
+        } else if self.pending_stop_all_port_forwards.is_some() {
+            Some(ActiveShellDialog::StopAllPortForwards)
         } else {
-            None
+            match &self.workload_action_modal.dialog {
+                WorkloadActionDialogState::Scale(_) => Some(ActiveShellDialog::WorkloadScale),
+                WorkloadActionDialogState::Confirm(_) => Some(ActiveShellDialog::WorkloadConfirm),
+                WorkloadActionDialogState::Closed => {
+                    if self.command_palette.is_open {
+                        Some(ActiveShellDialog::CommandPalette)
+                    } else {
+                        None
+                    }
+                }
+            }
         }
     }
 
@@ -156,11 +176,17 @@ impl OrbitShell {
                 .pending_edit_close
                 .as_ref()
                 .is_some_and(|(_, d)| d.submitting),
-            ActiveShellDialog::WorkloadAction => match &self.workload_action_modal.dialog {
-                WorkloadActionDialogState::Closed => true,
-                WorkloadActionDialogState::Scale(scale) => !scale.submitting,
-                WorkloadActionDialogState::Confirm(confirm) => !confirm.dialog.submitting,
-            },
+            ActiveShellDialog::StopAllPortForwards => !self
+                .pending_stop_all_port_forwards
+                .as_ref()
+                .is_some_and(|d| d.submitting),
+            ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
+                match &self.workload_action_modal.dialog {
+                    WorkloadActionDialogState::Closed => true,
+                    WorkloadActionDialogState::Scale(scale) => !scale.submitting,
+                    WorkloadActionDialogState::Confirm(confirm) => !confirm.dialog.submitting,
+                }
+            }
             ActiveShellDialog::CommandPalette => true,
         }
     }
@@ -183,7 +209,12 @@ impl OrbitShell {
                 self.focus_handle.focus(window, cx);
                 cx.notify();
             }
-            ActiveShellDialog::WorkloadAction => {
+            ActiveShellDialog::StopAllPortForwards => {
+                self.pending_stop_all_port_forwards = None;
+                self.focus_handle.focus(window, cx);
+                cx.notify();
+            }
+            ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
                 self.workload_action_modal.close();
                 self.focus_handle.focus(window, cx);
                 cx.notify();
@@ -202,7 +233,12 @@ impl OrbitShell {
             ActiveShellDialog::AddCluster => self.render_add_cluster_modal_overlay(cx),
             ActiveShellDialog::PortForward => self.render_port_forward_modal_overlay(cx),
             ActiveShellDialog::PendingEditClose => self.render_pending_edit_close_overlay(cx),
-            ActiveShellDialog::WorkloadAction => self.render_workload_action_modal_overlay(cx),
+            ActiveShellDialog::StopAllPortForwards => {
+                self.render_stop_all_port_forwards_overlay(cx)
+            }
+            ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
+                self.render_workload_action_modal_overlay(cx)
+            }
             ActiveShellDialog::CommandPalette => self.render_command_palette_overlay_view(window, cx),
         }
     }
@@ -221,8 +257,9 @@ impl OrbitShell {
             return;
         }
         let key = event.keystroke.key.to_ascii_lowercase();
-        if key == "escape" {
-            // Let gpui-kit Dialog's Cancel action handle Escape (enforcing can_dismiss_dialog).
+        if key == "escape" || key == "enter" {
+            // Let gpui-kit Dialog/AlertDialog's Cancel and Confirm actions handle Escape/Enter
+            // via on_cancel / on_ok so both keys have a single canonical dispatch path.
             return;
         }
         let key_char = event.keystroke.key_char.as_deref();
@@ -237,13 +274,42 @@ impl OrbitShell {
             ActiveShellDialog::PendingEditClose => {
                 self.handle_pending_edit_close_dialog_key(&key, key_char, window, cx)
             }
-            ActiveShellDialog::WorkloadAction => {
-                self.handle_workload_action_dialog_key(&key, key_char, window, cx)
+            ActiveShellDialog::StopAllPortForwards => {
+                self.handle_stop_all_port_forwards_dialog_key(&key, key_char, window, cx)
+            }
+            ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
+                self.handle_workload_action_dialog_key(kind, &key, key_char, window, cx)
             }
             ActiveShellDialog::CommandPalette => {
                 // CommandPalette navigation keys are intercepted in capture_key_down above
                 // before gpui-kit Input consumes Up/Down/Tab.
             }
+        }
+    }
+
+    pub(crate) fn handle_dialog_confirm_action(
+        &mut self,
+        kind: ActiveShellDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match kind {
+            ActiveShellDialog::AddCluster => {
+                self.handle_add_cluster_dialog_key("enter", false, window, cx)
+            }
+            ActiveShellDialog::PortForward => {
+                self.handle_port_forward_dialog_key("enter", None, window, cx)
+            }
+            ActiveShellDialog::PendingEditClose => {
+                self.handle_pending_edit_close_dialog_key("enter", None, window, cx)
+            }
+            ActiveShellDialog::StopAllPortForwards => {
+                self.handle_stop_all_port_forwards_dialog_key("enter", None, window, cx)
+            }
+            ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
+                self.handle_workload_action_dialog_key(kind, "enter", None, window, cx)
+            }
+            ActiveShellDialog::CommandPalette => {}
         }
     }
 
@@ -326,8 +392,31 @@ impl OrbitShell {
         }
     }
 
+    fn handle_stop_all_port_forwards_dialog_key(
+        &mut self,
+        key: &str,
+        key_char: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let res = self
+            .pending_stop_all_port_forwards
+            .as_mut()
+            .map(|d| d.handle_key_input(key, key_char))
+            .unwrap_or(ConfirmDialogKeyResult::Ignored);
+        match res {
+            ConfirmDialogKeyResult::Cancel => {
+                self.dismiss_dialog_state(ActiveShellDialog::StopAllPortForwards, window, cx);
+            }
+            ConfirmDialogKeyResult::Submit => self.confirm_stop_all_port_forwards(cx),
+            ConfirmDialogKeyResult::Handled => cx.notify(),
+            ConfirmDialogKeyResult::Ignored => {}
+        }
+    }
+
     fn handle_workload_action_dialog_key(
         &mut self,
+        kind: ActiveShellDialog,
         key: &str,
         key_char: Option<&str>,
         window: &mut Window,
@@ -338,7 +427,7 @@ impl OrbitShell {
         }
         match self.workload_action_modal.handle_key_input(key, key_char) {
             WorkloadActionModalKeyResult::Cancel => {
-                self.dismiss_dialog_state(ActiveShellDialog::WorkloadAction, window, cx);
+                self.dismiss_dialog_state(kind, window, cx);
             }
             WorkloadActionModalKeyResult::Submit => self.submit_workload_action_modal(cx),
             WorkloadActionModalKeyResult::Handled => cx.notify(),
@@ -400,7 +489,9 @@ impl OrbitShell {
             }
             ActiveShellDialog::AddCluster
             | ActiveShellDialog::PendingEditClose
-            | ActiveShellDialog::WorkloadAction => {
+            | ActiveShellDialog::StopAllPortForwards
+            | ActiveShellDialog::WorkloadScale
+            | ActiveShellDialog::WorkloadConfirm => {
                 self.dialog_focus_handle.focus(window, cx);
             }
         }
@@ -442,16 +533,73 @@ impl OrbitShell {
             }
 
             let initial_focus = Rc::new(Cell::new(true));
-            window.open_dialog(cx, move |dialog, window, cx| {
-                if initial_focus.replace(false) {
-                    shell_entity.update(cx, |shell, cx| {
-                        shell.focus_initial_dialog_target(kind, window, cx);
-                    });
-                }
-                configure_shell_dialog(dialog, kind, &shell_entity, &host_view)
-            });
+            if is_alert_dialog(kind) {
+                window.open_alert_dialog(cx, move |dialog, window, cx| {
+                    if initial_focus.replace(false) {
+                        shell_entity.update(cx, |shell, cx| {
+                            shell.focus_initial_dialog_target(kind, window, cx);
+                        });
+                    }
+                    configure_shell_alert_dialog(dialog, kind, &shell_entity, &host_view)
+                });
+            } else {
+                window.open_dialog(cx, move |dialog, window, cx| {
+                    if initial_focus.replace(false) {
+                        shell_entity.update(cx, |shell, cx| {
+                            shell.focus_initial_dialog_target(kind, window, cx);
+                        });
+                    }
+                    configure_shell_dialog(dialog, kind, &shell_entity, &host_view)
+                });
+            }
         });
     }
+}
+
+fn configure_shell_alert_dialog(
+    dialog: AlertDialog,
+    kind: ActiveShellDialog,
+    shell_entity: &Entity<OrbitShell>,
+    host_view: &Entity<ShellDialogHostView>,
+) -> AlertDialog {
+    let spec = dialog_layout_spec(kind);
+    let shell_ok = shell_entity.clone();
+    let shell_cancel = shell_entity.clone();
+    let shell_close = shell_entity.clone();
+
+    dialog
+        .p_0()
+        .gap_0()
+        .close_button(false)
+        .width(px(spec.width_px))
+        .centered()
+        .keyboard(true)
+        .on_ok(move |_, window, cx| {
+            shell_ok.update(cx, |shell, cx| {
+                shell.handle_dialog_confirm_action(kind, window, cx);
+            });
+            false
+        })
+        .on_cancel(move |_, window, cx| {
+            shell_cancel.update(cx, |shell, cx| {
+                if !shell.can_dismiss_dialog(kind) {
+                    return false;
+                }
+                shell.dismiss_dialog_state(kind, window, cx);
+                shell.mounted_dialog = None;
+                true
+            })
+        })
+        .on_close(move |_, window, cx| {
+            shell_close.update(cx, |shell, cx| {
+                if shell.mounted_dialog == Some(kind) {
+                    shell.dismiss_dialog_state(kind, window, cx);
+                    shell.mounted_dialog = None;
+                }
+            });
+        })
+        .footer(div())
+        .child(host_view.clone())
 }
 
 fn configure_shell_dialog(
@@ -461,6 +609,7 @@ fn configure_shell_dialog(
     host_view: &Entity<ShellDialogHostView>,
 ) -> Dialog {
     let spec = dialog_layout_spec(kind);
+    let shell_ok = shell_entity.clone();
     let shell_cancel = shell_entity.clone();
     let shell_close = shell_entity.clone();
 
@@ -471,7 +620,12 @@ fn configure_shell_dialog(
         .overlay(true)
         .overlay_closable(true)
         .keyboard(true)
-        .on_ok(|_, _, _| false)
+        .on_ok(move |_, window, cx| {
+            shell_ok.update(cx, |shell, cx| {
+                shell.handle_dialog_confirm_action(kind, window, cx);
+            });
+            false
+        })
         .on_cancel(move |_, window, cx| {
             shell_cancel.update(cx, |shell, cx| {
                 if !shell.can_dismiss_dialog(kind) {

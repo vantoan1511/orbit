@@ -8667,7 +8667,23 @@ fn test_dialog_layout_spec_matches_expected_widths_and_positioning() {
         }
     );
     assert_eq!(
-        dialog_layout_spec(ActiveShellDialog::WorkloadAction),
+        dialog_layout_spec(ActiveShellDialog::WorkloadScale),
+        ShellDialogLayoutSpec {
+            width_px: 420.0,
+            centered: true,
+            margin_top_px: None,
+        }
+    );
+    assert_eq!(
+        dialog_layout_spec(ActiveShellDialog::WorkloadConfirm),
+        ShellDialogLayoutSpec {
+            width_px: 420.0,
+            centered: true,
+            margin_top_px: None,
+        }
+    );
+    assert_eq!(
+        dialog_layout_spec(ActiveShellDialog::StopAllPortForwards),
         ShellDialogLayoutSpec {
             width_px: 420.0,
             centered: true,
@@ -8703,7 +8719,26 @@ fn test_desired_active_dialog_priority_order(cx: &mut gpui::TestAppContext) {
                 .open_scale("test-ctx", "Deployment", "default", "web", 2);
             assert_eq!(
                 shell.desired_active_dialog(),
-                Some(ActiveShellDialog::WorkloadAction)
+                Some(ActiveShellDialog::WorkloadScale)
+            );
+
+            shell.workload_action_modal.open_confirm(
+                "test-ctx",
+                WorkloadActionKind::Delete,
+                "Deployment",
+                "default",
+                "web",
+            );
+            assert_eq!(
+                shell.desired_active_dialog(),
+                Some(ActiveShellDialog::WorkloadConfirm)
+            );
+
+            shell.pending_stop_all_port_forwards =
+                Some(build_stop_all_port_forwards_confirm_dialog("test-ctx", 2));
+            assert_eq!(
+                shell.desired_active_dialog(),
+                Some(ActiveShellDialog::StopAllPortForwards)
             );
 
             shell.pending_edit_close = Some((
@@ -8837,7 +8872,7 @@ fn test_add_cluster_port_forward_workload_and_confirm_modals_mount_in_dialog_lay
 ) {
     use gpui::component::WindowExt as _;
 
-    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+    let (window, view, mut rx) = open_inline_edit_test_shell(cx);
 
     // 1. AddCluster: opens in Dialog layer, submitting blocks Escape, non-submitting Escape closes
     cx.update(|cx| {
@@ -8960,7 +8995,7 @@ fn test_add_cluster_port_forward_workload_and_confirm_modals_mount_in_dialog_lay
             .expect("window update");
     });
 
-    // 3. WorkloadAction: opens in Dialog layer, submitting blocks Escape, non-submitting Escape closes
+    // 3. WorkloadScale: opens in Dialog layer, submitting blocks Escape, non-submitting Escape closes
     cx.update(|cx| {
         window
             .update(cx, |_, _window, cx| {
@@ -8985,7 +9020,7 @@ fn test_add_cluster_port_forward_workload_and_confirm_modals_mount_in_dialog_lay
                 assert!(window.has_active_dialog(cx));
                 assert_eq!(
                     view.read(cx).mounted_dialog,
-                    Some(ActiveShellDialog::WorkloadAction)
+                    Some(ActiveShellDialog::WorkloadScale)
                 );
                 view.update(cx, |shell, _| {
                     shell.workload_action_modal.set_submitting(true);
@@ -9001,7 +9036,7 @@ fn test_add_cluster_port_forward_workload_and_confirm_modals_mount_in_dialog_lay
             .update(cx, |_, window, cx| {
                 assert!(
                     view.read(cx).workload_action_modal.is_open(),
-                    "submitting WorkloadAction must block Escape dismissal"
+                    "submitting WorkloadScale must block Escape dismissal"
                 );
                 assert!(window.has_active_dialog(cx));
                 view.update(cx, |shell, _| {
@@ -9022,7 +9057,98 @@ fn test_add_cluster_port_forward_workload_and_confirm_modals_mount_in_dialog_lay
             .expect("window update");
     });
 
-    // 4. PendingEditClose confirm dialog: opens in Dialog layer and Escape dismisses
+    // 3b. WorkloadConfirm (Delete Node): opens via AlertDialog, backdrop click does NOT dismiss,
+    // typed confirmation blocks Enter until exact match, Escape dismisses when not submitting
+    cx.update(|cx| {
+        window
+            .update(cx, |_, _window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.workload_action_modal.open_confirm(
+                        "test-ctx",
+                        WorkloadActionKind::Delete,
+                        "Node",
+                        "",
+                        "worker-1",
+                    );
+                    cx.notify();
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_dialog(cx));
+                assert_eq!(
+                    view.read(cx).mounted_dialog,
+                    Some(ActiveShellDialog::WorkloadConfirm)
+                );
+                // Backdrop click outside the centered AlertDialog must NOT dismiss it
+                let backdrop_point = gpui::point(gpui::px(8.0), gpui::px(8.0));
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                        position: backdrop_point,
+                        button: MouseButton::Left,
+                        modifiers: gpui::Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        position: backdrop_point,
+                        button: MouseButton::Left,
+                        modifiers: gpui::Modifiers::default(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(
+                    view.read(cx).workload_action_modal.is_open(),
+                    "AlertDialog must ignore backdrop clicks"
+                );
+                assert!(window.has_active_dialog(cx));
+                // Enter before typing resource name must NOT submit
+                window.dispatch_keystroke(gpui::Keystroke::parse("enter").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(
+                    view.read(cx).workload_action_modal.is_open(),
+                    "Enter must be blocked until typed confirmation matches"
+                );
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(!view.read(cx).workload_action_modal.is_open());
+                assert!(!window.has_active_dialog(cx));
+            })
+            .expect("window update");
+    });
+
+    // 4. PendingEditClose confirm dialog: opens in AlertDialog layer and Escape dismisses
     cx.update(|cx| {
         window
             .update(cx, |_, _window, cx| {
@@ -9078,6 +9204,109 @@ fn test_add_cluster_port_forward_workload_and_confirm_modals_mount_in_dialog_lay
             })
             .expect("window update");
     });
+
+    // 5. StopAllPortForwards: opens AlertDialog, Escape cancels without stopping, Enter confirms
+    while rx.try_recv().is_ok() {}
+    cx.update(|cx| {
+        window
+            .update(cx, |_, _window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.resources.port_forwards.port_forwards = vec![
+                        orbit_core::kubernetes::port_forward::PersistedPortForward {
+                            id: "default/Service/web:8080:80".to_string(),
+                            cluster_id: "test-ctx".to_string(),
+                            namespace: "default".to_string(),
+                            kind: "Service".to_string(),
+                            name: "web".to_string(),
+                            local_port: 8080,
+                            remote_port: 80,
+                        },
+                    ];
+                    shell.request_stop_all_port_forwards(cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_dialog(cx));
+                assert_eq!(
+                    view.read(cx).mounted_dialog,
+                    Some(ActiveShellDialog::StopAllPortForwards)
+                );
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(view.read(cx).pending_stop_all_port_forwards.is_none());
+                assert!(!window.has_active_dialog(cx));
+                assert!(
+                    rx.try_recv().is_err(),
+                    "Escape must cancel StopAllPortForwards without dispatching command"
+                );
+                view.update(cx, |shell, cx| {
+                    shell.request_stop_all_port_forwards(cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_dialog(cx));
+                assert_eq!(
+                    view.read(cx).mounted_dialog,
+                    Some(ActiveShellDialog::StopAllPortForwards)
+                );
+                window.dispatch_keystroke(gpui::Keystroke::parse("enter").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(view.read(cx).pending_stop_all_port_forwards.is_none());
+                assert!(!window.has_active_dialog(cx));
+            })
+            .expect("window update");
+    });
+
+    let mut dispatched_stop_all = false;
+    while let Ok(cmd) = rx.try_recv() {
+        if matches!(cmd, ClusterBridgeCommand::StopAllPortForwards { .. }) {
+            dispatched_stop_all = true;
+        }
+    }
+    assert!(
+        dispatched_stop_all,
+        "Enter on StopAllPortForwards AlertDialog must dispatch StopAllPortForwards"
+    );
+}
+
+#[test]
+fn test_is_alert_dialog_classifies_critical_dialogs() {
+    use crate::shell::dialog::is_alert_dialog;
+
+    assert!(is_alert_dialog(ActiveShellDialog::WorkloadConfirm));
+    assert!(is_alert_dialog(ActiveShellDialog::PendingEditClose));
+    assert!(is_alert_dialog(ActiveShellDialog::StopAllPortForwards));
+
+    assert!(!is_alert_dialog(ActiveShellDialog::WorkloadScale));
+    assert!(!is_alert_dialog(ActiveShellDialog::AddCluster));
+    assert!(!is_alert_dialog(ActiveShellDialog::PortForward));
+    assert!(!is_alert_dialog(ActiveShellDialog::CommandPalette));
 }
 
 #[gpui::test]

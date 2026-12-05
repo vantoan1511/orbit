@@ -552,6 +552,7 @@ pub struct OrbitShell {
     edit_tabs: HashMap<EditTabTarget, views::edit::EditTabEntry>,
     next_edit_request_id: u64,
     pending_edit_close: Option<(views::edit::PendingCloseTabsAction, ConfirmDialogState)>,
+    pending_stop_all_port_forwards: Option<ConfirmDialogState>,
     focus_handle: FocusHandle,
     namespace_search_input: gpui::Entity<gpui::component::input::InputState>,
     picker_search_input: gpui::Entity<gpui::component::input::InputState>,
@@ -707,6 +708,7 @@ impl OrbitShell {
                                 }
                                 clear_all_edit_tabs_in_state(&mut shell.tabs, &mut shell.edit_tabs);
                                 shell.pending_edit_close = None;
+                                shell.pending_stop_all_port_forwards = None;
                             }
                             apply_log_bridge_event(
                                 &mut shell.log_tabs,
@@ -930,6 +932,7 @@ impl OrbitShell {
             edit_tabs: HashMap::new(),
             next_edit_request_id: 1,
             pending_edit_close: None,
+            pending_stop_all_port_forwards: None,
             focus_handle,
             namespace_search_input,
             picker_search_input,
@@ -1847,6 +1850,28 @@ impl OrbitShell {
         }
         self.dispatch_command(ClusterBridgeCommand::StopSelectedPortForwards { cluster_id, ids });
         cx.notify();
+    }
+
+    fn request_stop_all_port_forwards(&mut self, cx: &mut Context<Self>) {
+        let active_count = self.resources.port_forwards.port_forwards.len();
+        if active_count == 0 {
+            return;
+        }
+        let cluster_name = self
+            .active_cluster_id()
+            .map(|id| self.state.cluster_display_name(id))
+            .unwrap_or_else(|| "Cluster".to_string());
+        self.pending_stop_all_port_forwards = Some(build_stop_all_port_forwards_confirm_dialog(
+            &cluster_name,
+            active_count,
+        ));
+        cx.notify();
+    }
+
+    fn confirm_stop_all_port_forwards(&mut self, cx: &mut Context<Self>) {
+        if self.pending_stop_all_port_forwards.take().is_some() {
+            self.stop_all_port_forwards(cx);
+        }
     }
 
     fn stop_all_port_forwards(&mut self, cx: &mut Context<Self>) {
@@ -3068,16 +3093,20 @@ impl OrbitShell {
         views::edit::render_edit_view(&entry.session, entry.entities.as_ref(), theme, &callbacks)
     }
 
-    fn render_pending_edit_close_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (_, dialog) = self.pending_edit_close.as_ref()?;
+    fn render_confirm_dialog_overlay(
+        &self,
+        kind: ActiveShellDialog,
+        dialog: &ConfirmDialogState,
+        on_confirm_action: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = OrbitTheme::get(cx).clone();
         let entity = cx.entity().clone();
         let on_cancel: crate::components::ConfirmDialogCallback = {
             let e = entity.clone();
-            std::rc::Rc::new(move |_, cx| {
+            std::rc::Rc::new(move |window, cx| {
                 e.update(cx, |shell, cx| {
-                    shell.pending_edit_close = None;
-                    cx.notify();
+                    shell.dismiss_dialog_state(kind, window, cx);
                 });
             })
         };
@@ -3085,16 +3114,38 @@ impl OrbitShell {
             let e = entity.clone();
             std::rc::Rc::new(move |_, cx| {
                 e.update(cx, |shell, cx| {
-                    shell.confirm_pending_edit_close(cx);
+                    on_confirm_action(shell, cx);
                 });
             })
         };
-        let callbacks = ConfirmDialogCallbacks {
-            on_close: on_cancel,
-            on_submit: on_confirm,
-        };
+        render_confirm_dialog(
+            dialog,
+            &theme,
+            &ConfirmDialogCallbacks {
+                on_close: on_cancel,
+                on_submit: on_confirm,
+            },
+        )
+    }
 
-        Some(render_confirm_dialog(dialog, &theme, &callbacks))
+    fn render_pending_edit_close_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (_, dialog) = self.pending_edit_close.as_ref()?;
+        Some(self.render_confirm_dialog_overlay(
+            ActiveShellDialog::PendingEditClose,
+            dialog,
+            Self::confirm_pending_edit_close,
+            cx,
+        ))
+    }
+
+    fn render_stop_all_port_forwards_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let dialog = self.pending_stop_all_port_forwards.as_ref()?;
+        Some(self.render_confirm_dialog_overlay(
+            ActiveShellDialog::StopAllPortForwards,
+            dialog,
+            Self::confirm_stop_all_port_forwards,
+            cx,
+        ))
     }
 
     fn open_logs_tab(&mut self, kind: &str, namespace: &str, name: &str, cx: &mut Context<Self>) {
@@ -3905,6 +3956,7 @@ impl OrbitShell {
         }
         self.resources.namespaces.close_dropdown();
         self.context_menu.close();
+        self.pending_stop_all_port_forwards = None;
         cx.notify();
     }
 

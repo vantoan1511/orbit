@@ -1,5 +1,11 @@
 use std::rc::Rc;
 
+use gpui::component::{
+    Disableable as _, Sizable as _,
+    alert::Alert,
+    button::{Button, ButtonVariants as _},
+    dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle},
+};
 use gpui::{
     AnyElement, App, FontWeight, MouseButton, Rgba, SharedString, Window, div, prelude::*, px,
 };
@@ -170,7 +176,7 @@ pub fn render_confirm_dialog(
             header_icon_color,
             state.spec.title.clone(),
             theme,
-            callbacks.on_close.clone(),
+            None,
         ))
         .child(
             div()
@@ -187,9 +193,8 @@ pub fn render_confirm_dialog(
                     theme,
                 ))
                 .child(
-                    div()
+                    DialogDescription::new()
                         .text_xs()
-                        .text_color(theme.text.secondary)
                         .child(state.spec.description.clone()),
                 )
                 .when(state.spec.requires_typed_confirmation, |el| {
@@ -256,7 +261,7 @@ pub fn render_confirm_dialog(
                     )
                 })
                 .when_some(state.error.as_ref(), |el, err| {
-                    el.child(render_dialog_error_box(err, theme))
+                    el.child(render_dialog_error_box(err))
                 }),
         )
         .child(render_dialog_footer(
@@ -276,47 +281,47 @@ pub(crate) fn render_dialog_header(
     icon_color: Rgba,
     title: impl Into<SharedString>,
     theme: &OrbitTheme,
-    on_close: ConfirmDialogCallback,
+    on_close: Option<ConfirmDialogCallback>,
 ) -> AnyElement {
-    div()
+    DialogHeader::new()
         .px_5()
         .py_3()
         .border_b_1()
         .border_color(theme.border.default)
-        .flex()
-        .items_center()
-        .justify_between()
         .child(
             div()
                 .flex()
                 .items_center()
+                .justify_between()
                 .gap_2()
-                .child(render_icon(icon, px(15.0), icon_color))
                 .child(
                     div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text.primary)
-                        .child(title.into()),
-                ),
-        )
-        .child(
-            div()
-                .id("workload-action-modal-close-btn")
-                .w(px(24.0))
-                .h(px(24.0))
-                .rounded(theme.style.radius_control)
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(theme.surface.bg_hover))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    on_close(window, cx);
-                })
-                .child(render_icon(Icon::X, px(14.0), theme.text.muted)),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(render_icon(icon, px(15.0), icon_color))
+                        .child(DialogTitle::new().text_sm().child(title.into())),
+                )
+                .when_some(on_close, |el, on_close| {
+                    el.child(
+                        div()
+                            .id("workload-action-modal-close-btn")
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .rounded(theme.style.radius_control)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.surface.bg_hover))
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                on_close(window, cx);
+                            })
+                            .child(render_icon(Icon::X, px(14.0), theme.text.muted)),
+                    )
+                }),
         )
         .into_any_element()
 }
@@ -395,17 +400,9 @@ pub(crate) fn render_dialog_target_summary(
         .into_any_element()
 }
 
-pub(crate) fn render_dialog_error_box(message: &str, theme: &OrbitTheme) -> AnyElement {
-    div()
-        .px_3()
-        .py_2()
-        .rounded(theme.style.radius_control)
-        .bg(theme.semantic.danger.soft)
-        .border_1()
-        .border_color(theme.semantic.danger.solid)
-        .text_xs()
-        .text_color(theme.text.primary)
-        .child(message.to_string())
+pub(crate) fn render_dialog_error_box(message: &str) -> AnyElement {
+    Alert::error("confirm-dialog-error", message.to_string())
+        .xsmall()
         .into_any_element()
 }
 
@@ -418,69 +415,35 @@ pub(crate) fn render_dialog_footer(
     on_cancel: ConfirmDialogCallback,
     on_submit: ConfirmDialogCallback,
 ) -> AnyElement {
-    let primary_bg = if destructive {
-        theme.semantic.danger.solid
+    let cancel_btn = Button::new("workload-action-cancel-btn")
+        .label("Cancel")
+        .small()
+        .disabled(submitting)
+        .on_click(move |_, window, cx| {
+            on_cancel(window, cx);
+        });
+
+    let submit_btn = Button::new("workload-action-submit-btn")
+        .label(submit_label.to_string())
+        .small()
+        .disabled(!can_submit)
+        .loading(submitting)
+        .on_click(move |_, window, cx| {
+            on_submit(window, cx);
+        });
+    let submit_btn = if destructive {
+        submit_btn.danger()
     } else {
-        theme.accent.accent
+        submit_btn.primary()
     };
 
-    div()
+    DialogFooter::new()
         .px_5()
         .py_3()
         .border_t_1()
         .border_color(theme.border.default)
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap_2()
-        .child(
-            div()
-                .id("workload-action-cancel-btn")
-                .px_3()
-                .py_1p5()
-                .rounded(theme.style.radius_control)
-                .bg(theme.surface.control_bg)
-                .border_1()
-                .border_color(theme.border.default)
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if submitting {
-                    theme.text.disabled
-                } else {
-                    theme.text.primary
-                })
-                .when(!submitting, |el| {
-                    el.cursor_pointer()
-                        .hover(|s| s.bg(theme.surface.control_hover))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            on_cancel(window, cx);
-                        })
-                })
-                .child("Cancel"),
-        )
-        .child(
-            div()
-                .id("workload-action-submit-btn")
-                .px_3()
-                .py_1p5()
-                .rounded(theme.style.radius_control)
-                .bg(primary_bg)
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text.on_accent)
-                .when(can_submit, |el| {
-                    el.cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            on_submit(window, cx);
-                        })
-                })
-                .when(!can_submit, |el| el.opacity(0.45))
-                .child(submit_label.to_string()),
-        )
+        .child(cancel_btn)
+        .child(submit_btn)
         .into_any_element()
 }
 
@@ -563,6 +526,57 @@ mod tests {
         assert_eq!(
             state.handle_key_input("enter", None),
             ConfirmDialogKeyResult::Submit
+        );
+    }
+
+    #[test]
+    fn test_confirm_dialog_escape_blocked_while_submitting_and_typed_match_enforced() {
+        let mut destructive = ConfirmDialogState::new(sample_cluster_delete_spec());
+        destructive.typed_confirmation = "  worker-1  ".to_string();
+        assert!(destructive.is_typed_match());
+        assert!(destructive.can_submit());
+        assert!(destructive.spec.destructive);
+
+        destructive.submitting = true;
+        assert!(!destructive.can_submit());
+        assert_eq!(destructive.active_submit_label(), "Deleting...");
+        assert_eq!(
+            destructive.handle_key_input("escape", None),
+            ConfirmDialogKeyResult::Handled
+        );
+        assert_eq!(
+            destructive.handle_key_input("enter", None),
+            ConfirmDialogKeyResult::Handled
+        );
+
+        destructive.submitting = false;
+        assert_eq!(
+            destructive.handle_key_input("escape", None),
+            ConfirmDialogKeyResult::Cancel
+        );
+
+        let mut non_destructive = ConfirmDialogState::new(ConfirmDialogSpec {
+            cluster_name: "prod-ctx".to_string(),
+            kind: "Deployment".to_string(),
+            namespace: "prod".to_string(),
+            name: "api".to_string(),
+            title: "Restart Deployment".to_string(),
+            description: "Triggers a rolling restart.".to_string(),
+            submit_label: "Trigger Restart".to_string(),
+            submitting_label: "Restarting...".to_string(),
+            icon: Icon::RotateCw,
+            destructive: false,
+            requires_typed_confirmation: false,
+        });
+        assert!(!non_destructive.spec.destructive);
+        assert!(non_destructive.can_submit());
+        assert_eq!(
+            non_destructive.handle_key_input("enter", None),
+            ConfirmDialogKeyResult::Submit
+        );
+        assert_eq!(
+            non_destructive.handle_key_input("escape", None),
+            ConfirmDialogKeyResult::Cancel
         );
     }
 }

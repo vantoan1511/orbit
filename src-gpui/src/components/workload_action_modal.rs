@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use gpui::component::{Sizable as _, alert::Alert};
 use gpui::{AnyElement, App, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 
@@ -445,7 +446,7 @@ fn render_scale_modal_card(
             },
             format!("Scale {}", scale.kind),
             theme,
-            on_close_btn,
+            Some(on_close_btn),
         ))
         .child(
             div()
@@ -543,34 +544,15 @@ fn render_scale_modal_card(
                 })
                 .when(is_zero, |el| {
                     el.child(
-                        div()
-                            .px_3()
-                            .py_2()
-                            .rounded(theme.style.radius_control)
-                            .bg(theme.semantic.danger.soft)
-                            .border_1()
-                            .border_color(theme.semantic.danger.solid)
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(render_icon(
-                                Icon::AlertTriangle,
-                                px(14.0),
-                                theme.semantic.danger.solid,
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_xs()
-                                    .text_color(theme.text.primary)
-                                    .child(
-                                        "Scaling to 0 replicas will stop all pods for this workload.",
-                                    ),
-                            ),
+                        Alert::warning(
+                            "scale-zero-warning",
+                            "Scaling to 0 replicas will stop all pods for this workload.",
+                        )
+                        .xsmall(),
                     )
                 })
                 .when_some(scale.error.as_ref(), |el, err| {
-                    el.child(render_dialog_error_box(err, theme))
+                    el.child(render_dialog_error_box(err))
                 }),
         )
         .child(render_dialog_footer(
