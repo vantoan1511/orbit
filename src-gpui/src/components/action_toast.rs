@@ -1,15 +1,28 @@
-use std::rc::Rc;
+use std::collections::VecDeque;
 
-use gpui::{AnyElement, App, FontWeight, MouseButton, Window, div, prelude::*, px};
-use lucide_icons::Icon;
+use gpui::ElementId;
+use gpui::component::notification::{Notification, NotificationType};
 
-use crate::icons::render_icon;
-use crate::theme::OrbitTheme;
+/// Marker type used to namespace Orbit action toast notifications in `gpui-kit`'s `NotificationList`.
+pub struct OrbitActionToast;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionToastKind {
     Success,
     Error,
+    Warning,
+    Info,
+}
+
+impl ActionToastKind {
+    pub fn to_notification_type(self) -> NotificationType {
+        match self {
+            Self::Success => NotificationType::Success,
+            Self::Error => NotificationType::Error,
+            Self::Warning => NotificationType::Warning,
+            Self::Info => NotificationType::Info,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,9 +33,25 @@ pub struct ActionToast {
     pub message: String,
 }
 
+impl ActionToast {
+    pub fn to_notification(&self) -> Notification {
+        Notification::new()
+            .id1::<OrbitActionToast>(ElementId::NamedInteger(
+                "orbit-action-toast".into(),
+                self.id,
+            ))
+            .with_type(self.kind.to_notification_type())
+            .title(self.title.clone())
+            .message(self.message.clone())
+            .autohide(true)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActionToastState {
-    current: Option<ActionToast>,
+    pending: VecDeque<ActionToast>,
+    last_pushed: Option<ActionToast>,
+    clear_requested: bool,
     next_id: u64,
 }
 
@@ -35,6 +64,14 @@ impl ActionToastState {
         self.push(ActionToastKind::Error, title, message)
     }
 
+    pub fn show_warning(&mut self, title: impl Into<String>, message: impl Into<String>) -> u64 {
+        self.push(ActionToastKind::Warning, title, message)
+    }
+
+    pub fn show_info(&mut self, title: impl Into<String>, message: impl Into<String>) -> u64 {
+        self.push(ActionToastKind::Info, title, message)
+    }
+
     fn push(
         &mut self,
         kind: ActionToastKind,
@@ -43,26 +80,29 @@ impl ActionToastState {
     ) -> u64 {
         self.next_id = self.next_id.saturating_add(1);
         let id = self.next_id;
-        self.current = Some(ActionToast {
+        let toast = ActionToast {
             id,
             kind,
             title: title.into(),
             message: message.into(),
-        });
+        };
+        self.last_pushed = Some(toast.clone());
+        self.pending.push_back(toast);
         id
     }
 
-    pub fn dismiss(&mut self) {
-        self.current = None;
+    pub fn drain_pending(&mut self) -> std::collections::vec_deque::Drain<'_, ActionToast> {
+        self.pending.drain(..)
     }
 
-    pub fn dismiss_if_id(&mut self, id: u64) -> bool {
-        if self.current.as_ref().is_some_and(|toast| toast.id == id) {
-            self.current = None;
-            true
-        } else {
-            false
-        }
+    pub fn take_clear_requested(&mut self) -> bool {
+        std::mem::take(&mut self.clear_requested)
+    }
+
+    pub fn dismiss(&mut self) {
+        self.pending.clear();
+        self.last_pushed = None;
+        self.clear_requested = true;
     }
 
     pub fn reset_for_disconnect(&mut self) {
@@ -70,118 +110,84 @@ impl ActionToastState {
     }
 
     pub fn current(&self) -> Option<&ActionToast> {
-        self.current.as_ref()
+        self.last_pushed.as_ref()
     }
-}
-
-pub type ToastDismissCallback = Rc<dyn Fn(&mut Window, &mut App)>;
-
-pub fn render_action_toast_overlay(
-    state: &ActionToastState,
-    theme: &OrbitTheme,
-    on_dismiss: ToastDismissCallback,
-) -> Option<AnyElement> {
-    let toast = state.current()?;
-    let (accent_color, icon) = match toast.kind {
-        ActionToastKind::Success => (theme.semantic.success.solid, Icon::CheckCircle2),
-        ActionToastKind::Error => (theme.semantic.danger.solid, Icon::AlertCircle),
-    };
-
-    Some(
-        div()
-            .id("action-toast-overlay")
-            .absolute()
-            .right(px(16.0))
-            .bottom(px(36.0))
-            .w(px(340.0))
-            .child(
-                theme
-                    .style_card(div())
-                    .px_3p5()
-                    .py_2p5()
-                    .bg(theme.surface.bg_card)
-                    .border_1()
-                    .border_color(accent_color)
-                    .shadow_lg()
-                    .flex()
-                    .items_start()
-                    .gap_2p5()
-                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    })
-                    .child(
-                        div()
-                            .pt(px(1.0))
-                            .child(render_icon(icon, px(15.0), accent_color)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text.primary)
-                                    .child(toast.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.text.secondary)
-                                    .child(toast.message.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("action-toast-close-btn")
-                            .w(px(20.0))
-                            .h(px(20.0))
-                            .rounded(theme.style.radius_control)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.surface.bg_hover))
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                on_dismiss(window, cx);
-                            })
-                            .child(render_icon(Icon::X, px(12.0), theme.text.muted)),
-                    ),
-            )
-            .into_any_element(),
-    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::component::notification::NotificationType;
 
     #[test]
-    fn test_action_toast_show_dismiss_and_stale_id_guard() {
+    fn test_action_toast_enqueues_all_severities_and_drains_fifo() {
         let mut state = ActionToastState::default();
         assert!(state.current().is_none());
 
-        let first_id = state.show_success("Scaled", "Scaled web to 3 replicas.");
-        assert_eq!(state.current().map(|t| t.id), Some(first_id));
+        let id1 = state.show_success("Scaled", "Scaled web to 3 replicas.");
+        let id2 = state.show_error("Failed", "Permission denied.");
+        let id3 = state.show_warning("Degraded", "Pod restarted.");
+        let id4 = state.show_info("Copied", "Copied URL to clipboard.");
 
-        let second_id = state.show_error("Failed", "Permission denied.");
-        assert_ne!(first_id, second_id);
-        assert_eq!(state.current().map(|t| t.id), Some(second_id));
+        assert!(id1 < id2 && id2 < id3 && id3 < id4);
+        assert_eq!(state.current().map(|t| t.id), Some(id4));
 
-        assert!(
-            !state.dismiss_if_id(first_id),
-            "stale timer id must not dismiss newer toast"
-        );
-        assert!(state.current().is_some());
+        let drained: Vec<ActionToast> = state.drain_pending().collect();
+        assert_eq!(drained.len(), 4);
+        assert_eq!(drained[0].id, id1);
+        assert!(matches!(
+            drained[0].kind.to_notification_type(),
+            NotificationType::Success
+        ));
+        assert_eq!(drained[1].id, id2);
+        assert!(matches!(
+            drained[1].kind.to_notification_type(),
+            NotificationType::Error
+        ));
+        assert_eq!(drained[2].id, id3);
+        assert!(matches!(
+            drained[2].kind.to_notification_type(),
+            NotificationType::Warning
+        ));
+        assert_eq!(drained[3].id, id4);
+        assert!(matches!(
+            drained[3].kind.to_notification_type(),
+            NotificationType::Info
+        ));
 
-        assert!(state.dismiss_if_id(second_id));
+        assert_eq!(state.drain_pending().count(), 0);
+        assert_eq!(state.current().map(|t| t.id), Some(id4));
+    }
+
+    #[test]
+    fn test_action_toast_reset_for_disconnect_clears_pending_and_sets_clear_flag() {
+        let mut state = ActionToastState::default();
+        state.show_success("Scaled", "Scaled web to 3 replicas.");
+        assert!(!state.take_clear_requested());
+
+        state.reset_for_disconnect();
         assert!(state.current().is_none());
+        assert_eq!(state.drain_pending().count(), 0);
+        assert!(state.take_clear_requested());
+        assert!(!state.take_clear_requested());
+    }
+
+    #[test]
+    fn test_action_toast_to_notification_builds_autohide_notification() {
+        let kinds = [
+            ActionToastKind::Success,
+            ActionToastKind::Error,
+            ActionToastKind::Warning,
+            ActionToastKind::Info,
+        ];
+        for (idx, kind) in kinds.into_iter().enumerate() {
+            let toast = ActionToast {
+                id: (idx + 1) as u64,
+                kind,
+                title: format!("Title {idx}"),
+                message: format!("Message {idx}"),
+            };
+            let _notification = toast.to_notification();
+        }
     }
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
+use crate::components::{ActionToastKind, ResourceDrawerTabId, ResourceDrawerTarget};
 use crate::state::{DeploymentsState, PortForwardsState};
 use crate::theme::{AccentColor, SemanticColorsPreference, UiStyle};
 use gpui::WindowBackgroundAppearance;
@@ -8611,6 +8611,8 @@ fn test_exemplar_table_wiring_covers_workloads_and_nodes(cx: &mut gpui::TestAppC
 
 #[gpui::test]
 fn test_copy_images_to_clipboard_writes_clipboard_and_emits_toast(cx: &mut gpui::TestAppContext) {
+    use gpui::component::WindowExt as _;
+
     let (window, view, _rx) = open_inline_edit_test_shell(cx);
 
     cx.update(|cx| {
@@ -8634,6 +8636,88 @@ fn test_copy_images_to_clipboard_writes_clipboard_and_emits_toast(cx: &mut gpui:
                 assert_eq!(toast.kind, ActionToastKind::Success);
                 assert_eq!(toast.title, "Copied Image");
                 assert_eq!(toast.message, "Copied nginx:1.25, busybox:1.36 to clipboard");
+            });
+        });
+    });
+
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            assert_eq!(window.notifications(cx).len(), 1);
+        });
+    });
+}
+
+#[gpui::test]
+fn test_sync_window_notifications_routes_all_severities_to_gpui_kit_list(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::component::WindowExt as _;
+
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, _window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.action_toast.show_success("Scaled", "Scaled to 3");
+                shell.action_toast.show_error("Failed", "Forbidden");
+                shell.action_toast.show_warning("Degraded", "Pod restarted");
+                shell.action_toast.show_info("Copied", "Copied URL");
+                cx.notify();
+            });
+        });
+    });
+
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            assert_eq!(window.notifications(cx).len(), 4);
+        });
+    });
+}
+
+#[gpui::test]
+fn test_disconnect_clears_active_action_toast_notifications(cx: &mut gpui::TestAppContext) {
+    use gpui::component::WindowExt as _;
+
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, _window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.action_toast.show_success("Scaled", "Scaled to 3");
+                cx.notify();
+            });
+        });
+    });
+
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            assert_eq!(window.notifications(cx).len(), 1);
+        });
+        let _ = window.update(cx, |_, _window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.action_toast.reset_for_disconnect();
+                cx.notify();
+            });
+        });
+    });
+
+    cx.run_until_parked();
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            assert!(window.notifications(cx).is_empty());
+            view.update(cx, |shell, _cx| {
+                assert!(shell.action_toast.current().is_none());
+                assert!(!shell.action_toast.take_clear_requested());
             });
         });
     });
