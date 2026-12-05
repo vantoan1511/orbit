@@ -1,5 +1,6 @@
 pub mod cache;
 pub mod config;
+pub mod migration;
 
 pub mod kubernetes {
     pub mod batch;

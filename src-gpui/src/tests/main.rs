@@ -9138,3 +9138,35 @@ fn test_command_palette_add_cluster_action_transitions_cleanly_between_dialogs(
             .expect("window update");
     });
 }
+
+#[test]
+fn test_startup_config_runs_migration_before_load() {
+    let guard = orbit_core::config::TestConfigDirGuard::new("gpui_startup_migration");
+    let legacy_store = guard
+        .temp_dir
+        .join("legacy_tauri")
+        .join(orbit_core::migration::LEGACY_TAURI_STORE_FILENAME);
+    std::fs::create_dir_all(legacy_store.parent().expect("legacy parent")).expect("create dir");
+    std::fs::write(
+        &legacy_store,
+        serde_json::json!({
+            "orbit_appearance_preferences": serde_json::json!({
+                "themeMode": "light",
+                "accentColor": "emerald",
+                "uiStyle": "paper"
+            }).to_string()
+        })
+        .to_string(),
+    )
+    .expect("write legacy store");
+
+    let paths = orbit_core::migration::MigrationPaths {
+        config_dir: guard.temp_dir.clone(),
+        legacy_tauri_store: Some(legacy_store),
+    };
+
+    let config = initialize_startup_config_with_paths(&paths);
+    assert_eq!(config.theme_mode(), "light");
+    assert_eq!(config.accent_color(), "emerald");
+    assert_eq!(config.ui_style(), "paper");
+}
