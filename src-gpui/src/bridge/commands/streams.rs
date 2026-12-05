@@ -1,0 +1,274 @@
+﻿use std::sync::Arc;
+
+use orbit_core::kubernetes::logs::{
+    LogStreamMessage, resolve_workload_pods, select_streamable_pods, stream_pod_logs,
+};
+use orbit_core::kubernetes::manager::KubeManager;
+use orbit_core::kubernetes::port_forward::{
+    PortForwardRequest, get_persisted_for_cluster,
+    restore_cluster_port_forwards, start_port_forward_tunnel,
+    stop_cluster_port_forwards, stop_port_forward_tunnel,
+};
+use tokio::sync::{RwLock, mpsc};
+
+use crate::state::{
+    ClusterBridgeCommand, ClusterBridgeEvent,
+};
+use super::super::*;
+
+pub(super) async fn handle(
+    cmd: ClusterBridgeCommand,
+    manager: &Arc<RwLock<KubeManager>>,
+    event_tx: &mpsc::UnboundedSender<ClusterBridgeEvent>,
+    tracker: &mut BridgeTaskTracker,
+) -> Option<ClusterBridgeCommand> {
+    match cmd {
+        ClusterBridgeCommand::StartLogStream {
+            cluster_id,
+            stream_id,
+            namespace,
+            workload_kind,
+            workload_name,
+            pod_filter,
+            container_filter,
+            tail_lines,
+            include_unavailable_pods,
+        } => {
+            tracker.log_streams.stop(stream_id);
+
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client.clone()
+            };
+            let Some(client) = client else {
+                let _ = event_tx.send(ClusterBridgeEvent::LogStreamStatus {
+                    cluster_id: cluster_id.clone(),
+                    stream_id,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                    is_error: true,
+                });
+                let _ = event_tx.send(ClusterBridgeEvent::LogStreamEnded {
+                    cluster_id,
+                    stream_id,
+                });
+                return None;
+            };
+
+            let pods = match resolve_workload_pods(&client, &namespace, &workload_name, &workload_kind).await {
+                Ok(pods) => pods,
+                Err(err) => {
+                    let _ = event_tx.send(ClusterBridgeEvent::LogStreamStatus {
+                        cluster_id: cluster_id.clone(),
+                        stream_id,
+                        message: format!("Failed to resolve pods for {workload_kind} '{workload_name}': {err}"),
+                        is_error: true,
+                    });
+                    let _ = event_tx.send(ClusterBridgeEvent::LogStreamEnded {
+                        cluster_id,
+                        stream_id,
+                    });
+                    return None;
+                }
+            };
+
+            let (selected_pods, excluded_unavailable_count) =
+                select_streamable_pods(&pods, pod_filter.as_deref(), include_unavailable_pods);
+
+            let _ = event_tx.send(ClusterBridgeEvent::LogTargetsResolved {
+                cluster_id: cluster_id.clone(),
+                stream_id,
+                pods: pods.clone(),
+                active_pod_count: selected_pods.len(),
+                excluded_unavailable_count,
+            });
+
+            if selected_pods.is_empty() {
+                let msg = if excluded_unavailable_count > 0 {
+                    format!(
+                        "No available pods to stream ({excluded_unavailable_count} starting or terminating pod(s) excluded). Enable \"Include unavailable\" to stream them."
+                    )
+                } else {
+                    format!("No pods found for {workload_kind} '{workload_name}'.")
+                };
+                let _ = event_tx.send(ClusterBridgeEvent::LogStreamStatus {
+                    cluster_id: cluster_id.clone(),
+                    stream_id,
+                    message: msg,
+                    is_error: false,
+                });
+                let _ = event_tx.send(ClusterBridgeEvent::LogStreamEnded {
+                    cluster_id,
+                    stream_id,
+                });
+                return None;
+            }
+
+            let normalized_container = container_filter
+                .filter(|c| !c.is_empty() && c != "All" && c != "all");
+            let normalized_tail = (tail_lines > 0).then_some(tail_lines);
+
+            let (msg_tx, msg_rx) = mpsc::unbounded_channel::<LogStreamMessage>();
+            let mut cancel_txs = Vec::new();
+            let mut abort_handles = Vec::new();
+
+            for pod_target in selected_pods {
+                let containers_to_stream: Vec<Option<String>> = if let Some(ref c) = normalized_container {
+                    if pod_target.containers.is_empty() || pod_target.containers.contains(c) {
+                        vec![Some(c.clone())]
+                    } else {
+                        Vec::new()
+                    }
+                } else if pod_target.containers.len() > 1 {
+                    pod_target.containers.iter().cloned().map(Some).collect()
+                } else {
+                    vec![pod_target.containers.first().cloned()]
+                };
+
+                for container in containers_to_stream {
+                    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+                    cancel_txs.push(cancel_tx);
+
+                    let handle = tokio::spawn(stream_pod_logs(
+                        client.clone(),
+                        namespace.clone(),
+                        pod_target.name.clone(),
+                        container,
+                        normalized_tail,
+                        msg_tx.clone(),
+                        cancel_rx,
+                    ))
+                    .abort_handle();
+                    abort_handles.push(handle);
+                }
+            }
+
+            drop(msg_tx);
+
+            let fwd_tx = event_tx.clone();
+            let fwd_cluster_id = cluster_id.clone();
+            let fwd_handle = tokio::spawn(forward_log_stream_messages(
+                fwd_cluster_id,
+                stream_id,
+                msg_rx,
+                fwd_tx,
+            ))
+            .abort_handle();
+            abort_handles.push(fwd_handle);
+
+            tracker
+                .log_streams
+                .register(stream_id, cancel_txs, abort_handles);
+        }
+        ClusterBridgeCommand::StopLogStream { stream_id } => {
+            tracker.log_streams.stop(stream_id);
+        }
+        ClusterBridgeCommand::LoadPortForwards {
+            cluster_id,
+            generation,
+        } => {
+            let port_forwards = get_persisted_for_cluster(&cluster_id);
+            let _ = event_tx.send(ClusterBridgeEvent::PortForwardsLoaded {
+                cluster_id: cluster_id.clone(),
+                generation,
+                port_forwards,
+            });
+            let is_active = {
+                let guard = manager.read().await;
+                guard.active_context.as_deref() == Some(cluster_id.as_str())
+            };
+            if is_active {
+                let (pf_tx, pf_rx) = mpsc::unbounded_channel();
+                spawn_port_forward_event_forwarder(
+                    cluster_id.clone(),
+                    pf_rx,
+                    event_tx.clone(),
+                );
+                let manager_clone = manager.clone();
+                tokio::spawn(async move {
+                    restore_cluster_port_forwards(manager_clone, cluster_id, pf_tx).await;
+                });
+            }
+        }
+        ClusterBridgeCommand::StartPortForward {
+            cluster_id,
+            namespace,
+            kind,
+            name,
+            local_port,
+            remote_port,
+        } => {
+            let is_active = {
+                let guard = manager.read().await;
+                guard.active_context.as_deref() == Some(cluster_id.as_str())
+            };
+            if !is_active {
+                let _ = event_tx.send(ClusterBridgeEvent::PortForwardFailed {
+                    cluster_id,
+                    id: None,
+                    message: "No active Kubernetes context for port forwarding".to_string(),
+                });
+                return None;
+            }
+            let (pf_tx, pf_rx) = mpsc::unbounded_channel();
+            spawn_port_forward_event_forwarder(cluster_id, pf_rx, event_tx.clone());
+            let manager_clone = manager.clone();
+            let request = PortForwardRequest {
+                namespace,
+                kind,
+                name,
+                local_port,
+                remote_port,
+            };
+            tokio::spawn(async move {
+                start_port_forward_tunnel(manager_clone, request, pf_tx).await;
+            });
+        }
+        ClusterBridgeCommand::StopPortForward { cluster_id, id } => {
+            stop_port_forward_tunnel(manager, Some(&cluster_id), &id).await;
+            let _ = event_tx.send(ClusterBridgeEvent::PortForwardStopped { cluster_id, id });
+        }
+        ClusterBridgeCommand::StopSelectedPortForwards { cluster_id, ids } => {
+            for id in ids {
+                stop_port_forward_tunnel(manager, Some(&cluster_id), &id).await;
+                let _ = event_tx.send(ClusterBridgeEvent::PortForwardStopped {
+                    cluster_id: cluster_id.clone(),
+                    id,
+                });
+            }
+        }
+        ClusterBridgeCommand::StopAllPortForwards { cluster_id } => {
+            stop_cluster_port_forwards(manager, &cluster_id).await;
+            let _ = event_tx.send(ClusterBridgeEvent::PortForwardsCleared { cluster_id });
+        }
+        ClusterBridgeCommand::SyncActiveWatchers {
+            cluster_id,
+            generation,
+            kinds,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+            let Some(client) = client else {
+                tracker.resource_watchers.stop_all();
+                return None;
+            };
+            let (health_tracker, watch_tx, cluster_cancel_rx) = tracker
+                .resource_watchers
+                .ensure_cluster_session(&cluster_id, generation, event_tx);
+            tracker
+                .resource_watchers
+                .sync(&cluster_id, generation, &kinds, |kind| {
+                    spawn_resource_watcher(
+                        kind,
+                        client.clone(),
+                        health_tracker.clone(),
+                        watch_tx.clone(),
+                        cluster_cancel_rx.clone(),
+                    )
+                });
+        }
+        other => return Some(other),
+    }
+    None
+}
