@@ -219,6 +219,7 @@ impl OrbitShell {
                     on_row_context_menu,
                     on_type_filter,
                     on_refresh,
+                    self.namespaced_add_callback(WorkspaceView::Services, "Service", cx),
                     Some(self.table_enhancement_callbacks(WorkspaceView::Services, cx)),
                 )
             }
@@ -399,6 +400,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.namespaced_add_callback(WorkspaceView::Ingresses, "Ingress", cx),
                 )
             }
             _ => div().into_any_element(),

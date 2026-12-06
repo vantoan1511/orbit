@@ -17,8 +17,9 @@ use crate::components::{
 use crate::state::{NamespaceFilterState, NetworkPoliciesLoadStatus, NetworkPoliciesState};
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
-    parse_age_seconds, render_drawer_events_list, render_drawer_key_values, render_drawer_section,
-    render_resource_error_banner, render_resource_error_state, render_resource_table_layout, render_resource_view_header,
+    parse_age_seconds, render_add_resource_button, render_drawer_events_list,
+    render_drawer_key_values, render_drawer_section, render_resource_error_banner,
+    render_resource_error_state, render_resource_table_layout, render_resource_view_header,
     render_truncated_cell,
 };
 
@@ -288,6 +289,7 @@ pub fn render_network_policies_view(
     on_row_context_menu: impl 'static
         + Fn(SharedString, &PolicyInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    on_add: Option<super::ActionCallback>,
 ) -> AnyElement {
     let columns = network_policy_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::NetworkPolicies);
@@ -323,7 +325,13 @@ pub fn render_network_policies_view(
         format!("{visible_count} of {total_count} network policies")
     };
 
-    let header = render_resource_view_header(count_label, namespace_control, None, theme);
+    let add_button = render_add_resource_button(
+        "network-policies-add-btn",
+        on_add.is_none(),
+        on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
+    );
+    let header =
+        render_resource_view_header(count_label, namespace_control, Some(add_button), theme);
 
     let error_banner = if presentation_mode == NetworkPoliciesPresentationMode::Table {
         state.error_message.as_ref().map(|message| {

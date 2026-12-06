@@ -19,8 +19,9 @@ use crate::components::{
 use crate::state::{NamespaceFilterState, NamespaceLoadStatus, NamespacesViewState};
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
-    parse_age_seconds, render_resource_error_banner, render_resource_error_state,
-    render_resource_table_layout, render_resource_view_header, render_truncated_cell,
+    parse_age_seconds, render_add_resource_button, render_resource_error_banner,
+    render_resource_error_state, render_resource_table_layout, render_resource_view_header,
+    render_truncated_cell,
 };
 
 pub const MAX_VISIBLE_LABELS: usize = 2;
@@ -254,6 +255,7 @@ pub fn render_namespaces_view(
     on_row_context_menu: impl 'static
         + Fn(SharedString, &NamespaceInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    on_add: Option<super::ActionCallback>,
 ) -> AnyElement {
     let columns = namespace_columns();
     let cache_key =
@@ -268,7 +270,13 @@ pub fn render_namespaces_view(
     let is_loading = state.status == NamespaceLoadStatus::Loading;
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let header = render_resource_view_header(format!("{total_count} namespaces"), None, None, theme);
+    let count_label = format!("{total_count} namespaces");
+    let add_button = render_add_resource_button(
+        "namespaces-add-btn",
+        on_add.is_none(),
+        on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
+    );
+    let header = render_resource_view_header(count_label, None, Some(add_button), theme);
 
     let error_banner = state.error_message.as_ref().map(|message| {
         render_resource_error_banner(

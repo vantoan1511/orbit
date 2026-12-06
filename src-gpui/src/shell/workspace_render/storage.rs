@@ -165,6 +165,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.cluster_add_callback("PersistentVolume", cx),
                 )
             }
             WorkspaceView::PersistentVolumeClaims => {
@@ -348,6 +349,11 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.namespaced_add_callback(
+                        WorkspaceView::PersistentVolumeClaims,
+                        "PersistentVolumeClaim",
+                        cx,
+                    ),
                 )
             }
             WorkspaceView::StorageClasses => {
@@ -497,6 +503,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.cluster_add_callback("StorageClass", cx),
                 )
             }
             _ => div().into_any_element(),

@@ -202,6 +202,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.namespaced_add_callback(WorkspaceView::ConfigMaps, "ConfigMap", cx),
                 )
             }
             WorkspaceView::Secrets => {
@@ -380,6 +381,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.namespaced_add_callback(WorkspaceView::Secrets, "Secret", cx),
                 )
             }
             _ => div().into_any_element(),

@@ -333,6 +333,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.cluster_add_callback("Namespace", cx),
                 )
             }
             WorkspaceView::Nodes => {

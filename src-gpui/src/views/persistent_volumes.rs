@@ -20,8 +20,9 @@ use crate::icons::render_icon;
 use crate::state::{PersistentVolumesLoadStatus, PersistentVolumesState};
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
-    parse_age_seconds, render_drawer_events_list, render_drawer_key_values, render_drawer_section,
-    render_resource_error_banner, render_resource_error_state, render_resource_table_layout, render_resource_view_header,
+    parse_age_seconds, render_add_resource_button, render_drawer_events_list,
+    render_drawer_key_values, render_drawer_section, render_resource_error_banner,
+    render_resource_error_state, render_resource_table_layout, render_resource_view_header,
     render_truncated_cell,
 };
 
@@ -287,6 +288,7 @@ pub fn render_persistent_volumes_view(
     on_row_context_menu: impl 'static
         + Fn(SharedString, &PersistentVolumeInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    on_add: Option<super::ActionCallback>,
 ) -> AnyElement {
     let columns = persistent_volume_columns();
     let cache_key =
@@ -302,7 +304,13 @@ pub fn render_persistent_volumes_view(
     let presentation_mode = persistent_volumes_presentation_mode(state);
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
-    let header = render_resource_view_header(format!("{total_count} volumes"), None, None, theme);
+    let count_label = format!("{total_count} volumes");
+    let add_button = render_add_resource_button(
+        "pvs-add-btn",
+        on_add.is_none(),
+        on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
+    );
+    let header = render_resource_view_header(count_label, None, Some(add_button), theme);
 
     let error_banner = if presentation_mode == PersistentVolumesPresentationMode::Table {
         state.error_message.as_ref().map(|message| {

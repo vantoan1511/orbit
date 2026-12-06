@@ -23,8 +23,8 @@ use crate::state::{NamespaceFilterState, SecretsLoadStatus, SecretsState};
 use crate::theme::{OrbitTheme, apply_text_step};
 pub use crate::views::{
     nonzero_metric_text_color, parse_age_seconds, render_action_button,
-    render_resource_error_banner, render_resource_error_state, render_resource_table_layout, render_resource_view_header,
-    render_truncated_cell,
+    render_add_resource_button, render_resource_error_banner, render_resource_error_state,
+    render_resource_table_layout, render_resource_view_header, render_truncated_cell,
 };
 
 pub const MASKED_SECRET_PLACEHOLDER: &str = "••••••••";
@@ -291,6 +291,7 @@ pub fn render_secrets_view(
     on_row_quick_yaml: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_context_menu: impl 'static + Fn(SharedString, &SecretInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    on_add: Option<super::ActionCallback>,
 ) -> AnyElement {
     let columns = secret_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Secrets);
@@ -317,7 +318,13 @@ pub fn render_secrets_view(
         format!("{visible_count} of {total_count} secrets")
     };
 
-    let header = render_resource_view_header(count_label, namespace_control, None, theme);
+    let add_button = render_add_resource_button(
+        "secrets-add-btn",
+        on_add.is_none(),
+        on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
+    );
+    let header =
+        render_resource_view_header(count_label, namespace_control, Some(add_button), theme);
 
     let error_banner = state.error_message.as_ref().map(|message| {
         render_resource_error_banner(

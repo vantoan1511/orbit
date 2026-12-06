@@ -1,7 +1,10 @@
 use gpui::{AnyElement, Context, Window, div, prelude::*};
 
 use super::super::*;
-use crate::components::{ConfirmDialogCallbacks, ConfirmDialogState, render_confirm_dialog};
+use crate::components::{
+    ConfirmDialogCallbacks, ConfirmDialogState, ContextMenuEntry, ContextMenuItem,
+    render_confirm_dialog,
+};
 use crate::navigation::{EditTabTarget, WorkspaceTab, WorkspaceView};
 use crate::shell::coordinator::*;
 use crate::shell::dialog::ActiveShellDialog;
@@ -197,12 +200,85 @@ impl OrbitShell {
         kind: &'static str,
         cx: &mut Context<Self>,
     ) -> Option<views::ActionCallback> {
+        self.namespaced_add_callback(view, kind, cx)
+    }
+
+    pub(crate) fn namespaced_add_callback(
+        &self,
+        view: WorkspaceView,
+        kind: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<views::ActionCallback> {
         self.active_cluster_id()?;
         let entity = cx.entity().clone();
         Some(std::rc::Rc::new(move |_, cx| {
             entity.update(cx, |shell, cx| {
                 let ns = views::resolve_create_namespace(&shell.resources.namespaces, view);
                 shell.open_create_tab(kind, ns.as_deref(), cx);
+            });
+        }))
+    }
+
+    pub(crate) fn cluster_add_callback(
+        &self,
+        kind: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<views::ActionCallback> {
+        self.active_cluster_id()?;
+        let entity = cx.entity().clone();
+        Some(std::rc::Rc::new(move |_, cx| {
+            entity.update(cx, |shell, cx| {
+                shell.open_create_tab(kind, None, cx);
+            });
+        }))
+    }
+
+    pub(crate) fn multi_kind_add_callback(
+        &self,
+        view: Option<WorkspaceView>,
+        direct_kind: Option<&'static str>,
+        options: &'static [(&'static str, &'static str)],
+        cx: &mut Context<Self>,
+    ) -> Option<views::AddMenuCallback> {
+        self.active_cluster_id()?;
+        let entity = cx.entity().clone();
+        Some(std::rc::Rc::new(move |event, window, cx| {
+            let entity_for_menu = entity.clone();
+            entity.update(cx, |shell, cx| {
+                if let Some(kind) = direct_kind {
+                    let ns = view.and_then(|v| {
+                        views::resolve_create_namespace(&shell.resources.namespaces, v)
+                    });
+                    shell.open_create_tab(kind, ns.as_deref(), cx);
+                    return;
+                }
+
+                let entries = options
+                    .iter()
+                    .map(|&(kind, label)| {
+                        let e = entity_for_menu.clone();
+                        ContextMenuEntry::Item(
+                            ContextMenuItem::new(
+                                format!("add-{}", kind.to_ascii_lowercase()),
+                                label,
+                            )
+                            .icon(lucide_icons::Icon::Plus)
+                            .on_select(move |_, cx| {
+                                e.update(cx, |shell, cx| {
+                                    let ns = view.and_then(|v| {
+                                        views::resolve_create_namespace(
+                                            &shell.resources.namespaces,
+                                            v,
+                                        )
+                                    });
+                                    shell.open_create_tab(kind, ns.as_deref(), cx);
+                                });
+                            }),
+                        )
+                    })
+                    .collect();
+
+                shell.open_context_menu(event.position(), entries, window, cx);
             });
         }))
     }
