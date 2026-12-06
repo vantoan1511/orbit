@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use gpui::{
     Bounds, MouseButton, MouseMoveEvent, SharedString, Window, WindowAppearance, WindowBounds,
-    WindowDecorations, div, prelude::*, px, size,
+    WindowDecorations, div, px, size,
 };
 use lucide_icons::Icon;
 use orbit_core::config::OrbitConfig;
