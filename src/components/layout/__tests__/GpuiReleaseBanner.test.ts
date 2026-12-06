@@ -17,6 +17,11 @@ test('GpuiReleaseBanner follows Orbit design tokens, PrimeVue controls, and stor
     content.includes('useGpuiAnnouncementBanner'),
     'GpuiReleaseBanner must use useGpuiAnnouncementBanner composable'
   )
+  assert.ok(!content.includes('loadState'), 'GpuiReleaseBanner must not call loadState')
+  assert.ok(
+    !content.includes('onMounted'),
+    'GpuiReleaseBanner must not use onMounted for storage hydration'
+  )
   assert.ok(
     content.includes('<Button') && content.includes('v-tooltip'),
     'GpuiReleaseBanner must render a PrimeVue <Button> with v-tooltip'
