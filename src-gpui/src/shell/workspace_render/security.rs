@@ -383,14 +383,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
-                    self.multi_kind_add_callback(
-                        Some(WorkspaceView::ResourceQuotas),
-                        views::resource_quotas::resolve_resource_quota_create_kind(
-                            self.resources.resource_quotas.kind_filter,
-                        ),
-                        &views::resource_quotas::RESOURCE_QUOTA_CREATE_KINDS,
-                        cx,
-                    ),
+                    self.add_kind_callback(Some(WorkspaceView::ResourceQuotas), cx),
                 )
             }
             WorkspaceView::AdmissionWebhooks => {
@@ -555,12 +548,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
-                    self.multi_kind_add_callback(
-                        None,
-                        None,
-                        &views::admission_webhooks::ADMISSION_WEBHOOK_CREATE_KINDS,
-                        cx,
-                    ),
+                    self.add_kind_callback(None, cx),
                 )
             }
             WorkspaceView::SecurityOverview => {

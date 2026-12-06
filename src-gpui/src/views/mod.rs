@@ -43,11 +43,11 @@ use std::rc::Rc;
 
 use gpui::component::{
     Disableable as _, IconName, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::{Button, ButtonVariants as _, DropdownButton},
+    menu::PopupMenuItem,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, Rgba, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, App, ElementId, FontWeight, Rgba, SharedString, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{ContainerImageInfo, EventInfo};
@@ -490,7 +490,6 @@ pub fn render_ratio_metric_cell(
 }
 
 pub type ActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
-pub type AddMenuCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub type ValueCallback<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 
 pub fn resolve_create_namespace(
@@ -522,18 +521,44 @@ pub fn render_add_resource_button(
         .into_any_element()
 }
 
-pub fn render_add_resource_menu_button(
+pub fn render_add_resource_dropdown_button(
     id: &'static str,
-    disabled: bool,
-    on_click: AddMenuCallback,
+    primary_kind: &'static str,
+    options: &'static [(&'static str, &'static str)],
+    menu_accessibility_label: &'static str,
+    on_add_kind: Option<ValueCallback<&'static str>>,
 ) -> AnyElement {
-    Button::new(id)
+    let disabled = on_add_kind.is_none();
+    let primary_on_add = on_add_kind.clone();
+    let menu_on_add = on_add_kind;
+    DropdownButton::new(id)
         .primary()
         .small()
-        .icon(IconName::Plus)
-        .label("Add")
         .disabled(disabled)
-        .on_click(move |event, window, cx| on_click(event, window, cx))
+        .menu_accessibility_label(menu_accessibility_label)
+        .button(
+            Button::new(SharedString::from(format!("{id}-primary")))
+                .icon(IconName::Plus)
+                .label("Add")
+                .on_click(move |_, window, cx| {
+                    if let Some(cb) = primary_on_add.as_ref() {
+                        cb(primary_kind, window, cx);
+                    }
+                }),
+        )
+        .dropdown_menu(move |mut menu, _, _| {
+            for &(kind, label) in options {
+                let cb = menu_on_add.clone();
+                menu = menu.item(PopupMenuItem::new(label).icon(IconName::Plus).on_click(
+                    move |_, window, cx| {
+                        if let Some(cb) = cb.as_ref() {
+                            cb(kind, window, cx);
+                        }
+                    },
+                ));
+            }
+            menu
+        })
         .into_any_element()
 }
 
@@ -1472,23 +1497,24 @@ mod tests {
     }
 
     #[test]
-    fn test_render_add_resource_menu_button_uses_gpui_kit_button_variant_and_icon() {
+    fn test_render_add_resource_dropdown_button_uses_gpui_kit_dropdown_button() {
         let mod_src = include_str!("mod.rs");
         let prod_src = mod_src.split("#[cfg(test)]").next().unwrap_or(mod_src);
-        let Some(fn_start) = prod_src.find("pub fn render_add_resource_menu_button(") else {
-            unreachable!("render_add_resource_menu_button must exist");
+        let Some(fn_start) = prod_src.find("pub fn render_add_resource_dropdown_button(") else {
+            unreachable!("render_add_resource_dropdown_button must exist");
         };
         let Some(fn_end) = prod_src[fn_start..].find("pub fn render_action_button(") else {
-            unreachable!("render_action_button follows render_add_resource_menu_button");
+            unreachable!("render_action_button follows render_add_resource_dropdown_button");
         };
         let snippet = &prod_src[fn_start..fn_start + fn_end];
 
-        assert!(snippet.contains("Button::new(id)"));
+        assert!(snippet.contains("DropdownButton::new(id)"));
         assert!(snippet.contains(".primary()"));
         assert!(snippet.contains(".small()"));
+        assert!(snippet.contains(".disabled(disabled)"));
         assert!(snippet.contains(".icon(IconName::Plus)"));
         assert!(snippet.contains(".label(\"Add\")"));
-        assert!(snippet.contains(".disabled(disabled)"));
+        assert!(snippet.contains(".dropdown_menu("));
     }
 
     #[test]
@@ -1587,7 +1613,7 @@ mod tests {
     }
 
     #[test]
-    fn test_multi_kind_views_pass_add_resource_menu_button_to_header() {
+    fn test_multi_kind_views_pass_add_dropdown_button_to_header() {
         let views: [(&str, &str); 2] = [
             ("resource_quotas.rs", include_str!("resource_quotas.rs")),
             (
@@ -1598,8 +1624,8 @@ mod tests {
 
         for (file, src) in views {
             assert!(
-                src.contains("render_add_resource_menu_button("),
-                "{file} must build the Add button using render_add_resource_menu_button"
+                src.contains("render_add_resource_dropdown_button("),
+                "{file} must build the Add control using render_add_resource_dropdown_button"
             );
             let Some(call_idx) = src.find("render_resource_view_header(") else {
                 unreachable!("{file} must call render_resource_view_header");

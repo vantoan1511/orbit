@@ -19,7 +19,7 @@ use crate::state::{
 };
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
-    parse_age_seconds, render_add_resource_menu_button, render_drawer_events_list,
+    parse_age_seconds, render_add_resource_dropdown_button, render_drawer_events_list,
     render_drawer_key_values, render_drawer_section, render_resource_error_banner,
     render_resource_error_state, render_resource_table_layout, render_resource_view_header,
     render_truncated_cell, table_numeric_font,
@@ -342,7 +342,7 @@ pub fn render_resource_quotas_view(
     on_row_context_menu: impl 'static
         + Fn(SharedString, &PolicyInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
-    on_add: Option<super::AddMenuCallback>,
+    on_add_kind: Option<super::ValueCallback<&'static str>>,
 ) -> AnyElement {
     let columns = resource_quota_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::ResourceQuotas);
@@ -425,10 +425,14 @@ pub fn render_resource_quotas_view(
         }),
     );
 
-    let add_button = render_add_resource_menu_button(
+    let primary_kind =
+        resolve_resource_quota_create_kind(state.kind_filter).unwrap_or(RESOURCE_QUOTA_CREATE_KINDS[0].0);
+    let add_button = render_add_resource_dropdown_button(
         "resource-quotas-add-btn",
-        on_add.is_none(),
-        on_add.unwrap_or_else(|| Rc::new(|_, _, _| {})),
+        primary_kind,
+        &RESOURCE_QUOTA_CREATE_KINDS,
+        "Choose resource policy kind",
+        on_add_kind,
     );
     let header = render_resource_view_header(
         count_label,
