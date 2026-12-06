@@ -393,6 +393,11 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.namespaced_add_callback(
+                        WorkspaceView::Hpas,
+                        "HorizontalPodAutoscaler",
+                        cx,
+                    ),
                     Some(self.table_enhancement_callbacks(WorkspaceView::Hpas, cx)),
                 )
             }

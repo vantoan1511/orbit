@@ -46,7 +46,8 @@ use gpui::component::{
     button::{Button, ButtonVariants as _},
 };
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, Rgba, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, Rgba, SharedString, Window, div,
+    prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{ContainerImageInfo, EventInfo};
@@ -489,6 +490,7 @@ pub fn render_ratio_metric_cell(
 }
 
 pub type ActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type AddMenuCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub type ValueCallback<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 
 pub fn resolve_create_namespace(
@@ -517,6 +519,21 @@ pub fn render_add_resource_button(
         .label("Add")
         .disabled(disabled)
         .on_click(move |_, window, cx| on_click(window, cx))
+        .into_any_element()
+}
+
+pub fn render_add_resource_menu_button(
+    id: &'static str,
+    disabled: bool,
+    on_click: AddMenuCallback,
+) -> AnyElement {
+    Button::new(id)
+        .primary()
+        .small()
+        .icon(IconName::Plus)
+        .label("Add")
+        .disabled(disabled)
+        .on_click(move |event, window, cx| on_click(event, window, cx))
         .into_any_element()
 }
 
@@ -1455,6 +1472,26 @@ mod tests {
     }
 
     #[test]
+    fn test_render_add_resource_menu_button_uses_gpui_kit_button_variant_and_icon() {
+        let mod_src = include_str!("mod.rs");
+        let prod_src = mod_src.split("#[cfg(test)]").next().unwrap_or(mod_src);
+        let Some(fn_start) = prod_src.find("pub fn render_add_resource_menu_button(") else {
+            unreachable!("render_add_resource_menu_button must exist");
+        };
+        let Some(fn_end) = prod_src[fn_start..].find("pub fn render_action_button(") else {
+            unreachable!("render_action_button follows render_add_resource_menu_button");
+        };
+        let snippet = &prod_src[fn_start..fn_start + fn_end];
+
+        assert!(snippet.contains("Button::new(id)"));
+        assert!(snippet.contains(".primary()"));
+        assert!(snippet.contains(".small()"));
+        assert!(snippet.contains(".icon(IconName::Plus)"));
+        assert!(snippet.contains(".label(\"Add\")"));
+        assert!(snippet.contains(".disabled(disabled)"));
+    }
+
+    #[test]
     fn test_all_seven_workloads_views_pass_add_resource_button_to_header() {
         let workloads_views: [(&str, &str); 7] = [
             ("pods.rs", include_str!("pods.rs")),
@@ -1482,6 +1519,99 @@ mod tests {
             assert!(
                 call_snippet.contains("Some(add_button)"),
                 "{file} must pass Some(add_button) into render_resource_view_header"
+            );
+        }
+    }
+
+    #[test]
+    fn test_networking_and_scaling_views_pass_add_resource_button_to_header() {
+        let views: [(&str, &str); 4] = [
+            ("services.rs", include_str!("services.rs")),
+            ("ingresses.rs", include_str!("ingresses.rs")),
+            ("network_policies.rs", include_str!("network_policies.rs")),
+            ("hpas.rs", include_str!("hpas.rs")),
+        ];
+
+        for (file, src) in views {
+            assert!(
+                src.contains("render_add_resource_button("),
+                "{file} must build the Add button using render_add_resource_button"
+            );
+            let Some(call_idx) = src.find("render_resource_view_header(") else {
+                unreachable!("{file} must call render_resource_view_header");
+            };
+            let call_end = src[call_idx..]
+                .find(");")
+                .map(|offset| call_idx + offset)
+                .unwrap_or(src.len());
+            let call_snippet = &src[call_idx..call_end];
+            assert!(
+                call_snippet.contains("add_button"),
+                "{file} must pass add_button into render_resource_view_header"
+            );
+        }
+    }
+
+    #[test]
+    fn test_config_storage_and_cluster_single_kind_views_pass_add_resource_button_to_header() {
+        let views: [(&str, &str); 6] = [
+            ("configmaps.rs", include_str!("configmaps.rs")),
+            ("secrets.rs", include_str!("secrets.rs")),
+            (
+                "persistent_volume_claims.rs",
+                include_str!("persistent_volume_claims.rs"),
+            ),
+            ("persistent_volumes.rs", include_str!("persistent_volumes.rs")),
+            ("storage_classes.rs", include_str!("storage_classes.rs")),
+            ("namespaces.rs", include_str!("namespaces.rs")),
+        ];
+
+        for (file, src) in views {
+            assert!(
+                src.contains("render_add_resource_button("),
+                "{file} must build the Add button using render_add_resource_button"
+            );
+            let Some(call_idx) = src.find("render_resource_view_header(") else {
+                unreachable!("{file} must call render_resource_view_header");
+            };
+            let call_end = src[call_idx..]
+                .find(");")
+                .map(|offset| call_idx + offset)
+                .unwrap_or(src.len());
+            let call_snippet = &src[call_idx..call_end];
+            assert!(
+                call_snippet.contains("Some(add_button)"),
+                "{file} must pass Some(add_button) into render_resource_view_header"
+            );
+        }
+    }
+
+    #[test]
+    fn test_multi_kind_views_pass_add_resource_menu_button_to_header() {
+        let views: [(&str, &str); 2] = [
+            ("resource_quotas.rs", include_str!("resource_quotas.rs")),
+            (
+                "admission_webhooks.rs",
+                include_str!("admission_webhooks.rs"),
+            ),
+        ];
+
+        for (file, src) in views {
+            assert!(
+                src.contains("render_add_resource_menu_button("),
+                "{file} must build the Add button using render_add_resource_menu_button"
+            );
+            let Some(call_idx) = src.find("render_resource_view_header(") else {
+                unreachable!("{file} must call render_resource_view_header");
+            };
+            let call_end = src[call_idx..]
+                .find(");")
+                .map(|offset| call_idx + offset)
+                .unwrap_or(src.len());
+            let call_snippet = &src[call_idx..call_end];
+            assert!(
+                call_snippet.contains("add_button"),
+                "{file} must wire add_button into render_resource_view_header"
             );
         }
     }

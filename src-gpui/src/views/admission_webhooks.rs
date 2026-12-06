@@ -17,10 +17,22 @@ use crate::components::{
 use crate::state::{AdmissionWebhooksLoadStatus, AdmissionWebhooksState};
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
-    parse_age_seconds, render_drawer_events_list, render_drawer_key_values, render_drawer_section,
-    render_resource_error_banner, render_resource_error_state, render_resource_table_layout, render_resource_view_header,
+    parse_age_seconds, render_add_resource_menu_button, render_drawer_events_list,
+    render_drawer_key_values, render_drawer_section, render_resource_error_banner,
+    render_resource_error_state, render_resource_table_layout, render_resource_view_header,
     render_truncated_cell, table_numeric_font,
 };
+
+pub const ADMISSION_WEBHOOK_CREATE_KINDS: [(&str, &str); 2] = [
+    (
+        "MutatingWebhookConfiguration",
+        "New MutatingWebhookConfiguration",
+    ),
+    (
+        "ValidatingWebhookConfiguration",
+        "New ValidatingWebhookConfiguration",
+    ),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdmissionWebhooksPresentationMode {
@@ -257,6 +269,7 @@ pub fn render_admission_webhooks_view(
     on_row_context_menu: impl 'static
     + Fn(SharedString, &PolicyInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    on_add: Option<super::AddMenuCallback>,
 ) -> AnyElement {
     let columns = admission_webhook_columns();
     let cache_key =
@@ -273,7 +286,12 @@ pub fn render_admission_webhooks_view(
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
     let count_label = format!("{total_count} admission webhooks");
-    let header = render_resource_view_header(count_label, None, None, theme);
+    let add_button = render_add_resource_menu_button(
+        "admission-webhooks-add-btn",
+        on_add.is_none(),
+        on_add.unwrap_or_else(|| Rc::new(|_, _, _| {})),
+    );
+    let header = render_resource_view_header(count_label, None, Some(add_button), theme);
 
     let error_banner = if presentation_mode == AdmissionWebhooksPresentationMode::Table {
         state.error_message.as_ref().map(|message| {

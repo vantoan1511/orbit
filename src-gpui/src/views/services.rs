@@ -20,9 +20,9 @@ use crate::components::{
 use crate::state::{NamespaceFilterState, ServiceTypeFilter, ServicesLoadStatus, ServicesState};
 use crate::theme::{OrbitTheme, apply_text_step};
 pub use crate::views::{
-    parse_age_seconds, render_action_button, render_resource_error_banner,
-    render_resource_error_state, render_resource_table_layout, render_resource_view_header, render_truncated_cell,
-    table_numeric_font,
+    parse_age_seconds, render_action_button, render_add_resource_button,
+    render_resource_error_banner, render_resource_error_state, render_resource_table_layout,
+    render_resource_view_header, render_truncated_cell, table_numeric_font,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -432,6 +432,7 @@ pub fn render_services_view(
     on_row_context_menu: impl 'static + Fn(SharedString, &ServiceInfo, &MouseDownEvent, &mut Window, &mut App),
     on_type_filter: impl 'static + Fn(ServiceTypeFilter, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    on_add: Option<super::ActionCallback>,
     enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = service_columns();
@@ -491,13 +492,26 @@ pub fn render_services_view(
                 )
         }));
 
+    let add_button = render_add_resource_button(
+        "services-add-btn",
+        on_add.is_none(),
+        on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
+    );
     let header = render_resource_view_header(
         count_label,
         namespace_control,
         if enhancements.is_some() {
-            None
+            Some(add_button)
         } else {
-            Some(type_chips.into_any_element())
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(type_chips)
+                    .child(add_button)
+                    .into_any_element(),
+            )
         },
         theme,
     );

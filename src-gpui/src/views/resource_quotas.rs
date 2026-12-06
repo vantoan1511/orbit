@@ -19,10 +19,26 @@ use crate::state::{
 };
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
-    parse_age_seconds, render_drawer_events_list, render_drawer_key_values, render_drawer_section,
-    render_resource_error_banner, render_resource_error_state, render_resource_table_layout, render_resource_view_header,
+    parse_age_seconds, render_add_resource_menu_button, render_drawer_events_list,
+    render_drawer_key_values, render_drawer_section, render_resource_error_banner,
+    render_resource_error_state, render_resource_table_layout, render_resource_view_header,
     render_truncated_cell, table_numeric_font,
 };
+
+pub const RESOURCE_QUOTA_CREATE_KINDS: [(&str, &str); 2] = [
+    ("ResourceQuota", "New ResourceQuota"),
+    ("LimitRange", "New LimitRange"),
+];
+
+pub fn resolve_resource_quota_create_kind(
+    filter: ResourceQuotaKindFilter,
+) -> Option<&'static str> {
+    match filter {
+        ResourceQuotaKindFilter::All => None,
+        ResourceQuotaKindFilter::ResourceQuota => Some("ResourceQuota"),
+        ResourceQuotaKindFilter::LimitRange => Some("LimitRange"),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResourceQuotasPresentationMode {
@@ -326,6 +342,7 @@ pub fn render_resource_quotas_view(
     on_row_context_menu: impl 'static
         + Fn(SharedString, &PolicyInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    on_add: Option<super::AddMenuCallback>,
 ) -> AnyElement {
     let columns = resource_quota_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::ResourceQuotas);
@@ -408,10 +425,23 @@ pub fn render_resource_quotas_view(
         }),
     );
 
+    let add_button = render_add_resource_menu_button(
+        "resource-quotas-add-btn",
+        on_add.is_none(),
+        on_add.unwrap_or_else(|| Rc::new(|_, _, _| {})),
+    );
     let header = render_resource_view_header(
         count_label,
         namespace_control,
-        Some(kind_chips.into_any_element()),
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(kind_chips)
+                .child(add_button)
+                .into_any_element(),
+        ),
         theme,
     );
 
@@ -894,5 +924,21 @@ mod tests {
         assert!(delete_item.danger);
         assert!(!delete_item.disabled);
         assert!(delete_item.on_select.is_some());
+    }
+
+    #[test]
+    fn test_resolve_resource_quota_create_kind_matches_active_filter() {
+        assert_eq!(
+            resolve_resource_quota_create_kind(ResourceQuotaKindFilter::All),
+            None
+        );
+        assert_eq!(
+            resolve_resource_quota_create_kind(ResourceQuotaKindFilter::ResourceQuota),
+            Some("ResourceQuota")
+        );
+        assert_eq!(
+            resolve_resource_quota_create_kind(ResourceQuotaKindFilter::LimitRange),
+            Some("LimitRange")
+        );
     }
 }

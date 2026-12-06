@@ -2781,6 +2781,106 @@ mod tests {
     }
 
     #[test]
+    fn test_open_create_tab_in_state_for_networking_and_scaling_kinds() {
+        let mut tabs = WorkspaceTabsState::new();
+        tabs.activate_cluster("prod");
+        let mut edit_tabs = HashMap::new();
+
+        for kind in ["Service", "Ingress", "NetworkPolicy", "HorizontalPodAutoscaler"] {
+            assert!(
+                open_create_tab_in_state(&mut tabs, &mut edit_tabs, kind, Some("payments")),
+                "{kind} must open a local Create tab"
+            );
+            let expected_target = EditTabTarget::new_create(kind, Some("payments".to_string()));
+            assert_eq!(
+                tabs.active_tab(),
+                Some(crate::navigation::WorkspaceTab::Edit(
+                    expected_target.clone()
+                ))
+            );
+            let entry = edit_tabs
+                .get(&expected_target)
+                .unwrap_or_else(|| unreachable!("create tab entry for {kind}"));
+            assert!(entry.session.is_create());
+            assert_eq!(entry.session.status, views::edit::EditTabStatus::Ready);
+            assert_eq!(entry.session.create_namespace.as_deref(), Some("payments"));
+        }
+    }
+
+    #[test]
+    fn test_open_create_tab_in_state_for_config_storage_and_cluster_kinds() {
+        let mut tabs = WorkspaceTabsState::new();
+        tabs.activate_cluster("prod");
+        let mut edit_tabs = HashMap::new();
+
+        for kind in ["ConfigMap", "Secret", "PersistentVolumeClaim"] {
+            assert!(
+                open_create_tab_in_state(&mut tabs, &mut edit_tabs, kind, Some("platform")),
+                "{kind} must open a local Create tab with namespace"
+            );
+            let expected_target = EditTabTarget::new_create(kind, Some("platform".to_string()));
+            let entry = edit_tabs
+                .get(&expected_target)
+                .unwrap_or_else(|| unreachable!("create tab entry for {kind}"));
+            assert!(entry.session.is_create());
+            assert_eq!(entry.session.status, views::edit::EditTabStatus::Ready);
+            assert_eq!(entry.session.create_namespace.as_deref(), Some("platform"));
+        }
+
+        for kind in ["PersistentVolume", "StorageClass", "Namespace"] {
+            assert!(
+                open_create_tab_in_state(&mut tabs, &mut edit_tabs, kind, None),
+                "{kind} must open a local Create tab without namespace"
+            );
+            let expected_target = EditTabTarget::new_create(kind, None);
+            let entry = edit_tabs
+                .get(&expected_target)
+                .unwrap_or_else(|| unreachable!("create tab entry for {kind}"));
+            assert!(entry.session.is_create());
+            assert_eq!(entry.session.status, views::edit::EditTabStatus::Ready);
+            assert_eq!(entry.session.create_namespace, None);
+        }
+    }
+
+    #[test]
+    fn test_open_create_tab_in_state_for_multi_kind_views() {
+        let mut tabs = WorkspaceTabsState::new();
+        tabs.activate_cluster("prod");
+        let mut edit_tabs = HashMap::new();
+
+        for kind in ["ResourceQuota", "LimitRange"] {
+            assert!(
+                open_create_tab_in_state(&mut tabs, &mut edit_tabs, kind, Some("quotas")),
+                "{kind} must open a local Create tab with namespace"
+            );
+            let expected_target = EditTabTarget::new_create(kind, Some("quotas".to_string()));
+            let entry = edit_tabs
+                .get(&expected_target)
+                .unwrap_or_else(|| unreachable!("create tab entry for {kind}"));
+            assert!(entry.session.is_create());
+            assert_eq!(entry.session.status, views::edit::EditTabStatus::Ready);
+            assert_eq!(entry.session.create_namespace.as_deref(), Some("quotas"));
+        }
+
+        for kind in [
+            "MutatingWebhookConfiguration",
+            "ValidatingWebhookConfiguration",
+        ] {
+            assert!(
+                open_create_tab_in_state(&mut tabs, &mut edit_tabs, kind, None),
+                "{kind} must open a local Create tab without namespace"
+            );
+            let expected_target = EditTabTarget::new_create(kind, None);
+            let entry = edit_tabs
+                .get(&expected_target)
+                .unwrap_or_else(|| unreachable!("create tab entry for {kind}"));
+            assert!(entry.session.is_create());
+            assert_eq!(entry.session.status, views::edit::EditTabStatus::Ready);
+            assert_eq!(entry.session.create_namespace, None);
+        }
+    }
+
+    #[test]
     fn test_resource_created_event_transitions_create_tab_to_edit_tab_and_emits_success_toast() {
         let mut tabs = WorkspaceTabsState::new();
         tabs.activate_cluster("prod");

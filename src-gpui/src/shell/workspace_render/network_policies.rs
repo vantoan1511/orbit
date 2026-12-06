@@ -409,6 +409,11 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.namespaced_add_callback(
+                        WorkspaceView::NetworkPolicies,
+                        "NetworkPolicy",
+                        cx,
+                    ),
                 )
             }
             _ => div().into_any_element(),

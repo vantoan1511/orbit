@@ -19,8 +19,9 @@ use crate::components::{
 use crate::state::{HpasLoadStatus, HpasState, NamespaceFilterState};
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
-    parse_age_seconds, render_drawer_events_list, render_drawer_key_values, render_drawer_section,
-    render_resource_error_banner, render_resource_error_state, render_resource_table_layout, render_resource_view_header,
+    parse_age_seconds, render_add_resource_button, render_drawer_events_list,
+    render_drawer_key_values, render_drawer_section, render_resource_error_banner,
+    render_resource_error_state, render_resource_table_layout, render_resource_view_header,
     render_truncated_cell, table_numeric_font,
 };
 
@@ -359,6 +360,7 @@ pub fn render_hpas_view(
     on_row_context_menu: impl 'static
     + Fn(SharedString, &HpaInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    on_add: Option<super::ActionCallback>,
     enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = hpa_columns();
@@ -376,7 +378,13 @@ pub fn render_hpas_view(
         format!("{visible_count} of {total_count} HPAs")
     };
 
-    let header = render_resource_view_header(count_label, namespace_control, None, theme);
+    let add_button = render_add_resource_button(
+        "hpas-add-btn",
+        on_add.is_none(),
+        on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
+    );
+    let header =
+        render_resource_view_header(count_label, namespace_control, Some(add_button), theme);
 
     let error_banner = if presentation_mode == HpasPresentationMode::Table {
         state.error_message.as_ref().map(|message| {
