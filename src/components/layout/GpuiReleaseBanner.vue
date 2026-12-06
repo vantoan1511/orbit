@@ -2,13 +2,8 @@
 import { useGpuiAnnouncementBanner } from '@/composables/useGpuiAnnouncementBanner'
 import { Sparkles, X } from '@lucide/vue'
 import Button from 'primevue/button'
-import { onMounted } from 'vue'
 
-const { isVisible, loadState, dismiss } = useGpuiAnnouncementBanner()
-
-onMounted(() => {
-  void loadState()
-})
+const { isVisible, dismiss } = useGpuiAnnouncementBanner()
 </script>
 
 <template>
