@@ -6536,7 +6536,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "orbit-app"
-version = "0.20.2"
+version = "0.20.3"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -6570,7 +6570,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-core"
-version = "0.20.2"
+version = "0.20.3"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -6588,7 +6588,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-gpui"
-version = "0.20.2"
+version = "0.20.3"
 dependencies = [
  "gpui-kit",
  "k8s-openapi",
@@ -6605,7 +6605,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-ui"
-version = "0.20.2"
+version = "0.20.3"
 dependencies = [
  "gpui-kit",
 ]
