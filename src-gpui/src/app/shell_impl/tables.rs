@@ -1,7 +1,7 @@
 use gpui::{Context, DismissEvent, Focusable, Pixels, Point, Window, div, prelude::*};
 
 use super::super::*;
-use crate::components::{ContextMenuEntry, build_popup_menu};
+use crate::components::{ContextMenuEntry, build_popup_menu, focus_text_input, set_text_input_value};
 use crate::navigation::WorkspaceView;
 use crate::state::ClusterBridgeCommand;
 use crate::theme::OrbitTheme;
@@ -251,9 +251,50 @@ impl OrbitShell {
         });
     }
 
+    pub(crate) fn sync_search_inputs_with_active_context(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(crate::navigation::WorkspaceTab::Logs(target)) = self.tabs.active_tab()
+            && let Some(log_state) = self.log_tabs.get(&target)
+        {
+            set_text_input_value(
+                &self.log_search_input,
+                log_state.search_query.clone(),
+                Some(&self.suppress_input_sync),
+                window,
+                cx,
+            );
+        }
+        let active_view = self.sidebar.active_view;
+        if active_view == WorkspaceView::PortForward {
+            set_text_input_value(
+                &self.port_forward_search_input,
+                self.resources.port_forwards.search_query.clone(),
+                Some(&self.suppress_input_sync),
+                window,
+                cx,
+            );
+        }
+        let table_query = self
+            .exemplar_table_mut(active_view)
+            .map(|(_, table, _)| table.filters.search_query.clone());
+        if let Some(query) = table_query {
+            set_text_input_value(
+                &self.table_search_input,
+                query,
+                Some(&self.suppress_input_sync),
+                window,
+                cx,
+            );
+        }
+    }
+
     pub(crate) fn handle_exemplar_table_key(
         &mut self,
         event: &gpui::KeyDownEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if event.keystroke.modifiers.control
@@ -264,7 +305,7 @@ impl OrbitShell {
         }
         let active_view = self.sidebar.active_view;
         let key_lower = event.keystroke.key.to_ascii_lowercase();
-        let Some((table_id, table, _)) = self.exemplar_table_mut(active_view) else {
+        let Some((_, table, _)) = self.exemplar_table_mut(active_view) else {
             return false;
         };
 
@@ -277,35 +318,13 @@ impl OrbitShell {
             return false;
         }
 
-        let mut changed = false;
         if key_lower == "escape" {
             table.filters.search_focused = false;
+            self.focus_handle.focus(window, cx);
             cx.notify();
             return true;
-        } else if key_lower == "backspace" {
-            if table.filters.search_query.pop().is_some() {
-                table.reset_page();
-                changed = true;
-            }
-        } else if let Some(ch) = event.keystroke.key_char.as_deref()
-            && !ch.is_empty()
-            && !ch.chars().any(char::is_control)
-        {
-            table.filters.search_query.push_str(ch);
-            table.reset_page();
-            changed = true;
-        } else if key_lower == "space" {
-            table.filters.search_query.push(' ');
-            table.reset_page();
-            changed = true;
         }
-
-        if changed {
-            let filters = table.to_persisted_filters();
-            self.persist_cluster_table_filters(table_id, filters);
-        }
-        cx.notify();
-        true
+        false
     }
 
     pub(crate) fn table_action_cb(
@@ -369,6 +388,8 @@ impl OrbitShell {
                         table.filters.search_focused = focused;
                         table.config_popover_open = false;
                         if focused {
+                            focus_text_input(&shell.table_search_input, window, cx);
+                        } else {
                             shell.focus_handle.focus(window, cx);
                         }
                         cx.notify();
@@ -419,6 +440,7 @@ impl OrbitShell {
         crate::components::DataTableEnhancementCallbacks {
             on_page_change,
             toolbar: crate::components::TableToolbarCallbacks {
+                search_input: Some(self.table_search_input.clone()),
                 on_focus_search,
                 on_clear_search: self.table_action_cb(view, cx, |shell, table_id, table, _| {
                     table.set_search_query("");

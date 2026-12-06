@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
-use gpui::component::{Sizable as _, alert::Alert};
-use gpui::{AnyElement, App, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
+use gpui::component::{Sizable as _, alert::Alert, input::InputState};
+use gpui::{AnyElement, App, Entity, FontWeight, MouseButton, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 
 use crate::components::confirm_dialog::{
@@ -9,6 +9,7 @@ use crate::components::confirm_dialog::{
     render_confirm_dialog, render_dialog_error_box, render_dialog_footer, render_dialog_header,
     render_dialog_target_summary,
 };
+use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::icons::render_icon;
 use crate::state::WorkloadActionKind;
 use crate::theme::OrbitTheme;
@@ -116,10 +117,15 @@ impl ScaleModalState {
         self.error = None;
     }
 
+    pub fn set_input_value(&mut self, value: impl Into<String>) {
+        self.input_value = value.into();
+        self.error = None;
+    }
+
     pub fn handle_key_input(
         &mut self,
         key: &str,
-        key_char: Option<&str>,
+        _key_char: Option<&str>,
     ) -> WorkloadActionModalKeyResult {
         if key == "escape" {
             return if self.submitting {
@@ -138,11 +144,6 @@ impl ScaleModalState {
         if self.submitting {
             return WorkloadActionModalKeyResult::Handled;
         }
-        if key == "backspace" {
-            self.input_value.pop();
-            self.error = None;
-            return WorkloadActionModalKeyResult::Handled;
-        }
         if key == "up" {
             self.increment();
             return WorkloadActionModalKeyResult::Handled;
@@ -151,20 +152,7 @@ impl ScaleModalState {
             self.decrement();
             return WorkloadActionModalKeyResult::Handled;
         }
-        if let Some(ch_str) = key_char {
-            let mut chars = ch_str.chars();
-            if let (Some(ch), None) = (chars.next(), chars.next())
-                && ch.is_ascii_digit()
-            {
-                if self.input_value == "0" {
-                    self.input_value = ch.to_string();
-                } else if self.input_value.len() < 5 {
-                    self.input_value.push(ch);
-                }
-                self.error = None;
-            }
-        }
-        WorkloadActionModalKeyResult::Handled
+        WorkloadActionModalKeyResult::Ignored
     }
 }
 
@@ -398,16 +386,19 @@ pub struct WorkloadActionModalCallbacks {
 
 pub fn render_workload_action_modal(
     state: &WorkloadActionModalState,
+    scale_input: &Entity<InputState>,
+    confirm_input: &Entity<InputState>,
     theme: &OrbitTheme,
     callbacks: &WorkloadActionModalCallbacks,
 ) -> Option<AnyElement> {
     match &state.dialog {
         WorkloadActionDialogState::Closed => None,
         WorkloadActionDialogState::Scale(scale) => {
-            Some(render_scale_modal_card(scale, theme, callbacks))
+            Some(render_scale_modal_card(scale, scale_input, theme, callbacks))
         }
         WorkloadActionDialogState::Confirm(confirm) => Some(render_confirm_dialog(
             &confirm.dialog,
+            Some(confirm_input),
             theme,
             &ConfirmDialogCallbacks {
                 on_close: callbacks.on_close.clone(),
@@ -419,6 +410,7 @@ pub fn render_workload_action_modal(
 
 fn render_scale_modal_card(
     scale: &ScaleModalState,
+    scale_input: &Entity<InputState>,
     theme: &OrbitTheme,
     callbacks: &WorkloadActionModalCallbacks,
 ) -> AnyElement {
@@ -501,9 +493,9 @@ fn render_scale_modal_card(
                                 ))
                                 .child(
                                     div()
-                                        .min_w(px(72.0))
+                                        .w(px(72.0))
                                         .h(px(30.0))
-                                        .px_2p5()
+                                        .px_2()
                                         .rounded(theme.style.radius_control)
                                         .bg(theme.surface.input_bg)
                                         .border_1()
@@ -514,15 +506,18 @@ fn render_scale_modal_card(
                                         })
                                         .flex()
                                         .items_center()
-                                        .justify_center()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.text.primary)
-                                        .child(if scale.input_value.is_empty() {
-                                            SharedString::from(" ")
-                                        } else {
-                                            SharedString::from(scale.input_value.clone())
-                                        }),
+                                        .child(
+                                            div().w_full().min_w_0().child(render_text_input(
+                                                TextInputProps::new(
+                                                    "workload-scale-replicas-input",
+                                                    scale_input,
+                                                )
+                                                .appearance(false)
+                                                .bordered(false)
+                                                .disabled(scale.submitting),
+                                                theme,
+                                            )),
+                                        ),
                                 )
                                 .child(render_stepper_button(
                                     "scale-increment-btn",
@@ -656,27 +651,50 @@ mod tests {
     }
 
     #[test]
-    fn test_scale_modal_keyboard_input_digits_backspace_enter_escape() {
+    fn test_scale_modal_set_input_value_validates_digits() {
+        let mut scale = ScaleModalState::new("prod-ctx", "Deployment", "default", "web", 3);
+        scale.error = Some("stale error".to_string());
+        scale.set_input_value("5");
+        assert_eq!(scale.input_value, "5");
+        assert_eq!(scale.error, None);
+        assert_eq!(scale.parsed_replicas(), Some(5));
+        assert!(scale.can_submit());
+
+        scale.set_input_value("abc");
+        assert_eq!(scale.parsed_replicas(), None);
+        assert!(!scale.can_submit());
+    }
+
+    #[test]
+    fn test_scale_modal_keyboard_input_arrows_enter_escape_and_ignores_text_keys() {
         let mut scale = ScaleModalState::new("prod-ctx", "Deployment", "default", "web", 3);
 
         assert_eq!(
             scale.handle_key_input("x", Some("x")),
-            WorkloadActionModalKeyResult::Handled
+            WorkloadActionModalKeyResult::Ignored
+        );
+        assert_eq!(
+            scale.handle_key_input("backspace", None),
+            WorkloadActionModalKeyResult::Ignored
+        );
+        assert_eq!(
+            scale.handle_key_input("5", Some("5")),
+            WorkloadActionModalKeyResult::Ignored
         );
         assert_eq!(scale.input_value, "3");
 
         assert_eq!(
-            scale.handle_key_input("backspace", None),
+            scale.handle_key_input("up", None),
             WorkloadActionModalKeyResult::Handled
         );
-        assert_eq!(scale.input_value, "");
-
+        assert_eq!(scale.input_value, "4");
         assert_eq!(
-            scale.handle_key_input("5", Some("5")),
+            scale.handle_key_input("down", None),
             WorkloadActionModalKeyResult::Handled
         );
-        assert_eq!(scale.input_value, "5");
+        assert_eq!(scale.input_value, "3");
 
+        scale.set_input_value("5");
         assert_eq!(
             scale.handle_key_input("enter", None),
             WorkloadActionModalKeyResult::Submit
@@ -764,13 +782,10 @@ mod tests {
             WorkloadActionModalKeyResult::Handled
         );
 
-        for ch in "worker-1".chars() {
-            let s = ch.to_string();
-            assert_eq!(
-                modal.handle_key_input(&s, Some(&s)),
-                WorkloadActionModalKeyResult::Handled
-            );
-        }
+        let WorkloadActionDialogState::Confirm(ref mut node_confirm) = modal.dialog else {
+            panic!("expected Confirm dialog for Node");
+        };
+        node_confirm.dialog.set_typed_confirmation("worker-1");
         assert_eq!(
             modal.handle_key_input("enter", None),
             WorkloadActionModalKeyResult::Submit

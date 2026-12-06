@@ -1,9 +1,10 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+use gpui::component::input::InputState;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, MouseButton, MouseDownEvent, SharedString,
-    Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent,
+    SharedString, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::port_forward::PersistedPortForward;
@@ -12,6 +13,7 @@ use crate::components::data_table::{
     DataTableCallbacks, SortState, TOOLBAR_CONTROL_HEIGHT, TOOLBAR_SEARCH_WIDTH, TableColumn,
     render_data_table, sort_rows_stable,
 };
+use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::components::{
     ContextMenuEntry, ContextMenuItem, SemanticStatus, StatusBadgeVariant, TextTooltip,
     parse_k8s_resource_kind, render_status_badge,
@@ -174,6 +176,7 @@ pub struct PortForwardViewCallbacks {
 pub fn render_port_forward_view(
     state: &PortForwardsState,
     namespaces: &NamespaceFilterState,
+    search_input: &Entity<InputState>,
     theme: &OrbitTheme,
     callbacks: PortForwardViewCallbacks,
 ) -> AnyElement {
@@ -207,8 +210,14 @@ pub fn render_port_forward_view(
     let all_visible_selected =
         !visible_ids.is_empty() && selected_visible_count == visible_ids.len();
 
-    let toolbar =
-        render_port_forward_toolbar(state, all_visible_selected, &visible_ids, theme, &callbacks);
+    let toolbar = render_port_forward_toolbar(
+        state,
+        search_input,
+        all_visible_selected,
+        &visible_ids,
+        theme,
+        &callbacks,
+    );
 
     let header = render_resource_view_header(count_label, None, None, theme);
 
@@ -299,6 +308,7 @@ pub fn render_port_forward_view(
 
 fn render_port_forward_toolbar(
     state: &PortForwardsState,
+    search_input: &Entity<InputState>,
     all_visible_selected: bool,
     visible_ids: &[String],
     theme: &OrbitTheme,
@@ -306,8 +316,6 @@ fn render_port_forward_toolbar(
 ) -> AnyElement {
     let on_create = callbacks.on_open_create_modal.clone();
     let on_kind_filter = callbacks.on_kind_filter.clone();
-    let on_focus_search = callbacks.on_focus_search.clone();
-    let on_clear_search = callbacks.on_clear_search.clone();
     let on_toggle_all = callbacks.on_toggle_select_all.clone();
     let on_stop_selected = callbacks.on_stop_selected.clone();
     let on_stop_all = callbacks.on_stop_all.clone();
@@ -355,65 +363,12 @@ fn render_port_forward_toolbar(
         }),
     );
 
-    let search_box = div()
-        .id("pf-search-input")
-        .h(px(TOOLBAR_CONTROL_HEIGHT))
-        .w(px(TOOLBAR_SEARCH_WIDTH))
-        .px_2()
-        .rounded(theme.style.radius_control)
-        .bg(theme.surface.input_bg)
-        .border_1()
-        .border_color(if state.search_focused {
-            theme.accent.accent
-        } else {
-            theme.border.input
-        })
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            on_focus_search(true, window, cx);
-        })
-        .child(render_icon(Icon::Search, px(12.0), theme.text.muted))
-        .child(
-            apply_text_step(div(), theme.typography.size_xs)
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate()
-                .text_color(if state.search_query.is_empty() {
-                    theme.text.muted
-                } else {
-                    theme.text.primary
-                })
-                .child(if state.search_query.is_empty() {
-                    SharedString::from("Filter tunnels...")
-                } else {
-                    SharedString::from(state.search_query.clone())
-                }),
-        )
-        .when(!state.search_query.is_empty(), |el| {
-            el.child(
-                div()
-                    .id("pf-search-clear")
-                    .w(px(16.0))
-                    .h(px(16.0))
-                    .rounded(theme.style.radius_control)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.surface.bg_hover))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        on_clear_search(window, cx);
-                    })
-                    .child(render_icon(Icon::X, px(11.0), theme.text.muted)),
-            )
-        });
+    let search_box = div().w(px(TOOLBAR_SEARCH_WIDTH)).min_w_0().child(render_text_input(
+        TextInputProps::new("pf-search-input", search_input)
+            .prefix_icon(Icon::Search)
+            .cleanable(true),
+        theme,
+    ));
 
     let selected_count = state.selected_ids.len();
 

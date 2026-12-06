@@ -1,10 +1,12 @@
+use gpui::component::input::InputState;
 use gpui::{
-    AnyElement, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::*, px,
+    AnyElement, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 
 use super::*;
+use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::components::tooltip::TextTooltip;
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -26,6 +28,7 @@ pub fn render_table_toolbar(
     let search_box = render_toolbar_search_box(
         table_id,
         search_placeholder,
+        callbacks.search_input.as_ref(),
         state,
         theme,
         callbacks.on_focus_search.clone(),
@@ -102,11 +105,48 @@ pub fn render_table_toolbar(
 pub(super) fn render_toolbar_search_box(
     table_id: &str,
     search_placeholder: &str,
+    search_input: Option<&Entity<InputState>>,
     state: &DataTableState,
     theme: &OrbitTheme,
     on_focus_search: TableBoolCallback,
     on_clear_search: TableActionCallback,
 ) -> AnyElement {
+    if let Some(input) = search_input {
+        return div()
+            .id(SharedString::from(format!("{table_id}-search-box")))
+            .w(px(TOOLBAR_SEARCH_WIDTH))
+            .relative()
+            .flex()
+            .items_center()
+            .child(
+                div().w_full().min_w(px(0.0)).child(render_text_input(
+                    TextInputProps::new(format!("{table_id}-search-input"), input)
+                        .prefix_icon(Icon::Search)
+                        .cleanable(true),
+                    theme,
+                )),
+            )
+            .when(
+                !state.filters.search_focused && state.filters.search_query.is_empty(),
+                |el| {
+                    el.child(
+                        apply_text_step(div(), theme.typography.size_3xs)
+                            .absolute()
+                            .right_2()
+                            .px_1()
+                            .rounded(theme.style.radius_control)
+                            .bg(theme.surface.control_bg)
+                            .border_1()
+                            .border_color(theme.border.default)
+                            .font(theme.typography.mono_font(FontWeight::MEDIUM))
+                            .text_color(theme.text.muted)
+                            .child("/"),
+                    )
+                },
+            )
+            .into_any_element();
+    }
+
     div()
         .id(SharedString::from(format!("{table_id}-search-input")))
         .h(px(TOOLBAR_CONTROL_HEIGHT))

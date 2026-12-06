@@ -1,6 +1,6 @@
 use gpui::{Context, Window};
 
-use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
+use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget, focus_text_input};
 use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::{OrbitShell, views};
 
@@ -51,7 +51,7 @@ impl OrbitShell {
         if let Some(WorkspaceTab::Logs(target)) = self.tabs.active_tab() {
             if let Some(log_state) = self.log_tabs.get_mut(&target) {
                 log_state.search_focused = true;
-                self.log_search_focus.focus(window, cx);
+                focus_text_input(&self.log_search_input, window, cx);
                 cx.notify();
                 return true;
             }
@@ -59,11 +59,13 @@ impl OrbitShell {
         }
         if let Some((_, table, _)) = self.exemplar_table_mut(self.sidebar.active_view) {
             table.filters.search_focused = true;
+            focus_text_input(&self.table_search_input, window, cx);
             cx.notify();
             return true;
         }
         if self.sidebar.active_view == WorkspaceView::PortForward {
             self.resources.port_forwards.search_focused = true;
+            focus_text_input(&self.port_forward_search_input, window, cx);
             cx.notify();
             return true;
         }

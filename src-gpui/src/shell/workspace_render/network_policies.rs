@@ -128,18 +128,32 @@ impl OrbitShell {
 
                 let focus_entity = cx.entity().clone();
                 let on_focus_search =
-                    std::rc::Rc::new(move |focused: bool, _window: &mut Window, cx: &mut App| {
+                    std::rc::Rc::new(move |focused: bool, window: &mut Window, cx: &mut App| {
                         focus_entity.update(cx, |shell, cx| {
                             shell.resources.port_forwards.search_focused = focused;
+                            if focused {
+                                crate::components::focus_text_input(
+                                    &shell.port_forward_search_input,
+                                    window,
+                                    cx,
+                                );
+                            } else {
+                                shell.focus_handle.focus(window, cx);
+                            }
                             cx.notify();
                         });
                     });
 
                 let clear_entity = cx.entity().clone();
                 let on_clear_search =
-                    std::rc::Rc::new(move |_window: &mut Window, cx: &mut App| {
+                    std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
                         clear_entity.update(cx, |shell, cx| {
                             shell.resources.port_forwards.search_query.clear();
+                            crate::components::clear_text_input(
+                                &shell.port_forward_search_input,
+                                window,
+                                cx,
+                            );
                             cx.notify();
                         });
                     });
@@ -216,6 +230,7 @@ impl OrbitShell {
                 views::port_forward::render_port_forward_view(
                     &self.resources.port_forwards,
                     &self.resources.namespaces,
+                    &self.port_forward_search_input,
                     theme,
                     views::port_forward::PortForwardViewCallbacks {
                         on_sort,

@@ -11,6 +11,7 @@ use gpui::{
 use crate::components::{
     CommandPaletteKeyResult, ConfirmDialogKeyResult, PortForwardModalKeyResult,
     WorkloadActionDialogState, WorkloadActionModalKeyResult, focus_text_input,
+    set_text_input_value,
 };
 use crate::state::AddClusterKeyResult;
 use crate::{OpenCommandPalette, OrbitShell};
@@ -430,7 +431,21 @@ impl OrbitShell {
                 self.dismiss_dialog_state(kind, window, cx);
             }
             WorkloadActionModalKeyResult::Submit => self.submit_workload_action_modal(cx),
-            WorkloadActionModalKeyResult::Handled => cx.notify(),
+            WorkloadActionModalKeyResult::Handled => {
+                if matches!(key, "up" | "down")
+                    && let WorkloadActionDialogState::Scale(scale) =
+                        &self.workload_action_modal.dialog
+                {
+                    set_text_input_value(
+                        &self.scale_modal_input,
+                        scale.input_value.clone(),
+                        Some(&self.suppress_input_sync),
+                        window,
+                        cx,
+                    );
+                }
+                cx.notify();
+            }
             WorkloadActionModalKeyResult::Ignored => {}
         }
     }
@@ -487,11 +502,42 @@ impl OrbitShell {
                     self.dialog_focus_handle.focus(window, cx);
                 }
             }
-            ActiveShellDialog::AddCluster
-            | ActiveShellDialog::PendingEditClose
-            | ActiveShellDialog::StopAllPortForwards
-            | ActiveShellDialog::WorkloadScale
-            | ActiveShellDialog::WorkloadConfirm => {
+            ActiveShellDialog::PendingEditClose => {
+                if self
+                    .pending_edit_close
+                    .as_ref()
+                    .is_some_and(|(_, d)| d.spec.requires_typed_confirmation)
+                {
+                    focus_text_input(&self.confirm_dialog_input, window, cx);
+                } else {
+                    self.dialog_focus_handle.focus(window, cx);
+                }
+            }
+            ActiveShellDialog::StopAllPortForwards => {
+                if self
+                    .pending_stop_all_port_forwards
+                    .as_ref()
+                    .is_some_and(|d| d.spec.requires_typed_confirmation)
+                {
+                    focus_text_input(&self.confirm_dialog_input, window, cx);
+                } else {
+                    self.dialog_focus_handle.focus(window, cx);
+                }
+            }
+            ActiveShellDialog::WorkloadConfirm => {
+                if matches!(
+                    &self.workload_action_modal.dialog,
+                    WorkloadActionDialogState::Confirm(c) if c.dialog.spec.requires_typed_confirmation
+                ) {
+                    focus_text_input(&self.confirm_dialog_input, window, cx);
+                } else {
+                    self.dialog_focus_handle.focus(window, cx);
+                }
+            }
+            ActiveShellDialog::WorkloadScale => {
+                focus_text_input(&self.scale_modal_input, window, cx);
+            }
+            ActiveShellDialog::AddCluster => {
                 self.dialog_focus_handle.focus(window, cx);
             }
         }

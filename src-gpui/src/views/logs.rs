@@ -1,13 +1,16 @@
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use gpui::component::input::InputState;
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, SharedString, Styled, UniformListScrollHandle, Window, div,
-    prelude::*, px, uniform_list,
+    AnyElement, App, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, SharedString, Styled, UniformListScrollHandle, Window, div, prelude::*, px,
+    uniform_list,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::logs::{LogExportRow, WorkloadPodTarget, parse_k8s_log_line};
+
+use crate::components::text_input::{TextInputProps, render_text_input};
 
 use crate::icons::render_icon;
 use crate::navigation::LogsTabTarget;
@@ -815,7 +818,7 @@ fn toolbar_pill_button(
 pub fn render_logs_view(
     state: &mut LogViewerState,
     theme: &OrbitTheme,
-    search_focus: &FocusHandle,
+    search_input: &Entity<InputState>,
     callbacks: LogViewerCallbacks,
 ) -> AnyElement {
     let visible_len = state.visible_len();
@@ -882,17 +885,7 @@ pub fn render_logs_view(
         _ => "Copy".to_string(),
     };
 
-    let search_border = if state.search_focused {
-        theme.accent.accent
-    } else {
-        theme.border.default
-    };
-    let search_placeholder = state.search_query.is_empty();
-    let search_display = if search_placeholder {
-        "Filter logs...".to_string()
-    } else {
-        state.search_query.clone()
-    };
+    let has_search_query = !state.search_query.is_empty();
 
     let match_badge = if state.search_query.trim().is_empty() {
         None
@@ -903,8 +896,6 @@ pub fn render_logs_view(
         Some(format!("{cur}/{visible_len}"))
     };
 
-    let on_focus_search = callbacks.on_focus_search.clone();
-    let on_clear_search = callbacks.on_clear_search.clone();
     let on_prev_match = callbacks.on_prev_match.clone();
     let on_next_match = callbacks.on_next_match.clone();
     let on_export_json = callbacks.on_export.clone();
@@ -912,36 +903,17 @@ pub fn render_logs_view(
     let hover_bg = theme.surface.bg_hover;
 
     let search_box = div()
-        .id("logs-search-input")
-        .track_focus(search_focus)
-        .h(px(26.0))
-        .w(px(220.0))
-        .px_2()
+        .id("logs-search-box")
         .flex()
         .items_center()
         .gap_1p5()
-        .rounded(theme.style.radius_control)
-        .bg(theme.surface.bg_card)
-        .border_1()
-        .border_color(search_border)
-        .cursor_text()
-        .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            on_focus_search(window, cx);
-        })
-        .child(render_icon(Icon::Search, px(12.0), theme.text.muted))
         .child(
-            apply_text_step(div(), theme.typography.size_xs)
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(if search_placeholder {
-                    theme.text.muted
-                } else {
-                    theme.text.primary
-                })
-                .child(search_display),
+            div().w(px(220.0)).min_w_0().child(render_text_input(
+                TextInputProps::new("logs-search-input", search_input)
+                    .prefix_icon(Icon::Search)
+                    .cleanable(true),
+                theme,
+            )),
         )
         .when_some(match_badge, |el, badge| {
             el.child(
@@ -950,7 +922,7 @@ pub fn render_logs_view(
                     .child(badge),
             )
         })
-        .when(!search_placeholder, |el| {
+        .when(has_search_query, |el| {
             el.child(
                 div()
                     .id("logs-search-prev")
@@ -976,19 +948,6 @@ pub fn render_logs_view(
                         on_next_match(window, cx);
                     })
                     .child(render_icon(Icon::ChevronDown, px(12.0), theme.text.secondary)),
-            )
-            .child(
-                div()
-                    .id("logs-search-clear")
-                    .p_0p5()
-                    .rounded(px(3.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .on_mouse_down(MouseButton::Left, move |_e, window, cx| {
-                        cx.stop_propagation();
-                        on_clear_search(window, cx);
-                    })
-                    .child(render_icon(Icon::X, px(11.0), theme.text.muted)),
             )
         });
 

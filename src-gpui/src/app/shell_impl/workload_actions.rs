@@ -3,7 +3,7 @@ use gpui::{AnyElement, Context, Window};
 use super::super::*;
 use crate::components::{
     OrbitActionToast, WorkloadActionDialogState, WorkloadActionModalCallbacks,
-    render_workload_action_modal,
+    render_workload_action_modal, set_text_input_value,
 };
 use crate::state::{ClusterBridgeCommand, WorkloadActionKind};
 use crate::theme::OrbitTheme;
@@ -37,6 +37,13 @@ impl OrbitShell {
             name,
             current_replicas,
         );
+        set_text_input_value(
+            &self.scale_modal_input,
+            current_replicas.max(0).to_string(),
+            Some(&self.suppress_input_sync),
+            window,
+            cx,
+        );
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
@@ -61,6 +68,13 @@ impl OrbitShell {
             kind,
             namespace.unwrap_or_default(),
             name,
+        );
+        set_text_input_value(
+            &self.confirm_dialog_input,
+            "",
+            Some(&self.suppress_input_sync),
+            window,
+            cx,
         );
         self.focus_handle.focus(window, cx);
         cx.notify();
@@ -213,12 +227,24 @@ impl OrbitShell {
             },
             on_decrement: {
                 let e = entity.clone();
-                std::rc::Rc::new(move |_, cx| {
+                std::rc::Rc::new(move |window, cx| {
                     e.update(cx, |shell, cx| {
-                        if let WorkloadActionDialogState::Scale(scale) =
+                        let next_value = if let WorkloadActionDialogState::Scale(scale) =
                             &mut shell.workload_action_modal.dialog
                         {
                             scale.decrement();
+                            Some(scale.input_value.clone())
+                        } else {
+                            None
+                        };
+                        if let Some(value) = next_value {
+                            set_text_input_value(
+                                &shell.scale_modal_input,
+                                value,
+                                Some(&shell.suppress_input_sync),
+                                window,
+                                cx,
+                            );
                             cx.notify();
                         }
                     });
@@ -226,18 +252,36 @@ impl OrbitShell {
             },
             on_increment: {
                 let e = entity.clone();
-                std::rc::Rc::new(move |_, cx| {
+                std::rc::Rc::new(move |window, cx| {
                     e.update(cx, |shell, cx| {
-                        if let WorkloadActionDialogState::Scale(scale) =
+                        let next_value = if let WorkloadActionDialogState::Scale(scale) =
                             &mut shell.workload_action_modal.dialog
                         {
                             scale.increment();
+                            Some(scale.input_value.clone())
+                        } else {
+                            None
+                        };
+                        if let Some(value) = next_value {
+                            set_text_input_value(
+                                &shell.scale_modal_input,
+                                value,
+                                Some(&shell.suppress_input_sync),
+                                window,
+                                cx,
+                            );
                             cx.notify();
                         }
                     });
                 })
             },
         };
-        render_workload_action_modal(&self.workload_action_modal, &theme, &callbacks)
+        render_workload_action_modal(
+            &self.workload_action_modal,
+            &self.scale_modal_input,
+            &self.confirm_dialog_input,
+            &theme,
+            &callbacks,
+        )
     }
 }

@@ -139,6 +139,7 @@ pub type TableExtraFilterCallback = Rc<dyn Fn(String, String, &mut Window, &mut 
 pub type TableColumnToggleCallback = Rc<dyn Fn(String, bool, &mut Window, &mut App)>;
 
 pub struct TableToolbarCallbacks {
+    pub search_input: Option<gpui::Entity<gpui::component::input::InputState>>,
     pub on_focus_search: TableBoolCallback,
     pub on_clear_search: TableActionCallback,
     pub on_extra_filter: TableExtraFilterCallback,

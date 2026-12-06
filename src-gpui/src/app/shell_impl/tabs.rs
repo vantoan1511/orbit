@@ -569,6 +569,7 @@ impl OrbitShell {
         };
         render_confirm_dialog(
             dialog,
+            Some(&self.confirm_dialog_input),
             &theme,
             &ConfirmDialogCallbacks {
                 on_close: on_cancel,

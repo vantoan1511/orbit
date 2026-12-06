@@ -157,7 +157,7 @@ impl OrbitShell {
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let search_focus = self.log_search_focus.clone();
+        let search_input = self.log_search_input.clone();
         let make_cb = |f: fn(&mut Self, &LogsTabTarget, &mut Window, &mut Context<Self>)| {
             let entity = cx.entity().clone();
             let target = target.clone();
@@ -195,7 +195,7 @@ impl OrbitShell {
                 if let Some(s) = shell.log_tabs.get_mut(target) {
                     s.search_focused = true;
                 }
-                shell.log_search_focus.focus(window, cx);
+                crate::components::focus_text_input(&shell.log_search_input, window, cx);
                 cx.notify();
             }),
             on_clear_search: make_cb(|shell, target, _w, cx| {
@@ -286,7 +286,7 @@ impl OrbitShell {
         };
 
         if let Some(log_state) = self.log_tabs.get_mut(target) {
-            views::logs::render_logs_view(log_state, theme, &search_focus, callbacks)
+            views::logs::render_logs_view(log_state, theme, &search_input, callbacks)
         } else {
             div().into_any_element()
         }
