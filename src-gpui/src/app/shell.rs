@@ -1,31 +1,25 @@
 use std::collections::HashMap;
 
-use gpui::{
-    Context,
-    FocusHandle, Window, };
+use gpui::{Context, FocusHandle, Window};
 use orbit_core::config::OrbitConfig;
 use tokio::sync::mpsc;
 
+use super::*;
 use crate::bridge::{ClusterBridge, start_cluster_bridge};
 use crate::components::{
-    ActionToastState, ActiveShellDrawer, AddClusterInputs,
-    CommandPaletteState,
-    ConfirmDialogState, ContextMenuState, InlineEditState,
-    NotificationCenterState, PortForwardInputs,
-    PortForwardModalState, ResourceDrawerState,
-    WorkloadActionModalState, clear_text_input, create_text_input_state,
+    ActionToastState, ActiveShellDrawer, AddClusterInputs, CommandPaletteState, ConfirmDialogState,
+    ContextMenuState, InlineEditState, NotificationCenterState, PortForwardInputs,
+    PortForwardModalState, ResourceDrawerState, WorkloadActionModalState, clear_text_input,
+    create_text_input_state,
 };
-use crate::navigation::{
-    EditTabTarget, LogsTabTarget, SidebarLayoutState,
-};
+use crate::navigation::{EditTabTarget, LogsTabTarget, SidebarLayoutState};
 use crate::shell::coordinator::*;
 use crate::shell::dialog::ActiveShellDialog;
 use crate::state::{
-    AddClusterModalState, ClusterBridgeCommand,
-    ClusterBridgeEvent, ClusterSwitcherState, WorkspaceResourcesState, WorkspaceTabsState,
+    AddClusterModalState, ClusterBridgeCommand, ClusterBridgeEvent, ClusterSwitcherState,
+    WorkspaceResourcesState, WorkspaceTabsState,
 };
 use crate::theme::{OrbitTheme, ThemeMode, sync_native_titlebar_appearance};
-use super::*;
 
 pub struct OrbitShell {
     pub(crate) state: ClusterSwitcherState,
@@ -37,7 +31,8 @@ pub struct OrbitShell {
     pub(crate) next_log_stream_id: u64,
     pub(crate) edit_tabs: HashMap<EditTabTarget, views::edit::EditTabEntry>,
     pub(crate) next_edit_request_id: u64,
-    pub(crate) pending_edit_close: Option<(views::edit::PendingCloseTabsAction, ConfirmDialogState)>,
+    pub(crate) pending_edit_close:
+        Option<(views::edit::PendingCloseTabsAction, ConfirmDialogState)>,
     pub(crate) pending_stop_all_port_forwards: Option<ConfirmDialogState>,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) namespace_search_input: gpui::Entity<gpui::component::input::InputState>,
@@ -98,7 +93,8 @@ impl OrbitShell {
                 .unwrap_or_else(std::time::Instant::now);
 
             while let Some(first_event) = event_rx.recv().await {
-                let batch = drain_ready_events(&mut event_rx, first_event, MAX_EVENTS_PER_FRAME_BATCH);
+                let batch =
+                    drain_ready_events(&mut event_rx, first_event, MAX_EVENTS_PER_FRAME_BATCH);
                 let mut summary = BatchApplySummary {
                     should_notify: false,
                     pure_watch_batch: true,
@@ -166,16 +162,14 @@ impl OrbitShell {
                                 shell.add_cluster_subscriptions.clear();
                             }
                             apply_drawer_lifecycle_for_event(&mut shell.drawer, &event);
-                            if let Some((_, _, refresh_cmds)) =
-                                apply_workload_action_event(
-                                    shell.state.active_cluster_id.as_deref(),
-                                    &mut shell.workload_action_modal,
-                                    &mut shell.action_toast,
-                                    &mut shell.drawer,
-                                    &mut shell.resources,
-                                    &event,
-                                )
-                            {
+                            if let Some((_, _, refresh_cmds)) = apply_workload_action_event(
+                                shell.state.active_cluster_id.as_deref(),
+                                &mut shell.workload_action_modal,
+                                &mut shell.action_toast,
+                                &mut shell.drawer,
+                                &mut shell.resources,
+                                &event,
+                            ) {
                                 for cmd in refresh_cmds {
                                     shell.dispatch_command(cmd);
                                 }
@@ -186,8 +180,10 @@ impl OrbitShell {
                                     | ClusterBridgeEvent::ClusterDisconnected { .. }
                                     | ClusterBridgeEvent::ClusterUnreachable { .. }
                             ) {
-                                let stop_cmds =
-                                    clear_all_log_tabs_in_state(&mut shell.tabs, &mut shell.log_tabs);
+                                let stop_cmds = clear_all_log_tabs_in_state(
+                                    &mut shell.tabs,
+                                    &mut shell.log_tabs,
+                                );
                                 for cmd in stop_cmds {
                                     shell.dispatch_command(cmd);
                                 }
@@ -253,8 +249,7 @@ impl OrbitShell {
                 }
 
                 if summary.should_notify {
-                    if let Some(wait) =
-                        should_pace_after_batch(summary, last_watch_flush.elapsed())
+                    if let Some(wait) = should_pace_after_batch(summary, last_watch_flush.elapsed())
                     {
                         cx.background_executor().timer(wait).await;
                     }
@@ -268,7 +263,11 @@ impl OrbitShell {
     }
 
     #[cfg(test)]
-    pub(crate) fn new_for_test(config: &OrbitConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new_for_test(
+        config: &OrbitConfig,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (command_tx, _event_rx) = tokio::sync::mpsc::unbounded_channel();
         Self::new_inner(config, command_tx, window, cx)
     }
@@ -305,8 +304,7 @@ impl OrbitShell {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
-        let namespace_search_input =
-            create_text_input_state("Filter namespaces...", window, cx);
+        let namespace_search_input = create_text_input_state("Filter namespaces...", window, cx);
         let namespace_sub = {
             use gpui::component::input::InputEvent;
             cx.subscribe_in(

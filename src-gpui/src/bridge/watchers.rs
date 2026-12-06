@@ -1,4 +1,4 @@
-﻿use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -14,9 +14,7 @@ use k8s_openapi::api::core::v1::{
 };
 use k8s_openapi::api::networking::v1::{Ingress, NetworkPolicy};
 use k8s_openapi::api::storage::v1::StorageClass;
-use orbit_core::kubernetes::batch::{
-    map_cronjob, map_job,
-};
+use orbit_core::kubernetes::batch::{map_cronjob, map_job};
 use orbit_core::kubernetes::configmaps::format_configmap;
 use orbit_core::kubernetes::events::format_event;
 use orbit_core::kubernetes::hpa::map_hpa;
@@ -26,30 +24,23 @@ use orbit_core::kubernetes::models::PolicyInfo;
 use orbit_core::kubernetes::namespaces::map_namespace;
 use orbit_core::kubernetes::nodes::map_node;
 use orbit_core::kubernetes::policies::{
-    format_limit_range, format_mut_webhook,
-    format_network_policy, format_pod_security_namespace, format_resource_quota,
-    format_val_webhook,
+    format_limit_range, format_mut_webhook, format_network_policy, format_pod_security_namespace,
+    format_resource_quota, format_val_webhook,
 };
 use orbit_core::kubernetes::secrets::format_secret;
 use orbit_core::kubernetes::services::{extract_endpoints_summary, map_service};
-use orbit_core::kubernetes::storage::{
-    format_pv, format_pvc, format_storage_class,
-};
+use orbit_core::kubernetes::storage::{format_pv, format_pvc, format_storage_class};
 use orbit_core::kubernetes::watch_health::{WATCHER_GIVE_UP_AFTER, WatcherHealthTracker};
 use orbit_core::kubernetes::watchers::{
     TypedWatcherContext, watch_resource_typed, watch_resource_typed_filtered,
 };
 use orbit_core::kubernetes::workloads::{
-    map_daemonset, map_deployment, map_pod, map_replicaset,
-    map_statefulset,
+    map_daemonset, map_deployment, map_pod, map_replicaset, map_statefulset,
 };
 use tokio::sync::{mpsc, watch};
 
-use crate::state::{
-    ClusterBridgeEvent, ResourceWatchPayload,
-    WatchResourceKind,
-};
 use super::*;
+use crate::state::{ClusterBridgeEvent, ResourceWatchPayload, WatchResourceKind};
 
 pub struct ActiveResourceWatcher {
     cancel_tx: watch::Sender<bool>,
@@ -57,7 +48,10 @@ pub struct ActiveResourceWatcher {
 }
 
 impl ActiveResourceWatcher {
-    pub fn new(cancel_tx: watch::Sender<bool>, abort_handles: Vec<tokio::task::AbortHandle>) -> Self {
+    pub fn new(
+        cancel_tx: watch::Sender<bool>,
+        abort_handles: Vec<tokio::task::AbortHandle>,
+    ) -> Self {
         Self {
             cancel_tx,
             abort_handles,
@@ -298,42 +292,85 @@ pub(super) fn spawn_resource_watcher(
 
     match kind {
         WatchResourceKind::Namespaces => {
-            spawn_typed!(Namespace, "namespaces:Namespace", None, map_namespace, ResourceWatchPayload::Namespaces);
+            spawn_typed!(
+                Namespace,
+                "namespaces:Namespace",
+                None,
+                map_namespace,
+                ResourceWatchPayload::Namespaces
+            );
         }
         WatchResourceKind::Deployments => {
-            spawn_typed!(Deployment, "deployments:Deployment", None, map_deployment, ResourceWatchPayload::Deployments);
+            spawn_typed!(
+                Deployment,
+                "deployments:Deployment",
+                None,
+                map_deployment,
+                ResourceWatchPayload::Deployments
+            );
         }
         WatchResourceKind::StatefulSets => {
-            spawn_typed!(StatefulSet, "statefulsets:StatefulSet", None, map_statefulset, ResourceWatchPayload::StatefulSets);
+            spawn_typed!(
+                StatefulSet,
+                "statefulsets:StatefulSet",
+                None,
+                map_statefulset,
+                ResourceWatchPayload::StatefulSets
+            );
         }
         WatchResourceKind::DaemonSets => {
-            spawn_typed!(DaemonSet, "daemonsets:DaemonSet", None, map_daemonset, ResourceWatchPayload::DaemonSets);
+            spawn_typed!(
+                DaemonSet,
+                "daemonsets:DaemonSet",
+                None,
+                map_daemonset,
+                ResourceWatchPayload::DaemonSets
+            );
         }
         WatchResourceKind::ReplicaSets => {
-            spawn_typed!(ReplicaSet, "replicasets:ReplicaSet", None, map_replicaset, ResourceWatchPayload::ReplicaSets);
+            spawn_typed!(
+                ReplicaSet,
+                "replicasets:ReplicaSet",
+                None,
+                map_replicaset,
+                ResourceWatchPayload::ReplicaSets
+            );
         }
         WatchResourceKind::Jobs => {
             spawn_typed!(Job, "jobs:Job", None, map_job, ResourceWatchPayload::Jobs);
         }
         WatchResourceKind::CronJobs => {
-            spawn_typed!(CronJob, "cronjobs:CronJob", None, map_cronjob, ResourceWatchPayload::CronJobs);
+            spawn_typed!(
+                CronJob,
+                "cronjobs:CronJob",
+                None,
+                map_cronjob,
+                ResourceWatchPayload::CronJobs
+            );
         }
         WatchResourceKind::Pods => {
             spawn_typed!(Pod, "pods:Pod", None, map_pod, ResourceWatchPayload::Pods);
             let tx = watch_tx.clone();
-            let metrics_handle = tokio::spawn(poll_pod_metrics_typed(
-                client,
-                cancel_rx,
-                move |metrics| {
+            let metrics_handle =
+                tokio::spawn(poll_pod_metrics_typed(client, cancel_rx, move |metrics| {
                     let tx = tx.clone();
-                    async move { tx.send(ResourceWatchPayload::PodMetrics(metrics)).await.is_ok() }
-                },
-            ))
-            .abort_handle();
+                    async move {
+                        tx.send(ResourceWatchPayload::PodMetrics(metrics))
+                            .await
+                            .is_ok()
+                    }
+                }))
+                .abort_handle();
             handles.push(metrics_handle);
         }
         WatchResourceKind::Services => {
-            spawn_typed!(Service, "services:Service", None, map_service, ResourceWatchPayload::Services);
+            spawn_typed!(
+                Service,
+                "services:Service",
+                None,
+                map_service,
+                ResourceWatchPayload::Services
+            );
             spawn_typed!(
                 Endpoints,
                 "services:Endpoints",
@@ -343,25 +380,67 @@ pub(super) fn spawn_resource_watcher(
             );
         }
         WatchResourceKind::Ingresses => {
-            spawn_typed!(Ingress, "ingresses:Ingress", None, map_ingress, ResourceWatchPayload::Ingresses);
+            spawn_typed!(
+                Ingress,
+                "ingresses:Ingress",
+                None,
+                map_ingress,
+                ResourceWatchPayload::Ingresses
+            );
         }
         WatchResourceKind::ConfigMaps => {
-            spawn_typed!(ConfigMap, "configmaps:ConfigMap", None, format_configmap, ResourceWatchPayload::ConfigMaps);
+            spawn_typed!(
+                ConfigMap,
+                "configmaps:ConfigMap",
+                None,
+                format_configmap,
+                ResourceWatchPayload::ConfigMaps
+            );
         }
         WatchResourceKind::Secrets => {
-            spawn_typed!(Secret, "secrets:Secret", None, format_secret, ResourceWatchPayload::Secrets);
+            spawn_typed!(
+                Secret,
+                "secrets:Secret",
+                None,
+                format_secret,
+                ResourceWatchPayload::Secrets
+            );
         }
         WatchResourceKind::PersistentVolumes => {
-            spawn_typed!(PersistentVolume, "pvs:PersistentVolume", None, format_pv, ResourceWatchPayload::PersistentVolumes);
+            spawn_typed!(
+                PersistentVolume,
+                "pvs:PersistentVolume",
+                None,
+                format_pv,
+                ResourceWatchPayload::PersistentVolumes
+            );
         }
         WatchResourceKind::PersistentVolumeClaims => {
-            spawn_typed!(PersistentVolumeClaim, "pvcs:PersistentVolumeClaim", None, format_pvc, ResourceWatchPayload::PersistentVolumeClaims);
+            spawn_typed!(
+                PersistentVolumeClaim,
+                "pvcs:PersistentVolumeClaim",
+                None,
+                format_pvc,
+                ResourceWatchPayload::PersistentVolumeClaims
+            );
         }
         WatchResourceKind::StorageClasses => {
-            spawn_typed!(StorageClass, "storageclasses:StorageClass", None, format_storage_class, ResourceWatchPayload::StorageClasses);
+            spawn_typed!(
+                StorageClass,
+                "storageclasses:StorageClass",
+                None,
+                format_storage_class,
+                ResourceWatchPayload::StorageClasses
+            );
         }
         WatchResourceKind::Hpas => {
-            spawn_typed!(HorizontalPodAutoscaler, "hpas:HorizontalPodAutoscaler", None, map_hpa, ResourceWatchPayload::Hpas);
+            spawn_typed!(
+                HorizontalPodAutoscaler,
+                "hpas:HorizontalPodAutoscaler",
+                None,
+                map_hpa,
+                ResourceWatchPayload::Hpas
+            );
         }
         WatchResourceKind::NetworkPolicies => {
             spawn_typed!(
@@ -386,7 +465,11 @@ pub(super) fn spawn_resource_watcher(
                 deleted_pod_security_placeholder,
                 move |update| {
                     let tx = tx.clone();
-                    async move { tx.send(ResourceWatchPayload::PodSecurity(update)).await.is_ok() }
+                    async move {
+                        tx.send(ResourceWatchPayload::PodSecurity(update))
+                            .await
+                            .is_ok()
+                    }
                 },
             ))
             .abort_handle();
@@ -514,10 +597,22 @@ pub(super) fn spawn_resource_watcher(
             handles.push(handle);
         }
         WatchResourceKind::Nodes => {
-            spawn_typed!(Node, "nodes:Node", None, map_node, ResourceWatchPayload::Nodes);
+            spawn_typed!(
+                Node,
+                "nodes:Node",
+                None,
+                map_node,
+                ResourceWatchPayload::Nodes
+            );
         }
         WatchResourceKind::Events => {
-            spawn_typed!(Event, "events:Event", None, format_event, ResourceWatchPayload::Events);
+            spawn_typed!(
+                Event,
+                "events:Event",
+                None,
+                format_event,
+                ResourceWatchPayload::Events
+            );
         }
     }
 

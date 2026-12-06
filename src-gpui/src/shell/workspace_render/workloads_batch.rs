@@ -1,11 +1,8 @@
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div,
-    prelude::*,
+    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div, prelude::*,
 };
 
-use crate::components::{
-    ResourceDrawerTabId, ResourceDrawerTarget,
-};
+use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
 use crate::navigation::WorkspaceView;
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};

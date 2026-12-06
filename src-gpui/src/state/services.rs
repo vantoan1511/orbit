@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
+use crate::components::data_table::DataTableState;
 use orbit_core::kubernetes::models::ServiceInfo;
 use orbit_core::kubernetes::services::ServiceEndpointsSnapshot;
 use orbit_core::kubernetes::watchers::{WatchAction, WatchUpdate};
-use crate::components::data_table::DataTableState;
 
 use super::*;
 

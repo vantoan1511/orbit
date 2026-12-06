@@ -1,21 +1,20 @@
-
 use gpui::{
-    App, Bounds, Context, SharedString, Window, WindowBounds,
-    WindowDecorations, WindowOptions, px, size,
+    App, Bounds, Context, SharedString, Window, WindowBounds, WindowDecorations, WindowOptions, px,
+    size,
 };
 
+use super::super::*;
 use crate::components::{
-    InlineEditCommit, InlineEditViewProps, MACOS_TRAFFIC_LIGHT_Y, clear_text_input, focus_and_select_all_text_input,
+    InlineEditCommit, InlineEditViewProps, MACOS_TRAFFIC_LIGHT_Y, clear_text_input,
+    focus_and_select_all_text_input,
 };
 use crate::navigation::WorkspaceView;
 use crate::shell::coordinator::*;
 use crate::state::{
-    ClusterBridgeCommand,
-    ClusterConnectionState, EventsLoadStatus,
-    NamespaceLoadStatus, PortForwardsLoadStatus,
+    ClusterBridgeCommand, ClusterConnectionState, EventsLoadStatus, NamespaceLoadStatus,
+    PortForwardsLoadStatus,
 };
 use crate::theme::{OrbitTheme, ThemeMode};
-use super::super::*;
 
 impl OrbitShell {
     pub(crate) fn active_cluster_id(&self) -> Option<&str> {
@@ -474,14 +473,8 @@ impl OrbitShell {
             on_begin_replicas: std::rc::Rc::new(
                 move |kind, namespace, name, desired, window, cx| {
                     replicas_entity.update(cx, |shell, cx| {
-                        shell.begin_inline_replicas_edit(
-                            kind,
-                            namespace,
-                            name,
-                            desired,
-                            window,
-                            cx,
-                        );
+                        shell
+                            .begin_inline_replicas_edit(kind, namespace, name, desired, window, cx);
                     });
                 },
             ),
@@ -489,13 +482,7 @@ impl OrbitShell {
                 move |kind, namespace, name, containers, images, window, cx| {
                     image_entity.update(cx, |shell, cx| {
                         shell.begin_inline_image_edit(
-                            kind,
-                            namespace,
-                            name,
-                            containers,
-                            images,
-                            window,
-                            cx,
+                            kind, namespace, name, containers, images, window, cx,
                         );
                     });
                 },
@@ -527,7 +514,12 @@ impl OrbitShell {
         cx.notify();
     }
 
-    pub(crate) fn select_theme_mode(&mut self, mode: ThemeMode, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn select_theme_mode(
+        &mut self,
+        mode: ThemeMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.settings_dropdown.close();
         let updated = OrbitTheme::get(cx).with_mode(mode, window.appearance());
         apply_theme(updated, window, cx);
@@ -545,7 +537,11 @@ impl OrbitShell {
         cx.notify();
     }
 
-    pub(crate) fn reset_appearance_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn reset_appearance_defaults(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.select_theme_mode(ThemeMode::Dark, window, cx);
     }
 

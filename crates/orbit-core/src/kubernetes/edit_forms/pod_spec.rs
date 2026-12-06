@@ -231,7 +231,10 @@ pub(super) fn set_or_remove_bool(map: &mut Map<String, Value>, key: &str, value:
     }
 }
 
-pub(super) fn apply_container_env(c_map: &mut Map<String, Value>, environments: &[ContainerEnvEntry]) {
+pub(super) fn apply_container_env(
+    c_map: &mut Map<String, Value>,
+    environments: &[ContainerEnvEntry],
+) {
     let mut env_list = Vec::new();
     let mut env_from_list = Vec::new();
 
@@ -340,7 +343,10 @@ pub(super) fn apply_container_env(c_map: &mut Map<String, Value>, environments: 
     }
 }
 
-pub(super) fn apply_container_resources(c_map: &mut Map<String, Value>, res: &ContainerResourcesValues) {
+pub(super) fn apply_container_resources(
+    c_map: &mut Map<String, Value>,
+    res: &ContainerResourcesValues,
+) {
     let mut requests = Map::new();
     set_or_remove_trimmed_str(&mut requests, "cpu", &res.cpu_request);
     set_or_remove_trimmed_str(&mut requests, "memory", &res.memory_request);
@@ -364,7 +370,10 @@ pub(super) fn apply_container_resources(c_map: &mut Map<String, Value>, res: &Co
     }
 }
 
-pub(super) fn apply_container_form(existing: Option<&Map<String, Value>>, c: &ContainerFormValues) -> Value {
+pub(super) fn apply_container_form(
+    existing: Option<&Map<String, Value>>,
+    c: &ContainerFormValues,
+) -> Value {
     let mut c_map = existing.cloned().unwrap_or_default();
     set_or_remove_trimmed_str(&mut c_map, "name", &c.name);
     set_or_remove_trimmed_str(&mut c_map, "image", &c.image);

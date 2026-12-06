@@ -1,16 +1,13 @@
-
 use gpui::{
-    AnyElement, ElementId, FontWeight, InteractiveElement,
-    IntoElement, MouseButton, SharedString,
-    StatefulInteractiveElement, Styled, div,
-    prelude::*, px,
+    AnyElement, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 
+use super::*;
 use crate::components::tooltip::TextTooltip;
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
-use super::*;
 
 pub fn render_table_toolbar(
     table_id: &str,

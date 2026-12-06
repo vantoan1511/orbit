@@ -1,11 +1,9 @@
 use std::cmp::Ordering;
 
-use gpui::{
-    Font, FontWeight, Rgba, Styled, px,
-};
+use gpui::{Font, FontWeight, Rgba, Styled, px};
 
-use crate::theme::OrbitTheme;
 use super::*;
+use crate::theme::OrbitTheme;
 
 pub fn sort_rows_stable<T, F>(rows: &mut [T], sort: Option<&SortState>, mut cmp_by_col: F)
 where

@@ -1,15 +1,13 @@
-
 use gpui::{
-    Anchor, AnyElement, Context, FontWeight, MouseButton, Window, anchored, deferred, div, point, prelude::*, px,
+    Anchor, AnyElement, Context, FontWeight, MouseButton, Window, anchored, deferred, div, point,
+    prelude::*, px,
 };
 use lucide_icons::Icon;
 
-use crate::components::{
-    TITLEBAR_CONTROL_HEIGHT, TextTooltip,
-};
+use super::super::*;
+use crate::components::{TITLEBAR_CONTROL_HEIGHT, TextTooltip};
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
-use super::super::*;
 
 impl OrbitShell {
     pub(crate) fn render_anchored_dropdown(menu: AnyElement) -> AnyElement {
@@ -232,10 +230,7 @@ impl OrbitShell {
             .occlude()
             .tooltip(|_window, cx| {
                 cx.new(|_| {
-                    TextTooltip::new(format!(
-                        "Command Palette ({})",
-                        primary_shortcut_label("K")
-                    ))
+                    TextTooltip::new(format!("Command Palette ({})", primary_shortcut_label("K")))
                 })
                 .into()
             })

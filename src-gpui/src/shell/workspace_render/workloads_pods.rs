@@ -1,12 +1,8 @@
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div,
-    prelude::*,
+    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div, prelude::*,
 };
 
-use crate::components::{
-    ResourceDrawerTabId, ResourceDrawerTarget,
-    extract_ports_from_pod,
-};
+use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget, extract_ports_from_pod};
 use crate::navigation::WorkspaceView;
 use crate::state::WorkloadActionKind;
 use crate::theme::OrbitTheme;

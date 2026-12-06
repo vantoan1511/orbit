@@ -1,4 +1,3 @@
-
 use orbit_core::kubernetes::workloads_overview::WorkloadsOverviewSnapshot;
 
 use super::*;

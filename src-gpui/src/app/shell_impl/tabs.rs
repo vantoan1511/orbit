@@ -1,21 +1,12 @@
+use gpui::{AnyElement, Context, Window, div, prelude::*};
 
-use gpui::{
-    AnyElement, Context, Window, div, prelude::*,
-};
-
-use crate::components::{
-    ConfirmDialogCallbacks,
-    ConfirmDialogState, render_confirm_dialog,
-};
-use crate::navigation::{
-    EditTabTarget,
-    WorkspaceTab, WorkspaceView,
-};
+use super::super::*;
+use crate::components::{ConfirmDialogCallbacks, ConfirmDialogState, render_confirm_dialog};
+use crate::navigation::{EditTabTarget, WorkspaceTab, WorkspaceView};
 use crate::shell::coordinator::*;
 use crate::shell::dialog::ActiveShellDialog;
 use crate::state::ClusterBridgeCommand;
 use crate::theme::OrbitTheme;
-use super::super::*;
 
 impl OrbitShell {
     pub(crate) fn dispatch_command(&self, cmd: ClusterBridgeCommand) {
@@ -72,15 +63,26 @@ impl OrbitShell {
         self.persist_tabs();
     }
 
-    pub(crate) fn activate_tab(&mut self, tab: impl Into<navigation::WorkspaceTab>, cx: &mut Context<Self>) {
+    pub(crate) fn activate_tab(
+        &mut self,
+        tab: impl Into<navigation::WorkspaceTab>,
+        cx: &mut Context<Self>,
+    ) {
         let prev_view = self.sidebar.active_view;
         self.tabs.set_active_tab(tab);
         self.sync_active_tab_view(prev_view);
         cx.notify();
     }
 
-    pub(crate) fn close_tab(&mut self, tab: impl Into<navigation::WorkspaceTab>, cx: &mut Context<Self>) {
-        self.request_close_tabs_action(views::edit::PendingCloseTabsAction::CloseSingle(tab.into()), cx);
+    pub(crate) fn close_tab(
+        &mut self,
+        tab: impl Into<navigation::WorkspaceTab>,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_close_tabs_action(
+            views::edit::PendingCloseTabsAction::CloseSingle(tab.into()),
+            cx,
+        );
     }
 
     pub(crate) fn close_other_tabs(
@@ -88,7 +90,10 @@ impl OrbitShell {
         tab: impl Into<navigation::WorkspaceTab>,
         cx: &mut Context<Self>,
     ) {
-        self.request_close_tabs_action(views::edit::PendingCloseTabsAction::CloseOthers(tab.into()), cx);
+        self.request_close_tabs_action(
+            views::edit::PendingCloseTabsAction::CloseOthers(tab.into()),
+            cx,
+        );
     }
 
     pub(crate) fn close_tabs_to_right(
@@ -96,7 +101,10 @@ impl OrbitShell {
         tab: impl Into<navigation::WorkspaceTab>,
         cx: &mut Context<Self>,
     ) {
-        self.request_close_tabs_action(views::edit::PendingCloseTabsAction::CloseRight(tab.into()), cx);
+        self.request_close_tabs_action(
+            views::edit::PendingCloseTabsAction::CloseRight(tab.into()),
+            cx,
+        );
     }
 
     pub(crate) fn close_all_tabs(&mut self, cx: &mut Context<Self>) {
@@ -493,7 +501,10 @@ impl OrbitShell {
         )
     }
 
-    pub(crate) fn render_pending_edit_close_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_pending_edit_close_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let (_, dialog) = self.pending_edit_close.as_ref()?;
         Some(self.render_confirm_dialog_overlay(
             ActiveShellDialog::PendingEditClose,
@@ -503,7 +514,10 @@ impl OrbitShell {
         ))
     }
 
-    pub(crate) fn render_stop_all_port_forwards_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_stop_all_port_forwards_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let dialog = self.pending_stop_all_port_forwards.as_ref()?;
         Some(self.render_confirm_dialog_overlay(
             ActiveShellDialog::StopAllPortForwards,

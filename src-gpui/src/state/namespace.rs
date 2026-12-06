@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::components::data_table::DataTableState;
+use crate::navigation::WorkspaceView;
 use orbit_core::config::{OrbitConfig, SelectedNamespacesByViewMap};
 use orbit_core::kubernetes::models::NamespaceInfo;
 use orbit_core::kubernetes::watchers::WatchUpdate;
-use crate::components::data_table::DataTableState;
-use crate::navigation::WorkspaceView;
 
 use super::*;
 
@@ -136,7 +136,8 @@ impl NamespaceFilterState {
     }
 
     fn prune_selected_for_cluster(&mut self, cluster_id: &str) -> Vec<(String, Vec<String>)> {
-        let valid_names: HashSet<&str> = self.namespaces.iter().map(|ns| ns.name.as_str()).collect();
+        let valid_names: HashSet<&str> =
+            self.namespaces.iter().map(|ns| ns.name.as_str()).collect();
         let Some(views) = self.selected_by_view.get_mut(cluster_id) else {
             return Vec::new();
         };

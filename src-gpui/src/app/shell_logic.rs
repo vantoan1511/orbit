@@ -1,22 +1,15 @@
-
-use gpui::{
-    App, Rgba, Window, };
+use gpui::{App, Rgba, Window};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::ClusterInfo;
 use tokio::sync::mpsc;
 
-use crate::components::{
-    ContextMenuEntry,
-    parse_hex_color,
-};
+use crate::components::{ContextMenuEntry, parse_hex_color};
 use crate::navigation::{
-    self, ACTIVITY_BAR_WIDTH, SidebarLayoutState,
-    WorkspaceTab, WorkspaceView,
+    self, ACTIVITY_BAR_WIDTH, SidebarLayoutState, WorkspaceTab, WorkspaceView,
 };
 use crate::shell::coordinator::*;
 use crate::state::{
-    ClusterBridgeEvent,
-    ClusterConnectionState, ClusterSwitcherState, NamespaceFilterState,
+    ClusterBridgeEvent, ClusterConnectionState, ClusterSwitcherState, NamespaceFilterState,
     NamespaceLoadStatus,
 };
 use crate::theme::{OrbitTheme, sync_native_titlebar_appearance};

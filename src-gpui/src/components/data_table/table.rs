@@ -2,22 +2,19 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::component::table::{
-    Column as KitColumn, DataTable as KitDataTable, TableState,
-};
+use gpui::component::table::{Column as KitColumn, DataTable as KitDataTable, TableState};
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Entity, InteractiveElement,
-    IntoElement, MouseButton, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, div,
-    prelude::*, px, uniform_list,
+    AnyElement, App, ClickEvent, ElementId, Entity, InteractiveElement, IntoElement, MouseButton,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    uniform_list,
 };
 use lucide_icons::Icon;
 
+use super::*;
 use crate::components::checkbox::CheckboxProps;
 use crate::components::tooltip::TextTooltip;
 use crate::icons::render_icon;
 use crate::theme::OrbitTheme;
-use super::*;
 
 #[allow(clippy::too_many_arguments)]
 pub fn render_enhanced_data_table<K, C>(

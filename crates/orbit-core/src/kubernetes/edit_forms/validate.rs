@@ -1,4 +1,3 @@
-
 use super::*;
 
 pub fn validate_edit_form(form: &EditFormModel) -> Option<String> {

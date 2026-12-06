@@ -1,17 +1,14 @@
-
 use gpui::{
-    AnyElement, FontWeight, InteractiveElement,
-    IntoElement, SharedString,
-    StatefulInteractiveElement, Styled, div,
-    prelude::*, px,
+    AnyElement, FontWeight, InteractiveElement, IntoElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::config::ALLOWED_TABLE_PAGE_SIZES;
 
+use super::*;
 use crate::components::tooltip::TextTooltip;
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
-use super::*;
 
 pub fn render_table_paginator(
     table_id: &str,

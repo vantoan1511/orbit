@@ -1,4 +1,4 @@
-﻿use std::sync::Arc;
+use std::sync::Arc;
 
 use orbit_core::kubernetes::configmaps::fetch_configmaps;
 use orbit_core::kubernetes::events::fetch_events;
@@ -12,16 +12,12 @@ use orbit_core::kubernetes::policies::{
 };
 use orbit_core::kubernetes::secrets::fetch_secrets;
 use orbit_core::kubernetes::services::fetch_services;
-use orbit_core::kubernetes::storage::{
-    fetch_pvcs, fetch_pvs, fetch_storage_classes,
-};
+use orbit_core::kubernetes::storage::{fetch_pvcs, fetch_pvs, fetch_storage_classes};
 use orbit_core::kubernetes::storage_overview::fetch_storage_overview;
 use tokio::sync::{RwLock, mpsc};
 
-use crate::state::{
-    ClusterBridgeCommand, ClusterBridgeEvent,
-};
 use super::super::*;
+use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
 
 pub(super) async fn handle(
     cmd: ClusterBridgeCommand,

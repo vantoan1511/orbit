@@ -1,16 +1,9 @@
+use gpui::{AnyElement, Context, PathPromptOptions, Window};
 
-use gpui::{
-    AnyElement, Context, PathPromptOptions, Window, };
-
-use crate::components::{
-    AddClusterInputs,
-    AddClusterModalCallbacks, render_add_cluster_modal,
-};
-use crate::state::{
-    AddClusterFieldId, ClusterBridgeCommand,
-};
-use crate::theme::OrbitTheme;
 use super::super::*;
+use crate::components::{AddClusterInputs, AddClusterModalCallbacks, render_add_cluster_modal};
+use crate::state::{AddClusterFieldId, ClusterBridgeCommand};
+use crate::theme::OrbitTheme;
 
 impl OrbitShell {
     pub(crate) fn open_add_cluster_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -150,7 +143,10 @@ impl OrbitShell {
         }
     }
 
-    pub(crate) fn render_add_cluster_modal_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_add_cluster_modal_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.add_cluster.is_open {
             return None;
         }

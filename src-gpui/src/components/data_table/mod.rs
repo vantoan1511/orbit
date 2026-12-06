@@ -1,6 +1,4 @@
-
 use orbit_core::config::{MAX_TABLE_COLUMN_WIDTH, MIN_TABLE_COLUMN_WIDTH};
-
 
 pub const TABLE_HEADER_HEIGHT: f32 = 32.0;
 pub const TABLE_ROW_HEIGHT: f32 = 36.0;

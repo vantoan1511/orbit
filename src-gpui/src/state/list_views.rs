@@ -1,13 +1,11 @@
-
-use orbit_core::kubernetes::models::{
-    ConfigMapInfo, CronJobInfo, DaemonSetInfo, DeploymentInfo, HpaInfo,
-    IngressInfo, JobInfo, NodeInfo, PersistentVolumeClaimInfo, PersistentVolumeInfo,
-    PodInfo, PodMetricItem, PolicyInfo, ReplicaSetInfo, SecretInfo, StatefulSetInfo,
-    StorageClassInfo,
-};
-use orbit_core::kubernetes::watchers::WatchUpdate;
 use crate::components::data_table::DataTableState;
 use crate::navigation::WorkspaceView;
+use orbit_core::kubernetes::models::{
+    ConfigMapInfo, CronJobInfo, DaemonSetInfo, DeploymentInfo, HpaInfo, IngressInfo, JobInfo,
+    NodeInfo, PersistentVolumeClaimInfo, PersistentVolumeInfo, PodInfo, PodMetricItem, PolicyInfo,
+    ReplicaSetInfo, SecretInfo, StatefulSetInfo, StorageClassInfo,
+};
+use orbit_core::kubernetes::watchers::WatchUpdate;
 
 use super::*;
 

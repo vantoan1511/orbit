@@ -1,15 +1,10 @@
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div,
-    prelude::*,
+    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div, prelude::*,
 };
 
-use crate::components::{
-    ResourceDrawerTabId, ResourceDrawerTarget,
-};
+use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
 use crate::navigation::WorkspaceView;
-use crate::state::{
-    ClusterConnectionState, PortForwardKindFilter,
-};
+use crate::state::{ClusterConnectionState, PortForwardKindFilter};
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
@@ -357,7 +352,8 @@ impl OrbitShell {
                                 );
                             });
                         };
-                        let entries = views::network_policies::build_network_policy_context_menu_entries(
+                        let entries =
+                            views::network_policies::build_network_policy_context_menu_entries(
                                 policy,
                                 copy_name,
                                 filter_ns,

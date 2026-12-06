@@ -1,7 +1,6 @@
-
+use crate::components::data_table::DataTableState;
 use orbit_core::kubernetes::models::PolicyInfo;
 use orbit_core::kubernetes::watchers::WatchUpdate;
-use crate::components::data_table::DataTableState;
 
 use super::*;
 

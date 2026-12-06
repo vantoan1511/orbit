@@ -1,7 +1,4 @@
-
-use orbit_core::kubernetes::models::{
-    ClusterInfo, UserProfileInfo,
-};
+use orbit_core::kubernetes::models::{ClusterInfo, UserProfileInfo};
 
 use super::*;
 

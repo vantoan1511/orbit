@@ -3,9 +3,7 @@ use gpui::{
     prelude::*, px,
 };
 
-use crate::components::{
-    ResourceDrawerTabId, ResourceDrawerTarget,
-};
+use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
 use crate::navigation::WorkspaceView;
 use crate::state::EventTypeFilter;
 use crate::theme::{OrbitTheme, apply_text_step};

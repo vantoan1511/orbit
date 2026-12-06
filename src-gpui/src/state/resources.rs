@@ -1,6 +1,5 @@
-
-use orbit_core::config::OrbitConfig;
 use crate::navigation::WorkspaceView;
+use orbit_core::config::OrbitConfig;
 
 use super::*;
 

@@ -1,4 +1,3 @@
-
 use orbit_core::config::OrbitConfig;
 
 pub fn gpui_exit_code_for_window_open(open_failed: bool) -> std::process::ExitCode {

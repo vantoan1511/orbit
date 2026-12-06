@@ -1,5 +1,5 @@
-﻿use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use super::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use serde_json::json;
 
 #[test]
@@ -394,8 +394,8 @@ fn test_strip_generated_fields_hides_server_metadata_and_status_while_merge_rest
         );
     }
 
-    let edited = parse_resource_yaml(&editable_yaml.replace("k: v1", "k: v2"))
-        .expect("parse edited yaml");
+    let edited =
+        parse_resource_yaml(&editable_yaml.replace("k: v1", "k: v2")).expect("parse edited yaml");
     let merged = merge_preserved_server_fields(&edited, &full);
     assert_eq!(merged["data"]["k"], "v2");
     assert_eq!(merged["metadata"]["resourceVersion"], "42");

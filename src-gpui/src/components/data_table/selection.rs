@@ -1,15 +1,11 @@
-
 use gpui::component::table::Column as KitColumn;
 use gpui::{
-    AnyElement, ElementId, InteractiveElement,
-    IntoElement, MouseButton,
-    StatefulInteractiveElement, Styled, div,
-    prelude::*, px,
+    AnyElement, ElementId, InteractiveElement, IntoElement, MouseButton,
+    StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 
-use crate::components::checkbox::{CheckboxProps, render_checkbox};
 use super::*;
-
+use crate::components::checkbox::{CheckboxProps, render_checkbox};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionHeaderState {

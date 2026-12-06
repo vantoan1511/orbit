@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::navigation::{
+    EditTabTarget, LogsTabTarget, SidebarCategory, WorkspaceTab, WorkspaceView,
+};
 use gpui::ScrollHandle;
 use orbit_core::config::OrbitConfig;
-use crate::navigation::{EditTabTarget, LogsTabTarget, SidebarCategory, WorkspaceTab, WorkspaceView};
 
 use super::*;
 
@@ -209,7 +211,11 @@ impl WorkspaceTabsState {
     pub fn strip_ephemeral_tabs(&mut self) {
         for cluster in self.by_cluster.values_mut() {
             cluster.open_tabs.retain(|t| !t.is_ephemeral());
-            if cluster.active_tab.as_ref().is_some_and(WorkspaceTab::is_ephemeral) {
+            if cluster
+                .active_tab
+                .as_ref()
+                .is_some_and(WorkspaceTab::is_ephemeral)
+            {
                 cluster.active_tab = cluster.open_tabs.first().cloned();
             }
         }

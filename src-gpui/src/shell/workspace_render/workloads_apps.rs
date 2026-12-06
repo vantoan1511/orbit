@@ -1,6 +1,5 @@
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div,
-    prelude::*,
+    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div, prelude::*,
 };
 
 use crate::components::{
@@ -203,10 +202,8 @@ impl OrbitShell {
                                 );
                             });
                         };
-                        let copy_image = make_copy_image_callback(
-                            ctx_entity.clone(),
-                            deployment.images.clone(),
-                        );
+                        let copy_image =
+                            make_copy_image_callback(ctx_entity.clone(), deployment.images.clone());
                         let entries = views::deployments::build_deployment_context_menu_entries(
                             deployment,
                             copy_name,

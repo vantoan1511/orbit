@@ -1,11 +1,8 @@
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div,
-    prelude::*,
+    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div, prelude::*,
 };
 
-use crate::components::{
-    ResourceDrawerTabId, ResourceDrawerTarget,
-};
+use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
 use crate::navigation::WorkspaceView;
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
@@ -119,7 +116,8 @@ impl OrbitShell {
                                 );
                             });
                         };
-                        let entries = views::persistent_volumes::build_persistent_volume_context_menu_entries(
+                        let entries =
+                            views::persistent_volumes::build_persistent_volume_context_menu_entries(
                                 pv,
                                 copy_name,
                                 refresh_cb,
@@ -465,7 +463,8 @@ impl OrbitShell {
                                 );
                             });
                         };
-                        let entries = views::storage_classes::build_storage_class_context_menu_entries(
+                        let entries =
+                            views::storage_classes::build_storage_class_context_menu_entries(
                                 copy_name,
                                 refresh_cb,
                                 view_details,

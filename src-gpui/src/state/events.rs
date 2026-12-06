@@ -1,7 +1,6 @@
-
+use crate::components::data_table::DataTableState;
 use orbit_core::kubernetes::models::EventInfo;
 use orbit_core::kubernetes::watchers::WatchUpdate;
-use crate::components::data_table::DataTableState;
 
 use super::*;
 

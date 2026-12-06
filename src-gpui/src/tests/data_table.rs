@@ -1,14 +1,12 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use gpui::component::table::{
-    ColumnSort, TableDelegate, TableState,
-};
+use gpui::component::table::{ColumnSort, TableDelegate, TableState};
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 use lucide_icons::Icon;
 
-use crate::theme::OrbitTheme;
 use super::*;
+use crate::theme::OrbitTheme;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SamplePodRow {

@@ -3,10 +3,8 @@ use std::collections::HashMap;
 use orbit_core::kubernetes::logs::LogStreamMessage;
 use tokio::sync::mpsc;
 
-use crate::state::{
-    ClusterBridgeEvent, LogLineChunk,
-};
 use super::*;
+use crate::state::{ClusterBridgeEvent, LogLineChunk};
 
 pub(super) fn push_log_chunk(
     pending: &mut Vec<LogLineChunk>,

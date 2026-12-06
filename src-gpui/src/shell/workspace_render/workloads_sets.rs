@@ -1,11 +1,8 @@
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div,
-    prelude::*,
+    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div, prelude::*,
 };
 
-use crate::components::{
-    ResourceDrawerTabId, ResourceDrawerTarget, extract_ports_from_replicaset,
-};
+use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget, extract_ports_from_replicaset};
 use crate::navigation::WorkspaceView;
 use crate::state::WorkloadActionKind;
 use crate::theme::OrbitTheme;
@@ -185,10 +182,8 @@ impl OrbitShell {
                                 );
                             });
                         };
-                        let copy_image = make_copy_image_callback(
-                            ctx_entity.clone(),
-                            replicaset.images.clone(),
-                        );
+                        let copy_image =
+                            make_copy_image_callback(ctx_entity.clone(), replicaset.images.clone());
                         let entries = views::replicasets::build_replicaset_context_menu_entries(
                             replicaset,
                             copy_name,
@@ -399,10 +394,8 @@ impl OrbitShell {
                                 );
                             });
                         };
-                        let copy_image = make_copy_image_callback(
-                            ctx_entity.clone(),
-                            daemonset.images.clone(),
-                        );
+                        let copy_image =
+                            make_copy_image_callback(ctx_entity.clone(), daemonset.images.clone());
                         let entries = views::daemonsets::build_daemonset_context_menu_entries(
                             daemonset,
                             copy_name,

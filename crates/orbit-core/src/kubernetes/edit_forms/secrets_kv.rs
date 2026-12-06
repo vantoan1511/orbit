@@ -47,7 +47,11 @@ pub(super) fn kv_entries_to_map(entries: &[KeyValueEntry]) -> Map<String, Value>
     map
 }
 
-pub(super) fn set_or_remove_map_field(target: &mut Map<String, Value>, field: &str, map: Map<String, Value>) {
+pub(super) fn set_or_remove_map_field(
+    target: &mut Map<String, Value>,
+    field: &str,
+    map: Map<String, Value>,
+) {
     if map.is_empty() {
         target.remove(field);
     } else {
@@ -143,7 +147,11 @@ pub(super) fn extract_pv_claim_ref_summary(spec: Option<&Map<String, Value>>) ->
     }
 }
 
-pub(super) fn int_or_default_str(map: Option<&Map<String, Value>>, key: &str, default: &str) -> String {
+pub(super) fn int_or_default_str(
+    map: Option<&Map<String, Value>>,
+    key: &str,
+    default: &str,
+) -> String {
     map.and_then(|m| m.get(key))
         .and_then(|v| {
             v.as_i64()
@@ -166,7 +174,11 @@ pub(super) fn str_or_default(map: Option<&Map<String, Value>>, key: &str, defaul
         .to_string()
 }
 
-pub(super) fn int_or_str_quantity(map: Option<&Map<String, Value>>, key: &str, default: &str) -> String {
+pub(super) fn int_or_str_quantity(
+    map: Option<&Map<String, Value>>,
+    key: &str,
+    default: &str,
+) -> String {
     map.and_then(|m| m.get(key))
         .map(value_as_string)
         .filter(|s| !s.is_empty())

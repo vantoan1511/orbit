@@ -1,5 +1,3 @@
-
-
 pub(super) fn resolve_storage_multiplier(raw_suffix: &str) -> Option<f64> {
     if raw_suffix.is_empty() {
         return Some(1.0);

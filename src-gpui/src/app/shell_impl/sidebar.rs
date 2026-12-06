@@ -1,20 +1,12 @@
-
-use gpui::{
-    AnyElement, Context, CursorStyle, FontWeight, MouseButton, div, prelude::*, px,
-};
+use gpui::{AnyElement, Context, CursorStyle, FontWeight, MouseButton, div, prelude::*, px};
 use lucide_icons::Icon;
 
-use crate::components::{
-    ActiveShellDrawer, TextTooltip,
-    notifications_tooltip,
-};
+use super::super::*;
+use crate::components::{ActiveShellDrawer, TextTooltip, notifications_tooltip};
 use crate::icons::{render_icon, theme_mode_icon, theme_mode_tooltip};
-use crate::navigation::{
-    ACTIVITY_BAR_WIDTH, SidebarCategory, WorkspaceView,
-};
+use crate::navigation::{ACTIVITY_BAR_WIDTH, SidebarCategory, WorkspaceView};
 use crate::state::ClusterConnectionState;
 use crate::theme::{OrbitTheme, apply_text_step};
-use super::super::*;
 
 impl OrbitShell {
     pub(crate) fn render_activity_bar(&self, cx: &mut Context<Self>) -> AnyElement {

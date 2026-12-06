@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod add_cluster_state;
+mod app;
 mod bridge;
 pub mod components;
 pub mod icons;
@@ -11,12 +12,11 @@ mod state;
 pub mod theme;
 pub mod views;
 mod watch_state;
-mod app;
 
-pub use app::*;
 pub(crate) use crate::components::{
     PortForwardModalState, ResourceDrawerState, WorkloadActionModalState,
 };
+pub use app::*;
 
 use gpui::{App, WindowAppearance, prelude::*};
 
@@ -30,44 +30,45 @@ fn main() -> std::process::ExitCode {
     gpui::application()
         .with_assets(gpui::assets::Assets)
         .run(move |cx: &mut App| {
-        gpui::init(cx);
-        views::edit::register_yaml_language_config(cx);
+            gpui::init(cx);
+            views::edit::register_yaml_language_config(cx);
 
-        if let Err(err) = crate::icons::register_lucide_font(cx) {
-            tracing::warn!(error = %err, "Failed to register embedded Lucide icon font");
-        }
+            if let Err(err) = crate::icons::register_lucide_font(cx) {
+                tracing::warn!(error = %err, "Failed to register embedded Lucide icon font");
+            }
 
-        cx.bind_keys([
-            gpui::KeyBinding::new("ctrl-k", OpenCommandPalette, None),
-            gpui::KeyBinding::new("cmd-k", OpenCommandPalette, None),
-            gpui::KeyBinding::new("ctrl-p", OpenCommandPalette, None),
-            gpui::KeyBinding::new("cmd-p", OpenCommandPalette, None),
-            gpui::KeyBinding::new("ctrl-b", ToggleSidebar, None),
-            gpui::KeyBinding::new("cmd-b", ToggleSidebar, None),
-        ]);
+            cx.bind_keys([
+                gpui::KeyBinding::new("ctrl-k", OpenCommandPalette, None),
+                gpui::KeyBinding::new("cmd-k", OpenCommandPalette, None),
+                gpui::KeyBinding::new("ctrl-p", OpenCommandPalette, None),
+                gpui::KeyBinding::new("cmd-p", OpenCommandPalette, None),
+                gpui::KeyBinding::new("ctrl-b", ToggleSidebar, None),
+                gpui::KeyBinding::new("cmd-b", ToggleSidebar, None),
+            ]);
 
-        cx.on_window_closed(|cx, _window_id| {
-            if cx.windows().is_empty() {
+            cx.on_window_closed(|cx, _window_id| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+
+            let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+            let bounds = OrbitShell::default_window_bounds(cx);
+            let options = OrbitShell::window_options_for_theme(bounds, &initial_theme);
+            let config_for_window = config.clone();
+
+            if let Err(err) = gpui::open_window(options, cx, move |window, cx| {
+                let resolved_theme =
+                    OrbitTheme::from_config(&config_for_window, window.appearance());
+                apply_theme(resolved_theme, window, cx);
+                cx.new(|cx| OrbitShell::new(&config_for_window, window, cx))
+            }) {
+                eprintln!("Failed to open Orbit GPUI window: {err}");
+                open_failed_for_run.store(true, std::sync::atomic::Ordering::SeqCst);
                 cx.quit();
             }
-        })
-        .detach();
-
-        let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
-        let bounds = OrbitShell::default_window_bounds(cx);
-        let options = OrbitShell::window_options_for_theme(bounds, &initial_theme);
-        let config_for_window = config.clone();
-
-        if let Err(err) = gpui::open_window(options, cx, move |window, cx| {
-            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
-            apply_theme(resolved_theme, window, cx);
-            cx.new(|cx| OrbitShell::new(&config_for_window, window, cx))
-        }) {
-            eprintln!("Failed to open Orbit GPUI window: {err}");
-            open_failed_for_run.store(true, std::sync::atomic::Ordering::SeqCst);
-            cx.quit();
-        }
-    });
+        });
 
     gpui_exit_code_for_window_open(open_failed.load(std::sync::atomic::Ordering::SeqCst))
 }

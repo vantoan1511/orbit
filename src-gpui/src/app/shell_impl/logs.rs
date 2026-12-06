@@ -1,20 +1,21 @@
-
-use gpui::{
-    AnyElement, App, ClipboardItem, Context, Window, div, prelude::*,
-};
+use gpui::{AnyElement, App, ClipboardItem, Context, Window, div, prelude::*};
 use orbit_core::kubernetes::logs::{format_logs_as_csv, format_logs_as_json};
 
+use super::super::*;
 use crate::components::NotificationSeverity;
 use crate::navigation::LogsTabTarget;
 use crate::shell::coordinator::*;
-use crate::state::{
-    ClusterBridgeCommand, TabDropPosition,
-};
+use crate::state::{ClusterBridgeCommand, TabDropPosition};
 use crate::theme::OrbitTheme;
-use super::super::*;
 
 impl OrbitShell {
-    pub(crate) fn open_logs_tab(&mut self, kind: &str, namespace: &str, name: &str, cx: &mut Context<Self>) {
+    pub(crate) fn open_logs_tab(
+        &mut self,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
         let cluster_id = self.active_cluster_id().map(str::to_string);
         if let Some(cmd) = open_logs_tab_in_state(
             &mut self.tabs,
@@ -30,7 +31,11 @@ impl OrbitShell {
         cx.notify();
     }
 
-    pub(crate) fn restart_log_stream_for_tab(&mut self, target: &LogsTabTarget, cx: &mut Context<Self>) {
+    pub(crate) fn restart_log_stream_for_tab(
+        &mut self,
+        target: &LogsTabTarget,
+        cx: &mut Context<Self>,
+    ) {
         let Some(cluster_id) = self.active_cluster_id().map(str::to_string) else {
             return;
         };
@@ -287,13 +292,21 @@ impl OrbitShell {
         }
     }
 
-    pub(crate) fn move_tab_left(&mut self, tab: impl Into<navigation::WorkspaceTab>, cx: &mut Context<Self>) {
+    pub(crate) fn move_tab_left(
+        &mut self,
+        tab: impl Into<navigation::WorkspaceTab>,
+        cx: &mut Context<Self>,
+    ) {
         self.tabs.move_tab_left(tab);
         self.persist_tabs();
         cx.notify();
     }
 
-    pub(crate) fn move_tab_right(&mut self, tab: impl Into<navigation::WorkspaceTab>, cx: &mut Context<Self>) {
+    pub(crate) fn move_tab_right(
+        &mut self,
+        tab: impl Into<navigation::WorkspaceTab>,
+        cx: &mut Context<Self>,
+    ) {
         self.tabs.move_tab_right(tab);
         self.persist_tabs();
         cx.notify();

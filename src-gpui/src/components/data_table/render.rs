@@ -1,17 +1,13 @@
-
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, InteractiveElement,
-    IntoElement, SharedString,
-    StatefulInteractiveElement, Styled, div,
-    prelude::*, px,
+    AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 
+use super::*;
 use crate::components::checkbox::CheckboxProps;
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
-use super::*;
-
 
 pub fn render_table_header(
     table_id: &str,

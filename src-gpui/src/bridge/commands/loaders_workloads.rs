@@ -1,22 +1,17 @@
 use std::sync::Arc;
 
-use orbit_core::kubernetes::batch::{
-    fetch_cronjobs, fetch_jobs,
-};
+use orbit_core::kubernetes::batch::{fetch_cronjobs, fetch_jobs};
 use orbit_core::kubernetes::manager::KubeManager;
 use orbit_core::kubernetes::namespaces::fetch_namespaces;
 use orbit_core::kubernetes::overview::fetch_cluster_overview;
 use orbit_core::kubernetes::workloads::{
-    fetch_daemonsets, fetch_deployments, fetch_pods,
-    fetch_replicasets, fetch_statefulsets,
+    fetch_daemonsets, fetch_deployments, fetch_pods, fetch_replicasets, fetch_statefulsets,
 };
 use orbit_core::kubernetes::workloads_overview::fetch_workloads_overview;
 use tokio::sync::{RwLock, mpsc};
 
-use crate::state::{
-    ClusterBridgeCommand, ClusterBridgeEvent,
-};
 use super::super::*;
+use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
 
 pub(super) async fn handle(
     cmd: ClusterBridgeCommand,

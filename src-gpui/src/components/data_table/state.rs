@@ -5,12 +5,11 @@ use gpui::component::table::TableState;
 use gpui::{Entity, Pixels, SharedString, UniformListScrollHandle, px};
 use lucide_icons::Icon;
 use orbit_core::config::{
-    ALLOWED_TABLE_PAGE_SIZES, DEFAULT_TABLE_PAGE_SIZE, PersistedClusterTableFilters, PersistedSortDirection,
-    PersistedTableConfig, PersistedTablePreferences,
+    ALLOWED_TABLE_PAGE_SIZES, DEFAULT_TABLE_PAGE_SIZE, PersistedClusterTableFilters,
+    PersistedSortDirection, PersistedTableConfig, PersistedTablePreferences,
 };
 
 use super::*;
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaginationMode {

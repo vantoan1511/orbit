@@ -1,21 +1,15 @@
+use gpui::{AnyElement, App, ClipboardItem, Context, Window};
 
-use gpui::{
-    AnyElement, App, ClipboardItem, Context, Window, };
-
+use super::super::*;
 use crate::components::{
-    PortForwardInputs, PortForwardModalCallbacks,
-    PortForwardModalField,
-    PortForwardModalState, PortForwardResourceOption,
-    extract_ports_from_deployment, extract_ports_from_pod, extract_ports_from_replicaset,
-    extract_ports_from_service, extract_ports_from_statefulset, render_port_forward_modal,
+    PortForwardInputs, PortForwardModalCallbacks, PortForwardModalField, PortForwardModalState,
+    PortForwardResourceOption, extract_ports_from_deployment, extract_ports_from_pod,
+    extract_ports_from_replicaset, extract_ports_from_service, extract_ports_from_statefulset,
+    render_port_forward_modal,
 };
 use crate::shell::coordinator::*;
-use crate::state::{
-    ClusterBridgeCommand,
-    ClusterConnectionState,
-};
+use crate::state::{ClusterBridgeCommand, ClusterConnectionState};
 use crate::theme::OrbitTheme;
-use super::super::*;
 
 impl OrbitShell {
     pub(crate) fn subscribe_port_forward_input(
@@ -149,7 +143,11 @@ impl OrbitShell {
         cx.notify();
     }
 
-    pub(crate) fn open_port_forward_create_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_port_forward_create_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let ClusterConnectionState::Connected { cluster_id, .. } = &self.state.connection_state
         else {
             return;
@@ -400,7 +398,10 @@ impl OrbitShell {
         cx.notify();
     }
 
-    pub(crate) fn render_port_forward_modal_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_port_forward_modal_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let modal = self.port_forward_modal.as_ref()?;
         let inputs = self.port_forward_inputs.as_ref()?;
         let theme = OrbitTheme::get(cx).clone();

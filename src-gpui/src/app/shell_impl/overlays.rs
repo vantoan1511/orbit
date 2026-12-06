@@ -1,26 +1,19 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::{
-    AnyElement, App, ClipboardItem, Context, FontWeight, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, App, ClipboardItem, Context, FontWeight, Window, div, prelude::*, px};
 
+use super::super::*;
 use crate::components::{
-    ActiveShellDrawer, CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteItem, NotificationDrawerCallbacks,
-    NotificationSeverity,
-    ProfileDrawerCallbacks, ResourceDrawerTabId,
-    TabBarCallbacks,
-    TabContextMenuCallbacks, build_command_palette_items,
+    ActiveShellDrawer, CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteItem,
+    NotificationDrawerCallbacks, NotificationSeverity, ProfileDrawerCallbacks, ResourceDrawerTabId,
+    TabBarCallbacks, TabContextMenuCallbacks, build_command_palette_items,
     build_tab_context_menu_entries, clear_text_input, focus_text_input,
-    render_command_palette_overlay, render_notification_drawer,
-    render_profile_drawer, render_workspace_tab_bar,
-    text_input_focus_handle,
+    render_command_palette_overlay, render_notification_drawer, render_profile_drawer,
+    render_workspace_tab_bar, text_input_focus_handle,
 };
-use crate::navigation::{
-    WorkspaceTab, WorkspaceView,
-};
+use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::state::ClusterConnectionState;
 use crate::theme::{OrbitTheme, apply_text_step};
-use super::super::*;
 
 impl OrbitShell {
     pub(crate) fn record_notification(
@@ -318,7 +311,12 @@ impl OrbitShell {
         ))
     }
 
-    pub(crate) fn apply_focus_target(&self, target: ShellFocusTarget, window: &mut Window, cx: &mut App) {
+    pub(crate) fn apply_focus_target(
+        &self,
+        target: ShellFocusTarget,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         match target {
             ShellFocusTarget::ShellRoot => self.focus_handle.focus(window, cx),
             ShellFocusTarget::PickerSearch => {
@@ -330,7 +328,11 @@ impl OrbitShell {
         }
     }
 
-    pub(crate) fn toggle_namespace_dropdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_namespace_dropdown(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         clear_text_input(&self.namespace_search_input, window, cx);
         self.resources.namespaces.toggle_dropdown();
         self.apply_focus_target(
@@ -352,7 +354,12 @@ impl OrbitShell {
         cx.notify();
     }
 
-    pub(crate) fn open_or_toggle_picker(&mut self, toggle: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_or_toggle_picker(
+        &mut self,
+        toggle: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let should_open = if toggle { !self.tabs.picker_open } else { true };
         self.dismiss_overlays();
         clear_text_input(&self.picker_search_input, window, cx);

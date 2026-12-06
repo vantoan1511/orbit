@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use orbit_core::kubernetes::port_forward::PersistedPortForward;
 use crate::components::data_table::DataTableState;
+use orbit_core::kubernetes::port_forward::PersistedPortForward;
 
 use super::*;
 

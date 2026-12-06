@@ -10,10 +10,8 @@ use orbit_core::kubernetes::workloads::{
 };
 use tokio::sync::{RwLock, mpsc};
 
-use crate::state::{
-    ClusterBridgeCommand, ClusterBridgeEvent, WorkloadActionKind,
-};
 use super::super::*;
+use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent, WorkloadActionKind};
 
 pub(super) async fn handle(
     cmd: ClusterBridgeCommand,

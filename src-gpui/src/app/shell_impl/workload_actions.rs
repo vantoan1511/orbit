@@ -1,18 +1,12 @@
+use gpui::{AnyElement, Context, Window};
 
-use gpui::{
-    AnyElement, Context, Window, };
-
+use super::super::*;
 use crate::components::{
-    OrbitActionToast,
-    WorkloadActionDialogState, WorkloadActionModalCallbacks,
+    OrbitActionToast, WorkloadActionDialogState, WorkloadActionModalCallbacks,
     render_workload_action_modal,
 };
-use crate::state::{
-    ClusterBridgeCommand,
-    WorkloadActionKind,
-};
+use crate::state::{ClusterBridgeCommand, WorkloadActionKind};
 use crate::theme::OrbitTheme;
-use super::super::*;
 
 impl OrbitShell {
     pub(crate) fn active_cluster_context_and_name(&self) -> Option<(String, String)> {
@@ -93,7 +87,12 @@ impl OrbitShell {
         cx.notify();
     }
 
-    pub(crate) fn trigger_cronjob_now(&mut self, namespace: &str, name: &str, cx: &mut Context<Self>) {
+    pub(crate) fn trigger_cronjob_now(
+        &mut self,
+        namespace: &str,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
         let Some(cluster_id) = self.state.active_cluster_id.clone() else {
             return;
         };
@@ -159,7 +158,11 @@ impl OrbitShell {
         cx.notify();
     }
 
-    pub(crate) fn sync_window_notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn sync_window_notifications(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use gpui::component::WindowExt as _;
 
         if window.root::<gpui::base::Root>().flatten().is_none() {
@@ -174,7 +177,10 @@ impl OrbitShell {
         }
     }
 
-    pub(crate) fn render_workload_action_modal_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_workload_action_modal_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.workload_action_modal.is_open() {
             return None;
         }

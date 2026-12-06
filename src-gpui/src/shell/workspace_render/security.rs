@@ -1,11 +1,8 @@
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div,
-    prelude::*,
+    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div, prelude::*,
 };
 
-use crate::components::{
-    ResourceDrawerTabId, ResourceDrawerTarget,
-};
+use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
 use crate::navigation::WorkspaceView;
 use crate::state::ResourceQuotaKindFilter;
 use crate::theme::OrbitTheme;
@@ -318,7 +315,8 @@ impl OrbitShell {
                                 );
                             });
                         };
-                        let entries = views::resource_quotas::build_resource_policy_context_menu_entries(
+                        let entries =
+                            views::resource_quotas::build_resource_policy_context_menu_entries(
                                 policy,
                                 copy_name,
                                 filter_ns,
@@ -515,7 +513,8 @@ impl OrbitShell {
                                 );
                             });
                         };
-                        let entries = views::admission_webhooks::build_admission_webhook_context_menu_entries(
+                        let entries =
+                            views::admission_webhooks::build_admission_webhook_context_menu_entries(
                                 copy_name,
                                 refresh_cb,
                                 view_details,
@@ -694,7 +693,8 @@ impl OrbitShell {
                                 );
                             });
                         };
-                        let entries = views::security_overview::build_security_policy_context_menu_entries(
+                        let entries =
+                            views::security_overview::build_security_policy_context_menu_entries(
                                 policy,
                                 copy_name,
                                 filter_ns,

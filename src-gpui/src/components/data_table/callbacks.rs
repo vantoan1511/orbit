@@ -3,9 +3,8 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, ClickEvent, MouseDownEvent, SharedString, Window};
 use lucide_icons::Icon;
 
-use crate::theme::OrbitTheme;
 use super::*;
-
+use crate::theme::OrbitTheme;
 
 pub type SortCallback = Rc<dyn Fn(SharedString, &ClickEvent, &mut Window, &mut App)>;
 pub type RowClickCallback = Rc<dyn Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App)>;

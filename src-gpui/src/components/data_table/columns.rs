@@ -1,7 +1,4 @@
-
-use gpui::component::table::{
-    Column as KitColumn, ColumnSort,
-};
+use gpui::component::table::{Column as KitColumn, ColumnSort};
 use gpui::{Pixels, SharedString, TextAlign, px};
 
 use super::*;

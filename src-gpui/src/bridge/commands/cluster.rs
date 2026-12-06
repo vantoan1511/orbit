@@ -4,10 +4,8 @@ use orbit_core::kubernetes::manager::KubeManager;
 use orbit_core::kubernetes::port_forward::stop_all_active_port_forwards;
 use tokio::sync::{RwLock, mpsc};
 
-use crate::state::{
-    ClusterBridgeCommand, ClusterBridgeEvent,
-};
 use super::super::*;
+use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
 
 pub(super) async fn handle(
     cmd: ClusterBridgeCommand,
@@ -107,10 +105,11 @@ pub(super) async fn handle(
             namespaces,
         } => {
             let mut guard = manager.write().await;
-            if let Err(err) = guard
-                .config
-                .set_selected_namespaces_for_cluster_view(&cluster_id, &view_id, namespaces)
-            {
+            if let Err(err) = guard.config.set_selected_namespaces_for_cluster_view(
+                &cluster_id,
+                &view_id,
+                namespaces,
+            ) {
                 tracing::warn!(
                     cluster_id = %cluster_id,
                     view_id = %view_id,

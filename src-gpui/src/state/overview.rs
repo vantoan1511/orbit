@@ -1,4 +1,3 @@
-
 use orbit_core::kubernetes::overview::ClusterOverviewSummary;
 
 use super::*;

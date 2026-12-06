@@ -1,18 +1,15 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui::component::table::{
-    Column as KitColumn, ColumnSort, TableDelegate, TableState,
-};
+use gpui::component::table::{Column as KitColumn, ColumnSort, TableDelegate, TableState};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, Pixels, SharedString, Styled, Window, div, prelude::*,
     px,
 };
 
+use super::*;
 use crate::components::checkbox::CheckboxProps;
 use crate::theme::OrbitTheme;
-use super::*;
-
 
 pub type KitSortCallback = Rc<dyn Fn(SharedString, Option<SortDirection>, &mut Window, &mut App)>;
 pub type RowKeyFn = Rc<dyn Fn(usize) -> String>;

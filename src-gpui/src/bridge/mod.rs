@@ -1,12 +1,10 @@
-﻿use std::sync::Arc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use orbit_core::kubernetes::manager::KubeManager;
 use tokio::sync::{RwLock, mpsc};
 
-use crate::state::{
-    ClusterBridgeCommand, ClusterBridgeEvent,
-};
+use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
 
 mod commands;
 mod log_stream;

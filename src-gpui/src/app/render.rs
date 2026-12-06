@@ -1,19 +1,17 @@
-
 use gpui::{
-    ClipboardItem, Context, FontWeight, KeyDownEvent, MouseButton, MouseMoveEvent, Window, div, prelude::*, px,
+    ClipboardItem, Context, FontWeight, KeyDownEvent, MouseButton, MouseMoveEvent, Window, div,
+    prelude::*, px,
 };
 
+use super::*;
 use crate::components::{
     TabPickerCallbacks, TitlebarSlots, clear_text_input, render_context_menu_overlay,
     render_custom_titlebar, render_tab_resource_picker_overlay, resolve_window_chrome_style,
 };
-use crate::navigation::{
-    WorkspaceTab, WorkspaceView,
-};
+use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::shell::coordinator::*;
 use crate::shell::dialog::ActiveShellDialog;
 use crate::theme::OrbitTheme;
-use super::*;
 
 impl Render for OrbitShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -182,7 +180,8 @@ impl Render for OrbitShell {
                         cx.notify();
                         return;
                     }
-                    let search_focused = this.log_tabs.get(&target).is_some_and(|s| s.search_focused);
+                    let search_focused =
+                        this.log_tabs.get(&target).is_some_and(|s| s.search_focused);
                     if let Some(shortcut) = views::logs::resolve_logs_selection_shortcut(
                         &key,
                         has_ctrl_or_cmd,

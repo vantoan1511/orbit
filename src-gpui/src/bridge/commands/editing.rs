@@ -4,10 +4,8 @@ use orbit_core::kubernetes::delete::format_target_label;
 use orbit_core::kubernetes::manager::KubeManager;
 use tokio::sync::{RwLock, mpsc};
 
-use crate::state::{
-    ClusterBridgeCommand, ClusterBridgeEvent,
-};
 use super::super::*;
+use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
 
 pub(super) async fn handle(
     cmd: ClusterBridgeCommand,

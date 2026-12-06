@@ -1,15 +1,10 @@
+use gpui::{Context, DismissEvent, Focusable, Pixels, Point, Window, div, prelude::*};
 
-use gpui::{
-    Context, DismissEvent, Focusable, Pixels, Point, Window, div, prelude::*,
-};
-
-use crate::components::{
-    ContextMenuEntry, build_popup_menu,
-};
+use super::super::*;
+use crate::components::{ContextMenuEntry, build_popup_menu};
 use crate::navigation::WorkspaceView;
 use crate::state::ClusterBridgeCommand;
 use crate::theme::OrbitTheme;
-use super::super::*;
 
 impl OrbitShell {
     pub(crate) fn open_context_menu(
@@ -22,7 +17,9 @@ impl OrbitShell {
         self.state.close_dropdown();
         self.resources.namespaces.close_dropdown();
         self.settings_dropdown.close();
-        let previous_focus = window.focused(cx).or_else(|| Some(self.focus_handle.clone()));
+        let previous_focus = window
+            .focused(cx)
+            .or_else(|| Some(self.focus_handle.clone()));
         let menu = build_popup_menu(&entries, previous_focus.clone(), window, cx);
         let menu_focus = menu.focus_handle(cx);
         let subscription =
@@ -472,9 +469,7 @@ impl OrbitShell {
             WorkspaceView::StatefulSets => {
                 Some(("statefulsets", &mut self.resources.statefulsets.table))
             }
-            WorkspaceView::DaemonSets => {
-                Some(("daemonsets", &mut self.resources.daemonsets.table))
-            }
+            WorkspaceView::DaemonSets => Some(("daemonsets", &mut self.resources.daemonsets.table)),
             WorkspaceView::ReplicaSets => {
                 Some(("replicasets", &mut self.resources.replicasets.table))
             }
@@ -498,13 +493,12 @@ impl OrbitShell {
                 "storage_classes",
                 &mut self.resources.list_views.storage_classes.table,
             )),
-            WorkspaceView::ConfigMaps => {
-                Some(("configmaps", &mut self.resources.configmaps.table))
-            }
+            WorkspaceView::ConfigMaps => Some(("configmaps", &mut self.resources.configmaps.table)),
             WorkspaceView::Secrets => Some(("secrets", &mut self.resources.secrets.table)),
-            WorkspaceView::SecurityOverview => {
-                Some(("security_overview", &mut self.resources.list_views.security_overview.table))
-            }
+            WorkspaceView::SecurityOverview => Some((
+                "security_overview",
+                &mut self.resources.list_views.security_overview.table,
+            )),
             WorkspaceView::NetworkPolicies => Some((
                 "network_policies",
                 &mut self.resources.network_policies.table,
@@ -600,15 +594,13 @@ impl OrbitShell {
                 match event {
                     TableEvent::ColumnWidthsChanged(widths) => {
                         let columns = table_entity.read(cx).delegate().columns.clone();
-                        let updated_cfg = shell
-                            .table_mut_for_view(view)
-                            .and_then(|(id, table)| {
-                                if table.apply_kit_column_widths(&columns, widths) {
-                                    Some((id, table.to_persisted_config()))
-                                } else {
-                                    None
-                                }
-                            });
+                        let updated_cfg = shell.table_mut_for_view(view).and_then(|(id, table)| {
+                            if table.apply_kit_column_widths(&columns, widths) {
+                                Some((id, table.to_persisted_config()))
+                            } else {
+                                None
+                            }
+                        });
                         if let Some((id, cfg)) = updated_cfg {
                             shell.persist_table_config(id, cfg);
                             cx.notify();

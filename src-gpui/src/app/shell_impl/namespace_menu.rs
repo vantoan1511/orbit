@@ -1,17 +1,12 @@
-
-use gpui::{
-    AnyElement, Context, FontWeight, MouseButton, div, prelude::*, px,
-};
+use gpui::{AnyElement, Context, FontWeight, MouseButton, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::config::OrbitConfig;
 
-use crate::components::{
-    TextInputProps, render_text_input,
-};
+use super::super::*;
+use crate::components::{TextInputProps, render_text_input};
 use crate::icons::render_icon;
 use crate::state::NamespaceLoadStatus;
 use crate::theme::{OrbitTheme, apply_text_step};
-use super::super::*;
 
 impl OrbitShell {
     pub(crate) fn render_namespace_search_input(
@@ -39,9 +34,12 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let control_hover = theme.surface.control_hover;
-        let is_all = self
-            .active_namespaced_view()
-            .is_none_or(|view| self.resources.namespaces.view_filter(view).is_all_namespaces());
+        let is_all = self.active_namespaced_view().is_none_or(|view| {
+            self.resources
+                .namespaces
+                .view_filter(view)
+                .is_all_namespaces()
+        });
 
         div()
             .id("namespace-option-all")
@@ -197,7 +195,11 @@ impl OrbitShell {
             .into_any_element()
     }
 
-    pub(crate) fn render_namespace_list_body(&self, theme: &OrbitTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_namespace_list_body(
+        &self,
+        theme: &OrbitTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let control_hover = theme.surface.control_hover;
         let filtered = self.resources.namespaces.filtered_namespaces();
         let mut list = div()
@@ -396,7 +398,11 @@ impl OrbitShell {
             .into_any_element()
     }
 
-    pub(crate) fn render_settings_workspace(&self, theme: &OrbitTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_settings_workspace(
+        &self,
+        theme: &OrbitTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let sidebar_status = if self.sidebar.is_collapsed {
             "Collapsed".to_string()
         } else {
