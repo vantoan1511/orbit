@@ -1,0 +1,314 @@
+
+use gpui::{
+    AnyElement, App, ClipboardItem, Context, Window, div, prelude::*,
+};
+use orbit_core::kubernetes::logs::{format_logs_as_csv, format_logs_as_json};
+
+use crate::components::NotificationSeverity;
+use crate::navigation::LogsTabTarget;
+use crate::shell::coordinator::*;
+use crate::state::{
+    ClusterBridgeCommand, TabDropPosition,
+};
+use crate::theme::OrbitTheme;
+use super::super::*;
+
+impl OrbitShell {
+    pub(crate) fn open_logs_tab(&mut self, kind: &str, namespace: &str, name: &str, cx: &mut Context<Self>) {
+        let cluster_id = self.active_cluster_id().map(str::to_string);
+        if let Some(cmd) = open_logs_tab_in_state(
+            &mut self.tabs,
+            &mut self.log_tabs,
+            &mut self.next_log_stream_id,
+            cluster_id.as_deref(),
+            kind,
+            namespace,
+            name,
+        ) {
+            self.dispatch_command(cmd);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn restart_log_stream_for_tab(&mut self, target: &LogsTabTarget, cx: &mut Context<Self>) {
+        let Some(cluster_id) = self.active_cluster_id().map(str::to_string) else {
+            return;
+        };
+        let Some(log_state) = self.log_tabs.get_mut(target) else {
+            return;
+        };
+        let prev_stream_id = log_state.stream_id;
+        let new_stream_id = self.next_log_stream_id;
+        self.next_log_stream_id = self.next_log_stream_id.saturating_add(1);
+        log_state.reset_for_restart(new_stream_id);
+        let cmd = ClusterBridgeCommand::StartLogStream {
+            cluster_id,
+            stream_id: new_stream_id,
+            namespace: target.namespace.clone(),
+            workload_kind: target.kind.clone(),
+            workload_name: target.name.clone(),
+            pod_filter: log_state.selected_pod.clone(),
+            container_filter: log_state.selected_container.clone(),
+            tail_lines: log_state.tail_lines,
+            include_unavailable_pods: log_state.include_unavailable_pods,
+        };
+        self.dispatch_command(ClusterBridgeCommand::StopLogStream {
+            stream_id: prev_stream_id,
+        });
+        self.dispatch_command(cmd);
+        cx.notify();
+    }
+
+    pub(crate) fn cleanup_closed_log_tabs(&mut self, closed: Vec<LogsTabTarget>) {
+        for cmd in cleanup_closed_log_tabs_in_state(&mut self.log_tabs, closed) {
+            self.dispatch_command(cmd);
+        }
+    }
+
+    pub(crate) fn export_logs(
+        &mut self,
+        target: LogsTabTarget,
+        format: views::logs::LogExportFormat,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(log_state) = self.log_tabs.get(&target) else {
+            return;
+        };
+        let rows = log_state.build_export_rows();
+        let (ext, payload_res) = match format {
+            views::logs::LogExportFormat::Json => (
+                "json",
+                format_logs_as_json(&rows).map_err(|e| format!("Failed to serialize JSON: {e}")),
+            ),
+            views::logs::LogExportFormat::Csv => ("csv", Ok(format_logs_as_csv(&rows))),
+        };
+        let payload = match payload_res {
+            Ok(p) => p,
+            Err(err) => {
+                self.record_notification(
+                    NotificationSeverity::Error,
+                    "Export Logs Failed",
+                    err.clone(),
+                );
+                self.action_toast.show_error("Export Logs Failed", err);
+                cx.notify();
+                return;
+            }
+        };
+
+        let suggested_name = format!("{}-logs.{ext}", target.name);
+        let directory = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        let rx = cx.prompt_for_new_path(&directory, Some(&suggested_name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = rx.await else {
+                return;
+            };
+            let write_res = cx
+                .background_executor()
+                .spawn(async move { std::fs::write(&path, payload).map(|()| path) })
+                .await;
+            let _ = this.update(cx, |shell, cx| {
+                match write_res {
+                    Ok(saved_path) => {
+                        let msg = format!("Saved to {}", saved_path.display());
+                        shell.record_notification(
+                            NotificationSeverity::Success,
+                            "Logs Exported",
+                            msg.clone(),
+                        );
+                        shell.action_toast.show_success("Logs Exported", msg);
+                    }
+                    Err(err) => {
+                        let msg = format!("Failed to write file: {err}");
+                        shell.record_notification(
+                            NotificationSeverity::Error,
+                            "Export Logs Failed",
+                            msg.clone(),
+                        );
+                        shell.action_toast.show_error("Export Logs Failed", msg);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn copy_logs_for_tab(&mut self, target: &LogsTabTarget, cx: &mut Context<Self>) {
+        if let Some(s) = self.log_tabs.get(target) {
+            let text = s.copy_text();
+            if !text.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.action_toast
+                    .show_success("Copied Logs", "Copied log lines to clipboard");
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn render_logs_tab_content(
+        &mut self,
+        target: &LogsTabTarget,
+        theme: &OrbitTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let search_focus = self.log_search_focus.clone();
+        let make_cb = |f: fn(&mut Self, &LogsTabTarget, &mut Window, &mut Context<Self>)| {
+            let entity = cx.entity().clone();
+            let target = target.clone();
+            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                entity.update(cx, |shell, cx| f(shell, &target, window, cx));
+            })
+        };
+
+        let callbacks = views::logs::LogViewerCallbacks {
+            on_cycle_pod: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.cycle_pod();
+                }
+                shell.restart_log_stream_for_tab(target, cx);
+            }),
+            on_cycle_container: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.cycle_container();
+                }
+                shell.restart_log_stream_for_tab(target, cx);
+            }),
+            on_toggle_include_unavailable: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.include_unavailable_pods = !s.include_unavailable_pods;
+                }
+                shell.restart_log_stream_for_tab(target, cx);
+            }),
+            on_cycle_tail_lines: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.cycle_tail_lines();
+                }
+                shell.restart_log_stream_for_tab(target, cx);
+            }),
+            on_focus_search: make_cb(|shell, target, window, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.search_focused = true;
+                }
+                shell.log_search_focus.focus(window, cx);
+                cx.notify();
+            }),
+            on_clear_search: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.set_search_query(String::new());
+                }
+                cx.notify();
+            }),
+            on_prev_match: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.prev_match();
+                }
+                cx.notify();
+            }),
+            on_next_match: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.next_match();
+                }
+                cx.notify();
+            }),
+            on_toggle_pause: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.toggle_pause();
+                }
+                cx.notify();
+            }),
+            on_toggle_follow: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.toggle_follow();
+                }
+                cx.notify();
+            }),
+            on_toggle_wrap: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.toggle_wrap();
+                }
+                cx.notify();
+            }),
+            on_copy: make_cb(|shell, target, _w, cx| {
+                shell.copy_logs_for_tab(target, cx);
+            }),
+            on_export: {
+                let entity = cx.entity().clone();
+                let target = target.clone();
+                std::rc::Rc::new(move |format, _w, cx| {
+                    entity.update(cx, |shell, cx| {
+                        shell.export_logs(target.clone(), format, cx);
+                    });
+                })
+            },
+            on_line_mouse_down: {
+                let entity = cx.entity().clone();
+                let target = target.clone();
+                std::rc::Rc::new(move |visible_idx, shift, window, cx| {
+                    entity.update(cx, |shell, cx| {
+                        if let Some(s) = shell.log_tabs.get_mut(&target) {
+                            s.search_focused = false;
+                            s.select_line(visible_idx, shift);
+                            s.is_dragging_selection = true;
+                        }
+                        shell.focus_handle.focus(window, cx);
+                        cx.notify();
+                    });
+                })
+            },
+            on_line_mouse_move: {
+                let entity = cx.entity().clone();
+                let target = target.clone();
+                std::rc::Rc::new(move |visible_idx, _w, cx| {
+                    entity.update(cx, |shell, cx| {
+                        if let Some(s) = shell.log_tabs.get_mut(&target)
+                            && s.is_dragging_selection
+                        {
+                            s.extend_drag_selection(visible_idx);
+                            cx.notify();
+                        }
+                    });
+                })
+            },
+            on_scroll_wheel_up: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target)
+                    && s.is_following
+                {
+                    s.is_following = false;
+                    cx.notify();
+                }
+            }),
+        };
+
+        if let Some(log_state) = self.log_tabs.get_mut(target) {
+            views::logs::render_logs_view(log_state, theme, &search_focus, callbacks)
+        } else {
+            div().into_any_element()
+        }
+    }
+
+    pub(crate) fn move_tab_left(&mut self, tab: impl Into<navigation::WorkspaceTab>, cx: &mut Context<Self>) {
+        self.tabs.move_tab_left(tab);
+        self.persist_tabs();
+        cx.notify();
+    }
+
+    pub(crate) fn move_tab_right(&mut self, tab: impl Into<navigation::WorkspaceTab>, cx: &mut Context<Self>) {
+        self.tabs.move_tab_right(tab);
+        self.persist_tabs();
+        cx.notify();
+    }
+
+    pub(crate) fn reorder_tab_drop(
+        &mut self,
+        from_idx: usize,
+        hover_idx: usize,
+        pos: TabDropPosition,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tabs.apply_drop(from_idx, hover_idx, pos) {
+            self.persist_tabs();
+        }
+        cx.notify();
+    }
+}

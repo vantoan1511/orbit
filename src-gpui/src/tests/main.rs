@@ -1,3 +1,37 @@
+use std::collections::HashMap;
+
+use gpui::{
+    Bounds, MouseButton, MouseMoveEvent, SharedString, Window, WindowAppearance, WindowBounds,
+    WindowDecorations, div, prelude::*, px, size,
+};
+use lucide_icons::Icon;
+use orbit_core::config::OrbitConfig;
+use orbit_core::kubernetes::models::ClusterInfo;
+use tokio::sync::mpsc;
+
+use crate::components::{
+    ActionToastState, ActiveShellDrawer, CommandPaletteAction,
+    ConfirmDialogState, ContextMenuEntry,
+    NotificationSeverity,
+    PortForwardModalState, ResourceDrawerState,
+    WorkloadActionDialogState,
+    WorkloadActionModalState,
+};
+use crate::icons::theme_mode_tooltip;
+use crate::navigation::{
+    ACTIVITY_BAR_WIDTH, EditTabTarget, LogsTabTarget, SidebarCategory, SidebarLayoutState,
+    WorkspaceTab, WorkspaceView,
+};
+use crate::shell::coordinator::*;
+use crate::shell::dialog::ActiveShellDialog;
+use crate::state::{
+    AddClusterModalState, ClusterBridgeCommand,
+    ClusterBridgeEvent,
+    ClusterConnectionState, ClusterSwitcherState, NamespaceFilterState,
+    NamespaceLoadStatus,
+    WorkloadActionKind, WorkspaceResourcesState, WorkspaceTabsState,
+};
+use crate::theme::{OrbitTheme, ThemeMode};
 use super::*;
 use crate::components::{ActionToastKind, ResourceDrawerTabId, ResourceDrawerTarget};
 use crate::state::{DeploymentsState, PortForwardsState};
@@ -336,7 +370,7 @@ fn test_namespace_trigger_visibility_and_indicators_preserved() {
 
 #[test]
 fn test_titlebar_left_controls_does_not_render_namespace_trigger() {
-    let main_src = include_str!("../main.rs");
+    let main_src = include_str!("../app/shell_impl/titlebar.rs");
     let fn_start = main_src
         .find("fn render_titlebar_left_controls(")
         .expect("render_titlebar_left_controls must exist");
@@ -5008,7 +5042,7 @@ fn test_is_full_bleed_table_view_covers_all_24_resource_table_views() {
 fn test_workspace_drawer_overlay_stacking_and_escape_dismissal() {
     assert!(workspace_drawer_stacks_as_overlay());
 
-    let main_src = include_str!("../main.rs");
+    let main_src = include_str!("../app/shell_impl/overlays.rs");
     let render_workspace_idx = main_src
         .find("fn render_workspace(")
         .expect("render_workspace must exist");

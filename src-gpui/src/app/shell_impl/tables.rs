@@ -1,0 +1,678 @@
+
+use gpui::{
+    Context, DismissEvent, Focusable, Pixels, Point, Window, div, prelude::*,
+};
+
+use crate::components::{
+    ContextMenuEntry, build_popup_menu,
+};
+use crate::navigation::WorkspaceView;
+use crate::state::ClusterBridgeCommand;
+use crate::theme::OrbitTheme;
+use super::super::*;
+
+impl OrbitShell {
+    pub(crate) fn open_context_menu(
+        &mut self,
+        anchor: Point<Pixels>,
+        entries: Vec<ContextMenuEntry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.close_dropdown();
+        self.resources.namespaces.close_dropdown();
+        self.settings_dropdown.close();
+        let previous_focus = window.focused(cx).or_else(|| Some(self.focus_handle.clone()));
+        let menu = build_popup_menu(&entries, previous_focus.clone(), window, cx);
+        let menu_focus = menu.focus_handle(cx);
+        let subscription =
+            cx.subscribe_in(&menu, window, |shell, _, _: &DismissEvent, window, cx| {
+                shell.dismiss_context_menu_and_restore_focus(window, cx);
+                cx.notify();
+            });
+        menu_focus.focus(window, cx);
+        self.context_menu
+            .open_with_menu(anchor, menu, previous_focus, subscription);
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss_context_menu(&mut self) {
+        self.context_menu.close();
+    }
+
+    pub(crate) fn dismiss_context_menu_and_restore_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu.close_and_restore_focus(window, cx);
+    }
+
+    pub(crate) fn active_namespaced_view(&self) -> Option<WorkspaceView> {
+        self.tabs
+            .active_view()
+            .filter(|view| view.supports_namespace_filter())
+    }
+
+    pub(crate) fn reset_page_for_view(&mut self, view: WorkspaceView) {
+        if let Some((_, table)) = self.table_mut_for_view(view) {
+            table.reset_page();
+        }
+    }
+
+    pub(crate) fn apply_namespace_selection_change(
+        &mut self,
+        view: WorkspaceView,
+        updated: Option<Vec<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(namespaces) = updated
+            && let Some(cluster_id) = self.resources.namespaces.cluster_id.clone()
+        {
+            self.dispatch_command(ClusterBridgeCommand::SaveNamespaceSelection {
+                cluster_id,
+                view_id: view.id().to_string(),
+                namespaces,
+            });
+        }
+        self.reset_page_for_view(view);
+        cx.notify();
+    }
+
+    pub(crate) fn filter_by_namespace(&mut self, ns: &str, cx: &mut Context<Self>) {
+        if ns.is_empty() {
+            return;
+        }
+        let Some(view) = self.active_namespaced_view() else {
+            return;
+        };
+        let updated = self
+            .resources
+            .namespaces
+            .set_single_namespace_for_view(view, ns);
+        self.apply_namespace_selection_change(view, updated, cx);
+    }
+
+    pub(crate) fn hydrate_exemplar_tables(&mut self) {
+        let cluster_id = self.state.active_cluster_id.as_deref();
+        self.resources.pods.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::pods::pod_columns(),
+        );
+        self.resources.deployments.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::deployments::deployment_columns(),
+        );
+        self.resources.daemonsets.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::daemonsets::daemonset_columns(),
+        );
+        self.resources.statefulsets.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::statefulsets::statefulset_columns(),
+        );
+        self.resources.replicasets.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::replicasets::replicaset_columns(),
+        );
+        self.resources.jobs.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::jobs::job_columns(),
+        );
+        self.resources.cronjobs.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::cronjobs::cronjob_columns(),
+        );
+        self.resources.list_views.hpas.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::hpas::hpa_columns(),
+        );
+        self.resources.nodes.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::nodes::node_columns(),
+        );
+        self.resources.services.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::services::service_columns(),
+        );
+        self.resources.events.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::events::event_columns(),
+        );
+    }
+
+    pub(crate) fn exemplar_table_mut(
+        &mut self,
+        view: WorkspaceView,
+    ) -> Option<(
+        &'static str,
+        &mut crate::components::DataTableState,
+        Vec<crate::components::TableColumn>,
+    )> {
+        match view {
+            WorkspaceView::Pods => Some((
+                "pods",
+                &mut self.resources.pods.table,
+                views::pods::pod_columns(),
+            )),
+            WorkspaceView::Deployments => Some((
+                "deployments",
+                &mut self.resources.deployments.table,
+                views::deployments::deployment_columns(),
+            )),
+            WorkspaceView::DaemonSets => Some((
+                "daemonsets",
+                &mut self.resources.daemonsets.table,
+                views::daemonsets::daemonset_columns(),
+            )),
+            WorkspaceView::StatefulSets => Some((
+                "statefulsets",
+                &mut self.resources.statefulsets.table,
+                views::statefulsets::statefulset_columns(),
+            )),
+            WorkspaceView::ReplicaSets => Some((
+                "replicasets",
+                &mut self.resources.replicasets.table,
+                views::replicasets::replicaset_columns(),
+            )),
+            WorkspaceView::Jobs => Some((
+                "jobs",
+                &mut self.resources.jobs.table,
+                views::jobs::job_columns(),
+            )),
+            WorkspaceView::CronJobs => Some((
+                "cronjobs",
+                &mut self.resources.cronjobs.table,
+                views::cronjobs::cronjob_columns(),
+            )),
+            WorkspaceView::Hpas => Some((
+                "hpas",
+                &mut self.resources.list_views.hpas.table,
+                views::hpas::hpa_columns(),
+            )),
+            WorkspaceView::Nodes => Some((
+                "nodes",
+                &mut self.resources.nodes.table,
+                views::nodes::node_columns(),
+            )),
+            WorkspaceView::Services => Some((
+                "services",
+                &mut self.resources.services.table,
+                views::services::service_columns(),
+            )),
+            WorkspaceView::Events => Some((
+                "events",
+                &mut self.resources.events.table,
+                views::events::event_columns(),
+            )),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn persist_table_config(
+        &mut self,
+        table_id: &str,
+        config: orbit_core::config::PersistedTableConfig,
+    ) {
+        self.table_preferences
+            .tables
+            .insert(table_id.to_string(), config.clone());
+        self.dispatch_command(ClusterBridgeCommand::SaveTableConfig {
+            table_id: table_id.to_string(),
+            config,
+        });
+    }
+
+    pub(crate) fn persist_cluster_table_filters(
+        &mut self,
+        table_id: &str,
+        filters: orbit_core::config::PersistedClusterTableFilters,
+    ) {
+        let Some(cluster_id) = self.state.active_cluster_id.clone() else {
+            return;
+        };
+        self.table_preferences
+            .clusters
+            .entry(cluster_id.clone())
+            .or_default()
+            .insert(table_id.to_string(), filters.clone());
+        self.dispatch_command(ClusterBridgeCommand::SaveClusterTableFilters {
+            cluster_id,
+            table_id: table_id.to_string(),
+            filters,
+        });
+    }
+
+    pub(crate) fn handle_exemplar_table_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if event.keystroke.modifiers.control
+            || event.keystroke.modifiers.alt
+            || event.keystroke.modifiers.platform
+        {
+            return false;
+        }
+        let active_view = self.sidebar.active_view;
+        let key_lower = event.keystroke.key.to_ascii_lowercase();
+        let Some((table_id, table, _)) = self.exemplar_table_mut(active_view) else {
+            return false;
+        };
+
+        if key_lower == "escape" && table.config_popover_open {
+            table.config_popover_open = false;
+            cx.notify();
+            return true;
+        }
+        if !table.filters.search_focused {
+            return false;
+        }
+
+        let mut changed = false;
+        if key_lower == "escape" {
+            table.filters.search_focused = false;
+            cx.notify();
+            return true;
+        } else if key_lower == "backspace" {
+            if table.filters.search_query.pop().is_some() {
+                table.reset_page();
+                changed = true;
+            }
+        } else if let Some(ch) = event.keystroke.key_char.as_deref()
+            && !ch.is_empty()
+            && !ch.chars().any(char::is_control)
+        {
+            table.filters.search_query.push_str(ch);
+            table.reset_page();
+            changed = true;
+        } else if key_lower == "space" {
+            table.filters.search_query.push(' ');
+            table.reset_page();
+            changed = true;
+        }
+
+        if changed {
+            let filters = table.to_persisted_filters();
+            self.persist_cluster_table_filters(table_id, filters);
+        }
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn table_action_cb(
+        &self,
+        view: WorkspaceView,
+        cx: &mut Context<Self>,
+        f: impl 'static
+        + Fn(
+            &mut Self,
+            &'static str,
+            &mut crate::components::DataTableState,
+            &[crate::components::TableColumn],
+        ),
+    ) -> crate::components::TableActionCallback {
+        let entity = cx.entity().clone();
+        std::rc::Rc::new(move |_window, cx| {
+            entity.update(cx, |shell, cx| {
+                if let Some((table_id, mut table, cols)) = shell
+                    .exemplar_table_mut(view)
+                    .map(|(id, t, c)| (id, t.clone(), c))
+                {
+                    f(shell, table_id, &mut table, &cols);
+                    if let Some((_, dst, _)) = shell.exemplar_table_mut(view) {
+                        *dst = table;
+                    }
+                    cx.notify();
+                }
+            });
+        })
+    }
+
+    pub(crate) fn table_enhancement_callbacks(
+        &self,
+        view: WorkspaceView,
+        cx: &mut Context<Self>,
+    ) -> crate::components::DataTableEnhancementCallbacks {
+        use std::rc::Rc;
+
+        let page_entity = cx.entity().clone();
+        let on_page_change: crate::components::PageChangeCallback =
+            Rc::new(move |first, page_size, _window, cx| {
+                page_entity.update(cx, |shell, cx| {
+                    if let Some((table_id, table, _)) = shell.exemplar_table_mut(view) {
+                        let size_changed = table.pagination.page_size != page_size;
+                        table.pagination.first = first;
+                        table.pagination.page_size = page_size;
+                        if size_changed {
+                            let cfg = table.to_persisted_config();
+                            shell.persist_table_config(table_id, cfg);
+                        }
+                        cx.notify();
+                    }
+                });
+            });
+
+        let focus_entity = cx.entity().clone();
+        let on_focus_search: crate::components::TableBoolCallback =
+            Rc::new(move |focused, window, cx| {
+                focus_entity.update(cx, |shell, cx| {
+                    if let Some((_, table, _)) = shell.exemplar_table_mut(view) {
+                        table.filters.search_focused = focused;
+                        table.config_popover_open = false;
+                        if focused {
+                            shell.focus_handle.focus(window, cx);
+                        }
+                        cx.notify();
+                    }
+                });
+            });
+
+        let extra_entity = cx.entity().clone();
+        let on_extra_filter: crate::components::TableExtraFilterCallback =
+            Rc::new(move |key, value, _window, cx| {
+                extra_entity.update(cx, |shell, cx| {
+                    if let Some((table_id, table, _)) = shell.exemplar_table_mut(view) {
+                        table.set_extra_filter(key, value);
+                        let filters = table.to_persisted_filters();
+                        shell.persist_cluster_table_filters(table_id, filters);
+                        cx.notify();
+                    }
+                });
+            });
+
+        let toggle_col_entity = cx.entity().clone();
+        let on_toggle_column: crate::components::TableColumnToggleCallback =
+            Rc::new(move |col_id, locked, _window, cx| {
+                toggle_col_entity.update(cx, |shell, cx| {
+                    if let Some((table_id, table, _)) = shell.exemplar_table_mut(view)
+                        && table.toggle_column(&col_id, locked)
+                    {
+                        let cfg = table.to_persisted_config();
+                        shell.persist_table_config(table_id, cfg);
+                        cx.notify();
+                    }
+                });
+            });
+
+        let toggle_all_entity = cx.entity().clone();
+        let on_toggle_all: crate::components::TableBoolCallback =
+            Rc::new(move |visible, _window, cx| {
+                toggle_all_entity.update(cx, |shell, cx| {
+                    if let Some((table_id, table, cols)) = shell.exemplar_table_mut(view) {
+                        table.set_all_columns_visible(&cols, visible);
+                        let cfg = table.to_persisted_config();
+                        shell.persist_table_config(table_id, cfg);
+                        cx.notify();
+                    }
+                });
+            });
+
+        crate::components::DataTableEnhancementCallbacks {
+            on_page_change,
+            toolbar: crate::components::TableToolbarCallbacks {
+                on_focus_search,
+                on_clear_search: self.table_action_cb(view, cx, |shell, table_id, table, _| {
+                    table.set_search_query("");
+                    shell.persist_cluster_table_filters(table_id, table.to_persisted_filters());
+                }),
+                on_extra_filter,
+                on_clear_filters: self.table_action_cb(view, cx, |shell, table_id, table, _| {
+                    table.clear_filters();
+                    shell.persist_cluster_table_filters(table_id, table.to_persisted_filters());
+                }),
+                on_toggle_columns_popover: self.table_action_cb(view, cx, |_, _, table, _| {
+                    table.config_popover_open = !table.config_popover_open;
+                    table.filters.search_focused = false;
+                }),
+            },
+            column_config: crate::components::ColumnConfigCallbacks {
+                on_close: self.table_action_cb(view, cx, |_, _, table, _| {
+                    table.config_popover_open = false;
+                }),
+                on_toggle_column,
+                on_toggle_all,
+                on_reset_defaults: self.table_action_cb(
+                    view,
+                    cx,
+                    |shell, table_id, table, cols| {
+                        table.reset_columns(cols);
+                        shell.persist_table_config(table_id, table.to_persisted_config());
+                    },
+                ),
+            },
+        }
+    }
+
+    pub(crate) fn table_mut_for_view(
+        &mut self,
+        view: WorkspaceView,
+    ) -> Option<(&'static str, &mut crate::components::DataTableState)> {
+        match view {
+            WorkspaceView::Nodes => Some(("nodes", &mut self.resources.nodes.table)),
+            WorkspaceView::Namespaces => {
+                Some(("namespaces", &mut self.resources.namespaces_view.table))
+            }
+            WorkspaceView::Events => Some(("events", &mut self.resources.events.table)),
+            WorkspaceView::Pods => Some(("pods", &mut self.resources.pods.table)),
+            WorkspaceView::Deployments => {
+                Some(("deployments", &mut self.resources.deployments.table))
+            }
+            WorkspaceView::StatefulSets => {
+                Some(("statefulsets", &mut self.resources.statefulsets.table))
+            }
+            WorkspaceView::DaemonSets => {
+                Some(("daemonsets", &mut self.resources.daemonsets.table))
+            }
+            WorkspaceView::ReplicaSets => {
+                Some(("replicasets", &mut self.resources.replicasets.table))
+            }
+            WorkspaceView::Jobs => Some(("jobs", &mut self.resources.jobs.table)),
+            WorkspaceView::CronJobs => Some(("cronjobs", &mut self.resources.cronjobs.table)),
+            WorkspaceView::Hpas => Some(("hpas", &mut self.resources.list_views.hpas.table)),
+            WorkspaceView::Services => Some(("services", &mut self.resources.services.table)),
+            WorkspaceView::Ingresses => Some(("ingresses", &mut self.resources.ingresses.table)),
+            WorkspaceView::PortForward => {
+                Some(("port_forwards", &mut self.resources.port_forwards.table))
+            }
+            WorkspaceView::PersistentVolumes => Some((
+                "persistent_volumes",
+                &mut self.resources.persistent_volumes.table,
+            )),
+            WorkspaceView::PersistentVolumeClaims => Some((
+                "persistent_volume_claims",
+                &mut self.resources.persistent_volume_claims.table,
+            )),
+            WorkspaceView::StorageClasses => Some((
+                "storage_classes",
+                &mut self.resources.list_views.storage_classes.table,
+            )),
+            WorkspaceView::ConfigMaps => {
+                Some(("configmaps", &mut self.resources.configmaps.table))
+            }
+            WorkspaceView::Secrets => Some(("secrets", &mut self.resources.secrets.table)),
+            WorkspaceView::SecurityOverview => {
+                Some(("security_overview", &mut self.resources.list_views.security_overview.table))
+            }
+            WorkspaceView::NetworkPolicies => Some((
+                "network_policies",
+                &mut self.resources.network_policies.table,
+            )),
+            WorkspaceView::PodSecurity => {
+                Some(("pod_security", &mut self.resources.pod_security.table))
+            }
+            WorkspaceView::ResourceQuotas => {
+                Some(("resource_quotas", &mut self.resources.resource_quotas.table))
+            }
+            WorkspaceView::AdmissionWebhooks => Some((
+                "admission_webhooks",
+                &mut self.resources.list_views.admission_webhooks.table,
+            )),
+            WorkspaceView::Overview
+            | WorkspaceView::WorkloadsOverview
+            | WorkspaceView::StorageOverview
+            | WorkspaceView::Settings => None,
+        }
+    }
+
+    pub(crate) fn ensure_kit_table_for_view(
+        &mut self,
+        view: WorkspaceView,
+        theme: &OrbitTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let container_width =
+            table_container_width(f32::from(window.viewport_size().width), &self.sidebar);
+        let view_columns = self.exemplar_table_mut(view).map(|(_, _, cols)| cols);
+        let Some((table_id, table)) = self.table_mut_for_view(view) else {
+            return;
+        };
+        if table.kit_table.is_some() {
+            return;
+        }
+        if let Some(cols) = view_columns.as_deref() {
+            table.clamp_column_widths_for_viewport(cols, container_width);
+        }
+
+        let delegate = crate::components::data_table::OrbitTableDelegate::new(
+            Vec::new(),
+            0,
+            0,
+            std::rc::Rc::new(|_| String::new()),
+            std::rc::Rc::new(|_, _, _| div().into_any_element()),
+            table,
+            theme.clone(),
+        );
+        let entity = cx.new(|cx| {
+            gpui::component::table::TableState::new(delegate, window, cx)
+                .col_movable(false)
+                .col_selectable(false)
+        });
+        let shell_for_row = cx.entity().clone();
+        let default_on_toggle_row: crate::components::RowSelectToggleCallback =
+            std::rc::Rc::new(move |_abs_row_ix, row_key, checked, _window, cx| {
+                shell_for_row.update(cx, |shell, cx| {
+                    if let Some((_, table)) = shell.table_mut_for_view(view) {
+                        table.set_row_checked(row_key.to_string(), checked);
+                        cx.notify();
+                    }
+                });
+            });
+        let shell_for_all = cx.entity().clone();
+        let table_weak = entity.downgrade();
+        let default_on_toggle_all: crate::components::SelectAllToggleCallback =
+            std::rc::Rc::new(move |select_all, _window, cx| {
+                let visible_keys: Vec<String> = table_weak
+                    .upgrade()
+                    .map(|t| t.read(cx).delegate().visible_row_keys())
+                    .unwrap_or_default();
+                shell_for_all.update(cx, |shell, cx| {
+                    if let Some((_, table)) = shell.table_mut_for_view(view) {
+                        table.set_all_rows_checked(&visible_keys, select_all);
+                        cx.notify();
+                    }
+                });
+            });
+        entity.update(cx, |table_state, _| {
+            table_state
+                .delegate_mut()
+                .set_default_selection_callbacks(default_on_toggle_row, default_on_toggle_all);
+        });
+        table.kit_table = Some(entity.clone());
+
+        let sub = cx.subscribe_in(
+            &entity,
+            window,
+            move |shell, table_entity, event, window, cx| {
+                use gpui::component::table::TableEvent;
+                match event {
+                    TableEvent::ColumnWidthsChanged(widths) => {
+                        let columns = table_entity.read(cx).delegate().columns.clone();
+                        let updated_cfg = shell
+                            .table_mut_for_view(view)
+                            .and_then(|(id, table)| {
+                                if table.apply_kit_column_widths(&columns, widths) {
+                                    Some((id, table.to_persisted_config()))
+                                } else {
+                                    None
+                                }
+                            });
+                        if let Some((id, cfg)) = updated_cfg {
+                            shell.persist_table_config(id, cfg);
+                            cx.notify();
+                        }
+                    }
+                    TableEvent::SelectRow(local_ix) | TableEvent::DoubleClickedRow(local_ix) => {
+                        let (row_info, on_row_click) = {
+                            let state = table_entity.read(cx);
+                            let delegate = state.delegate();
+                            (
+                                delegate.row_key_at(*local_ix),
+                                delegate.on_row_click.clone(),
+                            )
+                        };
+                        if let Some((abs_row_ix, row_key)) = row_info {
+                            if let Some((_, table)) = shell.table_mut_for_view(view) {
+                                table.selected_row_key = Some(row_key.to_string());
+                            }
+                            if let Some(cb) = on_row_click {
+                                window.defer(cx, move |window, cx| {
+                                    let click_event = gpui::ClickEvent::Keyboard(
+                                        gpui::KeyboardClickEvent::default(),
+                                    );
+                                    (cb)(abs_row_ix, row_key, &click_event, window, cx);
+                                });
+                            } else {
+                                cx.notify();
+                            }
+                        }
+                    }
+                    TableEvent::RightClickedRow(Some(local_ix)) => {
+                        let (row_info, on_row_context_menu) = {
+                            let state = table_entity.read(cx);
+                            let delegate = state.delegate();
+                            (
+                                delegate.row_key_at(*local_ix),
+                                delegate.on_row_context_menu.clone(),
+                            )
+                        };
+                        if let (Some((abs_row_ix, row_key)), Some(cb)) =
+                            (row_info, on_row_context_menu)
+                        {
+                            let position = window.mouse_position();
+                            window.defer(cx, move |window, cx| {
+                                let mouse_event = gpui::MouseDownEvent {
+                                    position,
+                                    button: gpui::MouseButton::Right,
+                                    ..Default::default()
+                                };
+                                (cb)(abs_row_ix, row_key, &mouse_event, window, cx);
+                            });
+                        }
+                    }
+                    TableEvent::ClearSelection => {
+                        if let Some((_, table)) = shell.table_mut_for_view(view) {
+                            table.clear_selection();
+                            cx.notify();
+                        }
+                    }
+                    _ => {}
+                }
+            },
+        );
+        self.table_subscriptions.push(sub);
+        let _ = table_id;
+    }
+}
