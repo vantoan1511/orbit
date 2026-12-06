@@ -1,3 +1,6 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::component::{
     Sizable as _,
     input::{Input, InputState},
@@ -97,6 +100,29 @@ pub fn clear_text_input(state: &Entity<InputState>, window: &mut Window, cx: &mu
     state.update(cx, |input, cx| {
         input.set_value("", window, cx);
     });
+}
+
+/// Programmatically sets an `InputState` value while optionally suppressing `InputEvent::Change` handlers.
+pub fn set_text_input_value(
+    state: &Entity<InputState>,
+    value: impl Into<SharedString>,
+    suppress: Option<&Rc<Cell<bool>>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let value: SharedString = value.into();
+    if state.read(cx).value() == value {
+        return;
+    }
+    if let Some(flag) = suppress {
+        flag.set(true);
+    }
+    state.update(cx, |input, cx| {
+        input.set_value(value, window, cx);
+    });
+    if let Some(flag) = suppress {
+        flag.set(false);
+    }
 }
 
 /// Focuses an `InputState`'s underlying `FocusHandle`.

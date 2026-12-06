@@ -95,7 +95,7 @@ pub use tab_bar::{
 };
 pub use text_input::{
     TextInputProps, clear_text_input, create_text_input_state, focus_and_select_all_text_input,
-    focus_text_input, render_text_input, text_input_focus_handle,
+    focus_text_input, render_text_input, set_text_input_value, text_input_focus_handle,
 };
 pub use titlebar::{
     MACOS_TRAFFIC_LIGHT_INSET, MACOS_TRAFFIC_LIGHT_Y, TITLEBAR_CONTROL_HEIGHT, TITLEBAR_HEIGHT,

@@ -9,8 +9,8 @@ use crate::bridge::{ClusterBridge, start_cluster_bridge};
 use crate::components::{
     ActionToastState, ActiveShellDrawer, AddClusterInputs, CommandPaletteState, ConfirmDialogState,
     ContextMenuState, InlineEditState, NotificationCenterState, PortForwardInputs,
-    PortForwardModalState, ResourceDrawerState, WorkloadActionModalState, clear_text_input,
-    create_text_input_state,
+    PortForwardModalState, ResourceDrawerState, WorkloadActionDialogState,
+    WorkloadActionModalState, clear_text_input, create_text_input_state,
 };
 use crate::navigation::{EditTabTarget, LogsTabTarget, SidebarLayoutState};
 use crate::shell::coordinator::*;
@@ -40,7 +40,12 @@ pub struct OrbitShell {
     pub(crate) inline_edit: InlineEditState,
     pub(crate) inline_edit_input: gpui::Entity<gpui::component::input::InputState>,
     pub(crate) suppress_inline_edit_blur: std::rc::Rc<std::cell::Cell<bool>>,
-    pub(crate) log_search_focus: FocusHandle,
+    pub(crate) suppress_input_sync: std::rc::Rc<std::cell::Cell<bool>>,
+    pub(crate) confirm_dialog_input: gpui::Entity<gpui::component::input::InputState>,
+    pub(crate) scale_modal_input: gpui::Entity<gpui::component::input::InputState>,
+    pub(crate) table_search_input: gpui::Entity<gpui::component::input::InputState>,
+    pub(crate) log_search_input: gpui::Entity<gpui::component::input::InputState>,
+    pub(crate) port_forward_search_input: gpui::Entity<gpui::component::input::InputState>,
     pub(crate) _search_input_subscriptions: Vec<gpui::Subscription>,
     pub(crate) command_palette: CommandPaletteState,
     pub(crate) command_palette_input: gpui::Entity<gpui::component::input::InputState>,
@@ -374,6 +379,215 @@ impl OrbitShell {
             )
         };
 
+        let suppress_input_sync = std::rc::Rc::new(std::cell::Cell::new(false));
+        let confirm_dialog_input = create_text_input_state("", window, cx);
+        let confirm_dialog_sub = {
+            use gpui::component::input::InputEvent;
+            let suppress = suppress_input_sync.clone();
+            cx.subscribe_in(
+                &confirm_dialog_input,
+                window,
+                move |shell, input, event: &InputEvent, _window, cx| match event {
+                    InputEvent::Change => {
+                        if suppress.get() {
+                            return;
+                        }
+                        let value = input.read(cx).value().to_string();
+                        if let Some((_, dialog)) = shell.pending_edit_close.as_mut() {
+                            dialog.set_typed_confirmation(value);
+                        } else if let Some(dialog) = shell.pending_stop_all_port_forwards.as_mut() {
+                            dialog.set_typed_confirmation(value);
+                        } else if let WorkloadActionDialogState::Confirm(confirm) =
+                            &mut shell.workload_action_modal.dialog
+                        {
+                            confirm.dialog.set_typed_confirmation(value);
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        if shell
+                            .pending_edit_close
+                            .as_ref()
+                            .is_some_and(|(_, d)| d.can_submit())
+                        {
+                            shell.confirm_pending_edit_close(cx);
+                        } else if shell
+                            .pending_stop_all_port_forwards
+                            .as_ref()
+                            .is_some_and(|d| d.can_submit())
+                        {
+                            shell.confirm_stop_all_port_forwards(cx);
+                        } else if matches!(
+                            &shell.workload_action_modal.dialog,
+                            WorkloadActionDialogState::Confirm(c) if c.can_submit()
+                        ) {
+                            shell.submit_workload_action_modal(cx);
+                        }
+                    }
+                    InputEvent::Focus | InputEvent::Blur => {}
+                },
+            )
+        };
+
+        let scale_modal_input = create_text_input_state("0", window, cx);
+        let scale_modal_sub = {
+            use gpui::component::input::InputEvent;
+            let suppress = suppress_input_sync.clone();
+            cx.subscribe_in(
+                &scale_modal_input,
+                window,
+                move |shell, input, event: &InputEvent, _window, cx| match event {
+                    InputEvent::Change => {
+                        if suppress.get() {
+                            return;
+                        }
+                        if let WorkloadActionDialogState::Scale(scale) =
+                            &mut shell.workload_action_modal.dialog
+                        {
+                            let value = input.read(cx).value().to_string();
+                            scale.set_input_value(value);
+                            cx.notify();
+                        }
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        if matches!(
+                            &shell.workload_action_modal.dialog,
+                            WorkloadActionDialogState::Scale(s) if s.can_submit()
+                        ) {
+                            shell.submit_workload_action_modal(cx);
+                        }
+                    }
+                    InputEvent::Focus | InputEvent::Blur => {}
+                },
+            )
+        };
+
+        let table_search_input = create_text_input_state("Filter...", window, cx);
+        let table_search_sub = {
+            use gpui::component::input::InputEvent;
+            let suppress = suppress_input_sync.clone();
+            cx.subscribe_in(
+                &table_search_input,
+                window,
+                move |shell, input, event: &InputEvent, _window, cx| match event {
+                    InputEvent::Change => {
+                        if suppress.get() {
+                            return;
+                        }
+                        let query = input.read(cx).value().to_string();
+                        let active_view = shell.sidebar.active_view;
+                        if let Some((table_id, table, _)) = shell.exemplar_table_mut(active_view) {
+                            table.set_search_query(query);
+                            let filters = table.to_persisted_filters();
+                            shell.persist_cluster_table_filters(table_id, filters);
+                            cx.notify();
+                        }
+                    }
+                    InputEvent::Focus => {
+                        let active_view = shell.sidebar.active_view;
+                        if let Some((_, table, _)) = shell.exemplar_table_mut(active_view) {
+                            table.filters.search_focused = true;
+                            table.config_popover_open = false;
+                            cx.notify();
+                        }
+                    }
+                    InputEvent::Blur => {
+                        let active_view = shell.sidebar.active_view;
+                        if let Some((_, table, _)) = shell.exemplar_table_mut(active_view) {
+                            table.filters.search_focused = false;
+                            cx.notify();
+                        }
+                    }
+                    InputEvent::PressEnter { .. } => {}
+                },
+            )
+        };
+
+        let log_search_input = create_text_input_state("Filter logs...", window, cx);
+        let log_search_sub = {
+            use gpui::component::input::InputEvent;
+            let suppress = suppress_input_sync.clone();
+            cx.subscribe_in(
+                &log_search_input,
+                window,
+                move |shell, input, event: &InputEvent, _window, cx| match event {
+                    InputEvent::Change => {
+                        if suppress.get() {
+                            return;
+                        }
+                        if let Some(crate::navigation::WorkspaceTab::Logs(target)) =
+                            shell.tabs.active_tab()
+                            && let Some(log_state) = shell.log_tabs.get_mut(&target)
+                        {
+                            let query = input.read(cx).value().to_string();
+                            log_state.set_search_query(query);
+                            cx.notify();
+                        }
+                    }
+                    InputEvent::PressEnter { shift, .. } => {
+                        if let Some(crate::navigation::WorkspaceTab::Logs(target)) =
+                            shell.tabs.active_tab()
+                            && let Some(log_state) = shell.log_tabs.get_mut(&target)
+                        {
+                            if *shift {
+                                log_state.prev_match();
+                            } else {
+                                log_state.next_match();
+                            }
+                            cx.notify();
+                        }
+                    }
+                    InputEvent::Focus => {
+                        if let Some(crate::navigation::WorkspaceTab::Logs(target)) =
+                            shell.tabs.active_tab()
+                            && let Some(log_state) = shell.log_tabs.get_mut(&target)
+                        {
+                            log_state.search_focused = true;
+                            cx.notify();
+                        }
+                    }
+                    InputEvent::Blur => {
+                        if let Some(crate::navigation::WorkspaceTab::Logs(target)) =
+                            shell.tabs.active_tab()
+                            && let Some(log_state) = shell.log_tabs.get_mut(&target)
+                        {
+                            log_state.search_focused = false;
+                            cx.notify();
+                        }
+                    }
+                },
+            )
+        };
+
+        let port_forward_search_input = create_text_input_state("Filter tunnels...", window, cx);
+        let port_forward_search_sub = {
+            use gpui::component::input::InputEvent;
+            let suppress = suppress_input_sync.clone();
+            cx.subscribe_in(
+                &port_forward_search_input,
+                window,
+                move |shell, input, event: &InputEvent, _window, cx| match event {
+                    InputEvent::Change => {
+                        if suppress.get() {
+                            return;
+                        }
+                        shell.resources.port_forwards.search_query =
+                            input.read(cx).value().to_string();
+                        cx.notify();
+                    }
+                    InputEvent::Focus => {
+                        shell.resources.port_forwards.search_focused = true;
+                        cx.notify();
+                    }
+                    InputEvent::Blur => {
+                        shell.resources.port_forwards.search_focused = false;
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => {}
+                },
+            )
+        };
+
         let command_palette_input = create_text_input_state(
             "Search resources, views, clusters, namespaces, or actions...",
             window,
@@ -416,11 +630,21 @@ impl OrbitShell {
             inline_edit: InlineEditState::default(),
             inline_edit_input,
             suppress_inline_edit_blur: std::rc::Rc::new(std::cell::Cell::new(false)),
-            log_search_focus: cx.focus_handle(),
+            suppress_input_sync,
+            confirm_dialog_input,
+            scale_modal_input,
+            table_search_input,
+            log_search_input,
+            port_forward_search_input,
             _search_input_subscriptions: vec![
                 namespace_sub,
                 picker_sub,
                 inline_edit_sub,
+                confirm_dialog_sub,
+                scale_modal_sub,
+                table_search_sub,
+                log_search_sub,
+                port_forward_search_sub,
                 command_palette_sub,
             ],
             command_palette: CommandPaletteState::default(),

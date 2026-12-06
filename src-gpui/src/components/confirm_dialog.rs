@@ -5,12 +5,15 @@ use gpui::component::{
     alert::Alert,
     button::{Button, ButtonVariants as _},
     dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle},
+    input::InputState,
 };
 use gpui::{
-    AnyElement, App, FontWeight, MouseButton, Rgba, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, Entity, FontWeight, MouseButton, Rgba, SharedString, Window, div, prelude::*,
+    px,
 };
 use lucide_icons::Icon;
 
+use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::icons::render_icon;
 use crate::theme::OrbitTheme;
 
@@ -96,10 +99,15 @@ impl ConfirmDialogState {
         format_dialog_target(&self.spec.namespace, &self.spec.name)
     }
 
+    pub fn set_typed_confirmation(&mut self, value: impl Into<String>) {
+        self.typed_confirmation = value.into();
+        self.error = None;
+    }
+
     pub fn handle_key_input(
         &mut self,
         key: &str,
-        key_char: Option<&str>,
+        _key_char: Option<&str>,
     ) -> ConfirmDialogKeyResult {
         if key == "escape" {
             return if self.submitting {
@@ -118,22 +126,7 @@ impl ConfirmDialogState {
         if self.submitting {
             return ConfirmDialogKeyResult::Handled;
         }
-        if self.spec.requires_typed_confirmation {
-            if key == "backspace" {
-                self.typed_confirmation.pop();
-                self.error = None;
-                return ConfirmDialogKeyResult::Handled;
-            }
-            if let Some(ch_str) = key_char
-                && !ch_str.is_empty()
-                && !ch_str.chars().any(char::is_control)
-            {
-                self.typed_confirmation.push_str(ch_str);
-                self.error = None;
-                return ConfirmDialogKeyResult::Handled;
-            }
-        }
-        ConfirmDialogKeyResult::Handled
+        ConfirmDialogKeyResult::Ignored
     }
 }
 
@@ -154,6 +147,7 @@ pub fn format_dialog_target(namespace: &str, name: &str) -> String {
 
 pub fn render_confirm_dialog(
     state: &ConfirmDialogState,
+    typed_input: Option<&Entity<InputState>>,
     theme: &OrbitTheme,
     callbacks: &ConfirmDialogCallbacks,
 ) -> AnyElement {
@@ -221,7 +215,7 @@ pub fn render_confirm_dialog(
                             )
                             .child(
                                 div()
-                                    .id("confirm-dialog-typed-input")
+                                    .id("confirm-dialog-typed-input-box")
                                     .h(px(30.0))
                                     .px_2p5()
                                     .rounded(theme.style.radius_control)
@@ -234,20 +228,20 @@ pub fn render_confirm_dialog(
                                     .gap_2()
                                     .child(
                                         div()
-                                            .flex()
-                                            .items_center()
+                                            .flex_1()
                                             .min_w_0()
                                             .font_family(theme.typography.mono_family.clone())
-                                            .text_xs()
-                                            .text_color(if has_typed_input {
-                                                theme.text.primary
-                                            } else {
-                                                theme.text.muted
-                                            })
-                                            .child(if has_typed_input {
-                                                state.typed_confirmation.clone()
-                                            } else {
-                                                state.spec.name.clone()
+                                            .when_some(typed_input, |el, input| {
+                                                el.child(render_text_input(
+                                                    TextInputProps::new(
+                                                        "confirm-dialog-typed-input",
+                                                        input,
+                                                    )
+                                                    .appearance(false)
+                                                    .bordered(false)
+                                                    .disabled(state.submitting),
+                                                    theme,
+                                                ))
                                             }),
                                     )
                                     .when(is_typed_match, |el| {
@@ -477,13 +471,7 @@ mod tests {
             ConfirmDialogKeyResult::Handled
         );
 
-        for ch in "worker-2".chars() {
-            let s = ch.to_string();
-            assert_eq!(
-                state.handle_key_input(&s, Some(&s)),
-                ConfirmDialogKeyResult::Handled
-            );
-        }
+        state.set_typed_confirmation("worker-2");
         assert!(!state.can_submit());
         assert_eq!(
             state.handle_key_input("enter", None),
@@ -492,12 +480,15 @@ mod tests {
 
         assert_eq!(
             state.handle_key_input("backspace", None),
-            ConfirmDialogKeyResult::Handled
+            ConfirmDialogKeyResult::Ignored
         );
         assert_eq!(
             state.handle_key_input("1", Some("1")),
-            ConfirmDialogKeyResult::Handled
+            ConfirmDialogKeyResult::Ignored
         );
+        assert_eq!(state.typed_confirmation, "worker-2");
+
+        state.set_typed_confirmation("worker-1");
         assert!(state.can_submit());
         assert_eq!(
             state.handle_key_input("enter", None),

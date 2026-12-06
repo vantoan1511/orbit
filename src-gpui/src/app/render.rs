@@ -5,8 +5,9 @@ use gpui::{
 
 use super::*;
 use crate::components::{
-    TabPickerCallbacks, TitlebarSlots, clear_text_input, render_context_menu_overlay,
-    render_custom_titlebar, render_tab_resource_picker_overlay, resolve_window_chrome_style,
+    TabPickerCallbacks, TitlebarSlots, clear_text_input, focus_text_input,
+    render_context_menu_overlay, render_custom_titlebar, render_tab_resource_picker_overlay,
+    resolve_window_chrome_style,
 };
 use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::shell::coordinator::*;
@@ -17,6 +18,7 @@ impl Render for OrbitShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_window_dialog(window, cx);
         self.sync_window_notifications(window, cx);
+        self.sync_search_inputs_with_active_context(window, cx);
         let theme = OrbitTheme::get(cx).clone();
         let viewport = window.viewport_size();
         let dismiss_entity = cx.entity().clone();
@@ -106,11 +108,10 @@ impl Render for OrbitShell {
                     && !(event.keystroke.modifiers.control
                         || event.keystroke.modifiers.alt
                         || event.keystroke.modifiers.platform)
-                    && this.resources.port_forwards.handle_search_key(
-                        &event.keystroke.key.to_ascii_lowercase(),
-                        event.keystroke.key_char.as_deref(),
-                    )
+                    && event.keystroke.key.eq_ignore_ascii_case("escape")
                 {
+                    this.resources.port_forwards.search_focused = false;
+                    this.focus_handle.focus(window, cx);
                     cx.notify();
                     return;
                 }
@@ -120,7 +121,7 @@ impl Render for OrbitShell {
                     }
                     return;
                 }
-                if this.handle_exemplar_table_key(event, cx) {
+                if this.handle_exemplar_table_key(event, window, cx) {
                     return;
                 }
                 if dismiss_cluster_dropdown_on_escape(&event.keystroke.key, &mut this.state) {
@@ -176,7 +177,7 @@ impl Render for OrbitShell {
                         if let Some(log_state) = this.log_tabs.get_mut(&target) {
                             log_state.search_focused = true;
                         }
-                        this.log_search_focus.focus(window, cx);
+                        focus_text_input(&this.log_search_input, window, cx);
                         cx.notify();
                         return;
                     }
@@ -215,42 +216,12 @@ impl Render for OrbitShell {
                         && log_state.search_focused
                         && !has_ctrl_or_cmd
                         && !event.keystroke.modifiers.alt
+                        && key == "escape"
                     {
-                        match key.as_str() {
-                            "escape" => {
-                                log_state.search_focused = false;
-                                this.focus_handle.focus(window, cx);
-                                cx.notify();
-                                return;
-                            }
-                            "enter" => {
-                                if event.keystroke.modifiers.shift {
-                                    log_state.prev_match();
-                                } else {
-                                    log_state.next_match();
-                                }
-                                cx.notify();
-                                return;
-                            }
-                            "backspace" => {
-                                let mut q = log_state.search_query.clone();
-                                q.pop();
-                                log_state.set_search_query(q);
-                                cx.notify();
-                                return;
-                            }
-                            _ => {
-                                if let Some(ch) = event.keystroke.key_char.as_deref()
-                                    && !ch.chars().any(char::is_control)
-                                {
-                                    let mut q = log_state.search_query.clone();
-                                    q.push_str(ch);
-                                    log_state.set_search_query(q);
-                                    cx.notify();
-                                    return;
-                                }
-                            }
-                        }
+                        log_state.search_focused = false;
+                        this.focus_handle.focus(window, cx);
+                        cx.notify();
+                        return;
                     }
                 }
                 let prev_view = this.sidebar.active_view;

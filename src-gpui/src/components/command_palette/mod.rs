@@ -212,7 +212,7 @@ impl CommandPaletteState {
     pub fn handle_key_input(
         &mut self,
         key: &str,
-        key_char: Option<&str>,
+        _key_char: Option<&str>,
         filtered_len: usize,
     ) -> CommandPaletteKeyResult {
         if !self.is_open {
@@ -250,21 +250,7 @@ impl CommandPaletteState {
                 }
                 CommandPaletteKeyResult::Handled
             }
-            "backspace" => {
-                self.query.pop();
-                self.selected_index = 0;
-                CommandPaletteKeyResult::Handled
-            }
-            _ => {
-                if let Some(ch_str) = key_char
-                    && !ch_str.is_empty()
-                    && !ch_str.chars().any(char::is_control)
-                {
-                    self.query.push_str(ch_str);
-                    self.selected_index = 0;
-                }
-                CommandPaletteKeyResult::Handled
-            }
+            _ => CommandPaletteKeyResult::Ignored,
         }
     }
 }

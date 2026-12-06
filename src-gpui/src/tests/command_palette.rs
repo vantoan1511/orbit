@@ -403,14 +403,7 @@ fn test_command_palette_keyboard_navigation_and_filtering_transitions() {
     state.open();
     assert!(state.is_open);
 
-    for ch in "dep".chars() {
-        let s = ch.to_string();
-        let filtered_len = state.filter_items(&catalog).len();
-        assert_eq!(
-            state.handle_key_input(&s, Some(&s), filtered_len),
-            CommandPaletteKeyResult::Handled
-        );
-    }
+    state.set_query("dep".to_string());
     let filtered = state.filter_items(&catalog);
     assert!(!filtered.is_empty());
     assert_eq!(
@@ -447,6 +440,44 @@ fn test_command_palette_keyboard_navigation_and_filtering_transitions() {
     );
     assert!(!state.is_open);
     assert!(state.query.is_empty());
+}
+
+#[test]
+fn test_command_palette_handle_key_input_ignores_text_keys() {
+    let mut state = CommandPaletteState::default();
+    state.open();
+    state.set_query("pod".to_string());
+
+    assert_eq!(
+        state.handle_key_input("backspace", None, 3),
+        CommandPaletteKeyResult::Ignored
+    );
+    assert_eq!(
+        state.handle_key_input("a", Some("a"), 3),
+        CommandPaletteKeyResult::Ignored
+    );
+    assert_eq!(state.query, "pod");
+
+    assert_eq!(
+        state.handle_key_input("down", None, 3),
+        CommandPaletteKeyResult::Handled
+    );
+    assert_eq!(
+        state.handle_key_input("up", None, 3),
+        CommandPaletteKeyResult::Handled
+    );
+    assert_eq!(
+        state.handle_key_input("tab", None, 3),
+        CommandPaletteKeyResult::Handled
+    );
+    assert_eq!(
+        state.handle_key_input("enter", None, 3),
+        CommandPaletteKeyResult::Execute(0)
+    );
+    assert_eq!(
+        state.handle_key_input("escape", None, 3),
+        CommandPaletteKeyResult::Close
+    );
 }
 
 #[test]
