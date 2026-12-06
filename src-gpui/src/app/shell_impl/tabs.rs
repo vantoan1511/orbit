@@ -1,0 +1,529 @@
+use gpui::{AnyElement, Context, Window, div, prelude::*};
+
+use super::super::*;
+use crate::components::{ConfirmDialogCallbacks, ConfirmDialogState, render_confirm_dialog};
+use crate::navigation::{EditTabTarget, WorkspaceTab, WorkspaceView};
+use crate::shell::coordinator::*;
+use crate::shell::dialog::ActiveShellDialog;
+use crate::state::ClusterBridgeCommand;
+use crate::theme::OrbitTheme;
+
+impl OrbitShell {
+    pub(crate) fn dispatch_command(&self, cmd: ClusterBridgeCommand) {
+        if let Err(err) = self.command_tx.send(cmd) {
+            tracing::warn!(error = %err, "Failed to send command to cluster bridge");
+        }
+    }
+
+    pub(crate) fn select_workspace_view(&mut self, view: WorkspaceView, cx: &mut Context<Self>) {
+        self.inline_edit.cancel();
+        self.settings_dropdown.close();
+        self.resources.namespaces.close_dropdown();
+        if view != self.sidebar.active_view {
+            self.drawer.reset_for_context_change();
+        }
+        for cmd in select_workspace_view_with_tabs(
+            &self.state,
+            &mut self.sidebar,
+            &mut self.resources,
+            &mut self.tabs,
+            view,
+        ) {
+            self.dispatch_command(cmd);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn persist_tabs(&self) {
+        if let Some(cmd) = self.tabs.persistence_command() {
+            self.dispatch_command(cmd);
+        }
+    }
+
+    pub(crate) fn sync_active_tab_view(&mut self, prev_view: WorkspaceView) {
+        self.inline_edit.cancel();
+        self.settings_dropdown.close();
+        self.resources.namespaces.close_dropdown();
+        let active = self.tabs.active_view();
+        self.sidebar.sync_for_view(active);
+        if self.sidebar.active_view != prev_view {
+            self.drawer.reset_for_context_change();
+        }
+        if let Some(cmd) = load_command_for_active_view(&self.state, &mut self.resources, active) {
+            self.dispatch_command(cmd);
+        }
+        if let Some(sync_cmd) = sync_active_watchers_command(
+            &self.state,
+            &mut self.resources,
+            &self.tabs,
+            self.sidebar.active_view,
+        ) {
+            self.dispatch_command(sync_cmd);
+        }
+        self.persist_tabs();
+    }
+
+    pub(crate) fn activate_tab(
+        &mut self,
+        tab: impl Into<navigation::WorkspaceTab>,
+        cx: &mut Context<Self>,
+    ) {
+        let prev_view = self.sidebar.active_view;
+        self.tabs.set_active_tab(tab);
+        self.sync_active_tab_view(prev_view);
+        cx.notify();
+    }
+
+    pub(crate) fn close_tab(
+        &mut self,
+        tab: impl Into<navigation::WorkspaceTab>,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_close_tabs_action(
+            views::edit::PendingCloseTabsAction::CloseSingle(tab.into()),
+            cx,
+        );
+    }
+
+    pub(crate) fn close_other_tabs(
+        &mut self,
+        tab: impl Into<navigation::WorkspaceTab>,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_close_tabs_action(
+            views::edit::PendingCloseTabsAction::CloseOthers(tab.into()),
+            cx,
+        );
+    }
+
+    pub(crate) fn close_tabs_to_right(
+        &mut self,
+        tab: impl Into<navigation::WorkspaceTab>,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_close_tabs_action(
+            views::edit::PendingCloseTabsAction::CloseRight(tab.into()),
+            cx,
+        );
+    }
+
+    pub(crate) fn close_all_tabs(&mut self, cx: &mut Context<Self>) {
+        self.request_close_tabs_action(views::edit::PendingCloseTabsAction::CloseAll, cx);
+    }
+
+    pub(crate) fn request_close_tabs_action(
+        &mut self,
+        action: views::edit::PendingCloseTabsAction,
+        cx: &mut Context<Self>,
+    ) {
+        let dirty = dirty_edit_tabs_for_close_action(&self.tabs, &self.edit_tabs, &action);
+        if !dirty.is_empty() {
+            let cluster_name = self
+                .active_cluster_id()
+                .map(|id| self.state.cluster_display_name(id))
+                .unwrap_or_else(|| "Cluster".to_string());
+            let dialog = build_unsaved_changes_confirm_dialog(&cluster_name, &dirty);
+            self.pending_edit_close = Some((action, dialog));
+            cx.notify();
+            return;
+        }
+        self.execute_close_tabs_action(action, cx);
+    }
+
+    pub(crate) fn confirm_pending_edit_close(&mut self, cx: &mut Context<Self>) {
+        if let Some((action, _)) = self.pending_edit_close.take() {
+            self.execute_close_tabs_action(action, cx);
+        }
+    }
+
+    pub(crate) fn execute_close_tabs_action(
+        &mut self,
+        action: views::edit::PendingCloseTabsAction,
+        cx: &mut Context<Self>,
+    ) {
+        let prev_view = self.sidebar.active_view;
+        let closed = match action {
+            views::edit::PendingCloseTabsAction::CloseSingle(tab) => self.tabs.close_tab(tab),
+            views::edit::PendingCloseTabsAction::CloseOthers(tab) => {
+                self.tabs.close_other_tabs(tab)
+            }
+            views::edit::PendingCloseTabsAction::CloseRight(tab) => {
+                self.tabs.close_tabs_to_right(tab)
+            }
+            views::edit::PendingCloseTabsAction::CloseAll => self.tabs.close_all_tabs(),
+        };
+        self.cleanup_closed_log_tabs(closed.logs);
+        cleanup_closed_edit_tabs_in_state(&mut self.edit_tabs, closed.edits);
+        self.sync_active_tab_view(prev_view);
+        cx.notify();
+    }
+
+    pub(crate) fn open_edit_tab(
+        &mut self,
+        kind: &str,
+        namespace: Option<&str>,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let cluster_id = self.active_cluster_id().map(str::to_string);
+        if let Some(cmd) = open_edit_tab_in_state(
+            &mut self.tabs,
+            &mut self.edit_tabs,
+            &mut self.next_edit_request_id,
+            cluster_id.as_deref(),
+            kind,
+            namespace,
+            name,
+        ) {
+            self.dispatch_command(cmd);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn open_create_tab(
+        &mut self,
+        kind: &str,
+        default_namespace: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if open_create_tab_in_state(&mut self.tabs, &mut self.edit_tabs, kind, default_namespace) {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn workload_add_callback(
+        &self,
+        view: WorkspaceView,
+        kind: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<views::ActionCallback> {
+        self.active_cluster_id()?;
+        let entity = cx.entity().clone();
+        Some(std::rc::Rc::new(move |_, cx| {
+            entity.update(cx, |shell, cx| {
+                let ns = views::resolve_create_namespace(&shell.resources.namespaces, view);
+                shell.open_create_tab(kind, ns.as_deref(), cx);
+            });
+        }))
+    }
+
+    pub(crate) fn reload_edit_tab(&mut self, target: &EditTabTarget, cx: &mut Context<Self>) {
+        let Some(cluster_id) = self.active_cluster_id().map(str::to_string) else {
+            return;
+        };
+        let Some(entry) = self.edit_tabs.get_mut(target) else {
+            return;
+        };
+        let request_id = self.next_edit_request_id;
+        self.next_edit_request_id = self.next_edit_request_id.saturating_add(1);
+        entry.session.begin_reload(request_id);
+        self.dispatch_command(ClusterBridgeCommand::LoadResourceForEdit {
+            cluster_id,
+            request_id,
+            kind: target.kind.clone(),
+            namespace: target.namespace.clone(),
+            name: target.name.clone(),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn submit_edit_tab_save(&mut self, target: &EditTabTarget, cx: &mut Context<Self>) {
+        let Some(cluster_id) = self.active_cluster_id().map(str::to_string) else {
+            return;
+        };
+        let request_id = self.next_edit_request_id;
+        let (payload, resolved_create_ns) = match self.edit_tabs.get_mut(target) {
+            Some(entry) => {
+                if !entry.session.can_save() {
+                    return;
+                }
+                match entry.session.begin_save(request_id) {
+                    Ok(raw_json) => (raw_json, entry.session.resolved_create_namespace()),
+                    Err(_) => {
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+            None => return,
+        };
+        self.next_edit_request_id = self.next_edit_request_id.saturating_add(1);
+        if target.is_create() {
+            self.dispatch_command(ClusterBridgeCommand::CreateResource {
+                cluster_id,
+                request_id,
+                kind: target.kind.clone(),
+                namespace: resolved_create_ns,
+                raw_json: payload,
+            });
+        } else {
+            self.dispatch_command(ClusterBridgeCommand::ApplyResource {
+                cluster_id,
+                request_id,
+                kind: target.kind.clone(),
+                namespace: target.namespace.clone(),
+                name: target.name.clone(),
+                raw_json: payload,
+            });
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn ensure_edit_tab_entities(
+        &mut self,
+        target: &EditTabTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui::component::input::{InputEvent, InputState};
+
+        let Some(entry) = self.edit_tabs.get_mut(target) else {
+            return;
+        };
+        let yaml_snapshot = entry.session.yaml_content.clone();
+        let form_revision = entry.session.form_structure_revision;
+        let form_specs = views::edit::collect_session_form_input_specs(&entry.session);
+
+        if entry.entities.is_none() {
+            let mut entities = views::edit::EditTabEntities::new(&yaml_snapshot, window, cx);
+            let target_clone = target.clone();
+            let suppress = std::rc::Rc::clone(&entities.suppress_events);
+            let sub = cx.subscribe_in(
+                &entities.yaml_editor,
+                window,
+                move |shell, editor, event: &InputEvent, _window, cx| {
+                    if matches!(event, InputEvent::Change) && !suppress.get() {
+                        let next_yaml = editor.read(cx).value().to_string();
+                        if let Some(entry) = shell.edit_tabs.get_mut(&target_clone) {
+                            if let Some(ent) = entry.entities.as_mut() {
+                                ent.synced_editor_yaml = next_yaml.clone();
+                            }
+                            entry.session.update_yaml_from_editor(next_yaml);
+                            cx.notify();
+                        }
+                    }
+                },
+            );
+            entities.subscriptions.push(sub);
+            entry.entities = Some(entities);
+        }
+
+        let Some(entities) = entry.entities.as_mut() else {
+            return;
+        };
+        entities.sync_yaml_editor(&yaml_snapshot, window, cx);
+
+        if entities.synced_form_revision != form_revision {
+            entities.form_inputs.clear();
+            // Keep index 0 subscription (yaml_editor), drop stale form input subscriptions
+            entities.subscriptions.truncate(1);
+            for (field_id, initial_val, placeholder) in form_specs {
+                let input_state = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder(placeholder)
+                        .default_value(initial_val)
+                });
+                let target_clone = target.clone();
+                let key_clone = field_id.clone();
+                let suppress = std::rc::Rc::clone(&entities.suppress_events);
+                let sub = cx.subscribe_in(
+                    &input_state,
+                    window,
+                    move |shell, input, event: &InputEvent, _window, cx| {
+                        if matches!(event, InputEvent::Change) && !suppress.get() {
+                            let val = input.read(cx).value().to_string();
+                            if let Some(entry) = shell.edit_tabs.get_mut(&target_clone) {
+                                if key_clone == "create:name" {
+                                    entry.session.update_create_name(val);
+                                } else if key_clone == "create:namespace" {
+                                    entry.session.update_create_namespace(val);
+                                } else {
+                                    entry.session.update_form_model(
+                                        |model| {
+                                            views::edit::apply_input_value_to_form(
+                                                model, &key_clone, val,
+                                            );
+                                        },
+                                        false,
+                                    );
+                                }
+                                cx.notify();
+                            }
+                        }
+                    },
+                );
+                entities.subscriptions.push(sub);
+                entities.form_inputs.insert(field_id, input_state);
+            }
+            entities.synced_form_revision = form_revision;
+        }
+    }
+
+    pub(crate) fn render_edit_tab_content(
+        &mut self,
+        target: &EditTabTarget,
+        theme: &OrbitTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.ensure_edit_tab_entities(target, window, cx);
+        let Some(entry) = self.edit_tabs.get(target) else {
+            return div().flex_1().into_any_element();
+        };
+
+        let entity = cx.entity().clone();
+        let target_cancel = target.clone();
+        let target_save = target.clone();
+        let target_retry = target.clone();
+        let target_mode = target.clone();
+        let target_subtab = target.clone();
+        let target_mutate = target.clone();
+
+        let callbacks = views::edit::EditViewCallbacks {
+            on_cancel: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |_, cx| {
+                    let t = target_cancel.clone();
+                    e.update(cx, |shell, cx| {
+                        shell.close_tab(WorkspaceTab::Edit(t), cx);
+                    });
+                })
+            },
+            on_save: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |_, cx| {
+                    let t = target_save.clone();
+                    e.update(cx, |shell, cx| {
+                        shell.submit_edit_tab_save(&t, cx);
+                    });
+                })
+            },
+            on_retry_load: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |_, cx| {
+                    let t = target_retry.clone();
+                    e.update(cx, |shell, cx| {
+                        shell.reload_edit_tab(&t, cx);
+                    });
+                })
+            },
+            on_toggle_yaml_mode: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |is_yaml, _, cx| {
+                    let t = target_mode.clone();
+                    let next_mode = if is_yaml {
+                        orbit_core::kubernetes::edit_forms::EditMode::Yaml
+                    } else {
+                        orbit_core::kubernetes::edit_forms::EditMode::Form
+                    };
+                    e.update(cx, |shell, cx| {
+                        if let Some(entry) = shell.edit_tabs.get_mut(&t) {
+                            let _ = entry.session.switch_mode(next_mode);
+                            cx.notify();
+                        }
+                    });
+                })
+            },
+            on_select_sub_tab: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |sub_tab, _, cx| {
+                    let t = target_subtab.clone();
+                    e.update(cx, |shell, cx| {
+                        if let Some(entry) = shell.edit_tabs.get_mut(&t) {
+                            entry.session.active_sub_tab = sub_tab;
+                            cx.notify();
+                        }
+                    });
+                })
+            },
+            on_select_container: {
+                let e = entity.clone();
+                let t = target.clone();
+                std::rc::Rc::new(move |container_idx, _, cx| {
+                    let t = t.clone();
+                    e.update(cx, |shell, cx| {
+                        if let Some(entry) = shell.edit_tabs.get_mut(&t) {
+                            entry.session.active_container_index = container_idx;
+                            cx.notify();
+                        }
+                    });
+                })
+            },
+            on_mutate_form: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |mutator, structural, _, cx| {
+                    let t = target_mutate.clone();
+                    e.update(cx, |shell, cx| {
+                        if let Some(entry) = shell.edit_tabs.get_mut(&t) {
+                            entry.session.update_form_model(mutator, structural);
+                            cx.notify();
+                        }
+                    });
+                })
+            },
+        };
+
+        views::edit::render_edit_view(&entry.session, entry.entities.as_ref(), theme, &callbacks)
+    }
+
+    pub(crate) fn render_confirm_dialog_overlay(
+        &self,
+        kind: ActiveShellDialog,
+        dialog: &ConfirmDialogState,
+        on_confirm_action: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = OrbitTheme::get(cx).clone();
+        let entity = cx.entity().clone();
+        let on_cancel: crate::components::ConfirmDialogCallback = {
+            let e = entity.clone();
+            std::rc::Rc::new(move |window, cx| {
+                e.update(cx, |shell, cx| {
+                    shell.dismiss_dialog_state(kind, window, cx);
+                });
+            })
+        };
+        let on_confirm: crate::components::ConfirmDialogCallback = {
+            let e = entity.clone();
+            std::rc::Rc::new(move |_, cx| {
+                e.update(cx, |shell, cx| {
+                    on_confirm_action(shell, cx);
+                });
+            })
+        };
+        render_confirm_dialog(
+            dialog,
+            &theme,
+            &ConfirmDialogCallbacks {
+                on_close: on_cancel,
+                on_submit: on_confirm,
+            },
+        )
+    }
+
+    pub(crate) fn render_pending_edit_close_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (_, dialog) = self.pending_edit_close.as_ref()?;
+        Some(self.render_confirm_dialog_overlay(
+            ActiveShellDialog::PendingEditClose,
+            dialog,
+            Self::confirm_pending_edit_close,
+            cx,
+        ))
+    }
+
+    pub(crate) fn render_stop_all_port_forwards_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let dialog = self.pending_stop_all_port_forwards.as_ref()?;
+        Some(self.render_confirm_dialog_overlay(
+            ActiveShellDialog::StopAllPortForwards,
+            dialog,
+            Self::confirm_stop_all_port_forwards,
+            cx,
+        ))
+    }
+}

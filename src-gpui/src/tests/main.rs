@@ -1,7 +1,36 @@
+use std::collections::HashMap;
+
+use gpui::{
+    Bounds, MouseButton, MouseMoveEvent, SharedString, Window, WindowAppearance, WindowBounds,
+    WindowDecorations, div, px, size,
+};
+use lucide_icons::Icon;
+use orbit_core::config::OrbitConfig;
+use orbit_core::kubernetes::models::ClusterInfo;
+use tokio::sync::mpsc;
+
 use super::*;
 use crate::components::{ActionToastKind, ResourceDrawerTabId, ResourceDrawerTarget};
+use crate::components::{
+    ActionToastState, ActiveShellDrawer, CommandPaletteAction, ConfirmDialogState,
+    ContextMenuEntry, NotificationSeverity, PortForwardModalState, ResourceDrawerState,
+    WorkloadActionDialogState, WorkloadActionModalState,
+};
+use crate::icons::theme_mode_tooltip;
+use crate::navigation::{
+    ACTIVITY_BAR_WIDTH, EditTabTarget, LogsTabTarget, SidebarCategory, SidebarLayoutState,
+    WorkspaceTab, WorkspaceView,
+};
+use crate::shell::coordinator::*;
+use crate::shell::dialog::ActiveShellDialog;
+use crate::state::{
+    AddClusterModalState, ClusterBridgeCommand, ClusterBridgeEvent, ClusterConnectionState,
+    ClusterSwitcherState, NamespaceFilterState, NamespaceLoadStatus, WorkloadActionKind,
+    WorkspaceResourcesState, WorkspaceTabsState,
+};
 use crate::state::{DeploymentsState, PortForwardsState};
 use crate::theme::{AccentColor, SemanticColorsPreference, UiStyle};
+use crate::theme::{OrbitTheme, ThemeMode};
 use gpui::WindowBackgroundAppearance;
 
 #[test]
@@ -246,7 +275,10 @@ fn test_namespace_trigger_visibility_and_indicators_preserved() {
         WorkspaceView::StorageOverview,
     ] {
         assert!(
-            should_show_in_view_namespace_trigger(&connected, Some(&WorkspaceTab::View(namespaced))),
+            should_show_in_view_namespace_trigger(
+                &connected,
+                Some(&WorkspaceTab::View(namespaced))
+            ),
             "{namespaced:?} must show the in-view namespace trigger"
         );
     }
@@ -336,7 +368,7 @@ fn test_namespace_trigger_visibility_and_indicators_preserved() {
 
 #[test]
 fn test_titlebar_left_controls_does_not_render_namespace_trigger() {
-    let main_src = include_str!("../main.rs");
+    let main_src = include_str!("../app/shell_impl/titlebar.rs");
     let fn_start = main_src
         .find("fn render_titlebar_left_controls(")
         .expect("render_titlebar_left_controls must exist");
@@ -5008,7 +5040,7 @@ fn test_is_full_bleed_table_view_covers_all_24_resource_table_views() {
 fn test_workspace_drawer_overlay_stacking_and_escape_dismissal() {
     assert!(workspace_drawer_stacks_as_overlay());
 
-    let main_src = include_str!("../main.rs");
+    let main_src = include_str!("../app/shell_impl/overlays.rs");
     let render_workspace_idx = main_src
         .find("fn render_workspace(")
         .expect("render_workspace must exist");
@@ -8632,10 +8664,16 @@ fn test_copy_images_to_clipboard_writes_clipboard_and_emits_toast(cx: &mut gpui:
                     .unwrap_or_default();
                 assert_eq!(clipboard_text, "nginx:1.25, busybox:1.36");
 
-                let toast = shell.action_toast.current().expect("expected success toast");
+                let toast = shell
+                    .action_toast
+                    .current()
+                    .expect("expected success toast");
                 assert_eq!(toast.kind, ActionToastKind::Success);
                 assert_eq!(toast.title, "Copied Image");
-                assert_eq!(toast.message, "Copied nginx:1.25, busybox:1.36 to clipboard");
+                assert_eq!(
+                    toast.message,
+                    "Copied nginx:1.25, busybox:1.36 to clipboard"
+                );
             });
         });
     });
@@ -8905,7 +8943,10 @@ fn test_command_palette_opens_in_gpui_kit_dialog_layer_and_dismisses_on_escape(
                 );
                 let shell = view.read(cx);
                 assert!(shell.command_palette.is_open);
-                assert_eq!(shell.mounted_dialog, Some(ActiveShellDialog::CommandPalette));
+                assert_eq!(
+                    shell.mounted_dialog,
+                    Some(ActiveShellDialog::CommandPalette)
+                );
             })
             .expect("window update");
     });
@@ -9295,8 +9336,8 @@ fn test_add_cluster_port_forward_workload_and_confirm_modals_mount_in_dialog_lay
         window
             .update(cx, |_, _window, cx| {
                 view.update(cx, |shell, cx| {
-                    shell.resources.port_forwards.port_forwards = vec![
-                        orbit_core::kubernetes::port_forward::PersistedPortForward {
+                    shell.resources.port_forwards.port_forwards =
+                        vec![orbit_core::kubernetes::port_forward::PersistedPortForward {
                             id: "default/Service/web:8080:80".to_string(),
                             cluster_id: "test-ctx".to_string(),
                             namespace: "default".to_string(),
@@ -9304,8 +9345,7 @@ fn test_add_cluster_port_forward_workload_and_confirm_modals_mount_in_dialog_lay
                             name: "web".to_string(),
                             local_port: 8080,
                             remote_port: 80,
-                        },
-                    ];
+                        }];
                     shell.request_stop_all_port_forwards(cx);
                 });
             })
@@ -9541,8 +9581,12 @@ fn test_workload_add_button_wiring_disables_without_cluster_and_opens_create_tab
                 // Connected: trigger each of the 7 workload callbacks
                 for (ws_view, kind) in workloads {
                     let cb = view
-                        .update(cx, |shell, cx| shell.workload_add_callback(ws_view, kind, cx))
-                        .unwrap_or_else(|| panic!("{kind} add callback should be Some when connected"));
+                        .update(cx, |shell, cx| {
+                            shell.workload_add_callback(ws_view, kind, cx)
+                        })
+                        .unwrap_or_else(|| {
+                            panic!("{kind} add callback should be Some when connected")
+                        });
                     cb(window, cx);
 
                     let expected_ns = if ws_view == WorkspaceView::Deployments {

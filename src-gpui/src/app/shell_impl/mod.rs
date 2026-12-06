@@ -1,0 +1,11 @@
+mod add_cluster;
+mod cluster_ops;
+mod logs;
+mod namespace_menu;
+mod overlays;
+mod port_forward;
+mod sidebar;
+mod tables;
+mod tabs;
+mod titlebar;
+mod workload_actions;

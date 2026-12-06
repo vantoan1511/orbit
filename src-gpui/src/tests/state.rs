@@ -1,4 +1,19 @@
 use super::*;
+use crate::navigation::{EditTabTarget, LogsTabTarget, WorkspaceTab, WorkspaceView};
+use orbit_core::config::OrbitConfig;
+use orbit_core::kubernetes::manager::ClusterSwitchOutcome;
+use orbit_core::kubernetes::models::{
+    ClusterInfo, ConfigMapInfo, CronJobInfo, DaemonSetInfo, DeploymentInfo, EventInfo, HpaInfo,
+    IngressInfo, JobInfo, NamespaceInfo, NodeInfo, PersistentVolumeClaimInfo, PersistentVolumeInfo,
+    PodInfo, PodMetricItem, PolicyInfo, ReplicaSetInfo, SecretInfo, ServiceInfo, StatefulSetInfo,
+    StorageClassInfo, UserProfileInfo,
+};
+use orbit_core::kubernetes::overview::ClusterOverviewSummary;
+use orbit_core::kubernetes::port_forward::PersistedPortForward;
+use orbit_core::kubernetes::services::ServiceEndpointsSnapshot;
+use orbit_core::kubernetes::storage_overview::StorageOverviewSnapshot;
+use orbit_core::kubernetes::watchers::{WatchAction, WatchUpdate};
+use orbit_core::kubernetes::workloads_overview::WorkloadsOverviewSnapshot;
 
 fn sample_cluster(id: &str, alias: Option<&str>, server_url: Option<&str>) -> ClusterInfo {
     ClusterInfo {
@@ -458,7 +473,10 @@ fn test_namespace_filter_state_tracks_generation_persists_per_cluster_and_prunes
             generation: 2,
         }
     );
-    assert_eq!(ns_state.apply_loaded("ctx-a", 1, ns_list), (false, Vec::new()));
+    assert_eq!(
+        ns_state.apply_loaded("ctx-a", 1, ns_list),
+        (false, Vec::new())
+    );
     assert_eq!(
         ns_state.view_filter(WorkspaceView::Pods).active_selection(),
         &["kube-system".to_string()]
@@ -506,9 +524,11 @@ fn test_namespace_filter_state_multi_select_search_and_resource_matching() {
         ns_state.selection_revision_for_view(WorkspaceView::Deployments),
         initial_deployments_rev
     );
-    assert!(ns_state
-        .view_filter(WorkspaceView::Deployments)
-        .is_all_namespaces());
+    assert!(
+        ns_state
+            .view_filter(WorkspaceView::Deployments)
+            .is_all_namespaces()
+    );
 
     let pods_filter = ns_state.view_filter(WorkspaceView::Pods);
     assert_eq!(pods_filter.summary_label(), "payments");
@@ -541,17 +561,30 @@ fn test_namespace_filter_state_multi_select_search_and_resource_matching() {
         ns_state.toggle_namespace_for_view(WorkspaceView::Nodes, "default"),
         None
     );
-    assert!(ns_state.view_filter(WorkspaceView::Nodes).is_all_namespaces());
-    assert!(ns_state
-        .view_filter(WorkspaceView::Overview)
-        .is_all_namespaces());
-    assert_eq!(ns_state.selection_revision_for_view(WorkspaceView::Nodes), 0);
+    assert!(
+        ns_state
+            .view_filter(WorkspaceView::Nodes)
+            .is_all_namespaces()
+    );
+    assert!(
+        ns_state
+            .view_filter(WorkspaceView::Overview)
+            .is_all_namespaces()
+    );
+    assert_eq!(
+        ns_state.selection_revision_for_view(WorkspaceView::Nodes),
+        0
+    );
 
     assert_eq!(
         ns_state.select_all_namespaces_for_view(WorkspaceView::Pods),
         Some(Vec::new())
     );
-    assert!(ns_state.view_filter(WorkspaceView::Pods).is_all_namespaces());
+    assert!(
+        ns_state
+            .view_filter(WorkspaceView::Pods)
+            .is_all_namespaces()
+    );
     assert_eq!(
         ns_state
             .view_filter(WorkspaceView::Deployments)
@@ -3424,7 +3457,11 @@ fn test_workloads_and_nodes_states_enable_pagination_and_hydrate_table_preferenc
             assert!(s.table.hidden_columns.contains("age"));
             assert_eq!(s.table.filters.search_query, format!("{}-a", $id));
             assert_eq!(
-                s.table.filters.extra_filters.get("status").map(String::as_str),
+                s.table
+                    .filters
+                    .extra_filters
+                    .get("status")
+                    .map(String::as_str),
                 Some("Running")
             );
             s.hydrate_table_preferences(Some("ctx-b"), &prefs, &age_col);

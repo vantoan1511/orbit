@@ -1,0 +1,102 @@
+use std::sync::Arc;
+
+use orbit_core::kubernetes::manager::KubeManager;
+use tokio::sync::{RwLock, mpsc};
+
+use super::*;
+use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
+
+mod actions;
+mod cluster;
+mod editing;
+mod loaders_resources;
+mod loaders_workloads;
+mod streams;
+
+#[cfg(test)]
+pub async fn handle_bridge_command(
+    cmd: ClusterBridgeCommand,
+    manager: &Arc<RwLock<KubeManager>>,
+    event_tx: &mpsc::UnboundedSender<ClusterBridgeEvent>,
+) {
+    let mut tracker = BridgeTaskTracker::default();
+    handle_bridge_command_with_tracker(cmd, manager, event_tx, &mut tracker).await;
+}
+
+pub async fn handle_bridge_command_with_tracker(
+    cmd: ClusterBridgeCommand,
+    manager: &Arc<RwLock<KubeManager>>,
+    event_tx: &mpsc::UnboundedSender<ClusterBridgeEvent>,
+    tracker: &mut BridgeTaskTracker,
+) {
+    match cmd {
+        cmd @ (ClusterBridgeCommand::LoadContexts
+        | ClusterBridgeCommand::RefreshClusters
+        | ClusterBridgeCommand::SwitchCluster { .. }
+        | ClusterBridgeCommand::ReconnectActiveCluster
+        | ClusterBridgeCommand::DisconnectCluster
+        | ClusterBridgeCommand::SaveNamespaceSelection { .. }
+        | ClusterBridgeCommand::SaveWorkspaceTabs { .. }
+        | ClusterBridgeCommand::SaveTableConfig { .. }
+        | ClusterBridgeCommand::SaveClusterTableFilters { .. }
+        | ClusterBridgeCommand::SaveThemeMode { .. }
+        | ClusterBridgeCommand::SaveEnableExperienceFeatures { .. }
+        | ClusterBridgeCommand::AddCluster(_)) => {
+            let _ = cluster::handle(cmd, manager, event_tx, tracker).await;
+        }
+        cmd @ (ClusterBridgeCommand::LoadOverview { .. }
+        | ClusterBridgeCommand::LoadWorkloadsOverview { .. }
+        | ClusterBridgeCommand::LoadNamespaces { .. }
+        | ClusterBridgeCommand::LoadDeployments { .. }
+        | ClusterBridgeCommand::LoadStatefulSets { .. }
+        | ClusterBridgeCommand::LoadReplicaSets { .. }
+        | ClusterBridgeCommand::LoadDaemonSets { .. }
+        | ClusterBridgeCommand::LoadJobs { .. }
+        | ClusterBridgeCommand::LoadCronJobs { .. }
+        | ClusterBridgeCommand::LoadPods { .. }) => {
+            let _ = loaders_workloads::handle(cmd, manager, event_tx, tracker).await;
+        }
+        cmd @ (ClusterBridgeCommand::LoadServices { .. }
+        | ClusterBridgeCommand::LoadIngresses { .. }
+        | ClusterBridgeCommand::LoadConfigMaps { .. }
+        | ClusterBridgeCommand::LoadSecrets { .. }
+        | ClusterBridgeCommand::LoadPersistentVolumes { .. }
+        | ClusterBridgeCommand::LoadPersistentVolumeClaims { .. }
+        | ClusterBridgeCommand::LoadStorageOverview { .. }
+        | ClusterBridgeCommand::LoadNetworkPolicies { .. }
+        | ClusterBridgeCommand::LoadPodSecurity { .. }
+        | ClusterBridgeCommand::LoadHpas { .. }
+        | ClusterBridgeCommand::LoadStorageClasses { .. }
+        | ClusterBridgeCommand::LoadSecurityOverview { .. }
+        | ClusterBridgeCommand::LoadAdmissionWebhooks { .. }
+        | ClusterBridgeCommand::LoadResourceQuotas { .. }
+        | ClusterBridgeCommand::LoadNodes { .. }
+        | ClusterBridgeCommand::LoadEvents { .. }) => {
+            let _ = loaders_resources::handle(cmd, manager, event_tx, tracker).await;
+        }
+        cmd @ (ClusterBridgeCommand::LoadResourceYaml { .. }
+        | ClusterBridgeCommand::LoadResourceForEdit { .. }
+        | ClusterBridgeCommand::ApplyResource { .. }
+        | ClusterBridgeCommand::CreateResource { .. }) => {
+            let _ = editing::handle(cmd, manager, event_tx, tracker).await;
+        }
+        cmd @ (ClusterBridgeCommand::ScaleWorkload { .. }
+        | ClusterBridgeCommand::UpdateWorkloadImage { .. }
+        | ClusterBridgeCommand::RestartWorkload { .. }
+        | ClusterBridgeCommand::RestartPod { .. }
+        | ClusterBridgeCommand::TriggerCronJob { .. }
+        | ClusterBridgeCommand::DeleteResource { .. }) => {
+            let _ = actions::handle(cmd, manager, event_tx, tracker).await;
+        }
+        cmd @ (ClusterBridgeCommand::StartLogStream { .. }
+        | ClusterBridgeCommand::StopLogStream { .. }
+        | ClusterBridgeCommand::LoadPortForwards { .. }
+        | ClusterBridgeCommand::StartPortForward { .. }
+        | ClusterBridgeCommand::StopPortForward { .. }
+        | ClusterBridgeCommand::StopSelectedPortForwards { .. }
+        | ClusterBridgeCommand::StopAllPortForwards { .. }
+        | ClusterBridgeCommand::SyncActiveWatchers { .. }) => {
+            let _ = streams::handle(cmd, manager, event_tx, tracker).await;
+        }
+    }
+}

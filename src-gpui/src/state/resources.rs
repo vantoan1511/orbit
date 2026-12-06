@@ -1,0 +1,251 @@
+use crate::navigation::WorkspaceView;
+use orbit_core::config::OrbitConfig;
+
+use super::*;
+
+/// Aggregates all cluster-scoped Kubernetes resource view states owned by `OrbitShell`.
+#[derive(Debug, Clone, Default)]
+pub struct WorkspaceResourcesState {
+    pub watch_generation: u64,
+    pub last_synced_watch_cluster: Option<String>,
+    pub last_synced_watch_generation: u64,
+    pub last_synced_watch_kinds: Vec<WatchResourceKind>,
+    pub overview: ClusterOverviewState,
+    pub workloads_overview: WorkloadsOverviewState,
+    pub namespaces: NamespaceFilterState,
+    pub namespaces_view: NamespacesViewState,
+    pub deployments: DeploymentsState,
+    pub statefulsets: StatefulSetsState,
+    pub daemonsets: DaemonSetsState,
+    pub replicasets: ReplicaSetsState,
+    pub jobs: JobsState,
+    pub cronjobs: CronJobsState,
+    pub pods: PodsState,
+    pub services: ServicesState,
+    pub ingresses: IngressesState,
+    pub port_forwards: PortForwardsState,
+    pub configmaps: ConfigMapsState,
+    pub secrets: SecretsState,
+    pub persistent_volumes: PersistentVolumesState,
+    pub persistent_volume_claims: PersistentVolumeClaimsState,
+    pub network_policies: NetworkPoliciesState,
+    pub storage_overview: StorageOverviewState,
+    pub pod_security: PodSecurityState,
+    pub resource_quotas: ResourceQuotasState,
+    pub list_views: ClusterListViews,
+    pub nodes: NodesState,
+    pub events: EventsState,
+}
+
+impl WorkspaceResourcesState {
+    pub fn from_config(config: &OrbitConfig) -> Self {
+        Self {
+            namespaces: NamespaceFilterState::from_config(config),
+            ..Self::default()
+        }
+    }
+
+    pub fn begin_watch_session(&mut self) -> u64 {
+        self.watch_generation = self.watch_generation.wrapping_add(1);
+        let wg = self.watch_generation;
+        self.last_synced_watch_cluster = None;
+        self.last_synced_watch_generation = 0;
+        self.last_synced_watch_kinds.clear();
+        self.namespaces.watch_generation = wg;
+        self.deployments.watch_generation = wg;
+        self.statefulsets.watch_generation = wg;
+        self.daemonsets.watch_generation = wg;
+        self.replicasets.watch_generation = wg;
+        self.jobs.watch_generation = wg;
+        self.cronjobs.watch_generation = wg;
+        self.pods.watch_generation = wg;
+        self.services.watch_generation = wg;
+        self.ingresses.watch_generation = wg;
+        self.configmaps.watch_generation = wg;
+        self.secrets.watch_generation = wg;
+        self.persistent_volumes.watch_generation = wg;
+        self.persistent_volume_claims.watch_generation = wg;
+        self.network_policies.watch_generation = wg;
+        self.pod_security.watch_generation = wg;
+        self.resource_quotas.watch_generation = wg;
+        self.list_views.hpas.watch_generation = wg;
+        self.list_views.storage_classes.watch_generation = wg;
+        self.list_views.security_overview.watch_generation = wg;
+        self.list_views.admission_webhooks.watch_generation = wg;
+        self.nodes.watch_generation = wg;
+        self.events.watch_generation = wg;
+        wg
+    }
+
+    pub fn reset_all_for_disconnect(&mut self) {
+        self.watch_generation = self.watch_generation.wrapping_add(1);
+        self.last_synced_watch_cluster = None;
+        self.last_synced_watch_generation = 0;
+        self.last_synced_watch_kinds.clear();
+        self.overview.reset_for_disconnected();
+        self.workloads_overview.reset_for_disconnected();
+        self.namespaces.reset_for_disconnected();
+        self.namespaces_view.reset_for_disconnected();
+        self.deployments.reset_for_disconnected();
+        self.statefulsets.reset_for_disconnected();
+        self.daemonsets.reset_for_disconnected();
+        self.replicasets.reset_for_disconnected();
+        self.jobs.reset_for_disconnected();
+        self.cronjobs.reset_for_disconnected();
+        self.pods.reset_for_disconnected();
+        self.services.reset_for_disconnected();
+        self.ingresses.reset_for_disconnected();
+        self.port_forwards.reset_for_disconnected();
+        self.configmaps.reset_for_disconnected();
+        self.secrets.reset_for_disconnected();
+        self.persistent_volumes.reset_for_disconnected();
+        self.persistent_volume_claims.reset_for_disconnected();
+        self.network_policies.reset_for_disconnected();
+        self.storage_overview.reset_for_disconnected();
+        self.pod_security.reset_for_disconnected();
+        self.resource_quotas.reset_for_disconnected();
+        self.nodes.reset_for_disconnected();
+        self.events.reset_for_disconnected();
+        self.list_views.reset_for_disconnected();
+    }
+
+    pub fn load_command_for_active_view(
+        &mut self,
+        state: &ClusterSwitcherState,
+        active_view: Option<WorkspaceView>,
+    ) -> Option<ClusterBridgeCommand> {
+        let view = active_view?;
+        let ClusterConnectionState::Connected { cluster_id, .. } = &state.connection_state else {
+            return None;
+        };
+        match view {
+            WorkspaceView::WorkloadsOverview
+                if self.workloads_overview.needs_load_for_cluster(cluster_id) =>
+            {
+                Some(self.workloads_overview.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::Namespaces if self.namespaces.needs_load_for_cluster(cluster_id) => {
+                Some(self.namespaces.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::Deployments if self.deployments.needs_load_for_cluster(cluster_id) => {
+                Some(self.deployments.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::StatefulSets if self.statefulsets.needs_load_for_cluster(cluster_id) => {
+                Some(self.statefulsets.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::DaemonSets if self.daemonsets.needs_load_for_cluster(cluster_id) => {
+                Some(self.daemonsets.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::ReplicaSets if self.replicasets.needs_load_for_cluster(cluster_id) => {
+                Some(self.replicasets.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::Jobs if self.jobs.needs_load_for_cluster(cluster_id) => {
+                Some(self.jobs.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::CronJobs if self.cronjobs.needs_load_for_cluster(cluster_id) => {
+                Some(self.cronjobs.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::Pods if self.pods.needs_load_for_cluster(cluster_id) => {
+                Some(self.pods.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::Services if self.services.needs_load_for_cluster(cluster_id) => {
+                Some(self.services.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::Ingresses if self.ingresses.needs_load_for_cluster(cluster_id) => {
+                Some(self.ingresses.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::PortForward if self.port_forwards.needs_load_for_cluster(cluster_id) => {
+                Some(self.port_forwards.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::ConfigMaps if self.configmaps.needs_load_for_cluster(cluster_id) => {
+                Some(self.configmaps.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::Secrets if self.secrets.needs_load_for_cluster(cluster_id) => {
+                Some(self.secrets.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::PersistentVolumes
+                if self.persistent_volumes.needs_load_for_cluster(cluster_id) =>
+            {
+                Some(self.persistent_volumes.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::PersistentVolumeClaims
+                if self
+                    .persistent_volume_claims
+                    .needs_load_for_cluster(cluster_id) =>
+            {
+                Some(
+                    self.persistent_volume_claims
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            WorkspaceView::NetworkPolicies
+                if self.network_policies.needs_load_for_cluster(cluster_id) =>
+            {
+                Some(self.network_policies.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::StorageOverview
+                if self.storage_overview.needs_load_for_cluster(cluster_id) =>
+            {
+                Some(self.storage_overview.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::PodSecurity if self.pod_security.needs_load_for_cluster(cluster_id) => {
+                Some(self.pod_security.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::ResourceQuotas
+                if self.resource_quotas.needs_load_for_cluster(cluster_id) =>
+            {
+                Some(self.resource_quotas.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::Nodes if self.nodes.needs_load_for_cluster(cluster_id) => {
+                Some(self.nodes.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::Events if self.events.needs_load_for_cluster(cluster_id) => {
+                Some(self.events.begin_load_for_cluster(cluster_id))
+            }
+            _ => self.list_views.load_command(view, cluster_id),
+        }
+    }
+
+    /// Dispatches non-blocking background loads for any Search Everywhere resource
+    /// collections that have not yet been loaded for `cluster_id`.
+    pub fn begin_search_everywhere_loads(&mut self, cluster_id: &str) -> Vec<ClusterBridgeCommand> {
+        let mut commands = Vec::new();
+        macro_rules! load_if_needed {
+            ($state:expr) => {
+                if $state.needs_load_for_cluster(cluster_id) {
+                    commands.push($state.begin_load_for_cluster(cluster_id));
+                }
+            };
+        }
+        load_if_needed!(self.pods);
+        load_if_needed!(self.deployments);
+        load_if_needed!(self.statefulsets);
+        load_if_needed!(self.daemonsets);
+        load_if_needed!(self.replicasets);
+        load_if_needed!(self.jobs);
+        load_if_needed!(self.cronjobs);
+        load_if_needed!(self.services);
+        load_if_needed!(self.ingresses);
+        load_if_needed!(self.network_policies);
+        load_if_needed!(self.configmaps);
+        load_if_needed!(self.secrets);
+        load_if_needed!(self.persistent_volumes);
+        load_if_needed!(self.persistent_volume_claims);
+        load_if_needed!(self.nodes);
+        load_if_needed!(self.resource_quotas);
+        load_if_needed!(self.list_views.hpas);
+        load_if_needed!(self.list_views.storage_classes);
+        load_if_needed!(self.list_views.admission_webhooks);
+        commands
+    }
+
+    pub fn is_loading_search_resources(&self) -> bool {
+        self.pods.status == PodsLoadStatus::Loading
+            || self.deployments.status == DeploymentsLoadStatus::Loading
+            || self.services.status == ServicesLoadStatus::Loading
+            || self.nodes.status == NodesLoadStatus::Loading
+            || self.configmaps.status == ConfigMapsLoadStatus::Loading
+            || self.secrets.status == SecretsLoadStatus::Loading
+            || self.ingresses.status == IngressesLoadStatus::Loading
+    }
+}

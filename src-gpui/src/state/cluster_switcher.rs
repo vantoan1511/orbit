@@ -1,0 +1,329 @@
+use orbit_core::kubernetes::models::{ClusterInfo, UserProfileInfo};
+
+use super::*;
+
+#[derive(Debug, Clone)]
+pub struct ClusterSwitcherState {
+    pub clusters: Vec<ClusterInfo>,
+    pub active_cluster_id: Option<String>,
+    pub active_profile: Option<UserProfileInfo>,
+    pub connection_state: ClusterConnectionState,
+    pub dropdown_open: bool,
+    pub kubeconfig_error: Option<String>,
+    pub error_banner_dismissed: bool,
+}
+
+impl Default for ClusterSwitcherState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ClusterSwitcherState {
+    pub fn new() -> Self {
+        Self {
+            clusters: Vec::new(),
+            active_cluster_id: None,
+            active_profile: None,
+            connection_state: ClusterConnectionState::Disconnected,
+            dropdown_open: false,
+            kubeconfig_error: None,
+            error_banner_dismissed: false,
+        }
+    }
+
+    pub fn toggle_dropdown(&mut self) {
+        self.dropdown_open = !self.dropdown_open;
+    }
+
+    pub fn close_dropdown(&mut self) {
+        self.dropdown_open = false;
+    }
+
+    pub fn begin_switch(&mut self, cluster_id: &str) -> Option<ClusterBridgeCommand> {
+        self.dropdown_open = false;
+        if let ClusterConnectionState::Connecting {
+            cluster_id: ref current,
+            ..
+        } = self.connection_state
+            && current == cluster_id
+        {
+            return None;
+        }
+
+        let display_name = self.cluster_display_name(cluster_id);
+        self.connection_state = ClusterConnectionState::Connecting {
+            cluster_id: cluster_id.to_string(),
+            display_name,
+        };
+        Some(ClusterBridgeCommand::SwitchCluster {
+            cluster_id: cluster_id.to_string(),
+        })
+    }
+
+    pub fn begin_reconnect(&mut self) -> Option<ClusterBridgeCommand> {
+        if matches!(
+            self.connection_state,
+            ClusterConnectionState::Connecting { .. }
+        ) {
+            return None;
+        }
+
+        let target_cluster_id =
+            self.active_cluster_id
+                .clone()
+                .or_else(|| match &self.connection_state {
+                    ClusterConnectionState::Unreachable { cluster_id, .. } => {
+                        Some(cluster_id.clone())
+                    }
+                    ClusterConnectionState::Error { cluster_id, .. } => cluster_id.clone(),
+                    _ => None,
+                })?;
+
+        self.dropdown_open = false;
+        let display_name = self.cluster_display_name(&target_cluster_id);
+        self.connection_state = ClusterConnectionState::Connecting {
+            cluster_id: target_cluster_id.clone(),
+            display_name,
+        };
+
+        if self.active_cluster_id.is_some() {
+            Some(ClusterBridgeCommand::ReconnectActiveCluster)
+        } else {
+            Some(ClusterBridgeCommand::SwitchCluster {
+                cluster_id: target_cluster_id,
+            })
+        }
+    }
+
+    pub fn begin_disconnect(&mut self) -> Option<ClusterBridgeCommand> {
+        if self.connection_state == ClusterConnectionState::Disconnected
+            && self.active_cluster_id.is_none()
+        {
+            return None;
+        }
+
+        self.dropdown_open = false;
+        self.active_cluster_id = None;
+        self.active_profile = None;
+        self.connection_state = ClusterConnectionState::Disconnected;
+        self.error_banner_dismissed = false;
+        Some(ClusterBridgeCommand::DisconnectCluster)
+    }
+
+    pub fn dismiss_error_banner(&mut self) {
+        self.error_banner_dismissed = true;
+    }
+
+    pub fn apply_event(&mut self, event: ClusterBridgeEvent) {
+        match event {
+            ClusterBridgeEvent::ContextsLoaded {
+                clusters,
+                kubeconfig_error,
+            } => {
+                self.clusters = clusters;
+                self.kubeconfig_error = kubeconfig_error;
+                if self.kubeconfig_error.is_some() {
+                    self.error_banner_dismissed = false;
+                }
+            }
+            ClusterBridgeEvent::ClusterConnected {
+                outcome,
+                clusters,
+                profile,
+            } => {
+                self.clusters = clusters;
+                self.active_cluster_id = Some(outcome.context_name.clone());
+                let display_name = self.cluster_display_name(&outcome.context_name);
+                self.active_profile = Some(profile);
+                self.connection_state = ClusterConnectionState::Connected {
+                    cluster_id: outcome.context_name,
+                    display_name,
+                    k8s_version: outcome.k8s_version,
+                };
+                self.error_banner_dismissed = false;
+            }
+            ClusterBridgeEvent::ClusterUnreachable {
+                outcome,
+                clusters,
+                profile,
+            } => {
+                self.clusters = clusters;
+                self.active_cluster_id = Some(outcome.context_name.clone());
+                let display_name = self.cluster_display_name(&outcome.context_name);
+                let server_url = profile.server_url.clone().or_else(|| {
+                    self.clusters
+                        .iter()
+                        .find(|c| c.id == outcome.context_name)
+                        .and_then(|c| c.server_url.clone())
+                });
+                self.active_profile = Some(profile);
+                self.connection_state = ClusterConnectionState::Unreachable {
+                    cluster_id: outcome.context_name,
+                    display_name,
+                    server_url,
+                    error_message: outcome
+                        .error_message
+                        .unwrap_or_else(|| "Cluster API server is unreachable".to_string()),
+                };
+                self.error_banner_dismissed = false;
+            }
+            ClusterBridgeEvent::ConnectionError {
+                cluster_id,
+                message,
+                clusters,
+            } => {
+                self.clusters = clusters;
+                let display_name = cluster_id
+                    .as_deref()
+                    .map(|id| self.cluster_display_name(id));
+                self.connection_state = ClusterConnectionState::Error {
+                    cluster_id,
+                    display_name,
+                    error_message: message,
+                };
+                self.error_banner_dismissed = false;
+            }
+            ClusterBridgeEvent::OverviewLoaded { .. }
+            | ClusterBridgeEvent::OverviewLoadFailed { .. }
+            | ClusterBridgeEvent::NamespacesLoaded { .. }
+            | ClusterBridgeEvent::NamespacesLoadFailed { .. }
+            | ClusterBridgeEvent::WorkloadsOverviewLoaded { .. }
+            | ClusterBridgeEvent::WorkloadsOverviewLoadFailed { .. }
+            | ClusterBridgeEvent::DeploymentsLoaded { .. }
+            | ClusterBridgeEvent::DeploymentsLoadFailed { .. }
+            | ClusterBridgeEvent::StatefulSetsLoaded { .. }
+            | ClusterBridgeEvent::StatefulSetsLoadFailed { .. }
+            | ClusterBridgeEvent::DaemonSetsLoaded { .. }
+            | ClusterBridgeEvent::DaemonSetsLoadFailed { .. }
+            | ClusterBridgeEvent::ReplicaSetsLoaded { .. }
+            | ClusterBridgeEvent::ReplicaSetsLoadFailed { .. }
+            | ClusterBridgeEvent::JobsLoaded { .. }
+            | ClusterBridgeEvent::JobsLoadFailed { .. }
+            | ClusterBridgeEvent::CronJobsLoaded { .. }
+            | ClusterBridgeEvent::CronJobsLoadFailed { .. }
+            | ClusterBridgeEvent::PodsLoaded { .. }
+            | ClusterBridgeEvent::PodsLoadFailed { .. }
+            | ClusterBridgeEvent::ServicesLoaded { .. }
+            | ClusterBridgeEvent::ServicesLoadFailed { .. }
+            | ClusterBridgeEvent::IngressesLoaded { .. }
+            | ClusterBridgeEvent::IngressesLoadFailed { .. }
+            | ClusterBridgeEvent::ConfigMapsLoaded { .. }
+            | ClusterBridgeEvent::ConfigMapsLoadFailed { .. }
+            | ClusterBridgeEvent::SecretsLoaded { .. }
+            | ClusterBridgeEvent::SecretsLoadFailed { .. }
+            | ClusterBridgeEvent::PersistentVolumesLoaded { .. }
+            | ClusterBridgeEvent::PersistentVolumesLoadFailed { .. }
+            | ClusterBridgeEvent::PersistentVolumeClaimsLoaded { .. }
+            | ClusterBridgeEvent::PersistentVolumeClaimsLoadFailed { .. }
+            | ClusterBridgeEvent::StorageOverviewLoaded { .. }
+            | ClusterBridgeEvent::StorageOverviewLoadFailed { .. }
+            | ClusterBridgeEvent::NetworkPoliciesLoaded { .. }
+            | ClusterBridgeEvent::NetworkPoliciesLoadFailed { .. }
+            | ClusterBridgeEvent::PodSecurityLoaded { .. }
+            | ClusterBridgeEvent::PodSecurityLoadFailed { .. }
+            | ClusterBridgeEvent::HpasLoaded { .. }
+            | ClusterBridgeEvent::HpasLoadFailed { .. }
+            | ClusterBridgeEvent::StorageClassesLoaded { .. }
+            | ClusterBridgeEvent::StorageClassesLoadFailed { .. }
+            | ClusterBridgeEvent::SecurityOverviewLoaded { .. }
+            | ClusterBridgeEvent::SecurityOverviewLoadFailed { .. }
+            | ClusterBridgeEvent::AdmissionWebhooksLoaded { .. }
+            | ClusterBridgeEvent::AdmissionWebhooksLoadFailed { .. }
+            | ClusterBridgeEvent::ResourceQuotasLoaded { .. }
+            | ClusterBridgeEvent::ResourceQuotasLoadFailed { .. }
+            | ClusterBridgeEvent::NodesLoaded { .. }
+            | ClusterBridgeEvent::NodesLoadFailed { .. }
+            | ClusterBridgeEvent::EventsLoaded { .. }
+            | ClusterBridgeEvent::EventsLoadFailed { .. }
+            | ClusterBridgeEvent::ResourceYamlLoaded { .. }
+            | ClusterBridgeEvent::ResourceYamlLoadFailed { .. }
+            | ClusterBridgeEvent::WorkloadActionSucceeded { .. }
+            | ClusterBridgeEvent::WorkloadActionFailed { .. }
+            | ClusterBridgeEvent::LogTargetsResolved { .. }
+            | ClusterBridgeEvent::LogLinesReceived { .. }
+            | ClusterBridgeEvent::LogLinesBatch { .. }
+            | ClusterBridgeEvent::LogStreamStatus { .. }
+            | ClusterBridgeEvent::LogStreamEnded { .. } => {}
+            ClusterBridgeEvent::ClusterAdded {
+                clusters,
+                switch_outcome,
+                profile,
+                ..
+            } => {
+                self.clusters = clusters;
+                if let Some(outcome) = switch_outcome {
+                    self.active_cluster_id = Some(outcome.context_name.clone());
+                    let display_name = self.cluster_display_name(&outcome.context_name);
+                    if let Some(p) = profile.clone() {
+                        self.active_profile = Some(p);
+                    }
+                    if outcome.healthy {
+                        self.connection_state = ClusterConnectionState::Connected {
+                            cluster_id: outcome.context_name,
+                            display_name,
+                            k8s_version: outcome.k8s_version,
+                        };
+                    } else {
+                        let server_url = profile.and_then(|p| p.server_url).or_else(|| {
+                            self.clusters
+                                .iter()
+                                .find(|c| c.id == outcome.context_name)
+                                .and_then(|c| c.server_url.clone())
+                        });
+                        self.connection_state = ClusterConnectionState::Unreachable {
+                            cluster_id: outcome.context_name,
+                            display_name,
+                            server_url,
+                            error_message: outcome
+                                .error_message
+                                .unwrap_or_else(|| "Cluster API server is unreachable".to_string()),
+                        };
+                    }
+                    self.error_banner_dismissed = false;
+                }
+            }
+            ClusterBridgeEvent::ClusterDisconnected { clusters, .. } => {
+                self.clusters = clusters;
+                self.active_cluster_id = None;
+                self.active_profile = None;
+                self.connection_state = ClusterConnectionState::Disconnected;
+                self.dropdown_open = false;
+            }
+            ClusterBridgeEvent::AddClusterFailed { .. }
+            | ClusterBridgeEvent::SettingsSaveFailed { .. }
+            | ClusterBridgeEvent::PortForwardsLoaded { .. }
+            | ClusterBridgeEvent::PortForwardStarted { .. }
+            | ClusterBridgeEvent::PortForwardStopped { .. }
+            | ClusterBridgeEvent::PortForwardsCleared { .. }
+            | ClusterBridgeEvent::PortForwardFailed { .. }
+            | ClusterBridgeEvent::ResourceForEditLoaded { .. }
+            | ClusterBridgeEvent::ResourceForEditLoadFailed { .. }
+            | ClusterBridgeEvent::ResourceApplied { .. }
+            | ClusterBridgeEvent::ResourceApplyFailed { .. }
+            | ClusterBridgeEvent::ResourceCreated { .. }
+            | ClusterBridgeEvent::ResourceCreateFailed { .. }
+            | ClusterBridgeEvent::ResourceWatchUpdated { .. } => {}
+        }
+    }
+
+    pub fn cluster_display_name(&self, cluster_id: &str) -> String {
+        self.clusters
+            .iter()
+            .find(|c| c.id == cluster_id)
+            .and_then(|c| {
+                c.alias
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .or_else(|| Some(c.name.clone()))
+            })
+            .unwrap_or_else(|| cluster_id.to_string())
+    }
+
+    pub fn active_cluster(&self) -> Option<&ClusterInfo> {
+        let id = self.active_cluster_id.as_deref()?;
+        self.clusters.iter().find(|c| c.id == id)
+    }
+}

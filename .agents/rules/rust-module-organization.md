@@ -29,6 +29,6 @@ Take advantage of Rust's module system—unlike Java, a single `struct` can have
 
 ## 3. Boy Scout Rule for Legacy Large Files
 
-For existing files already over 1,000 lines (`main.rs`, `workspace_render.rs`, `state.rs`, `data_table.rs`, `edit_forms.rs`, `bridge.rs`):
+For any remaining legacy files still over 1,000 lines:
 - Do not add substantial new logic inline.
 - Extract the new capability (and adjacent cohesive code if practical) into a submodule, then re-export it cleanly.

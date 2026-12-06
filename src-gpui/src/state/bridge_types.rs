@@ -1,0 +1,745 @@
+use orbit_core::kubernetes::kubeconfig_import::AddClusterRequest;
+use orbit_core::kubernetes::logs::WorkloadPodTarget;
+use orbit_core::kubernetes::manager::ClusterSwitchOutcome;
+use orbit_core::kubernetes::models::{
+    ClusterInfo, ConfigMapInfo, CronJobInfo, DaemonSetInfo, DeploymentInfo, EventInfo, HpaInfo,
+    IngressInfo, JobInfo, NamespaceInfo, NodeInfo, PersistentVolumeClaimInfo, PersistentVolumeInfo,
+    PodInfo, PolicyInfo, ReplicaSetInfo, SecretInfo, ServiceInfo, StatefulSetInfo,
+    StorageClassInfo, UserProfileInfo,
+};
+use orbit_core::kubernetes::overview::ClusterOverviewSummary;
+use orbit_core::kubernetes::port_forward::PersistedPortForward;
+use orbit_core::kubernetes::storage_overview::StorageOverviewSnapshot;
+use orbit_core::kubernetes::workloads_overview::WorkloadsOverviewSnapshot;
+
+use super::*;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClusterConnectionState {
+    Disconnected,
+    Connecting {
+        cluster_id: String,
+        display_name: String,
+    },
+    Connected {
+        cluster_id: String,
+        display_name: String,
+        k8s_version: Option<String>,
+    },
+    Unreachable {
+        cluster_id: String,
+        display_name: String,
+        server_url: Option<String>,
+        error_message: String,
+    },
+    Error {
+        cluster_id: Option<String>,
+        display_name: Option<String>,
+        error_message: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClusterBridgeCommand {
+    LoadContexts,
+    SwitchCluster {
+        cluster_id: String,
+    },
+    ReconnectActiveCluster,
+    DisconnectCluster,
+    RefreshClusters,
+    LoadOverview {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadWorkloadsOverview {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadNamespaces {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadDeployments {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadStatefulSets {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadDaemonSets {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadReplicaSets {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadJobs {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadCronJobs {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadPods {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadServices {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadIngresses {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadConfigMaps {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadSecrets {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadPersistentVolumes {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadPersistentVolumeClaims {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadStorageOverview {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadNetworkPolicies {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadPodSecurity {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadResourceQuotas {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadHpas {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadStorageClasses {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadSecurityOverview {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadAdmissionWebhooks {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadNodes {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadEvents {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadResourceYaml {
+        cluster_id: String,
+        generation: u64,
+        kind: String,
+        namespace: Option<String>,
+        name: String,
+    },
+    LoadResourceForEdit {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        name: String,
+    },
+    ApplyResource {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        name: String,
+        raw_json: serde_json::Value,
+    },
+    CreateResource {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        raw_json: serde_json::Value,
+    },
+    SaveNamespaceSelection {
+        cluster_id: String,
+        view_id: String,
+        namespaces: Vec<String>,
+    },
+    SaveWorkspaceTabs {
+        cluster_id: String,
+        open_tabs: Vec<String>,
+        active_tab: Option<String>,
+    },
+    SaveTableConfig {
+        table_id: String,
+        config: orbit_core::config::PersistedTableConfig,
+    },
+    SaveClusterTableFilters {
+        cluster_id: String,
+        table_id: String,
+        filters: orbit_core::config::PersistedClusterTableFilters,
+    },
+    SaveThemeMode {
+        mode: String,
+    },
+    SaveEnableExperienceFeatures {
+        enabled: bool,
+    },
+    AddCluster(AddClusterRequest),
+    ScaleWorkload {
+        cluster_id: String,
+        namespace: String,
+        kind: String,
+        name: String,
+        replicas: i32,
+    },
+    UpdateWorkloadImage {
+        cluster_id: String,
+        namespace: String,
+        kind: String,
+        name: String,
+        container_name: String,
+        image: String,
+    },
+    RestartWorkload {
+        cluster_id: String,
+        namespace: String,
+        kind: String,
+        name: String,
+    },
+    RestartPod {
+        cluster_id: String,
+        namespace: String,
+        name: String,
+    },
+    TriggerCronJob {
+        cluster_id: String,
+        namespace: String,
+        name: String,
+    },
+    DeleteResource {
+        cluster_id: String,
+        namespace: Option<String>,
+        kind: String,
+        name: String,
+    },
+    StartLogStream {
+        cluster_id: String,
+        stream_id: u64,
+        namespace: String,
+        workload_kind: String,
+        workload_name: String,
+        pod_filter: Option<String>,
+        container_filter: Option<String>,
+        tail_lines: i64,
+        include_unavailable_pods: bool,
+    },
+    StopLogStream {
+        stream_id: u64,
+    },
+    LoadPortForwards {
+        cluster_id: String,
+        generation: u64,
+    },
+    StartPortForward {
+        cluster_id: String,
+        namespace: String,
+        kind: String,
+        name: String,
+        local_port: u16,
+        remote_port: u16,
+    },
+    StopPortForward {
+        cluster_id: String,
+        id: String,
+    },
+    StopSelectedPortForwards {
+        cluster_id: String,
+        ids: Vec<String>,
+    },
+    StopAllPortForwards {
+        cluster_id: String,
+    },
+    SyncActiveWatchers {
+        cluster_id: String,
+        generation: u64,
+        kinds: Vec<WatchResourceKind>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkloadActionKind {
+    Scale,
+    UpdateImage,
+    Restart,
+    RestartPod,
+    TriggerCronJob,
+    Delete,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogLineChunk {
+    pub pod: String,
+    pub container: String,
+    pub lines: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum ClusterBridgeEvent {
+    ContextsLoaded {
+        clusters: Vec<ClusterInfo>,
+        kubeconfig_error: Option<String>,
+    },
+    ClusterConnected {
+        outcome: ClusterSwitchOutcome,
+        clusters: Vec<ClusterInfo>,
+        profile: UserProfileInfo,
+    },
+    ClusterUnreachable {
+        outcome: ClusterSwitchOutcome,
+        clusters: Vec<ClusterInfo>,
+        profile: UserProfileInfo,
+    },
+    ConnectionError {
+        cluster_id: Option<String>,
+        message: String,
+        clusters: Vec<ClusterInfo>,
+    },
+    ClusterDisconnected {
+        previous_cluster_id: Option<String>,
+        clusters: Vec<ClusterInfo>,
+    },
+    OverviewLoaded {
+        cluster_id: String,
+        generation: u64,
+        summary: ClusterOverviewSummary,
+    },
+    OverviewLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    WorkloadsOverviewLoaded {
+        cluster_id: String,
+        generation: u64,
+        snapshot: WorkloadsOverviewSnapshot,
+    },
+    WorkloadsOverviewLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    NamespacesLoaded {
+        cluster_id: String,
+        generation: u64,
+        namespaces: Vec<NamespaceInfo>,
+    },
+    NamespacesLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    DeploymentsLoaded {
+        cluster_id: String,
+        generation: u64,
+        deployments: Vec<DeploymentInfo>,
+    },
+    DeploymentsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    StatefulSetsLoaded {
+        cluster_id: String,
+        generation: u64,
+        statefulsets: Vec<StatefulSetInfo>,
+    },
+    StatefulSetsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    DaemonSetsLoaded {
+        cluster_id: String,
+        generation: u64,
+        daemonsets: Vec<DaemonSetInfo>,
+    },
+    DaemonSetsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    ReplicaSetsLoaded {
+        cluster_id: String,
+        generation: u64,
+        replicasets: Vec<ReplicaSetInfo>,
+    },
+    ReplicaSetsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    JobsLoaded {
+        cluster_id: String,
+        generation: u64,
+        jobs: Vec<JobInfo>,
+    },
+    JobsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    CronJobsLoaded {
+        cluster_id: String,
+        generation: u64,
+        cronjobs: Vec<CronJobInfo>,
+    },
+    CronJobsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    PodsLoaded {
+        cluster_id: String,
+        generation: u64,
+        pods: Vec<PodInfo>,
+    },
+    PodsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    ServicesLoaded {
+        cluster_id: String,
+        generation: u64,
+        services: Vec<ServiceInfo>,
+    },
+    ServicesLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    IngressesLoaded {
+        cluster_id: String,
+        generation: u64,
+        ingresses: Vec<IngressInfo>,
+    },
+    IngressesLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    ConfigMapsLoaded {
+        cluster_id: String,
+        generation: u64,
+        configmaps: Vec<ConfigMapInfo>,
+    },
+    ConfigMapsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    SecretsLoaded {
+        cluster_id: String,
+        generation: u64,
+        secrets: Vec<SecretInfo>,
+    },
+    SecretsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    PersistentVolumesLoaded {
+        cluster_id: String,
+        generation: u64,
+        persistent_volumes: Vec<PersistentVolumeInfo>,
+    },
+    PersistentVolumesLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    PersistentVolumeClaimsLoaded {
+        cluster_id: String,
+        generation: u64,
+        persistent_volume_claims: Vec<PersistentVolumeClaimInfo>,
+    },
+    PersistentVolumeClaimsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    StorageOverviewLoaded {
+        cluster_id: String,
+        generation: u64,
+        snapshot: StorageOverviewSnapshot,
+    },
+    StorageOverviewLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    NetworkPoliciesLoaded {
+        cluster_id: String,
+        generation: u64,
+        network_policies: Vec<PolicyInfo>,
+    },
+    NetworkPoliciesLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    PodSecurityLoaded {
+        cluster_id: String,
+        generation: u64,
+        policies: Vec<PolicyInfo>,
+    },
+    PodSecurityLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    HpasLoaded {
+        cluster_id: String,
+        generation: u64,
+        hpas: Vec<HpaInfo>,
+    },
+    HpasLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    StorageClassesLoaded {
+        cluster_id: String,
+        generation: u64,
+        classes: Vec<StorageClassInfo>,
+    },
+    StorageClassesLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    SecurityOverviewLoaded {
+        cluster_id: String,
+        generation: u64,
+        policies: Vec<PolicyInfo>,
+    },
+    SecurityOverviewLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    AdmissionWebhooksLoaded {
+        cluster_id: String,
+        generation: u64,
+        policies: Vec<PolicyInfo>,
+    },
+    AdmissionWebhooksLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    ResourceQuotasLoaded {
+        cluster_id: String,
+        generation: u64,
+        policies: Vec<PolicyInfo>,
+    },
+    ResourceQuotasLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    NodesLoaded {
+        cluster_id: String,
+        generation: u64,
+        nodes: Vec<NodeInfo>,
+    },
+    NodesLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    EventsLoaded {
+        cluster_id: String,
+        generation: u64,
+        events: Vec<EventInfo>,
+    },
+    EventsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    ResourceYamlLoaded {
+        cluster_id: String,
+        generation: u64,
+        kind: String,
+        namespace: Option<String>,
+        name: String,
+        yaml: String,
+    },
+    ResourceYamlLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        kind: String,
+        namespace: Option<String>,
+        name: String,
+        message: String,
+    },
+    ResourceForEditLoaded {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        name: String,
+        raw_json: serde_json::Value,
+        yaml: String,
+    },
+    ResourceForEditLoadFailed {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        name: String,
+        message: String,
+    },
+    ResourceApplied {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        name: String,
+        raw_json: serde_json::Value,
+        yaml: String,
+        message: String,
+    },
+    ResourceApplyFailed {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        name: String,
+        message: String,
+        is_conflict: bool,
+    },
+    ResourceCreated {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        name: String,
+        raw_json: serde_json::Value,
+        yaml: String,
+        message: String,
+    },
+    ResourceCreateFailed {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        message: String,
+    },
+    SettingsSaveFailed {
+        message: String,
+    },
+    ClusterAdded {
+        added_contexts: Vec<String>,
+        clusters: Vec<ClusterInfo>,
+        switch_outcome: Option<ClusterSwitchOutcome>,
+        profile: Option<UserProfileInfo>,
+    },
+    AddClusterFailed {
+        message: String,
+    },
+    WorkloadActionSucceeded {
+        cluster_id: String,
+        action: WorkloadActionKind,
+        kind: String,
+        namespace: String,
+        name: String,
+        message: String,
+    },
+    WorkloadActionFailed {
+        cluster_id: String,
+        action: WorkloadActionKind,
+        kind: String,
+        namespace: String,
+        name: String,
+        message: String,
+    },
+    LogTargetsResolved {
+        cluster_id: String,
+        stream_id: u64,
+        pods: Vec<WorkloadPodTarget>,
+        active_pod_count: usize,
+        excluded_unavailable_count: usize,
+    },
+    LogLinesReceived {
+        cluster_id: String,
+        stream_id: u64,
+        pod: String,
+        container: String,
+        lines: Vec<String>,
+    },
+    LogLinesBatch {
+        cluster_id: String,
+        stream_id: u64,
+        chunks: Vec<LogLineChunk>,
+    },
+    LogStreamStatus {
+        cluster_id: String,
+        stream_id: u64,
+        message: String,
+        is_error: bool,
+    },
+    LogStreamEnded {
+        cluster_id: String,
+        stream_id: u64,
+    },
+    PortForwardsLoaded {
+        cluster_id: String,
+        generation: u64,
+        port_forwards: Vec<PersistedPortForward>,
+    },
+    PortForwardStarted {
+        cluster_id: String,
+        port_forward: PersistedPortForward,
+    },
+    PortForwardStopped {
+        cluster_id: String,
+        id: String,
+    },
+    PortForwardsCleared {
+        cluster_id: String,
+    },
+    PortForwardFailed {
+        cluster_id: String,
+        id: Option<String>,
+        message: String,
+    },
+    ResourceWatchUpdated {
+        cluster_id: String,
+        generation: u64,
+        payload: ResourceWatchPayload,
+    },
+}
