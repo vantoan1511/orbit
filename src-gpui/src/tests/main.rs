@@ -9619,3 +9619,171 @@ fn test_workload_add_button_wiring_disables_without_cluster_and_opens_create_tab
             .expect("window update");
     });
 }
+
+#[test]
+fn test_startup_timer_records_phases_and_first_frame_idempotently() {
+    let mut timer = StartupTimer::start_with_stderr(false);
+    let s1 = timer.mark(StartupPhase::LoadStartupConfig);
+    let s2 = timer.mark(StartupPhase::GpuiInit);
+    let s3 = timer.mark(StartupPhase::RegisterLucideFont);
+    let s4 = timer.mark(StartupPhase::OpenWindow);
+    let s5 = timer.mark(StartupPhase::OrbitShellNew);
+
+    assert!(s2.elapsed_since_start >= s1.elapsed_since_start);
+    assert!(s3.elapsed_since_start >= s2.elapsed_since_start);
+    assert!(s4.elapsed_since_start >= s3.elapsed_since_start);
+    assert!(s5.elapsed_since_start >= s4.elapsed_since_start);
+
+    let first = timer
+        .mark_first_frame_once()
+        .expect("first frame must be recorded once");
+    assert_eq!(first.phase, StartupPhase::FirstFrame);
+    assert!(first.elapsed_since_start >= s5.elapsed_since_start);
+    assert!(
+        timer.mark_first_frame_once().is_none(),
+        "second mark_first_frame_once must be a no-op"
+    );
+    assert_eq!(timer.samples().len(), 6);
+
+    let summary = timer.format_summary();
+    for phase in [
+        StartupPhase::LoadStartupConfig,
+        StartupPhase::GpuiInit,
+        StartupPhase::RegisterLucideFont,
+        StartupPhase::OpenWindow,
+        StartupPhase::OrbitShellNew,
+        StartupPhase::FirstFrame,
+    ] {
+        assert!(
+            summary.contains(phase.as_str()),
+            "summary must contain phase {}: {summary}",
+            phase.as_str()
+        );
+    }
+}
+
+#[test]
+fn test_initialize_startup_config_fast_path_when_already_migrated() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temp_root = std::env::temp_dir().join(format!(
+        "orbit_gpui_startup_fast_path_{}_{}",
+        std::process::id(),
+        unique
+    ));
+    let config_dir = temp_root.join("orbit");
+    std::fs::create_dir_all(&config_dir).expect("create config dir");
+
+    let marker_path = config_dir.join(orbit_core::migration::MIGRATION_MARKER_FILENAME);
+    let marker_raw = r#"{"schemaVersion":1}"#;
+    std::fs::write(&marker_path, marker_raw).expect("write migration marker");
+
+    std::fs::write(
+        config_dir.join("config.json"),
+        r#"{"themeMode":"light","accentColor":"amber"}"#,
+    )
+    .expect("write config.json");
+
+    let paths = orbit_core::migration::MigrationPaths {
+        config_dir: config_dir.clone(),
+        legacy_tauri_store: None,
+    };
+
+    let config = initialize_startup_config_with_paths(&paths);
+    assert_eq!(config.theme_mode(), "light");
+    assert_eq!(config.accent_color(), "amber");
+    assert_eq!(
+        std::fs::read_to_string(&marker_path).expect("read migration marker"),
+        marker_raw
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_root);
+}
+
+#[gpui::test]
+fn test_yaml_language_config_registers_lazily_once_per_app_and_preserves_highlighting(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui::init(cx);
+        assert!(
+            views::edit::ensure_yaml_language_config_registered(cx),
+            "first registration must register YAML language config"
+        );
+        assert!(
+            !views::edit::ensure_yaml_language_config_registered(cx),
+            "subsequent registration in the same App must be a no-op"
+        );
+        assert!(
+            gpui::component::highlighter::LanguageRegistry::singleton()
+                .language("yaml")
+                .is_some_and(|cfg| cfg.language.is_some()),
+            "YAML syntax highlighting must remain registered"
+        );
+    });
+}
+
+#[test]
+fn test_main_does_not_eagerly_register_yaml_language_config() {
+    let main_src = include_str!("../main.rs");
+    assert!(
+        !main_src.contains("register_yaml_language_config"),
+        "main.rs must not eagerly register YAML language config before window open"
+    );
+}
+
+#[gpui::test]
+fn test_orbit_shell_records_first_frame_once_and_preserves_theme_and_lucide_font(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut config = OrbitConfig::default();
+    config.update_theme_mode("light");
+
+    cx.update(|cx| {
+        gpui::init(cx);
+        assert!(
+            crate::icons::register_lucide_font(cx).is_ok(),
+            "Lucide icon font must register cleanly"
+        );
+    });
+
+    let config_for_window = config.clone();
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        let mut timer = StartupTimer::start_with_stderr(false);
+        timer.mark(StartupPhase::OpenWindow);
+        let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+        apply_theme(resolved_theme, window, cx);
+        let mut shell = OrbitShell::new_for_test(&config_for_window, window, cx);
+        shell.startup_timer = Some(timer);
+        shell
+    });
+
+    cx.refresh().expect("initial frame render");
+
+    cx.update(|_window, cx| {
+        assert!(
+            view.read(cx).startup_timer.is_none(),
+            "startup_timer must be consumed on first frame render"
+        );
+        let active_theme = OrbitTheme::get(cx);
+        assert_eq!(active_theme.mode, ThemeMode::Light);
+        assert!(!active_theme.is_dark);
+    });
+}
+
+#[test]
+fn test_deferred_bridge_channels_buffer_commands_before_thread_spawn() {
+    let (bridge, mut endpoints) = crate::bridge::create_cluster_bridge_channels();
+    bridge
+        .command_tx
+        .send(ClusterBridgeCommand::LoadContexts)
+        .expect("sending command before thread spawn must succeed");
+
+    let received = endpoints
+        .command_rx
+        .try_recv()
+        .expect("buffered command must be available for deferred worker");
+    assert!(matches!(received, ClusterBridgeCommand::LoadContexts));
+}

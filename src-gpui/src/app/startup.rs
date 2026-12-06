@@ -1,4 +1,129 @@
+use std::time::{Duration, Instant};
+
 use orbit_core::config::OrbitConfig;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupPhase {
+    LoadStartupConfig,
+    GpuiInit,
+    RegisterLucideFont,
+    OpenWindow,
+    OrbitShellNew,
+    FirstFrame,
+}
+
+impl StartupPhase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LoadStartupConfig => "load_startup_config",
+            Self::GpuiInit => "gpui_init",
+            Self::RegisterLucideFont => "register_lucide_font",
+            Self::OpenWindow => "open_window",
+            Self::OrbitShellNew => "orbit_shell_new",
+            Self::FirstFrame => "first_frame",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartupPhaseSample {
+    pub phase: StartupPhase,
+    pub duration: Duration,
+    pub elapsed_since_start: Duration,
+}
+
+pub struct StartupTimer {
+    started_at: Instant,
+    last_mark: Instant,
+    samples: Vec<StartupPhaseSample>,
+    first_frame_recorded: bool,
+    print_stderr: bool,
+}
+
+impl StartupTimer {
+    pub fn start() -> Self {
+        let print_stderr =
+            std::env::var_os("ORBIT_STARTUP_PROFILE").is_some_and(|v| !v.is_empty() && v != "0");
+        Self::start_with_stderr(print_stderr)
+    }
+
+    pub fn start_with_stderr(print_stderr: bool) -> Self {
+        let now = Instant::now();
+        Self {
+            started_at: now,
+            last_mark: now,
+            samples: Vec::with_capacity(6),
+            first_frame_recorded: false,
+            print_stderr,
+        }
+    }
+
+    pub fn mark(&mut self, phase: StartupPhase) -> StartupPhaseSample {
+        let now = Instant::now();
+        let sample = StartupPhaseSample {
+            phase,
+            duration: now.saturating_duration_since(self.last_mark),
+            elapsed_since_start: now.saturating_duration_since(self.started_at),
+        };
+        self.last_mark = now;
+        self.samples.push(sample);
+
+        tracing::info!(
+            phase = phase.as_str(),
+            duration_ms = sample.duration.as_secs_f64() * 1000.0,
+            elapsed_ms = sample.elapsed_since_start.as_secs_f64() * 1000.0,
+            "orbit-gpui startup phase"
+        );
+
+        sample
+    }
+
+    pub fn mark_first_frame_once(&mut self) -> Option<StartupPhaseSample> {
+        if self.first_frame_recorded {
+            return None;
+        }
+        self.first_frame_recorded = true;
+        let sample = self.mark(StartupPhase::FirstFrame);
+        let summary = self.format_summary();
+        tracing::info!(
+            total_ms = sample.elapsed_since_start.as_secs_f64() * 1000.0,
+            summary = %summary,
+            "orbit-gpui cold startup complete"
+        );
+        if self.print_stderr {
+            eprintln!("{summary}");
+        }
+        Some(sample)
+    }
+
+    pub fn samples(&self) -> &[StartupPhaseSample] {
+        &self.samples
+    }
+
+    pub fn format_summary(&self) -> String {
+        let total_ms = self
+            .samples
+            .last()
+            .map(|s| s.elapsed_since_start.as_secs_f64() * 1000.0)
+            .unwrap_or(0.0);
+        let parts: Vec<String> = self
+            .samples
+            .iter()
+            .map(|s| {
+                format!(
+                    "{}={:.2}ms",
+                    s.phase.as_str(),
+                    s.duration.as_secs_f64() * 1000.0
+                )
+            })
+            .collect();
+        format!(
+            "[orbit-gpui startup] total={:.2}ms ({})",
+            total_ms,
+            parts.join(", ")
+        )
+    }
+}
 
 pub fn gpui_exit_code_for_window_open(open_failed: bool) -> std::process::ExitCode {
     if open_failed {
@@ -37,11 +162,15 @@ pub(crate) fn initialize_startup_config_with_paths(
 ) -> OrbitConfig {
     let outcome = orbit_core::migration::run_native_storage_migration_with_paths(paths);
     log_migration_outcome(&outcome);
-    OrbitConfig::load()
+    OrbitConfig::load_from_dir(&paths.config_dir)
 }
 
 pub(crate) fn load_startup_config() -> OrbitConfig {
-    let outcome = orbit_core::migration::run_native_storage_migration();
+    let Some(config_dir) = OrbitConfig::config_dir() else {
+        log_migration_outcome(&orbit_core::migration::MigrationOutcome::SkippedNoConfigDir);
+        return OrbitConfig::default();
+    };
+    let outcome = orbit_core::migration::run_native_storage_migration_in_dir(&config_dir);
     log_migration_outcome(&outcome);
-    OrbitConfig::load()
+    OrbitConfig::load_from_dir(&config_dir)
 }

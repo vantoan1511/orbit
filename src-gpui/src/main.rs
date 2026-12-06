@@ -23,7 +23,9 @@ use gpui::{App, WindowAppearance, prelude::*};
 use crate::theme::OrbitTheme;
 
 fn main() -> std::process::ExitCode {
+    let mut startup_timer = StartupTimer::start();
     let config = load_startup_config();
+    startup_timer.mark(StartupPhase::LoadStartupConfig);
     let open_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let open_failed_for_run = std::sync::Arc::clone(&open_failed);
 
@@ -31,11 +33,12 @@ fn main() -> std::process::ExitCode {
         .with_assets(gpui::assets::Assets)
         .run(move |cx: &mut App| {
             gpui::init(cx);
-            views::edit::register_yaml_language_config(cx);
+            startup_timer.mark(StartupPhase::GpuiInit);
 
             if let Err(err) = crate::icons::register_lucide_font(cx) {
                 tracing::warn!(error = %err, "Failed to register embedded Lucide icon font");
             }
+            startup_timer.mark(StartupPhase::RegisterLucideFont);
 
             cx.bind_keys([
                 gpui::KeyBinding::new("ctrl-k", OpenCommandPalette, None),
@@ -59,10 +62,22 @@ fn main() -> std::process::ExitCode {
             let config_for_window = config.clone();
 
             if let Err(err) = gpui::open_window(options, cx, move |window, cx| {
+                startup_timer.mark(StartupPhase::OpenWindow);
                 let resolved_theme =
                     OrbitTheme::from_config(&config_for_window, window.appearance());
                 apply_theme(resolved_theme, window, cx);
-                cx.new(|cx| OrbitShell::new(&config_for_window, window, cx))
+                cx.new(|cx| {
+                    let mut shell = OrbitShell::new_with_startup_timer(
+                        &config_for_window,
+                        Some(startup_timer),
+                        window,
+                        cx,
+                    );
+                    if let Some(timer) = shell.startup_timer.as_mut() {
+                        timer.mark(StartupPhase::OrbitShellNew);
+                    }
+                    shell
+                })
             }) {
                 eprintln!("Failed to open Orbit GPUI window: {err}");
                 open_failed_for_run.store(true, std::sync::atomic::Ordering::SeqCst);

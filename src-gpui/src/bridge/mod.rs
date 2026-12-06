@@ -27,9 +27,31 @@ pub struct ClusterBridge {
     pub event_rx: mpsc::UnboundedReceiver<ClusterBridgeEvent>,
 }
 
-pub fn start_cluster_bridge() -> ClusterBridge {
-    let (command_tx, mut command_rx) = mpsc::unbounded_channel::<ClusterBridgeCommand>();
+pub struct ClusterBridgeWorkerEndpoints {
+    pub command_rx: mpsc::UnboundedReceiver<ClusterBridgeCommand>,
+    pub event_tx: mpsc::UnboundedSender<ClusterBridgeEvent>,
+}
+
+pub fn create_cluster_bridge_channels() -> (ClusterBridge, ClusterBridgeWorkerEndpoints) {
+    let (command_tx, command_rx) = mpsc::unbounded_channel::<ClusterBridgeCommand>();
     let (event_tx, event_rx) = mpsc::unbounded_channel::<ClusterBridgeEvent>();
+    (
+        ClusterBridge {
+            command_tx,
+            event_rx,
+        },
+        ClusterBridgeWorkerEndpoints {
+            command_rx,
+            event_tx,
+        },
+    )
+}
+
+pub fn spawn_cluster_bridge_thread(endpoints: ClusterBridgeWorkerEndpoints) {
+    let ClusterBridgeWorkerEndpoints {
+        mut command_rx,
+        event_tx,
+    } = endpoints;
     let thread_event_tx = event_tx.clone();
 
     let spawn_res = std::thread::Builder::new()
@@ -82,11 +104,13 @@ pub fn start_cluster_bridge() -> ClusterBridge {
             clusters: Vec::new(),
         });
     }
+}
 
-    ClusterBridge {
-        command_tx,
-        event_rx,
-    }
+#[allow(dead_code)]
+pub fn start_cluster_bridge() -> ClusterBridge {
+    let (bridge, endpoints) = create_cluster_bridge_channels();
+    spawn_cluster_bridge_thread(endpoints);
+    bridge
 }
 
 #[cfg(test)]

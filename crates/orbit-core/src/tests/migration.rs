@@ -9,11 +9,8 @@ struct TempMigrationDir {
 
 impl TempMigrationDir {
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "orbit_migration_{}_{}",
-            name,
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("orbit_migration_{}_{}", name, uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).expect("create temp migration dir");
         Self { root }
     }
@@ -200,7 +197,10 @@ fn test_migrates_appearance_and_shortcuts_without_overwriting_native() {
     assert_eq!(config.ui_style(), "paper");
     assert_eq!(config.semantic_colors()["preset"], "colorblind");
     assert_eq!(
-        config.keyboard_shortcuts().get("openSearch").map(String::as_str),
+        config
+            .keyboard_shortcuts()
+            .get("openSearch")
+            .map(String::as_str),
         Some("Ctrl+K")
     );
 
@@ -350,7 +350,10 @@ fn test_migrates_table_preferences_and_cluster_filters_without_overwriting_nativ
         Some(200),
         "existing native deployments pageSize must not be overwritten"
     );
-    let pods_cfg = prefs.tables.get("pods").expect("pods table config migrated");
+    let pods_cfg = prefs
+        .tables
+        .get("pods")
+        .expect("pods table config migrated");
     assert_eq!(pods_cfg.page_size, Some(50));
     assert_eq!(pods_cfg.hidden_columns, vec!["node".to_string()]);
 
@@ -543,8 +546,7 @@ fn test_reconciles_kubeconfigs_dir_and_snake_case_config_aliases() {
 
     let imported_yaml = kubeconfigs_dir.join("imported.yaml");
     fs::write(&imported_yaml, "apiVersion: v1\nkind: Config\n").expect("write imported.yaml");
-    fs::write(kubeconfigs_dir.join("ignored.txt"), "not a kubeconfig")
-        .expect("write ignored.txt");
+    fs::write(kubeconfigs_dir.join("ignored.txt"), "not a kubeconfig").expect("write ignored.txt");
 
     let outcome = run_native_storage_migration_with_paths(&MigrationPaths {
         config_dir: config_dir.clone(),
@@ -705,4 +707,52 @@ fn test_failed_config_persist_does_not_write_migration_marker() {
     } else {
         panic!("expected Completed, got {:?}", outcome);
     }
+}
+
+#[test]
+fn test_fast_path_already_migrated_skips_legacy_store_and_preserves_files() {
+    let tmp = TempMigrationDir::new("fast_path_already_migrated");
+    let config_dir = tmp.config_dir();
+    let legacy_path = tmp.legacy_store_path();
+    fs::create_dir_all(&config_dir).expect("create config dir");
+    fs::create_dir_all(legacy_path.parent().expect("legacy parent")).expect("create legacy dir");
+
+    let marker_path = config_dir.join(MIGRATION_MARKER_FILENAME);
+    let marker_raw = r#"{"schemaVersion":1}"#;
+    fs::write(&marker_path, marker_raw).expect("write minimal marker");
+
+    let config_path = config_dir.join("config.json");
+    let config_raw = r#"{"themeMode":"light"}"#;
+    fs::write(&config_path, config_raw).expect("write config");
+
+    // Corrupt legacy store must never be read on the fast path.
+    fs::write(&legacy_path, "{corrupt legacy json").expect("write corrupt legacy store");
+
+    let outcome = run_native_storage_migration_with_paths(&MigrationPaths {
+        config_dir: config_dir.clone(),
+        legacy_tauri_store: Some(legacy_path),
+    });
+    assert_eq!(
+        outcome,
+        MigrationOutcome::AlreadyMigrated {
+            schema_version: CURRENT_MIGRATION_SCHEMA_VERSION
+        }
+    );
+
+    let in_dir_outcome = run_native_storage_migration_in_dir(&config_dir);
+    assert_eq!(
+        in_dir_outcome,
+        MigrationOutcome::AlreadyMigrated {
+            schema_version: CURRENT_MIGRATION_SCHEMA_VERSION
+        }
+    );
+
+    assert_eq!(
+        fs::read_to_string(&marker_path).expect("read marker"),
+        marker_raw
+    );
+    assert_eq!(
+        fs::read_to_string(&config_path).expect("read config"),
+        config_raw
+    );
 }

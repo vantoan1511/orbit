@@ -1,8 +1,8 @@
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn default_max_log_files() -> usize {
     10
@@ -448,47 +448,57 @@ impl OrbitConfig {
 
     /// Load the configuration from disk, or return default if it does not exist or fails to parse.
     pub fn load() -> Self {
-        let Some(path) = Self::file_path() else {
+        let Some(config_dir) = Self::config_dir() else {
             return Self::default();
         };
+        Self::load_from_dir(&config_dir)
+    }
+
+    /// Load the configuration from a specific config directory, or return default if missing/invalid.
+    pub fn load_from_dir(config_dir: &Path) -> Self {
+        let path = config_dir.join("config.json");
 
         match std::fs::read_to_string(&path) {
-            Ok(content) => match serde_json::from_str::<HashMap<String, serde_json::Value>>(&content) {
-                Ok(raw_map) => {
-                    let mut normalized = HashMap::new();
-                    for (k, v) in raw_map {
-                        // Normalize legacy aliases
-                        match k.as_str() {
-                            "custom_kubeconfig_paths" => {
-                                normalized.insert("customKubeconfigPaths".to_string(), v);
-                            }
-                            "max_log_files" => {
-                                normalized.insert("maxLogFiles".to_string(), v);
-                            }
-                            _ => {
-                                normalized.insert(k, v);
+            Ok(content) => {
+                match serde_json::from_str::<HashMap<String, serde_json::Value>>(&content) {
+                    Ok(raw_map) => {
+                        let mut normalized = HashMap::new();
+                        for (k, v) in raw_map {
+                            // Normalize legacy aliases
+                            match k.as_str() {
+                                "custom_kubeconfig_paths" => {
+                                    normalized.insert("customKubeconfigPaths".to_string(), v);
+                                }
+                                "max_log_files" => {
+                                    normalized.insert("maxLogFiles".to_string(), v);
+                                }
+                                _ => {
+                                    normalized.insert(k, v);
+                                }
                             }
                         }
+                        Self { values: normalized }
                     }
-                    Self { values: normalized }
+                    Err(err) => {
+                        tracing::warn!(path = ?path, error = %err, "Failed to parse Orbit configuration file");
+                        Self::default()
+                    }
                 }
-                Err(err) => {
-                    tracing::warn!(path = ?path, error = %err, "Failed to parse Orbit configuration file");
-                    Self::default()
-                }
-            },
+            }
             Err(_) => Self::default(),
         }
     }
 
     /// Save the configuration to disk at `~/.orbit/config.json`.
     pub fn save(&self) -> Result<(), String> {
-        let config_dir = Self::config_dir()
-            .ok_or_else(|| "Could not determine user home directory for config storage".to_string())?;
+        let config_dir = Self::config_dir().ok_or_else(|| {
+            "Could not determine user home directory for config storage".to_string()
+        })?;
 
         if !config_dir.exists() {
-            std::fs::create_dir_all(&config_dir)
-                .map_err(|e| format!("Failed to create config directory {:?}: {}", config_dir, e))?;
+            std::fs::create_dir_all(&config_dir).map_err(|e| {
+                format!("Failed to create config directory {:?}: {}", config_dir, e)
+            })?;
         }
 
         let file_path = Self::file_path()
@@ -648,7 +658,12 @@ impl OrbitConfig {
 
     /// Updates `themeMode` ("dark", "light", or "system"), omitting the default "dark".
     pub fn update_theme_mode(&mut self, mode: &str) {
-        self.set_validated_string_or_default("themeMode", mode, &["dark", "light", "system"], "dark");
+        self.set_validated_string_or_default(
+            "themeMode",
+            mode,
+            &["dark", "light", "system"],
+            "dark",
+        );
     }
 
     /// Updates `uiStyle` ("flat", "glass", "aero", "liquidglass", "ios", or "paper"), omitting the default "flat".
@@ -666,7 +681,9 @@ impl OrbitConfig {
         self.set_validated_string_or_default(
             "accentColor",
             accent,
-            &["blue", "emerald", "violet", "cyan", "amber", "rose", "slate"],
+            &[
+                "blue", "emerald", "violet", "cyan", "amber", "rose", "slate",
+            ],
             "blue",
         );
     }
@@ -674,8 +691,10 @@ impl OrbitConfig {
     /// Updates `enableExperienceFeatures`, omitting the default `false`.
     pub fn update_enable_experience_features(&mut self, enabled: bool) {
         if enabled {
-            self.values
-                .insert("enableExperienceFeatures".to_string(), serde_json::Value::Bool(true));
+            self.values.insert(
+                "enableExperienceFeatures".to_string(),
+                serde_json::Value::Bool(true),
+            );
         } else {
             self.values.remove("enableExperienceFeatures");
         }
@@ -719,16 +738,35 @@ impl OrbitConfig {
         customization: crate::kubernetes::models::ClusterCustomization,
     ) {
         let mut map = self.cluster_customizations();
-        if customization.alias.as_deref().unwrap_or("").trim().is_empty()
+        if customization
+            .alias
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .is_empty()
             && customization.tags.is_empty()
-            && customization.color.as_deref().unwrap_or("").trim().is_empty()
-            && customization.description.as_deref().unwrap_or("").trim().is_empty()
+            && customization
+                .color
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            && customization
+                .description
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .is_empty()
         {
             map.remove(id);
         } else {
             let sanitized = crate::kubernetes::models::ClusterCustomization {
                 alias: customization.alias.filter(|s| !s.trim().is_empty()),
-                tags: customization.tags.into_iter().filter(|s| !s.trim().is_empty()).collect(),
+                tags: customization
+                    .tags
+                    .into_iter()
+                    .filter(|s| !s.trim().is_empty())
+                    .collect(),
                 color: customization.color.filter(|s| !s.trim().is_empty()),
                 description: customization.description.filter(|s| !s.trim().is_empty()),
             };
@@ -1063,15 +1101,23 @@ impl OrbitConfig {
         let mut defs = Configuration::system_definitions();
 
         for config in &mut defs {
-            let raw_val = self.values.get(&config.key).cloned().or_else(|| config.default_value.clone());
+            let raw_val = self
+                .values
+                .get(&config.key)
+                .cloned()
+                .or_else(|| config.default_value.clone());
             if let Some(val) = raw_val {
                 if config.is_confidential {
                     // Base64 encode string values when confidential
                     if let Some(s) = val.as_str() {
-                        config.value = Some(serde_json::Value::String(BASE64_STANDARD.encode(s.as_bytes())));
+                        config.value = Some(serde_json::Value::String(
+                            BASE64_STANDARD.encode(s.as_bytes()),
+                        ));
                     } else {
                         let serialized = val.to_string();
-                        config.value = Some(serde_json::Value::String(BASE64_STANDARD.encode(serialized.as_bytes())));
+                        config.value = Some(serde_json::Value::String(
+                            BASE64_STANDARD.encode(serialized.as_bytes()),
+                        ));
                     }
                 } else {
                     config.value = Some(val);
@@ -1084,7 +1130,8 @@ impl OrbitConfig {
     /// Updates configuration values from incoming unified `Configuration` models.
     pub fn update_from_configurations(&mut self, updated_configs: &[Configuration]) {
         let defs = Configuration::system_definitions();
-        let def_map: HashMap<&str, &Configuration> = defs.iter().map(|d| (d.key.as_str(), d)).collect();
+        let def_map: HashMap<&str, &Configuration> =
+            defs.iter().map(|d| (d.key.as_str(), d)).collect();
 
         for incoming in updated_configs {
             let Some(def) = def_map.get(incoming.key.as_str()) else {
@@ -1136,9 +1183,15 @@ impl OrbitConfig {
     pub fn add_kubeconfig_path(&mut self, path: &str) -> Result<(), String> {
         let norm_path = Self::normalize_path(path);
         let mut paths = self.custom_kubeconfig_paths();
-        if !paths.iter().any(|p| Self::normalize_path(p).eq_ignore_ascii_case(&norm_path)) {
+        if !paths
+            .iter()
+            .any(|p| Self::normalize_path(p).eq_ignore_ascii_case(&norm_path))
+        {
             paths.push(norm_path);
-            self.values.insert("customKubeconfigPaths".to_string(), serde_json::json!(paths));
+            self.values.insert(
+                "customKubeconfigPaths".to_string(),
+                serde_json::json!(paths),
+            );
             self.save()?;
         }
         Ok(())
@@ -1161,7 +1214,8 @@ impl TestConfigDirGuard {
         let lock = TEST_CONFIG_DIR_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let temp_dir = std::env::temp_dir().join(format!("orbit_{}_{}", test_name, uuid::Uuid::new_v4()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("orbit_{}_{}", test_name, uuid::Uuid::new_v4()));
         let _ = std::fs::create_dir_all(&temp_dir);
         let original_env = std::env::var_os("ORBIT_CONFIG_DIR");
         unsafe {
@@ -1221,7 +1275,8 @@ mod tests {
 
     #[test]
     fn test_orbit_config_serde_key_value_store() {
-        let json = r#"{"custom_kubeconfig_paths": ["/path/to/kubeconfig.yaml"], "max_log_files": 5}"#;
+        let json =
+            r#"{"custom_kubeconfig_paths": ["/path/to/kubeconfig.yaml"], "max_log_files": 5}"#;
         let mut raw_map: HashMap<String, serde_json::Value> = serde_json::from_str(json).unwrap();
         // Test normalization logic
         let mut normalized = HashMap::new();
@@ -1236,7 +1291,10 @@ mod tests {
         }
         let config = OrbitConfig { values: normalized };
         assert_eq!(config.custom_kubeconfig_paths().len(), 1);
-        assert_eq!(config.custom_kubeconfig_paths()[0], "/path/to/kubeconfig.yaml");
+        assert_eq!(
+            config.custom_kubeconfig_paths()[0],
+            "/path/to/kubeconfig.yaml"
+        );
         assert_eq!(config.max_log_files(), 5);
 
         let serialized = serde_json::to_string(&config).unwrap();
@@ -1247,7 +1305,9 @@ mod tests {
     #[test]
     fn test_unified_configuration_model_generation() {
         let mut config = OrbitConfig::default();
-        config.values.insert("maxLogFiles".to_string(), serde_json::json!(25));
+        config
+            .values
+            .insert("maxLogFiles".to_string(), serde_json::json!(25));
 
         let configs = config.get_configurations();
         assert!(!configs.is_empty());
@@ -1282,7 +1342,9 @@ mod tests {
         let encoded = BASE64_STANDARD.encode(raw_secret.as_bytes());
         test_def.value = Some(serde_json::json!(encoded));
 
-        let decoded_bytes = BASE64_STANDARD.decode(test_def.value.as_ref().unwrap().as_str().unwrap()).unwrap();
+        let decoded_bytes = BASE64_STANDARD
+            .decode(test_def.value.as_ref().unwrap().as_str().unwrap())
+            .unwrap();
         let decoded_str = String::from_utf8(decoded_bytes).unwrap();
         assert_eq!(decoded_str, raw_secret);
     }
@@ -1290,62 +1352,58 @@ mod tests {
     #[test]
     fn test_update_from_configurations() {
         let mut config = OrbitConfig::default();
-        let updated = vec![
-            Configuration {
-                key: "maxLogFiles".to_string(),
-                name: "Log Retention Limit".to_string(),
-                description: "Test".to_string(),
-                datatype: "number".to_string(),
-                default_value: Some(serde_json::json!(10)),
-                value: Some(serde_json::json!(50)),
-                is_confidential: false,
-                cardinality: "1..1".to_string(),
-                enable: true,
-                created_at: None,
-                last_updated_at: None,
-            }
-        ];
+        let updated = vec![Configuration {
+            key: "maxLogFiles".to_string(),
+            name: "Log Retention Limit".to_string(),
+            description: "Test".to_string(),
+            datatype: "number".to_string(),
+            default_value: Some(serde_json::json!(10)),
+            value: Some(serde_json::json!(50)),
+            is_confidential: false,
+            cardinality: "1..1".to_string(),
+            enable: true,
+            created_at: None,
+            last_updated_at: None,
+        }];
 
         config.update_from_configurations(&updated);
         assert_eq!(config.max_log_files(), 50);
 
         // Test resetting to default via matching default value (e.g. 10)
-        let reset_with_default = vec![
-            Configuration {
-                key: "maxLogFiles".to_string(),
-                name: "Log Retention Limit".to_string(),
-                description: "Test".to_string(),
-                datatype: "number".to_string(),
-                default_value: Some(serde_json::json!(10)),
-                value: Some(serde_json::json!(10)),
-                is_confidential: false,
-                cardinality: "1..1".to_string(),
-                enable: true,
-                created_at: None,
-                last_updated_at: None,
-            }
-        ];
+        let reset_with_default = vec![Configuration {
+            key: "maxLogFiles".to_string(),
+            name: "Log Retention Limit".to_string(),
+            description: "Test".to_string(),
+            datatype: "number".to_string(),
+            default_value: Some(serde_json::json!(10)),
+            value: Some(serde_json::json!(10)),
+            is_confidential: false,
+            cardinality: "1..1".to_string(),
+            enable: true,
+            created_at: None,
+            last_updated_at: None,
+        }];
         config.update_from_configurations(&reset_with_default);
         assert_eq!(config.max_log_files(), 10);
         assert!(!config.values.contains_key("maxLogFiles"));
 
         // Re-set and test resetting to default via None
-        config.values.insert("maxLogFiles".to_string(), serde_json::json!(50));
-        let reset_with_none = vec![
-            Configuration {
-                key: "maxLogFiles".to_string(),
-                name: "Log Retention Limit".to_string(),
-                description: "Test".to_string(),
-                datatype: "number".to_string(),
-                default_value: Some(serde_json::json!(10)),
-                value: None,
-                is_confidential: false,
-                cardinality: "1..1".to_string(),
-                enable: true,
-                created_at: None,
-                last_updated_at: None,
-            }
-        ];
+        config
+            .values
+            .insert("maxLogFiles".to_string(), serde_json::json!(50));
+        let reset_with_none = vec![Configuration {
+            key: "maxLogFiles".to_string(),
+            name: "Log Retention Limit".to_string(),
+            description: "Test".to_string(),
+            datatype: "number".to_string(),
+            default_value: Some(serde_json::json!(10)),
+            value: None,
+            is_confidential: false,
+            cardinality: "1..1".to_string(),
+            enable: true,
+            created_at: None,
+            last_updated_at: None,
+        }];
         config.update_from_configurations(&reset_with_none);
         assert_eq!(config.max_log_files(), 10);
         assert!(!config.values.contains_key("maxLogFiles"));
@@ -1356,22 +1414,37 @@ mod tests {
         let mut config = OrbitConfig::default();
         assert_eq!(config.default_terminal_shell(), None);
 
-        config.values.insert("defaultTerminalShell".to_string(), serde_json::json!("pwsh.exe"));
-        assert_eq!(config.default_terminal_shell(), Some("pwsh.exe".to_string()));
+        config.values.insert(
+            "defaultTerminalShell".to_string(),
+            serde_json::json!("pwsh.exe"),
+        );
+        assert_eq!(
+            config.default_terminal_shell(),
+            Some("pwsh.exe".to_string())
+        );
 
         // Empty string should be treated as None
-        config.values.insert("defaultTerminalShell".to_string(), serde_json::json!("   "));
+        config
+            .values
+            .insert("defaultTerminalShell".to_string(), serde_json::json!("   "));
         assert_eq!(config.default_terminal_shell(), None);
     }
 
     #[test]
     fn test_launch_on_startup_is_enabled_in_system_definitions() {
         let defs = Configuration::system_definitions();
-        let launch_cfg = defs.iter().find(|c| c.key == "launchOnStartup").expect("launchOnStartup must exist");
+        let launch_cfg = defs
+            .iter()
+            .find(|c| c.key == "launchOnStartup")
+            .expect("launchOnStartup must exist");
         assert!(launch_cfg.enable, "launchOnStartup must be enabled");
         assert_eq!(launch_cfg.datatype, "boolean");
         assert_eq!(launch_cfg.default_value, Some(serde_json::json!(false)));
-        assert!(launch_cfg.description.contains("minimized to the system tray"));
+        assert!(
+            launch_cfg
+                .description
+                .contains("minimized to the system tray")
+        );
     }
 
     #[test]
@@ -1379,17 +1452,24 @@ mod tests {
         let mut config = OrbitConfig::default();
         assert!(!config.launch_on_startup());
 
-        config.values.insert("launchOnStartup".to_string(), serde_json::json!(true));
+        config
+            .values
+            .insert("launchOnStartup".to_string(), serde_json::json!(true));
         assert!(config.launch_on_startup());
 
-        config.values.insert("launchOnStartup".to_string(), serde_json::json!(false));
+        config
+            .values
+            .insert("launchOnStartup".to_string(), serde_json::json!(false));
         assert!(!config.launch_on_startup());
     }
 
     #[test]
     fn test_close_to_tray_in_system_definitions() {
         let defs = Configuration::system_definitions();
-        let close_cfg = defs.iter().find(|c| c.key == "closeToTray").expect("closeToTray must exist");
+        let close_cfg = defs
+            .iter()
+            .find(|c| c.key == "closeToTray")
+            .expect("closeToTray must exist");
         assert!(close_cfg.enable, "closeToTray must be enabled");
         assert_eq!(close_cfg.datatype, "boolean");
         assert_eq!(close_cfg.default_value, Some(serde_json::json!(true)));
@@ -1401,17 +1481,24 @@ mod tests {
         let mut config = OrbitConfig::default();
         assert!(config.close_to_tray());
 
-        config.values.insert("closeToTray".to_string(), serde_json::json!(false));
+        config
+            .values
+            .insert("closeToTray".to_string(), serde_json::json!(false));
         assert!(!config.close_to_tray());
 
-        config.values.insert("closeToTray".to_string(), serde_json::json!(true));
+        config
+            .values
+            .insert("closeToTray".to_string(), serde_json::json!(true));
         assert!(config.close_to_tray());
     }
 
     #[test]
     fn test_keyboard_shortcuts_in_system_definitions() {
         let defs = Configuration::system_definitions();
-        let cfg = defs.iter().find(|c| c.key == "keyboardShortcuts").expect("keyboardShortcuts must exist");
+        let cfg = defs
+            .iter()
+            .find(|c| c.key == "keyboardShortcuts")
+            .expect("keyboardShortcuts must exist");
         assert!(cfg.enable, "keyboardShortcuts must be enabled");
         assert_eq!(cfg.datatype, "string");
         assert_eq!(cfg.default_value, Some(serde_json::json!({})));
@@ -1424,7 +1511,9 @@ mod tests {
 
         let mut map = std::collections::HashMap::new();
         map.insert("quickOpen".to_string(), "Ctrl+K".to_string());
-        config.values.insert("keyboardShortcuts".to_string(), serde_json::json!(map));
+        config
+            .values
+            .insert("keyboardShortcuts".to_string(), serde_json::json!(map));
 
         let shortcuts = config.keyboard_shortcuts();
         assert_eq!(shortcuts.get("quickOpen"), Some(&"Ctrl+K".to_string()));
@@ -1433,19 +1522,31 @@ mod tests {
     #[test]
     fn test_appearance_configs_in_system_definitions() {
         let defs = Configuration::system_definitions();
-        let theme_cfg = defs.iter().find(|c| c.key == "themeMode").expect("themeMode must exist");
+        let theme_cfg = defs
+            .iter()
+            .find(|c| c.key == "themeMode")
+            .expect("themeMode must exist");
         assert!(theme_cfg.enable);
         assert_eq!(theme_cfg.default_value, Some(serde_json::json!("dark")));
 
-        let accent_cfg = defs.iter().find(|c| c.key == "accentColor").expect("accentColor must exist");
+        let accent_cfg = defs
+            .iter()
+            .find(|c| c.key == "accentColor")
+            .expect("accentColor must exist");
         assert!(accent_cfg.enable);
         assert_eq!(accent_cfg.default_value, Some(serde_json::json!("blue")));
 
-        let style_cfg = defs.iter().find(|c| c.key == "uiStyle").expect("uiStyle must exist");
+        let style_cfg = defs
+            .iter()
+            .find(|c| c.key == "uiStyle")
+            .expect("uiStyle must exist");
         assert!(style_cfg.enable);
         assert_eq!(style_cfg.default_value, Some(serde_json::json!("flat")));
 
-        let semantic_cfg = defs.iter().find(|c| c.key == "semanticColors").expect("semanticColors must exist");
+        let semantic_cfg = defs
+            .iter()
+            .find(|c| c.key == "semanticColors")
+            .expect("semanticColors must exist");
         assert!(semantic_cfg.enable);
         assert_eq!(
             semantic_cfg.default_value,
@@ -1476,9 +1577,15 @@ mod tests {
             })
         );
 
-        config.values.insert("themeMode".to_string(), serde_json::json!("light"));
-        config.values.insert("accentColor".to_string(), serde_json::json!("emerald"));
-        config.values.insert("uiStyle".to_string(), serde_json::json!("glass"));
+        config
+            .values
+            .insert("themeMode".to_string(), serde_json::json!("light"));
+        config
+            .values
+            .insert("accentColor".to_string(), serde_json::json!("emerald"));
+        config
+            .values
+            .insert("uiStyle".to_string(), serde_json::json!("glass"));
         config.values.insert(
             "semanticColors".to_string(),
             serde_json::json!({
@@ -1493,10 +1600,7 @@ mod tests {
         assert_eq!(config.theme_mode(), "light");
         assert_eq!(config.accent_color(), "emerald");
         assert_eq!(config.ui_style(), "glass");
-        assert_eq!(
-            config.semantic_colors()["preset"],
-            "colorblind"
-        );
+        assert_eq!(config.semantic_colors()["preset"], "colorblind");
     }
 
     #[test]
@@ -1629,12 +1733,19 @@ mod tests {
     #[test]
     fn test_auto_check_updates_getter() {
         let mut config = OrbitConfig::default();
-        assert!(config.auto_check_updates(), "Default auto_check_updates should be true");
+        assert!(
+            config.auto_check_updates(),
+            "Default auto_check_updates should be true"
+        );
 
-        config.values.insert("autoCheckUpdates".to_string(), serde_json::json!(false));
+        config
+            .values
+            .insert("autoCheckUpdates".to_string(), serde_json::json!(false));
         assert!(!config.auto_check_updates());
 
-        config.values.insert("autoCheckUpdates".to_string(), serde_json::json!(true));
+        config
+            .values
+            .insert("autoCheckUpdates".to_string(), serde_json::json!(true));
         assert!(config.auto_check_updates());
     }
 
@@ -1656,7 +1767,10 @@ mod tests {
             .expect("notificationPreferences must exist");
         assert!(cfg.enable);
         assert_eq!(cfg.datatype, "string");
-        let default_val = cfg.default_value.as_ref().expect("default value must exist");
+        let default_val = cfg
+            .default_value
+            .as_ref()
+            .expect("default value must exist");
         assert_eq!(default_val["enableToasts"], true);
         assert_eq!(default_val["notifyOnSuccess"], true);
         assert_eq!(default_val["notifyOnError"], true);
@@ -1688,7 +1802,10 @@ mod tests {
             .expect("proxySettings must exist");
         assert!(cfg.enable);
         assert_eq!(cfg.datatype, "string");
-        let default_val = cfg.default_value.as_ref().expect("default value must exist");
+        let default_val = cfg
+            .default_value
+            .as_ref()
+            .expect("default value must exist");
         assert_eq!(default_val["enabled"], false);
         assert_eq!(default_val["httpProxy"], "");
         assert_eq!(default_val["httpsProxy"], "");
@@ -1709,7 +1826,10 @@ mod tests {
         );
         let updated_proxy = config.proxy_settings();
         assert_eq!(updated_proxy["enabled"], true);
-        assert_eq!(updated_proxy["httpProxy"], "http://proxy.corp.internal:8080");
+        assert_eq!(
+            updated_proxy["httpProxy"],
+            "http://proxy.corp.internal:8080"
+        );
     }
 
     #[test]
@@ -1743,21 +1863,27 @@ mod tests {
             reloaded.selected_namespaces_for_cluster("prod-ctx"),
             vec!["payments".to_string(), "default".to_string()]
         );
-        assert!(reloaded
-            .selected_namespaces_for_cluster("dev-ctx")
-            .is_empty());
+        assert!(
+            reloaded
+                .selected_namespaces_for_cluster("dev-ctx")
+                .is_empty()
+        );
 
         let mut cleared = reloaded;
         cleared
             .set_selected_namespaces_for_cluster("prod-ctx", Vec::new())
             .expect("clear should succeed");
         let reloaded_after_clear = OrbitConfig::load();
-        assert!(reloaded_after_clear
-            .selected_namespaces_for_cluster("prod-ctx")
-            .is_empty());
-        assert!(!reloaded_after_clear
-            .values
-            .contains_key("selectedNamespaces"));
+        assert!(
+            reloaded_after_clear
+                .selected_namespaces_for_cluster("prod-ctx")
+                .is_empty()
+        );
+        assert!(
+            !reloaded_after_clear
+                .values
+                .contains_key("selectedNamespaces")
+        );
     }
 
     #[test]
@@ -1803,18 +1929,22 @@ mod tests {
             reloaded.selected_namespaces_for_cluster_view("prod-ctx", "workloads-deployments"),
             vec!["staging".to_string()]
         );
-        assert!(reloaded
-            .selected_namespaces_for_cluster_view("dev-ctx", "workloads-pods")
-            .is_empty());
+        assert!(
+            reloaded
+                .selected_namespaces_for_cluster_view("dev-ctx", "workloads-pods")
+                .is_empty()
+        );
 
         let mut cleared = reloaded;
         cleared
             .set_selected_namespaces_for_cluster_view("prod-ctx", "workloads-pods", Vec::new())
             .expect("clear pods should succeed");
         let reloaded_partial = OrbitConfig::load();
-        assert!(reloaded_partial
-            .selected_namespaces_for_cluster_view("prod-ctx", "workloads-pods")
-            .is_empty());
+        assert!(
+            reloaded_partial
+                .selected_namespaces_for_cluster_view("prod-ctx", "workloads-pods")
+                .is_empty()
+        );
         assert_eq!(
             reloaded_partial
                 .selected_namespaces_for_cluster_view("prod-ctx", "workloads-deployments"),
@@ -1830,9 +1960,11 @@ mod tests {
             )
             .expect("clear deployments should succeed");
         let reloaded_after_clear = OrbitConfig::load();
-        assert!(!reloaded_after_clear
-            .values
-            .contains_key("selectedNamespacesByView"));
+        assert!(
+            !reloaded_after_clear
+                .values
+                .contains_key("selectedNamespacesByView")
+        );
     }
 
     #[test]
@@ -2116,5 +2248,35 @@ mod tests {
         assert!(cleared.table_preferences().clusters.is_empty());
         assert!(!cleared.values.contains_key("tablePreferences"));
     }
-}
 
+    #[test]
+    fn test_load_from_dir_normalizes_legacy_aliases_and_defaults_on_missing() {
+        let missing_dir =
+            std::env::temp_dir().join(format!("orbit_config_missing_{}", uuid::Uuid::new_v4()));
+        let default_cfg = OrbitConfig::load_from_dir(&missing_dir);
+        assert!(default_cfg.values.is_empty());
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "orbit_config_load_from_dir_{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&temp_dir).expect("create temp config dir");
+        std::fs::write(
+            temp_dir.join("config.json"),
+            r#"{"custom_kubeconfig_paths":["/a/b.yaml"],"max_log_files":25,"themeMode":"light"}"#,
+        )
+        .expect("write config.json");
+
+        let loaded = OrbitConfig::load_from_dir(&temp_dir);
+        assert_eq!(
+            loaded.custom_kubeconfig_paths(),
+            vec!["/a/b.yaml".to_string()]
+        );
+        assert_eq!(loaded.max_log_files(), 25);
+        assert_eq!(loaded.theme_mode(), "light");
+        assert!(!loaded.values.contains_key("custom_kubeconfig_paths"));
+        assert!(!loaded.values.contains_key("max_log_files"));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+}

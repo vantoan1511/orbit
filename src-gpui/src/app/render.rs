@@ -16,6 +16,9 @@ use crate::theme::OrbitTheme;
 
 impl Render for OrbitShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(mut timer) = self.startup_timer.take() {
+            timer.mark_first_frame_once();
+        }
         self.sync_window_dialog(window, cx);
         self.sync_window_notifications(window, cx);
         self.sync_search_inputs_with_active_context(window, cx);

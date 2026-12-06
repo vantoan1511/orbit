@@ -5,7 +5,7 @@ use orbit_core::config::OrbitConfig;
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::bridge::{ClusterBridge, start_cluster_bridge};
+use crate::bridge::{ClusterBridge, create_cluster_bridge_channels, spawn_cluster_bridge_thread};
 use crate::components::{
     ActionToastState, ActiveShellDrawer, AddClusterInputs, CommandPaletteState, ConfirmDialogState,
     ContextMenuState, InlineEditState, NotificationCenterState, PortForwardInputs,
@@ -69,6 +69,7 @@ pub struct OrbitShell {
     pub(crate) dialog_focus_handle: FocusHandle,
     pub(crate) notifications: NotificationCenterState,
     pub(crate) table_preferences: orbit_core::config::PersistedTablePreferences,
+    pub(crate) startup_timer: Option<StartupTimer>,
 }
 
 impl OrbitShell {
@@ -87,10 +88,26 @@ impl OrbitShell {
     }
 
     pub fn new(config: &OrbitConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let ClusterBridge {
-            command_tx,
-            mut event_rx,
-        } = start_cluster_bridge();
+        Self::new_with_startup_timer(config, None, window, cx)
+    }
+
+    pub fn new_with_startup_timer(
+        config: &OrbitConfig,
+        startup_timer: Option<StartupTimer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (
+            ClusterBridge {
+                command_tx,
+                mut event_rx,
+            },
+            bridge_endpoints,
+        ) = create_cluster_bridge_channels();
+
+        window.defer(cx, move |_window, _cx| {
+            spawn_cluster_bridge_thread(bridge_endpoints);
+        });
 
         cx.spawn(async move |this, cx| {
             let mut last_watch_flush = std::time::Instant::now()
@@ -264,7 +281,7 @@ impl OrbitShell {
         })
         .detach();
 
-        Self::new_inner(config, command_tx, window, cx)
+        Self::new_inner(config, command_tx, startup_timer, window, cx)
     }
 
     #[cfg(test)]
@@ -274,12 +291,13 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) -> Self {
         let (command_tx, _event_rx) = tokio::sync::mpsc::unbounded_channel();
-        Self::new_inner(config, command_tx, window, cx)
+        Self::new_inner(config, command_tx, None, window, cx)
     }
 
     pub(crate) fn new_inner(
         config: &OrbitConfig,
         command_tx: tokio::sync::mpsc::UnboundedSender<ClusterBridgeCommand>,
+        startup_timer: Option<StartupTimer>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -669,6 +687,7 @@ impl OrbitShell {
             dialog_focus_handle: cx.focus_handle(),
             notifications: NotificationCenterState::default(),
             table_preferences: config.table_preferences(),
+            startup_timer,
         };
         shell.hydrate_exemplar_tables();
         shell

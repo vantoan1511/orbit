@@ -70,8 +70,20 @@ pub fn yaml_language_config() -> LanguageConfig {
     config
 }
 
-pub fn register_yaml_language_config(cx: &mut App) {
+struct YamlLanguageConfigRegistered;
+impl gpui::Global for YamlLanguageConfigRegistered {}
+
+pub fn ensure_yaml_language_config_registered(cx: &mut App) -> bool {
+    if cx.try_global::<YamlLanguageConfigRegistered>().is_some() {
+        return false;
+    }
     set_language_config("yaml", yaml_language_config(), cx);
+    cx.set_global(YamlLanguageConfigRegistered);
+    true
+}
+
+pub fn register_yaml_language_config(cx: &mut App) {
+    let _ = ensure_yaml_language_config_registered(cx);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,12 +171,7 @@ fn is_namespaced_kind(kind: &str) -> bool {
     resolve_resource_scope(kind) == Some(ResourceApiScope::Namespaced)
 }
 
-fn apply_create_metadata(
-    raw: &mut Value,
-    name: &str,
-    namespace: Option<&str>,
-    namespaced: bool,
-) {
+fn apply_create_metadata(raw: &mut Value, name: &str, namespace: Option<&str>, namespaced: bool) {
     let Some(root) = raw.as_object_mut() else {
         return;
     };
@@ -281,7 +288,11 @@ impl EditSessionState {
             return Some("Resource name must be a valid Kubernetes RFC 1123 name.".to_string());
         }
         if is_namespaced_kind(&self.target.kind) {
-            let ns = self.create_namespace.as_deref().map(str::trim).unwrap_or("");
+            let ns = self
+                .create_namespace
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("");
             if ns.is_empty() {
                 return Some("Namespace is required.".to_string());
             }
@@ -676,6 +687,7 @@ pub struct EditTabEntities {
 
 impl EditTabEntities {
     pub fn new(initial_yaml: &str, window: &mut Window, cx: &mut App) -> Self {
+        ensure_yaml_language_config_registered(cx);
         let yaml_editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("yaml")
@@ -3272,13 +3284,22 @@ mod tests {
         assert_eq!(session.create_name, "");
         assert_eq!(session.create_namespace.as_deref(), Some("staging"));
         assert!(session.form_model.is_some());
-        assert!(!session.can_save(), "empty name must block Create submission");
+        assert!(
+            !session.can_save(),
+            "empty name must block Create submission"
+        );
 
         let specs = collect_session_form_input_specs(&session);
-        assert!(specs.iter().any(|(id, val, _)| id == "create:name" && val.is_empty()));
-        assert!(specs
-            .iter()
-            .any(|(id, val, _)| id == "create:namespace" && val == "staging"));
+        assert!(
+            specs
+                .iter()
+                .any(|(id, val, _)| id == "create:name" && val.is_empty())
+        );
+        assert!(
+            specs
+                .iter()
+                .any(|(id, val, _)| id == "create:namespace" && val == "staging")
+        );
     }
 
     #[test]
@@ -3313,11 +3334,9 @@ mod tests {
 
     #[test]
     fn test_edit_session_create_mode_validates_missing_name_and_begins_create_payload() {
-        let manifest = orbit_core::kubernetes::edit_forms::default_resource_manifest(
-            "Pod",
-            Some("default"),
-        )
-        .expect("default pod manifest");
+        let manifest =
+            orbit_core::kubernetes::edit_forms::default_resource_manifest("Pod", Some("default"))
+                .expect("default pod manifest");
         let target = EditTabTarget::new_create("Pod", Some("default".to_string()));
         let mut session = EditSessionState::new_create(target, manifest);
 
@@ -3339,11 +3358,9 @@ mod tests {
 
     #[test]
     fn test_edit_session_create_mode_removing_metadata_in_yaml_clears_name_and_blocks_create() {
-        let manifest = orbit_core::kubernetes::edit_forms::default_resource_manifest(
-            "Pod",
-            Some("default"),
-        )
-        .expect("default pod manifest");
+        let manifest =
+            orbit_core::kubernetes::edit_forms::default_resource_manifest("Pod", Some("default"))
+                .expect("default pod manifest");
         let target = EditTabTarget::new_create("Pod", Some("default".to_string()));
         let mut session = EditSessionState::new_create(target, manifest);
 

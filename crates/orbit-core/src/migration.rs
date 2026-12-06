@@ -74,7 +74,11 @@ fn legacy_tauri_data_base_dir() -> Option<PathBuf> {
 fn legacy_tauri_data_base_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
-        .map(|home| PathBuf::from(home).join("Library").join("Application Support"))
+        .map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+        })
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -117,9 +121,17 @@ fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), String>
     Ok(())
 }
 
-fn read_migration_marker(marker_path: &Path) -> Option<MigrationMarker> {
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarkerSchemaVersion {
+    schema_version: u32,
+}
+
+fn read_migration_schema_version(marker_path: &Path) -> Option<u32> {
     let content = fs::read_to_string(marker_path).ok()?;
-    serde_json::from_str::<MigrationMarker>(&content).ok()
+    serde_json::from_str::<MarkerSchemaVersion>(&content)
+        .ok()
+        .map(|marker| marker.schema_version)
 }
 
 /// Loads native `config.json` strictly: returns `Err` if the file exists but cannot be read/parsed
@@ -470,7 +482,9 @@ fn migrate_cluster_table_entry(
             .is_some_and(|m| m.contains_key(view_id));
 
         if !has_native_ns
-            && let Some(ns_arr) = filter_obj.get("selectedNamespace").and_then(Value::as_array)
+            && let Some(ns_arr) = filter_obj
+                .get("selectedNamespace")
+                .and_then(Value::as_array)
         {
             let namespaces: Vec<String> = ns_arr
                 .iter()
@@ -749,9 +763,7 @@ fn reconcile_kubeconfigs_dir(
         let is_yaml = path
             .extension()
             .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")
-            });
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"));
         if is_yaml {
             discovered.push(path);
         }
@@ -773,9 +785,10 @@ fn reconcile_kubeconfigs_dir(
     }
 
     if added > 0 {
-        config
-            .values
-            .insert("customKubeconfigPaths".to_string(), serde_json::json!(paths));
+        config.values.insert(
+            "customKubeconfigPaths".to_string(),
+            serde_json::json!(paths),
+        );
         record_migrated_key(migrated_keys, "customKubeconfigPaths");
     }
 
@@ -788,8 +801,21 @@ pub fn run_native_storage_migration() -> MigrationOutcome {
     let Some(config_dir) = OrbitConfig::config_dir() else {
         return MigrationOutcome::SkippedNoConfigDir;
     };
+    run_native_storage_migration_in_dir(&config_dir)
+}
+
+/// Fast-path entrypoint for a pre-resolved config directory.
+/// Checks `migration.json` schemaVersion before resolving legacy Tauri store paths.
+pub fn run_native_storage_migration_in_dir(config_dir: &Path) -> MigrationOutcome {
+    let marker_path = config_dir.join(MIGRATION_MARKER_FILENAME);
+    if let Some(schema_version) = read_migration_schema_version(&marker_path)
+        && schema_version >= CURRENT_MIGRATION_SCHEMA_VERSION
+    {
+        return MigrationOutcome::AlreadyMigrated { schema_version };
+    }
+
     let paths = MigrationPaths {
-        config_dir,
+        config_dir: config_dir.to_path_buf(),
         legacy_tauri_store: default_legacy_tauri_store_path(),
     };
     run_native_storage_migration_with_paths(&paths)
@@ -798,12 +824,10 @@ pub fn run_native_storage_migration() -> MigrationOutcome {
 /// Deterministic, testable entrypoint using explicit paths (no global env mutation required).
 pub fn run_native_storage_migration_with_paths(paths: &MigrationPaths) -> MigrationOutcome {
     let marker_path = paths.config_dir.join(MIGRATION_MARKER_FILENAME);
-    if let Some(existing) = read_migration_marker(&marker_path)
-        && existing.schema_version >= CURRENT_MIGRATION_SCHEMA_VERSION
+    if let Some(schema_version) = read_migration_schema_version(&marker_path)
+        && schema_version >= CURRENT_MIGRATION_SCHEMA_VERSION
     {
-        return MigrationOutcome::AlreadyMigrated {
-            schema_version: existing.schema_version,
-        };
+        return MigrationOutcome::AlreadyMigrated { schema_version };
     }
 
     let legacy_store_path = paths
@@ -855,8 +879,7 @@ pub fn run_native_storage_migration_with_paths(paths: &MigrationPaths) -> Migrat
                     migrate_keyboard_shortcuts(store, &mut config, &mut migrated_keys);
                 config_modified |=
                     migrate_table_preferences(store, &mut config, &mut migrated_keys);
-                config_modified |=
-                    migrate_workspace_tabs(store, &mut config, &mut migrated_keys);
+                config_modified |= migrate_workspace_tabs(store, &mut config, &mut migrated_keys);
             }
             if config_modified && let Err(err) = write_json_atomic(&config_path, &config.values) {
                 tracing::warn!(path = ?config_path, error = %err, "Failed to persist migrated config.json");
