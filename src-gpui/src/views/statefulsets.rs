@@ -242,6 +242,7 @@ pub fn build_statefulset_context_menu_entries(
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
     on_view_yaml: impl 'static + Fn(&mut Window, &mut App),
     on_edit: impl 'static + Fn(&mut Window, &mut App),
+    on_clone: impl 'static + Fn(&mut Window, &mut App),
     on_view_logs: impl 'static + Fn(&mut Window, &mut App),
     on_port_forward: impl 'static + Fn(&mut Window, &mut App),
     on_scale: impl 'static + Fn(&mut Window, &mut App),
@@ -284,6 +285,7 @@ pub fn build_statefulset_context_menu_entries(
                 .icon(Icon::Pencil)
                 .on_select(on_edit),
         ),
+        super::clone_context_menu_entry(on_clone),
         ContextMenuEntry::Item(
             ContextMenuItem::new("view-logs", "View Logs")
                 .icon(Icon::FileText)
@@ -837,6 +839,7 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
         );
         let ids: Vec<&str> = entries
             .iter()
@@ -855,6 +858,7 @@ mod tests {
                 "view-details",
                 "view-yaml",
                 "edit",
+                "clone",
                 "view-logs",
                 "port-forward",
                 "scale",
@@ -882,6 +886,7 @@ mod tests {
         ss_no_images.images.clear();
         let disabled_entries = build_statefulset_context_menu_entries(
             &ss_no_images,
+            |_, _| {},
             |_, _| {},
             |_, _| {},
             |_, _| {},

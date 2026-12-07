@@ -272,6 +272,7 @@ pub fn build_resource_policy_context_menu_entries(
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
     on_view_yaml: impl 'static + Fn(&mut Window, &mut App),
     on_edit: impl 'static + Fn(&mut Window, &mut App),
+    on_clone: impl 'static + Fn(&mut Window, &mut App),
     on_delete: impl 'static + Fn(&mut Window, &mut App),
 ) -> Vec<ContextMenuEntry> {
     let delete_label = if policy.kind.eq_ignore_ascii_case("LimitRange") {
@@ -315,6 +316,7 @@ pub fn build_resource_policy_context_menu_entries(
                 .icon(Icon::Pencil)
                 .on_select(on_edit),
         ),
+        super::clone_context_menu_entry(on_clone),
         ContextMenuEntry::Separator,
         ContextMenuEntry::Item(
             ContextMenuItem::new("delete-resource-policy", delete_label)
@@ -908,7 +910,12 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
         );
+        assert!(entries.iter().any(|e| matches!(
+            e,
+            ContextMenuEntry::Item(item) if item.id.as_ref() == "clone" && !item.disabled
+        )));
         let delete_item = entries
             .iter()
             .find_map(|e| match e {

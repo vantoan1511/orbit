@@ -8,6 +8,8 @@ use crate::state::ResourceQuotaKindFilter;
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
+use super::make_clone_callback;
+
 impl OrbitShell {
     pub(super) fn render_security_workspace(
         &mut self,
@@ -115,6 +117,12 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            drawer_target.kind(),
+                            drawer_target.namespace().map(str::to_string),
+                            drawer_target.name().to_string(),
+                        );
                         let entries = views::pod_security::build_pod_security_context_menu_entries(
                             policy,
                             copy_name,
@@ -123,6 +131,7 @@ impl OrbitShell {
                             view_details,
                             view_yaml,
                             edit_resource,
+                            clone_resource,
                         );
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.pod_security.table.selected_row_key =
@@ -316,6 +325,12 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            drawer_target.kind(),
+                            drawer_target.namespace().map(str::to_string),
+                            drawer_target.name().to_string(),
+                        );
                         let entries =
                             views::resource_quotas::build_resource_policy_context_menu_entries(
                                 policy,
@@ -325,6 +340,7 @@ impl OrbitShell {
                                 view_details,
                                 view_yaml,
                                 edit_resource,
+                                clone_resource,
                                 delete_action,
                             );
                         ctx_entity.update(cx, |shell, cx| {
@@ -523,6 +539,12 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            drawer_target.kind(),
+                            drawer_target.namespace().map(str::to_string),
+                            drawer_target.name().to_string(),
+                        );
                         let entries =
                             views::admission_webhooks::build_admission_webhook_context_menu_entries(
                                 copy_name,
@@ -530,6 +552,7 @@ impl OrbitShell {
                                 view_details,
                                 view_yaml,
                                 edit_resource,
+                                clone_resource,
                             );
                         ctx_entity.update(cx, |shell, cx| {
                             shell
@@ -710,6 +733,12 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            drawer_target.kind(),
+                            drawer_target.namespace().map(str::to_string),
+                            drawer_target.name().to_string(),
+                        );
                         let entries =
                             views::security_overview::build_security_policy_context_menu_entries(
                                 policy,
@@ -719,6 +748,7 @@ impl OrbitShell {
                                 view_details,
                                 view_yaml,
                                 edit_resource,
+                                clone_resource,
                             );
                         ctx_entity.update(cx, |shell, cx| {
                             shell

@@ -7,7 +7,7 @@ use crate::navigation::WorkspaceView;
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
-use super::make_copy_image_callback;
+use super::{make_clone_callback, make_copy_image_callback};
 
 impl OrbitShell {
     pub(super) fn render_workloads_batch_workspace(
@@ -141,6 +141,12 @@ impl OrbitShell {
                         };
                         let copy_image =
                             make_copy_image_callback(ctx_entity.clone(), job.images.clone());
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            "Job",
+                            Some(job.namespace.clone()),
+                            job.name.clone(),
+                        );
                         let entries = views::jobs::build_job_context_menu_entries(
                             job,
                             copy_name,
@@ -150,6 +156,7 @@ impl OrbitShell {
                             view_details,
                             view_yaml,
                             edit_resource,
+                            clone_resource,
                             view_logs,
                             delete_action,
                         );
@@ -326,6 +333,12 @@ impl OrbitShell {
                         };
                         let copy_image =
                             make_copy_image_callback(ctx_entity.clone(), cj.images.clone());
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            "CronJob",
+                            Some(cj.namespace.clone()),
+                            cj.name.clone(),
+                        );
                         let entries = views::cronjobs::build_cronjob_context_menu_entries(
                             cj,
                             copy_name,
@@ -335,6 +348,7 @@ impl OrbitShell {
                             view_details,
                             view_yaml,
                             edit_resource,
+                            clone_resource,
                             move |w, cx| trigger_action(w, cx),
                             delete_action,
                         );

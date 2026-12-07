@@ -192,6 +192,28 @@ impl OrbitShell {
         }
     }
 
+    pub(crate) fn open_clone_tab(
+        &mut self,
+        kind: &str,
+        namespace: Option<&str>,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let cluster_id = self.active_cluster_id().map(str::to_string);
+        if let Some(cmd) = open_clone_tab_in_state(
+            &mut self.tabs,
+            &mut self.edit_tabs,
+            &mut self.next_edit_request_id,
+            cluster_id.as_deref(),
+            kind,
+            namespace,
+            name,
+        ) {
+            self.dispatch_command(cmd);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn workload_add_callback(
         &self,
         view: WorkspaceView,

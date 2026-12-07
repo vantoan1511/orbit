@@ -224,8 +224,27 @@ impl EditTabTarget {
         }
     }
 
+    pub fn new_clone(
+        kind: impl Into<String>,
+        namespace: Option<String>,
+        source_name: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind: kind.into(),
+            namespace: namespace
+                .map(|ns| ns.trim().to_string())
+                .filter(|ns| !ns.is_empty()),
+            name: source_name.into(),
+            mode: EditTabMode::Create,
+        }
+    }
+
     pub fn is_create(&self) -> bool {
         self.mode == EditTabMode::Create
+    }
+
+    pub fn is_clone(&self) -> bool {
+        self.mode == EditTabMode::Create && !self.name.trim().is_empty()
     }
 
     pub fn tab_id(&self) -> String {
@@ -237,6 +256,9 @@ impl EditTabTarget {
             .unwrap_or("_cluster");
         match self.mode {
             EditTabMode::Edit => format!("edit:{}:{}:{}", self.kind, ns, self.name),
+            EditTabMode::Create if self.is_clone() => {
+                format!("clone:{}:{}:{}", self.kind, ns, self.name)
+            }
             EditTabMode::Create => format!("create:{}:{}", self.kind, ns),
         }
     }
@@ -244,6 +266,7 @@ impl EditTabTarget {
     pub fn tab_label(&self) -> String {
         match self.mode {
             EditTabMode::Edit => format!("Edit {}", self.name),
+            EditTabMode::Create if self.is_clone() => format!("Clone {}", self.name),
             EditTabMode::Create => format!("New {}", self.kind),
         }
     }
@@ -261,11 +284,13 @@ impl EditTabTarget {
             .as_deref()
             .map(str::trim)
             .filter(|ns| !ns.is_empty());
-        match (self.mode, ns) {
-            (EditTabMode::Edit, Some(ns)) => format!("{ns} / {}", self.name),
-            (EditTabMode::Edit, None) => format!("Cluster-scoped / {}", self.name),
-            (EditTabMode::Create, Some(ns)) => format!("{ns} / New {}", self.kind),
-            (EditTabMode::Create, None) => format!("Cluster-scoped / New {}", self.kind),
+        match (self.mode, self.is_clone(), ns) {
+            (EditTabMode::Edit, _, Some(ns)) => format!("{ns} / {}", self.name),
+            (EditTabMode::Edit, _, None) => format!("Cluster-scoped / {}", self.name),
+            (EditTabMode::Create, true, Some(ns)) => format!("{ns} / Clone {}", self.name),
+            (EditTabMode::Create, true, None) => format!("Cluster-scoped / Clone {}", self.name),
+            (EditTabMode::Create, false, Some(ns)) => format!("{ns} / New {}", self.kind),
+            (EditTabMode::Create, false, None) => format!("Cluster-scoped / New {}", self.kind),
         }
     }
 }
@@ -298,6 +323,7 @@ impl WorkspaceTab {
         match self {
             Self::View(view) => view.icon(),
             Self::Logs(_) => Icon::ScrollText,
+            Self::Edit(target) if target.is_clone() => Icon::CopyPlus,
             Self::Edit(target) if target.is_create() => Icon::Plus,
             Self::Edit(_) => Icon::Pencil,
         }
@@ -1170,5 +1196,33 @@ mod tests {
         assert_ne!(create_ns, edit_target);
         assert_ne!(create_ns.tab_id(), edit_target.tab_id());
         assert!(matches!(WorkspaceTab::Edit(edit_target).icon(), Icon::Pencil));
+    }
+
+    #[test]
+    fn test_edit_tab_target_clone_identity_and_labels() {
+        let clone_ns = EditTabTarget::new_clone("Deployment", Some("prod".to_string()), "api");
+        assert!(clone_ns.is_create());
+        assert!(clone_ns.is_clone());
+        assert_eq!(clone_ns.tab_id(), "clone:Deployment:prod:api");
+        assert_eq!(clone_ns.tab_label(), "Clone api");
+        assert_eq!(clone_ns.subtitle(), "prod / Clone api");
+
+        let clone_tab = WorkspaceTab::Edit(clone_ns.clone());
+        assert!(matches!(clone_tab.icon(), Icon::CopyPlus));
+        assert!(clone_tab.is_ephemeral());
+
+        let clone_cluster = EditTabTarget::new_clone("StorageClass", None, "fast-ssd");
+        assert!(clone_cluster.is_create());
+        assert!(clone_cluster.is_clone());
+        assert_eq!(clone_cluster.tab_id(), "clone:StorageClass:_cluster:fast-ssd");
+        assert_eq!(clone_cluster.tab_label(), "Clone fast-ssd");
+        assert_eq!(clone_cluster.subtitle(), "Cluster-scoped / Clone fast-ssd");
+
+        let create_target = EditTabTarget::new_create("Deployment", Some("prod".to_string()));
+        let edit_target = EditTabTarget::new_edit("Deployment", Some("prod".to_string()), "api");
+        assert!(!create_target.is_clone());
+        assert!(!edit_target.is_clone());
+        assert_ne!(clone_ns.tab_id(), create_target.tab_id());
+        assert_ne!(clone_ns.tab_id(), edit_target.tab_id());
     }
 }

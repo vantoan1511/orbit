@@ -149,6 +149,16 @@ pub fn copy_image_context_menu_entry(
     }
 }
 
+pub fn clone_context_menu_entry(
+    on_clone: impl 'static + Fn(&mut Window, &mut App),
+) -> ContextMenuEntry {
+    ContextMenuEntry::Item(
+        ContextMenuItem::new("clone", "Clone")
+            .icon(Icon::CopyPlus)
+            .on_select(on_clone),
+    )
+}
+
 pub fn render_truncated_cell(
     id: ElementId,
     text: impl Into<SharedString>,
@@ -1613,6 +1623,23 @@ mod tests {
                 call_snippet.contains("add_button"),
                 "{file} must wire add_button into render_resource_view_header"
             );
+        }
+    }
+
+    #[test]
+    fn test_clone_context_menu_entry_has_expected_id_label_and_icon() {
+        let entry = clone_context_menu_entry(|_, _| {});
+        match entry {
+            ContextMenuEntry::Item(item) => {
+                assert_eq!(item.id.as_ref(), "clone");
+                assert_eq!(item.label.as_ref(), "Clone");
+                assert!(matches!(item.icon, Some(Icon::CopyPlus)));
+                assert!(!item.disabled);
+                assert!(item.on_select.is_some());
+            }
+            ContextMenuEntry::Separator => {
+                unreachable!("expected clone menu item, got separator")
+            }
         }
     }
 }

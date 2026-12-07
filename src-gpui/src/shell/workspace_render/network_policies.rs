@@ -8,6 +8,8 @@ use crate::state::{ClusterConnectionState, PortForwardKindFilter};
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
+use super::make_clone_callback;
+
 impl OrbitShell {
     pub(super) fn render_network_policies_workspace(
         &mut self,
@@ -371,6 +373,12 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            "NetworkPolicy",
+                            Some(policy.namespace.clone()),
+                            policy.name.clone(),
+                        );
                         let entries =
                             views::network_policies::build_network_policy_context_menu_entries(
                                 policy,
@@ -380,6 +388,7 @@ impl OrbitShell {
                                 view_details,
                                 view_yaml,
                                 edit_resource,
+                                clone_resource,
                                 delete_action,
                             );
                         ctx_entity.update(cx, |shell, cx| {

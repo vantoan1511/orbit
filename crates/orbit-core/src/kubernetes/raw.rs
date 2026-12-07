@@ -675,6 +675,20 @@ const CREATE_STRIPPED_METADATA_FIELDS: &[&str] = &[
     "selfLink",
 ];
 
+const CLONE_EXTRA_STRIPPED_METADATA_FIELDS: &[&str] = &[
+    "deletionTimestamp",
+    "deletionGracePeriodSeconds",
+    "ownerReferences",
+];
+
+const CLONE_PVC_STRIPPED_ANNOTATIONS: &[&str] = &[
+    "pv.kubernetes.io/bind-completed",
+    "pv.kubernetes.io/bound-by-controller",
+];
+
+const CLONE_NAME_SUFFIX: &str = "-copy";
+const CLONE_NAME_MAX_LEN: usize = 63;
+
 fn sanitize_manifest_for_create(raw_json: &mut Value) {
     if let Some(root) = raw_json.as_object_mut() {
         root.remove("status");
@@ -684,6 +698,71 @@ fn sanitize_manifest_for_create(raw_json: &mut Value) {
             }
         }
     }
+}
+
+pub fn suggest_clone_name(source_name: &str) -> String {
+    let trimmed = source_name.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    let max_base = CLONE_NAME_MAX_LEN.saturating_sub(CLONE_NAME_SUFFIX.len());
+    let truncated: String = trimmed.chars().take(max_base).collect();
+    let base = truncated.trim_end_matches(['-', '.']);
+    if base.is_empty() {
+        return "copy".to_string();
+    }
+
+    format!("{base}{CLONE_NAME_SUFFIX}")
+}
+
+pub fn prepare_manifest_for_clone(raw_json: &Value, kind: &str) -> Value {
+    let mut cloned = raw_json.clone();
+    sanitize_manifest_for_create(&mut cloned);
+
+    let Some(root) = cloned.as_object_mut() else {
+        return cloned;
+    };
+
+    if let Some(meta) = root.get_mut("metadata").and_then(Value::as_object_mut) {
+        for field in CLONE_EXTRA_STRIPPED_METADATA_FIELDS {
+            meta.remove(*field);
+        }
+
+        if let Some(source_name) = meta.get("name").and_then(Value::as_str) {
+            let suggested = suggest_clone_name(source_name);
+            meta.insert("name".to_string(), Value::String(suggested));
+        }
+
+        if kind == "PersistentVolumeClaim"
+            && let Some(annotations) = meta.get_mut("annotations").and_then(Value::as_object_mut)
+        {
+            for key in CLONE_PVC_STRIPPED_ANNOTATIONS {
+                annotations.remove(*key);
+            }
+        }
+    }
+
+    if let Some(spec) = root.get_mut("spec").and_then(Value::as_object_mut) {
+        match kind {
+            "Service" => {
+                let is_headless = spec.get("clusterIP").and_then(Value::as_str) == Some("None");
+                if !is_headless {
+                    spec.remove("clusterIP");
+                    spec.remove("clusterIPs");
+                }
+            }
+            "Pod" => {
+                spec.remove("nodeName");
+            }
+            "PersistentVolumeClaim" => {
+                spec.remove("volumeName");
+            }
+            _ => {}
+        }
+    }
+
+    cloned
 }
 
 async fn create_namespaced_raw<K>(
@@ -1385,5 +1464,151 @@ mod tests {
         ] {
             assert!(meta.get(stripped).is_none(), "{stripped} should be stripped");
         }
+    }
+
+    #[test]
+    fn test_suggest_clone_name_appends_copy_and_respects_length_limit() {
+        assert_eq!(suggest_clone_name("nginx"), "nginx-copy");
+        assert_eq!(suggest_clone_name("  api-server  "), "api-server-copy");
+        assert_eq!(suggest_clone_name(""), "");
+
+        let exact_63 = "a".repeat(63);
+        let suggested_63 = suggest_clone_name(&exact_63);
+        assert!(suggested_63.len() <= 63);
+        assert!(suggested_63.ends_with("-copy"));
+        assert!(!suggested_63.ends_with("--copy"));
+
+        // Truncation landing on a hyphen must strip trailing hyphens before appending -copy
+        let hyphen_boundary = format!("{}-tail", "a".repeat(57));
+        let suggested_boundary = suggest_clone_name(&hyphen_boundary);
+        assert!(suggested_boundary.len() <= 63);
+        assert_eq!(suggested_boundary, format!("{}-copy", "a".repeat(57)));
+
+        let over_63 = format!("{}-extra-long-name", "b".repeat(60));
+        let suggested_over = suggest_clone_name(&over_63);
+        assert!(suggested_over.len() <= 63);
+        assert!(suggested_over.ends_with("-copy"));
+    }
+
+    #[test]
+    fn test_prepare_manifest_for_clone_strips_server_managed_and_kind_specific_fields() {
+        // 1. Deployment: strips status & all server-managed metadata fields, preserves labels/spec
+        let deployment = json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {
+                "name": "web",
+                "namespace": "prod",
+                "uid": "uid-123",
+                "resourceVersion": "99",
+                "generation": 4,
+                "creationTimestamp": "2026-01-01T00:00:00Z",
+                "managedFields": [{"manager": "kubectl"}],
+                "selfLink": "/apis/apps/v1/namespaces/prod/deployments/web",
+                "deletionTimestamp": "2026-01-02T00:00:00Z",
+                "deletionGracePeriodSeconds": 30,
+                "ownerReferences": [{"kind": "HelmRelease", "name": "rel"}],
+                "labels": { "app": "web" }
+            },
+            "spec": { "replicas": 3 },
+            "status": { "readyReplicas": 3 }
+        });
+
+        let cloned_dep = prepare_manifest_for_clone(&deployment, "Deployment");
+        assert!(cloned_dep.get("status").is_none());
+        let meta = cloned_dep["metadata"].as_object().expect("metadata");
+        assert_eq!(meta.get("name").and_then(Value::as_str), Some("web-copy"));
+        assert_eq!(meta.get("namespace").and_then(Value::as_str), Some("prod"));
+        assert_eq!(meta["labels"]["app"], "web");
+        assert_eq!(cloned_dep["spec"]["replicas"], 3);
+        for stripped in [
+            "uid",
+            "resourceVersion",
+            "generation",
+            "creationTimestamp",
+            "managedFields",
+            "selfLink",
+            "deletionTimestamp",
+            "deletionGracePeriodSeconds",
+            "ownerReferences",
+        ] {
+            assert!(meta.get(stripped).is_none(), "{stripped} should be stripped");
+        }
+
+        // 2. Service (ClusterIP): strips clusterIP and clusterIPs
+        let svc = json!({
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": { "name": "api", "namespace": "default" },
+            "spec": {
+                "type": "ClusterIP",
+                "clusterIP": "10.96.0.10",
+                "clusterIPs": ["10.96.0.10"],
+                "ports": [{ "port": 80 }]
+            }
+        });
+        let cloned_svc = prepare_manifest_for_clone(&svc, "Service");
+        assert_eq!(cloned_svc["metadata"]["name"], "api-copy");
+        assert!(cloned_svc["spec"].get("clusterIP").is_none());
+        assert!(cloned_svc["spec"].get("clusterIPs").is_none());
+        assert_eq!(cloned_svc["spec"]["ports"][0]["port"], 80);
+
+        // 3. Service (Headless): preserves clusterIP: "None"
+        let headless_svc = json!({
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": { "name": "db-headless", "namespace": "default" },
+            "spec": {
+                "clusterIP": "None",
+                "clusterIPs": ["None"]
+            }
+        });
+        let cloned_headless = prepare_manifest_for_clone(&headless_svc, "Service");
+        assert_eq!(cloned_headless["spec"]["clusterIP"], "None");
+        assert_eq!(cloned_headless["spec"]["clusterIPs"][0], "None");
+
+        // 4. Pod: strips spec.nodeName
+        let pod = json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": { "name": "worker-1", "namespace": "default" },
+            "spec": {
+                "nodeName": "node-1",
+                "containers": [{ "name": "app", "image": "nginx" }]
+            }
+        });
+        let cloned_pod = prepare_manifest_for_clone(&pod, "Pod");
+        assert_eq!(cloned_pod["metadata"]["name"], "worker-1-copy");
+        assert!(cloned_pod["spec"].get("nodeName").is_none());
+        assert_eq!(cloned_pod["spec"]["containers"][0]["name"], "app");
+
+        // 5. PersistentVolumeClaim: strips spec.volumeName and bind annotations
+        let pvc = json!({
+            "apiVersion": "v1",
+            "kind": "PersistentVolumeClaim",
+            "metadata": {
+                "name": "data",
+                "namespace": "default",
+                "annotations": {
+                    "pv.kubernetes.io/bind-completed": "yes",
+                    "pv.kubernetes.io/bound-by-controller": "yes",
+                    "custom.io/keep": "true"
+                }
+            },
+            "spec": {
+                "volumeName": "pv-1",
+                "accessModes": ["ReadWriteOnce"]
+            }
+        });
+        let cloned_pvc = prepare_manifest_for_clone(&pvc, "PersistentVolumeClaim");
+        assert_eq!(cloned_pvc["metadata"]["name"], "data-copy");
+        assert!(cloned_pvc["spec"].get("volumeName").is_none());
+        assert_eq!(cloned_pvc["spec"]["accessModes"][0], "ReadWriteOnce");
+        let ann = cloned_pvc["metadata"]["annotations"]
+            .as_object()
+            .expect("annotations");
+        assert!(ann.get("pv.kubernetes.io/bind-completed").is_none());
+        assert!(ann.get("pv.kubernetes.io/bound-by-controller").is_none());
+        assert_eq!(ann.get("custom.io/keep").and_then(Value::as_str), Some("true"));
     }
 }

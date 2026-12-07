@@ -8,7 +8,7 @@ use crate::state::WorkloadActionKind;
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
-use super::make_copy_image_callback;
+use super::{make_clone_callback, make_copy_image_callback};
 
 impl OrbitShell {
     pub(super) fn render_workloads_pods_workspace(
@@ -173,6 +173,12 @@ impl OrbitShell {
                         };
                         let copy_image =
                             make_copy_image_callback(ctx_entity.clone(), pod.images.clone());
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            "Pod",
+                            Some(pod.namespace.clone()),
+                            pod.name.clone(),
+                        );
                         let entries = views::pods::build_pod_context_menu_entries(
                             pod,
                             copy_name,
@@ -182,6 +188,7 @@ impl OrbitShell {
                             view_details,
                             view_yaml,
                             edit_resource,
+                            clone_resource,
                             view_logs,
                             port_forward_action,
                             move |w, cx| restart_pod_action(w, cx),
@@ -360,6 +367,12 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            "HorizontalPodAutoscaler",
+                            Some(hpa.namespace.clone()),
+                            hpa.name.clone(),
+                        );
                         let entries = views::hpas::build_hpa_context_menu_entries(
                             hpa,
                             copy_name,
@@ -368,6 +381,7 @@ impl OrbitShell {
                             view_details,
                             view_yaml,
                             edit_resource,
+                            clone_resource,
                         );
                         ctx_entity.update(cx, |shell, cx| {
                             shell.resources.list_views.hpas.table.selected_row_key =

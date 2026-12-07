@@ -210,6 +210,7 @@ pub fn build_storage_class_context_menu_entries(
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
     on_view_yaml: impl 'static + Fn(&mut Window, &mut App),
     on_edit: impl 'static + Fn(&mut Window, &mut App),
+    on_clone: impl 'static + Fn(&mut Window, &mut App),
 ) -> Vec<ContextMenuEntry> {
     vec![
         ContextMenuEntry::Item(
@@ -238,6 +239,7 @@ pub fn build_storage_class_context_menu_entries(
                 .icon(Icon::Pencil)
                 .on_select(on_edit),
         ),
+        super::clone_context_menu_entry(on_clone),
     ]
 }
 

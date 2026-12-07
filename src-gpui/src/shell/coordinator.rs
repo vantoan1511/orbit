@@ -1147,6 +1147,43 @@ pub fn open_edit_tab_in_state(
     })
 }
 
+pub fn open_clone_tab_in_state(
+    tabs: &mut WorkspaceTabsState,
+    edit_tabs: &mut HashMap<EditTabTarget, views::edit::EditTabEntry>,
+    next_request_id: &mut u64,
+    cluster_id: Option<&str>,
+    kind: &str,
+    namespace: Option<&str>,
+    name: &str,
+) -> Option<ClusterBridgeCommand> {
+    if !orbit_core::kubernetes::raw::is_creatable_resource_kind(kind) {
+        return None;
+    }
+    let normalized_ns = namespace
+        .map(str::trim)
+        .filter(|ns| !ns.is_empty())
+        .map(str::to_string);
+    let target = EditTabTarget::new_clone(kind, normalized_ns.clone(), name);
+    let is_new = tabs.open_edit_tab(target.clone());
+    if !is_new && edit_tabs.contains_key(&target) {
+        return None;
+    }
+    let request_id = *next_request_id;
+    *next_request_id = next_request_id.saturating_add(1);
+    edit_tabs.insert(
+        target.clone(),
+        views::edit::EditTabEntry::new_clone_loading(target.clone(), request_id),
+    );
+    let cluster_id = cluster_id?.to_string();
+    Some(ClusterBridgeCommand::LoadResourceForEdit {
+        cluster_id,
+        request_id,
+        kind: target.kind,
+        namespace: normalized_ns,
+        name: target.name,
+    })
+}
+
 pub fn open_create_tab_in_state(
     tabs: &mut WorkspaceTabsState,
     edit_tabs: &mut HashMap<EditTabTarget, views::edit::EditTabEntry>,
@@ -1439,10 +1476,19 @@ pub fn apply_edit_bridge_event(
                 return None;
             }
             let target = EditTabTarget::new_edit(kind.clone(), namespace.clone(), name.clone());
-            if let Some(entry) = edit_tabs.get_mut(&target) {
+            let applied = edit_tabs.get_mut(&target).is_some_and(|entry| {
                 entry
                     .session
-                    .apply_loaded(*request_id, raw_json.clone(), yaml.clone());
+                    .apply_loaded(*request_id, raw_json.clone(), yaml.clone())
+            });
+            if !applied
+                && let Some(entry) = edit_tabs.values_mut().find(|entry| {
+                    entry.session.is_create() && entry.session.load_request_id == *request_id
+                })
+            {
+                entry
+                    .session
+                    .apply_cloned_loaded(*request_id, raw_json.clone());
             }
             Some((None, Vec::new()))
         }
@@ -1458,7 +1504,14 @@ pub fn apply_edit_bridge_event(
                 return None;
             }
             let target = EditTabTarget::new_edit(kind.clone(), namespace.clone(), name.clone());
-            if let Some(entry) = edit_tabs.get_mut(&target) {
+            let applied = edit_tabs
+                .get_mut(&target)
+                .is_some_and(|entry| entry.session.apply_load_failed(*request_id, message.clone()));
+            if !applied
+                && let Some(entry) = edit_tabs.values_mut().find(|entry| {
+                    entry.session.is_create() && entry.session.load_request_id == *request_id
+                })
+            {
                 entry
                     .session
                     .apply_load_failed(*request_id, message.clone());
@@ -3128,6 +3181,232 @@ mod tests {
                 .inline_error
                 .as_deref()
                 .is_some_and(|e| e.contains("already exists"))
+        );
+    }
+
+    #[test]
+    fn test_open_clone_tab_in_state_dispatches_load_and_deduplicates() {
+        let mut tabs = WorkspaceTabsState::new();
+        tabs.activate_cluster("prod");
+        let mut edit_tabs = HashMap::new();
+        let mut next_request_id = 1;
+
+        let cmd = open_clone_tab_in_state(
+            &mut tabs,
+            &mut edit_tabs,
+            &mut next_request_id,
+            Some("prod"),
+            "Deployment",
+            Some("default"),
+            "web",
+        );
+        assert_eq!(
+            cmd,
+            Some(ClusterBridgeCommand::LoadResourceForEdit {
+                cluster_id: "prod".to_string(),
+                request_id: 1,
+                kind: "Deployment".to_string(),
+                namespace: Some("default".to_string()),
+                name: "web".to_string(),
+            })
+        );
+        assert_eq!(next_request_id, 2);
+
+        let target = EditTabTarget::new_clone("Deployment", Some("default".to_string()), "web");
+        assert!(edit_tabs.contains_key(&target));
+        assert_eq!(
+            tabs.active_tab(),
+            Some(crate::navigation::WorkspaceTab::Edit(target))
+        );
+
+        // Deduplicates on second call
+        let second = open_clone_tab_in_state(
+            &mut tabs,
+            &mut edit_tabs,
+            &mut next_request_id,
+            Some("prod"),
+            "Deployment",
+            Some("default"),
+            "web",
+        );
+        assert!(second.is_none());
+        assert_eq!(next_request_id, 2);
+
+        // Rejects non-creatable kind (Node)
+        let node_cmd = open_clone_tab_in_state(
+            &mut tabs,
+            &mut edit_tabs,
+            &mut next_request_id,
+            Some("prod"),
+            "Node",
+            None,
+            "node-1",
+        );
+        assert!(node_cmd.is_none());
+        assert_eq!(edit_tabs.len(), 1);
+    }
+
+    #[test]
+    fn test_apply_edit_bridge_event_populates_clone_tab_and_creates_resource() {
+        let mut tabs = WorkspaceTabsState::new();
+        tabs.activate_cluster("prod");
+        let mut edit_tabs = HashMap::new();
+        let mut next_request_id = 10;
+
+        let _ = open_clone_tab_in_state(
+            &mut tabs,
+            &mut edit_tabs,
+            &mut next_request_id,
+            Some("prod"),
+            "Deployment",
+            Some("default"),
+            "web",
+        )
+        .expect("load command");
+
+        let clone_target =
+            EditTabTarget::new_clone("Deployment", Some("default".to_string()), "web");
+        let mut resources = WorkspaceResourcesState::default();
+        let _ = resources.deployments.begin_load_for_cluster("prod");
+        let mut drawer = ResourceDrawerState::default();
+        let mut toast = ActionToastState::default();
+
+        let source_raw = serde_json::json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {
+                "name": "web",
+                "namespace": "default",
+                "uid": "uid-source",
+                "resourceVersion": "55"
+            },
+            "spec": { "replicas": 2 },
+            "status": { "readyReplicas": 2 }
+        });
+        let source_yaml =
+            orbit_core::kubernetes::raw::format_raw_resource_yaml(&source_raw).expect("yaml");
+        let loaded_event = ClusterBridgeEvent::ResourceForEditLoaded {
+            cluster_id: "prod".to_string(),
+            request_id: 10,
+            kind: "Deployment".to_string(),
+            namespace: Some("default".to_string()),
+            name: "web".to_string(),
+            raw_json: source_raw,
+            yaml: source_yaml,
+        };
+
+        apply_edit_bridge_event(
+            &mut tabs,
+            &mut edit_tabs,
+            &mut resources,
+            &mut drawer,
+            &mut toast,
+            Some("prod"),
+            &loaded_event,
+        )
+        .expect("loaded event handled");
+
+        let entry = edit_tabs.get_mut(&clone_target).expect("clone entry");
+        assert_eq!(entry.session.status, views::edit::EditTabStatus::Ready);
+        assert_eq!(entry.session.create_name, "web-copy");
+        assert!(!entry.session.yaml_content.contains("uid-source"));
+        assert!(!entry.session.yaml_content.contains("status:"));
+        let payload = entry.session.begin_save(11).expect("begin create save");
+        assert_eq!(payload["metadata"]["name"], "web-copy");
+
+        let created = serde_json::json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": { "name": "web-copy", "namespace": "default", "resourceVersion": "1" },
+            "spec": { "replicas": 2 }
+        });
+        let created_yaml =
+            orbit_core::kubernetes::raw::format_raw_resource_yaml(&created).expect("yaml");
+        let created_event = ClusterBridgeEvent::ResourceCreated {
+            cluster_id: "prod".to_string(),
+            request_id: 11,
+            kind: "Deployment".to_string(),
+            namespace: Some("default".to_string()),
+            name: "web-copy".to_string(),
+            raw_json: created,
+            yaml: created_yaml,
+            message: "Created Deployment 'default/web-copy'.".to_string(),
+        };
+
+        let (toast_info, cmds) = apply_edit_bridge_event(
+            &mut tabs,
+            &mut edit_tabs,
+            &mut resources,
+            &mut drawer,
+            &mut toast,
+            Some("prod"),
+            &created_event,
+        )
+        .expect("created event handled");
+
+        assert!(matches!(toast_info, Some((_, ActionToastKind::Success))));
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, ClusterBridgeCommand::LoadDeployments { .. }))
+        );
+        let expected_edit =
+            EditTabTarget::new_edit("Deployment", Some("default".to_string()), "web-copy");
+        assert!(!edit_tabs.contains_key(&clone_target));
+        assert!(edit_tabs.contains_key(&expected_edit));
+        assert_eq!(
+            tabs.active_tab(),
+            Some(crate::navigation::WorkspaceTab::Edit(expected_edit))
+        );
+    }
+
+    #[test]
+    fn test_apply_edit_bridge_event_marks_clone_tab_load_failed() {
+        let mut tabs = WorkspaceTabsState::new();
+        tabs.activate_cluster("prod");
+        let mut edit_tabs = HashMap::new();
+        let mut next_request_id = 20;
+
+        let _ = open_clone_tab_in_state(
+            &mut tabs,
+            &mut edit_tabs,
+            &mut next_request_id,
+            Some("prod"),
+            "Service",
+            Some("default"),
+            "api",
+        )
+        .expect("load command");
+
+        let clone_target =
+            EditTabTarget::new_clone("Service", Some("default".to_string()), "api");
+        let mut resources = WorkspaceResourcesState::default();
+        let mut drawer = ResourceDrawerState::default();
+        let mut toast = ActionToastState::default();
+
+        let failed_event = ClusterBridgeEvent::ResourceForEditLoadFailed {
+            cluster_id: "prod".to_string(),
+            request_id: 20,
+            kind: "Service".to_string(),
+            namespace: Some("default".to_string()),
+            name: "api".to_string(),
+            message: "forbidden".to_string(),
+        };
+
+        apply_edit_bridge_event(
+            &mut tabs,
+            &mut edit_tabs,
+            &mut resources,
+            &mut drawer,
+            &mut toast,
+            Some("prod"),
+            &failed_event,
+        )
+        .expect("failed event handled");
+
+        let entry = edit_tabs.get(&clone_target).expect("clone entry");
+        assert_eq!(
+            entry.session.status,
+            views::edit::EditTabStatus::LoadError("forbidden".to_string())
         );
     }
 }
