@@ -1,7 +1,12 @@
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use gpui::component::input::InputState;
+use gpui::component::{
+    Disableable as _, IconName, Sizable as _, Size,
+    button::{Button, ButtonVariants as _},
+    clipboard::Clipboard,
+    input::InputState,
+};
 use gpui::{
     AnyElement, App, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, SharedString, Styled, UniformListScrollHandle, Window, div, prelude::*, px,
@@ -10,6 +15,7 @@ use gpui::{
 use lucide_icons::Icon;
 use orbit_core::kubernetes::logs::{LogExportRow, WorkloadPodTarget, parse_k8s_log_line};
 
+use crate::components::CopiedCallback;
 use crate::components::text_input::{TextInputProps, render_text_input};
 
 use crate::icons::render_icon;
@@ -439,7 +445,9 @@ impl LogViewerState {
     pub fn toggle_pause(&mut self) {
         self.is_paused = !self.is_paused;
         if !self.is_paused && !self.paused_buffer.is_empty() {
-            let buffered: Vec<LogEntry> = std::mem::take(&mut self.paused_buffer).into_iter().collect();
+            let buffered: Vec<LogEntry> = std::mem::take(&mut self.paused_buffer)
+                .into_iter()
+                .collect();
             self.append_entries_capped(buffered);
             if self.is_following {
                 self.pending_scroll_to_bottom = true;
@@ -739,9 +747,23 @@ impl LogViewerState {
 }
 
 pub type LogActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type LazyCopyValueFn = Rc<dyn Fn(&mut Window, &mut App) -> SharedString>;
 pub type LogLineSelectCallback = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
 pub type LogLineHoverCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub type LogExportCallback = Rc<dyn Fn(LogExportFormat, &mut Window, &mut App)>;
+
+pub fn format_logs_copy_label(
+    selected_range: Option<(usize, usize)>,
+    visible_len: usize,
+) -> String {
+    match selected_range {
+        Some((start, end)) if start <= end && start < visible_len => {
+            let count = end.min(visible_len - 1) - start + 1;
+            format!("Copy ({count})")
+        }
+        _ => "Copy".to_string(),
+    }
+}
 
 pub struct LogViewerCallbacks {
     pub on_cycle_pod: LogActionCallback,
@@ -755,7 +777,8 @@ pub struct LogViewerCallbacks {
     pub on_toggle_pause: LogActionCallback,
     pub on_toggle_follow: LogActionCallback,
     pub on_toggle_wrap: LogActionCallback,
-    pub on_copy: LogActionCallback,
+    pub copy_value_fn: LazyCopyValueFn,
+    pub on_copied: CopiedCallback,
     pub on_export: LogExportCallback,
     pub on_line_mouse_down: LogLineSelectCallback,
     pub on_line_mouse_move: LogLineHoverCallback,
@@ -877,13 +900,7 @@ pub fn render_logs_view(
         "No Wrap".to_string()
     };
 
-    let copy_label = match state.selected_range {
-        Some((start, end)) if start <= end && start < visible_len => {
-            let count = end.min(visible_len - 1) - start + 1;
-            format!("Copy ({count})")
-        }
-        _ => "Copy".to_string(),
-    };
+    let copy_label = format_logs_copy_label(state.selected_range, visible_len);
 
     let has_search_query = !state.search_query.is_empty();
 
@@ -947,7 +964,11 @@ pub fn render_logs_view(
                         cx.stop_propagation();
                         on_next_match(window, cx);
                     })
-                    .child(render_icon(Icon::ChevronDown, px(12.0), theme.text.secondary)),
+                    .child(render_icon(
+                        Icon::ChevronDown,
+                        px(12.0),
+                        theme.text.secondary,
+                    )),
             )
         });
 
@@ -982,7 +1003,11 @@ pub fn render_logs_view(
                         .bg(theme.surface.bg_card)
                         .border_1()
                         .border_color(theme.border.default)
-                        .child(render_icon(Icon::ScrollText, px(12.0), theme.text.secondary))
+                        .child(render_icon(
+                            Icon::ScrollText,
+                            px(12.0),
+                            theme.text.secondary,
+                        ))
                         .child(
                             apply_text_step(div(), theme.typography.size_xs)
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -1005,16 +1030,19 @@ pub fn render_logs_view(
                         callbacks.on_cycle_pod.clone(),
                     ))
                 })
-                .when(containers.len() > 1 || state.selected_container.is_some(), |el| {
-                    el.child(toolbar_pill_button(
-                        "logs-container-filter",
-                        Icon::Layers,
-                        container_label,
-                        state.selected_container.is_some(),
-                        theme,
-                        callbacks.on_cycle_container.clone(),
-                    ))
-                })
+                .when(
+                    containers.len() > 1 || state.selected_container.is_some(),
+                    |el| {
+                        el.child(toolbar_pill_button(
+                            "logs-container-filter",
+                            Icon::Layers,
+                            container_label,
+                            state.selected_container.is_some(),
+                            theme,
+                            callbacks.on_cycle_container.clone(),
+                        ))
+                    },
+                )
                 .child(toolbar_pill_button(
                     "logs-include-unavailable",
                     Icon::Eye,
@@ -1063,14 +1091,27 @@ pub fn render_logs_view(
                     theme,
                     callbacks.on_toggle_wrap.clone(),
                 ))
-                .child(toolbar_pill_button(
-                    "logs-copy-btn",
-                    Icon::Copy,
-                    copy_label,
-                    false,
-                    theme,
-                    callbacks.on_copy.clone(),
-                ))
+                .child({
+                    if visible_len > 0 {
+                        let copy_value_fn = callbacks.copy_value_fn.clone();
+                        let on_copied = callbacks.on_copied.clone();
+                        Clipboard::new("logs-copy-btn")
+                            .label(copy_label)
+                            .tooltip("Copy log lines")
+                            .with_size(Size::Small)
+                            .value_fn(move |window, cx| copy_value_fn(window, cx))
+                            .on_copied(move |copied, window, cx| on_copied(copied, window, cx))
+                            .into_any_element()
+                    } else {
+                        Button::new("logs-copy-btn")
+                            .icon(IconName::Copy)
+                            .label(copy_label)
+                            .ghost()
+                            .with_size(Size::Small)
+                            .disabled(true)
+                            .into_any_element()
+                    }
+                })
                 .child(toolbar_pill_button(
                     "logs-export-json",
                     Icon::FileJson,

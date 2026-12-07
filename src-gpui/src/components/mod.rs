@@ -69,9 +69,10 @@ pub use port_forward_modal::{
     extract_ports_from_statefulset, render_port_forward_modal,
 };
 pub use resource_drawer::{
-    DEFAULT_DRAWER_WIDTH, DRAWER_MIN_WORKSPACE_MARGIN, MAX_DRAWER_WIDTH, MIN_DRAWER_WIDTH,
-    ResourceDrawerProps, ResourceDrawerState, ResourceDrawerTabDef, ResourceDrawerTabId,
-    ResourceDrawerTarget, clamp_drawer_width, effective_drawer_width, render_resource_drawer,
+    CopiedCallback, DEFAULT_DRAWER_WIDTH, DRAWER_MIN_WORKSPACE_MARGIN, MAX_DRAWER_WIDTH,
+    MIN_DRAWER_WIDTH, ResourceDrawerProps, ResourceDrawerState, ResourceDrawerTabDef,
+    ResourceDrawerTabId, ResourceDrawerTarget, clamp_drawer_width, effective_drawer_width,
+    render_resource_drawer,
 };
 pub use resource_kind::{
     ResourceKindMeta, parse_k8s_resource_kind, render_resource_kind_badge,
@@ -112,6 +113,6 @@ pub use workload_action_modal::{
 pub use yaml_viewer::{
     CachedYamlDocument, CachedYamlLine, YAML_LINE_HEIGHT, YAML_MIN_GUTTER_DIGITS,
     YamlDocumentCache, YamlHighlightSpan, YamlLoadStatus, YamlToken, YamlTokenKind,
-    YamlViewerProps, render_yaml_viewer, tokenize_yaml_line, tokenize_yaml_line_spans,
-    yaml_token_color,
+    YamlViewerProps, render_yaml_viewer, resolve_yaml_copy_text, tokenize_yaml_line,
+    tokenize_yaml_line_spans, yaml_token_color,
 };

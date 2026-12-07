@@ -1,4 +1,4 @@
-use gpui::{AnyElement, App, ClipboardItem, Context, Window, div, prelude::*};
+use gpui::{AnyElement, App, ClipboardItem, Context, SharedString, Window, div, prelude::*};
 use orbit_core::kubernetes::logs::{format_logs_as_csv, format_logs_as_json};
 
 use super::super::*;
@@ -144,9 +144,7 @@ impl OrbitShell {
             let text = s.copy_text();
             if !text.is_empty() {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.action_toast
-                    .show_success("Copied Logs", "Copied log lines to clipboard");
-                cx.notify();
+                self.notify_copied("Copied Logs", "Copied log lines to clipboard", cx);
             }
         }
     }
@@ -234,9 +232,29 @@ impl OrbitShell {
                 }
                 cx.notify();
             }),
-            on_copy: make_cb(|shell, target, _w, cx| {
-                shell.copy_logs_for_tab(target, cx);
-            }),
+            copy_value_fn: {
+                let entity = cx.entity().clone();
+                let target = target.clone();
+                std::rc::Rc::new(move |_w: &mut Window, cx: &mut App| {
+                    entity
+                        .read(cx)
+                        .log_tabs
+                        .get(&target)
+                        .map(views::logs::LogViewerState::copy_text)
+                        .unwrap_or_default()
+                        .into()
+                })
+            },
+            on_copied: {
+                let entity = cx.entity().clone();
+                std::rc::Rc::new(move |copied: SharedString, _w: &mut Window, cx: &mut App| {
+                    if !copied.is_empty() {
+                        entity.update(cx, |shell, cx| {
+                            shell.notify_copied("Copied Logs", "Copied log lines to clipboard", cx);
+                        });
+                    }
+                })
+            },
             on_export: {
                 let entity = cx.entity().clone();
                 let target = target.clone();

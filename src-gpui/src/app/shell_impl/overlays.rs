@@ -1,6 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::{AnyElement, App, ClipboardItem, Context, FontWeight, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, FontWeight, Window, div, prelude::*, px};
 
 use super::super::*;
 use crate::components::{
@@ -16,6 +16,16 @@ use crate::state::ClusterConnectionState;
 use crate::theme::{OrbitTheme, apply_text_step};
 
 impl OrbitShell {
+    pub(crate) fn notify_copied(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.action_toast.show_success(title, message);
+        cx.notify();
+    }
+
     pub(crate) fn record_notification(
         &mut self,
         severity: NotificationSeverity,
@@ -44,6 +54,7 @@ impl OrbitShell {
                 let mark_all_e = cx.entity().clone();
                 let remove_e = cx.entity().clone();
                 let clear_e = cx.entity().clone();
+                let copy_e = cx.entity().clone();
                 Some(render_notification_drawer(
                     &self.notifications,
                     window_width,
@@ -92,8 +103,14 @@ impl OrbitShell {
                                 }
                             });
                         }),
-                        on_copy: std::rc::Rc::new(move |text, _w, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        on_copy: std::rc::Rc::new(move |_text, _w, cx| {
+                            copy_e.update(cx, |shell, cx| {
+                                shell.notify_copied(
+                                    "Copied Notification",
+                                    "Copied notification details to clipboard",
+                                    cx,
+                                );
+                            });
                         }),
                     },
                 ))

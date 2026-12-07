@@ -145,18 +145,17 @@ impl OrbitShell {
                     });
 
                 let clear_entity = cx.entity().clone();
-                let on_clear_search =
-                    std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
-                        clear_entity.update(cx, |shell, cx| {
-                            shell.resources.port_forwards.search_query.clear();
-                            crate::components::clear_text_input(
-                                &shell.port_forward_search_input,
-                                window,
-                                cx,
-                            );
-                            cx.notify();
-                        });
+                let on_clear_search = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                    clear_entity.update(cx, |shell, cx| {
+                        shell.resources.port_forwards.search_query.clear();
+                        crate::components::clear_text_input(
+                            &shell.port_forward_search_input,
+                            window,
+                            cx,
+                        );
+                        cx.notify();
                     });
+                });
 
                 let create_entity = cx.entity().clone();
                 let on_open_create_modal =
@@ -175,12 +174,17 @@ impl OrbitShell {
                     });
 
                 let copy_entity = cx.entity().clone();
-                let on_copy_url =
-                    std::rc::Rc::new(move |port: u16, _window: &mut Window, cx: &mut App| {
+                let on_copied_url = std::rc::Rc::new(
+                    move |url: SharedString, _window: &mut Window, cx: &mut App| {
                         copy_entity.update(cx, |shell, cx| {
-                            shell.copy_port_forward_url(port, cx);
+                            shell.notify_copied(
+                                "Copied URL",
+                                format!("Copied {url} to clipboard"),
+                                cx,
+                            );
                         });
-                    });
+                    },
+                );
 
                 let stop_entity = cx.entity().clone();
                 let on_stop_tunnel =
@@ -243,7 +247,7 @@ impl OrbitShell {
                         on_clear_search,
                         on_open_create_modal,
                         on_open_browser,
-                        on_copy_url,
+                        on_copied_url,
                         on_stop_tunnel,
                         on_stop_selected,
                         on_stop_all,

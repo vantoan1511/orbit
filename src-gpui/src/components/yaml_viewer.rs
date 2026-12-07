@@ -1,12 +1,18 @@
 use std::ops::Range;
 use std::rc::Rc;
 
+use gpui::component::{
+    Disableable as _, IconName, Sizable as _, Size,
+    button::{Button, ButtonVariants as _},
+    clipboard::Clipboard,
+};
 use gpui::{
     AnyElement, App, ElementId, FontWeight, HighlightStyle, MouseButton, Rgba, SharedString,
     Styled, StyledText, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use lucide_icons::Icon;
 
+use crate::components::resource_drawer::CopiedCallback;
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
 
@@ -399,15 +405,25 @@ pub fn build_line_highlights(
         .collect()
 }
 
+pub fn resolve_yaml_copy_text(
+    status: YamlLoadStatus,
+    yaml_content: Option<&str>,
+) -> Option<SharedString> {
+    if status != YamlLoadStatus::Loaded {
+        return None;
+    }
+    let content = yaml_content.filter(|s| !s.is_empty())?;
+    Some(SharedString::from(content.to_string()))
+}
+
 pub struct YamlViewerProps<'a> {
     pub status: YamlLoadStatus,
     pub yaml_content: Option<&'a str>,
     pub cached_document: Option<Rc<CachedYamlDocument>>,
     pub scroll_handle: Option<UniformListScrollHandle>,
     pub error_message: Option<&'a str>,
-    pub copied: bool,
     pub subtitle: SharedString,
-    pub on_copy: Option<YamlActionCallback>,
+    pub on_copied: Option<CopiedCallback>,
     pub on_retry: Option<YamlActionCallback>,
 }
 
@@ -418,57 +434,31 @@ pub fn render_yaml_viewer(props: YamlViewerProps<'_>, theme: &OrbitTheme) -> Any
         cached_document,
         scroll_handle,
         error_message,
-        copied,
         subtitle,
-        on_copy,
+        on_copied,
         on_retry,
     } = props;
-    let has_content = yaml_content.is_some_and(|content| !content.is_empty())
-        || cached_document.as_ref().is_some_and(|doc| !doc.is_empty());
-    let can_copy = status == YamlLoadStatus::Loaded && has_content && on_copy.is_some();
 
-    let copy_button = {
-        let btn = theme
-            .style_control(div())
-            .id("yaml-viewer-copy-btn")
-            .h(px(28.0))
-            .px_2p5()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .when(!can_copy, |el| el.opacity(0.5))
-            .when(can_copy, |el| {
-                el.cursor_pointer().hover(|s| s.bg(theme.surface.bg_hover))
-            })
-            .child(render_icon(
-                if copied { Icon::Check } else { Icon::Copy },
-                px(13.0),
-                if copied {
-                    theme.semantic.success.solid
-                } else {
-                    theme.text.secondary
-                },
-            ))
-            .child(
-                apply_text_step(div(), theme.typography.size_xs)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if copied {
-                        theme.semantic.success.solid
-                    } else {
-                        theme.text.primary
-                    })
-                    .child(if copied { "Copied!" } else { "Copy YAML" }),
-            );
-
-        if let (true, Some(cb)) = (can_copy, on_copy) {
-            btn.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                cx.stop_propagation();
-                cb(window, cx);
-            })
+    let copy_button: AnyElement =
+        if let Some(copy_text) = resolve_yaml_copy_text(status, yaml_content) {
+            Clipboard::new("yaml-viewer-copy-btn")
+                .value(copy_text)
+                .label("Copy YAML")
+                .tooltip("Copy YAML")
+                .with_size(Size::Small)
+                .when_some(on_copied, |el, cb| {
+                    el.on_copied(move |copied, window, cx| cb(copied, window, cx))
+                })
+                .into_any_element()
         } else {
-            btn
-        }
-    };
+            Button::new("yaml-viewer-copy-btn")
+                .icon(IconName::Copy)
+                .label("Copy YAML")
+                .ghost()
+                .with_size(Size::Small)
+                .disabled(true)
+                .into_any_element()
+        };
 
     let toolbar = div()
         .w_full()
@@ -1028,5 +1018,107 @@ mod tests {
             assert!(range.start >= prev_end);
             prev_end = range.end;
         }
+    }
+
+    #[test]
+    fn test_resolve_yaml_copy_text_requires_loaded_non_empty_content() {
+        assert_eq!(
+            resolve_yaml_copy_text(YamlLoadStatus::Loaded, Some("kind: Pod\n")),
+            Some(SharedString::from("kind: Pod\n"))
+        );
+        assert_eq!(
+            resolve_yaml_copy_text(YamlLoadStatus::Loaded, Some("")),
+            None
+        );
+        assert_eq!(resolve_yaml_copy_text(YamlLoadStatus::Loaded, None), None);
+        assert_eq!(
+            resolve_yaml_copy_text(YamlLoadStatus::Loading, Some("kind: Pod\n")),
+            None
+        );
+        assert_eq!(
+            resolve_yaml_copy_text(YamlLoadStatus::Error, Some("kind: Pod\n")),
+            None
+        );
+        assert_eq!(
+            resolve_yaml_copy_text(YamlLoadStatus::Idle, Some("kind: Pod\n")),
+            None
+        );
+    }
+
+    #[gpui::test]
+    fn test_render_yaml_viewer_renders_loaded_and_loading_states(cx: &mut gpui::TestAppContext) {
+        use gpui::test::TestWindowExt as _;
+
+        struct YamlViewerHarness;
+
+        impl gpui::Render for YamlViewerHarness {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let theme = OrbitTheme::resolve(
+                    ThemeMode::Dark,
+                    UiStyle::Flat,
+                    AccentColor::Blue,
+                    SemanticColorsPreference::default(),
+                    WindowAppearance::Dark,
+                );
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .child(render_yaml_viewer(
+                        YamlViewerProps {
+                            status: YamlLoadStatus::Loaded,
+                            yaml_content: Some("kind: Pod\nmetadata:\n  name: api\n"),
+                            cached_document: None,
+                            scroll_handle: None,
+                            error_message: None,
+                            subtitle: SharedString::from("default/api"),
+                            on_copied: Some(Rc::new(|_copied, _window, _cx| {})),
+                            on_retry: None,
+                        },
+                        &theme,
+                    ))
+                    .child(render_yaml_viewer(
+                        YamlViewerProps {
+                            status: YamlLoadStatus::Loading,
+                            yaml_content: None,
+                            cached_document: None,
+                            scroll_handle: None,
+                            error_message: None,
+                            subtitle: SharedString::from("default/api"),
+                            on_copied: None,
+                            on_retry: None,
+                        },
+                        &theme,
+                    ))
+            }
+        }
+
+        let opened = cx.update(|cx| {
+            gpui::init(cx);
+            let theme = OrbitTheme::resolve(
+                ThemeMode::Dark,
+                UiStyle::Flat,
+                AccentColor::Blue,
+                SemanticColorsPreference::default(),
+                WindowAppearance::Dark,
+            );
+            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+                cx.new(|_| YamlViewerHarness)
+            })
+        });
+        let Ok((window, _view)) = opened else {
+            panic!("failed to open test window");
+        };
+
+        cx.update(|cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                window.render_frame(cx);
+            });
+        });
     }
 }

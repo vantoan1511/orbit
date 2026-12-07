@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+use gpui::component::{Sizable as _, Size, clipboard::Clipboard};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseDownEvent, SharedString, Window, div,
     prelude::*, px,
@@ -19,9 +20,9 @@ use crate::components::{
 use crate::state::{ConfigMapsLoadStatus, ConfigMapsState, NamespaceFilterState};
 use crate::theme::{OrbitTheme, apply_text_step};
 pub use crate::views::{
-    nonzero_metric_text_color, parse_age_seconds, render_action_button,
-    render_add_resource_button, render_resource_error_banner, render_resource_error_state,
-    render_resource_table_layout, render_resource_view_header, render_truncated_cell,
+    nonzero_metric_text_color, parse_age_seconds, render_action_button, render_add_resource_button,
+    render_resource_error_banner, render_resource_error_state, render_resource_table_layout,
+    render_resource_view_header, render_truncated_cell,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,7 +259,8 @@ pub fn render_configmaps_view(
     on_sort: impl 'static + Fn(SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_quick_yaml: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
-    on_row_context_menu: impl 'static + Fn(SharedString, &ConfigMapInfo, &MouseDownEvent, &mut Window, &mut App),
+    on_row_context_menu: impl 'static
+    + Fn(SharedString, &ConfigMapInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
 ) -> AnyElement {
@@ -488,7 +490,9 @@ pub fn render_configmap_drawer_overview(cm: &ConfigMapInfo, theme: &OrbitTheme) 
         .flex()
         .flex_col()
         .gap_4()
-        .child(crate::views::render_drawer_section("SUMMARY", summary, theme))
+        .child(crate::views::render_drawer_section(
+            "SUMMARY", summary, theme,
+        ))
         .child(used_by_section)
         .child(crate::views::render_drawer_kv_badges(
             "LABELS",
@@ -499,8 +503,15 @@ pub fn render_configmap_drawer_overview(cm: &ConfigMapInfo, theme: &OrbitTheme) 
         .into_any_element()
 }
 
-pub fn render_configmap_drawer_data(cm: &ConfigMapInfo, theme: &OrbitTheme) -> AnyElement {
+type ConfigMapCopiedCallback = Rc<dyn Fn(&'static str, SharedString, &mut Window, &mut App)>;
+
+pub fn render_configmap_drawer_data(
+    cm: &ConfigMapInfo,
+    theme: &OrbitTheme,
+    on_copied: impl 'static + Fn(&'static str, SharedString, &mut Window, &mut App),
+) -> AnyElement {
     let mono = theme.typography.mono_font(FontWeight::NORMAL);
+    let on_copied_rc: ConfigMapCopiedCallback = Rc::new(on_copied);
     let content = if cm.data.is_empty() {
         apply_text_step(div(), theme.typography.size_xs)
             .text_color(theme.text.muted)
@@ -512,7 +523,9 @@ pub fn render_configmap_drawer_data(cm: &ConfigMapInfo, theme: &OrbitTheme) -> A
             .flex()
             .flex_col()
             .gap_3()
-            .children(cm.data.iter().map(|(key, value)| {
+            .children(cm.data.iter().enumerate().map(|(idx, (key, value))| {
+                let copy_key_cb = on_copied_rc.clone();
+                let copy_val_cb = on_copied_rc.clone();
                 div()
                     .w_full()
                     .rounded(theme.style.radius_control)
@@ -532,19 +545,56 @@ pub fn render_configmap_drawer_data(cm: &ConfigMapInfo, theme: &OrbitTheme) -> A
                             .flex()
                             .items_center()
                             .justify_between()
+                            .gap_2()
                             .child(
-                                apply_text_step(div(), theme.typography.size_xs)
-                                    .font(mono.clone())
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text.primary)
-                                    .truncate()
-                                    .child(key.clone()),
+                                div()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        apply_text_step(div(), theme.typography.size_xs)
+                                            .min_w_0()
+                                            .font(mono.clone())
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.text.primary)
+                                            .truncate()
+                                            .child(key.clone()),
+                                    )
+                                    .child(
+                                        div().flex_shrink_0().child(
+                                            Clipboard::new(("configmap-copy-key", idx))
+                                                .value(key.clone())
+                                                .tooltip("Copy key")
+                                                .with_size(Size::XSmall)
+                                                .on_copied(move |copied, window, cx| {
+                                                    copy_key_cb("key", copied, window, cx);
+                                                }),
+                                        ),
+                                    ),
                             )
                             .child(
-                                apply_text_step(div(), theme.typography.size_2xs)
-                                    .font(mono.clone())
-                                    .text_color(theme.text.muted)
-                                    .child(format_size(value.len())),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .flex_shrink_0()
+                                    .child(
+                                        apply_text_step(div(), theme.typography.size_2xs)
+                                            .font(mono.clone())
+                                            .text_color(theme.text.muted)
+                                            .child(format_size(value.len())),
+                                    )
+                                    .child(
+                                        Clipboard::new(("configmap-copy-value", idx))
+                                            .value(value.clone())
+                                            .label("Copy")
+                                            .tooltip("Copy value")
+                                            .with_size(Size::XSmall)
+                                            .on_copied(move |copied, window, cx| {
+                                                copy_val_cb("value", copied, window, cx);
+                                            }),
+                                    ),
                             ),
                     )
                     .child(
@@ -649,7 +699,11 @@ mod tests {
                 .iter()
                 .find(|c| c.id.as_ref() == right_col)
                 .unwrap_or_else(|| panic!("missing column {right_col}"));
-            assert_eq!(col.align, ColumnAlign::Right, "{right_col} should be right-aligned");
+            assert_eq!(
+                col.align,
+                ColumnAlign::Right,
+                "{right_col} should be right-aligned"
+            );
             assert!(col.monospace, "{right_col} should be monospace");
         }
     }
@@ -769,9 +823,9 @@ mod tests {
             ConfigMapsPresentationMode::ErrorCard
         );
 
-        state.configmaps.push(make_configmap(
-            "cm-1", "default", 1, "10 B", 0, false, "1m",
-        ));
+        state
+            .configmaps
+            .push(make_configmap("cm-1", "default", 1, "10 B", 0, false, "1m"));
         assert_eq!(
             configmaps_presentation_mode(&state),
             ConfigMapsPresentationMode::Table
@@ -817,7 +871,9 @@ mod tests {
         let delete_item = entries
             .iter()
             .find_map(|e| match e {
-                ContextMenuEntry::Item(item) if item.id.as_ref() == "delete-configmap" => Some(item),
+                ContextMenuEntry::Item(item) if item.id.as_ref() == "delete-configmap" => {
+                    Some(item)
+                }
                 _ => None,
             })
             .expect("delete-configmap item");
@@ -864,5 +920,30 @@ mod tests {
         let matched = filter_events_for_configmap(&events, &cm);
         assert_eq!(matched.len(), 1);
         assert_eq!(matched[0].uid, "1");
+    }
+
+    #[test]
+    fn test_render_configmap_drawer_data_builds_for_empty_and_populated_maps() {
+        use crate::theme::{AccentColor, SemanticColorsPreference, ThemeMode, UiStyle};
+        use gpui::WindowAppearance;
+
+        let theme = OrbitTheme::resolve(
+            ThemeMode::Dark,
+            UiStyle::Flat,
+            AccentColor::Blue,
+            SemanticColorsPreference::default(),
+            WindowAppearance::Dark,
+        );
+        let empty = make_configmap("empty-cm", "prod", 0, "0 B", 0, false, "1m");
+        let _ = render_configmap_drawer_data(&empty, &theme, |_, _, _, _| {});
+
+        let mut populated = make_configmap("app-cm", "prod", 2, "64 B", 1, false, "1h");
+        populated
+            .data
+            .insert("APP_ENV".to_string(), "production".to_string());
+        populated
+            .data
+            .insert("LOG_LEVEL".to_string(), "info".to_string());
+        let _ = render_configmap_drawer_data(&populated, &theme, |_, _, _, _| {});
     }
 }
