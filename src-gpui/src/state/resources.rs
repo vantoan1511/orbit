@@ -318,8 +318,7 @@ impl WorkspaceResourcesState {
             WorkspaceView::Overview
             | WorkspaceView::WorkloadsOverview
             | WorkspaceView::StorageOverview
-            | WorkspaceView::SecurityOverview
-            | WorkspaceView::Settings => None,
+            | WorkspaceView::SecurityOverview => None,
         }
     }
 }

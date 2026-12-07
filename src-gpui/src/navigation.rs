@@ -163,7 +163,6 @@ pub enum WorkspaceView {
     PodSecurity,
     ResourceQuotas,
     AdmissionWebhooks,
-    Settings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -342,7 +341,7 @@ impl From<WorkspaceView> for WorkspaceTab {
 }
 
 impl WorkspaceView {
-    pub const ALL: [WorkspaceView; 28] = [
+    pub const ALL: [WorkspaceView; 27] = [
         Self::Overview,
         Self::Nodes,
         Self::Namespaces,
@@ -370,7 +369,6 @@ impl WorkspaceView {
         Self::PodSecurity,
         Self::ResourceQuotas,
         Self::AdmissionWebhooks,
-        Self::Settings,
     ];
 
     pub fn from_id(id: &str) -> Option<Self> {
@@ -405,8 +403,7 @@ impl WorkspaceView {
             | Self::PortForward
             | Self::PersistentVolumes
             | Self::StorageClasses
-            | Self::AdmissionWebhooks
-            | Self::Settings => false,
+            | Self::AdmissionWebhooks => false,
         }
     }
 
@@ -439,7 +436,6 @@ impl WorkspaceView {
             Self::PodSecurity => "security-pod-security",
             Self::ResourceQuotas => "security-resource",
             Self::AdmissionWebhooks => "security-admission",
-            Self::Settings => "settings",
         }
     }
 
@@ -471,7 +467,6 @@ impl WorkspaceView {
             Self::PodSecurity => "Pod Security",
             Self::ResourceQuotas => "Resource Quotas & Limits",
             Self::AdmissionWebhooks => "Admission Webhooks",
-            Self::Settings => "Settings",
         }
     }
 
@@ -504,7 +499,6 @@ impl WorkspaceView {
             Self::PodSecurity => "Pod security standards and admission enforcement.",
             Self::ResourceQuotas => "Namespace CPU, memory, and object count limits.",
             Self::AdmissionWebhooks => "Mutating and validating admission webhook configurations.",
-            Self::Settings => "Orbit preferences, appearance styles, and cluster settings.",
         }
     }
 
@@ -535,7 +529,6 @@ impl WorkspaceView {
             | Self::PodSecurity
             | Self::ResourceQuotas
             | Self::AdmissionWebhooks => Some(SidebarCategory::Security),
-            Self::Settings => None,
         }
     }
 
@@ -568,7 +561,6 @@ impl WorkspaceView {
             Self::PodSecurity => Icon::ShieldAlert,
             Self::ResourceQuotas => Icon::Sliders,
             Self::AdmissionWebhooks => Icon::Webhook,
-            Self::Settings => Icon::Settings,
         }
     }
 
@@ -601,7 +593,6 @@ impl WorkspaceView {
             Self::PodSecurity => IconName::ShieldAlert,
             Self::ResourceQuotas => IconName::SlidersHorizontal,
             Self::AdmissionWebhooks => IconName::Webhook,
-            Self::Settings => IconName::Settings,
         }
     }
 
@@ -659,7 +650,6 @@ impl WorkspaceView {
             Self::PodSecurity => &["pss", "psa", "podsecurity"],
             Self::ResourceQuotas => &["quota", "limits", "limitrange"],
             Self::AdmissionWebhooks => &["webhook", "admission", "mutating", "validating"],
-            Self::Settings => &["preferences", "theme", "appearance", "config"],
         }
     }
 }
@@ -770,7 +760,7 @@ impl SidebarLayoutState {
     }
 
     pub fn on_cluster_disconnected(&mut self) {
-        if !self.is_collapsed && self.active_view != WorkspaceView::Settings {
+        if !self.is_collapsed {
             self.active_category = SidebarCategory::Clusters;
         }
     }
@@ -819,7 +809,7 @@ mod tests {
             ]
         );
         assert_eq!(SidebarCategory::ALL.len(), 7);
-        assert_eq!(WorkspaceView::ALL.len(), 28);
+        assert_eq!(WorkspaceView::ALL.len(), 27);
         assert_eq!(WorkspaceView::from_id("logs-main"), None);
         assert!(
             SidebarCategory::ALL
@@ -883,11 +873,6 @@ mod tests {
             WorkspaceView::Hpas.resource_kind(),
             Some(K8sResourceKind::Hpa)
         );
-        assert_eq!(WorkspaceView::Settings.category(), None);
-        assert_eq!(
-            WorkspaceView::Settings.breadcrumb(),
-            ("Orbit", "Settings")
-        );
     }
 
     #[test]
@@ -928,7 +913,6 @@ mod tests {
                 assert_ne!(char::from(view.icon()), '\0');
             }
         }
-        assert_ne!(char::from(WorkspaceView::Settings.icon()), '\0');
 
         assert_eq!(
             char::from(WorkspaceView::Pods.icon()),
@@ -945,10 +929,6 @@ mod tests {
         assert_eq!(
             char::from(WorkspaceView::Secrets.icon()),
             char::from(Icon::KeyRound)
-        );
-        assert_eq!(
-            char::from(WorkspaceView::Settings.icon()),
-            char::from(Icon::Settings)
         );
     }
 
@@ -1072,7 +1052,7 @@ mod tests {
 
     #[test]
     fn test_workspace_view_id_roundtrip_and_sidebar_sync_for_view() {
-        assert_eq!(WorkspaceView::ALL.len(), 28);
+        assert_eq!(WorkspaceView::ALL.len(), 27);
         for view in WorkspaceView::ALL {
             assert_eq!(
                 WorkspaceView::from_id(view.id()),
@@ -1082,14 +1062,11 @@ mod tests {
             );
         }
         assert_eq!(WorkspaceView::from_id("unknown"), None);
+        assert_eq!(WorkspaceView::from_id("settings"), None);
 
         let mut sidebar = SidebarLayoutState::new();
         sidebar.sync_for_view(Some(WorkspaceView::Deployments));
         assert_eq!(sidebar.active_view, WorkspaceView::Deployments);
-        assert_eq!(sidebar.active_category, SidebarCategory::Workloads);
-
-        sidebar.sync_for_view(Some(WorkspaceView::Settings));
-        assert_eq!(sidebar.active_view, WorkspaceView::Settings);
         assert_eq!(sidebar.active_category, SidebarCategory::Workloads);
 
         sidebar.sync_for_view(None);
@@ -1098,7 +1075,7 @@ mod tests {
     }
 
     #[test]
-    fn test_sidebar_on_cluster_disconnected_returns_to_clusters_unless_collapsed_or_settings() {
+    fn test_sidebar_on_cluster_disconnected_returns_to_clusters_unless_collapsed() {
         let mut sidebar = SidebarLayoutState::new();
         sidebar.select_view(WorkspaceView::Deployments);
         assert_eq!(sidebar.active_category, SidebarCategory::Workloads);
@@ -1112,14 +1089,6 @@ mod tests {
         collapsed.toggle_collapse();
         collapsed.on_cluster_disconnected();
         assert_eq!(collapsed.active_category, SidebarCategory::Workloads);
-
-        // Settings view keeps active_view / active_category undisturbed
-        let mut settings = SidebarLayoutState::new();
-        settings.select_view(WorkspaceView::WorkloadsOverview);
-        settings.select_view(WorkspaceView::Settings);
-        settings.on_cluster_disconnected();
-        assert_eq!(settings.active_view, WorkspaceView::Settings);
-        assert_eq!(settings.active_category, SidebarCategory::Workloads);
     }
 
     #[test]
@@ -1154,7 +1123,6 @@ mod tests {
             WorkspaceView::PersistentVolumes,
             WorkspaceView::StorageClasses,
             WorkspaceView::AdmissionWebhooks,
-            WorkspaceView::Settings,
         ];
 
         assert_eq!(namespaced.len() + non_namespaced.len(), WorkspaceView::ALL.len());

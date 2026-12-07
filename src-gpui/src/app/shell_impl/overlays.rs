@@ -152,10 +152,9 @@ impl OrbitShell {
                                 shell.refresh_workspace(cx);
                             });
                         }),
-                        on_open_settings: std::rc::Rc::new(move |_w, cx| {
+                        on_open_settings: std::rc::Rc::new(move |window, cx| {
                             settings_e.update(cx, |shell, cx| {
-                                shell.active_shell_drawer.close();
-                                shell.select_workspace_view(WorkspaceView::Settings, cx);
+                                shell.open_settings_dialog(window, cx);
                             });
                         }),
                     },
@@ -168,10 +167,22 @@ impl OrbitShell {
         self.dismiss_context_menu();
         self.tabs.close_picker();
         self.command_palette.close();
+        self.settings_open = false;
         self.state.dropdown_open = false;
         self.resources.namespaces.close_dropdown();
-        self.settings_dropdown.close();
         self.active_shell_drawer.close();
+    }
+
+    pub(crate) fn open_settings_dialog(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_overlays();
+        self.settings_open = true;
+        cx.notify();
+    }
+
+    pub(crate) fn close_settings_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_open = false;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
     }
 
     pub(crate) fn ensure_search_everywhere_resources_loaded(&mut self) {
@@ -280,7 +291,7 @@ impl OrbitShell {
                 cx.notify();
             }
             CommandPaletteAction::OpenSettings => {
-                self.select_workspace_view(WorkspaceView::Settings, cx);
+                self.open_settings_dialog(window, cx);
             }
             CommandPaletteAction::AddCluster => {
                 self.open_add_cluster_modal(window, cx);
@@ -496,16 +507,6 @@ impl OrbitShell {
         Some(render_workspace_tab_bar(&mut self.tabs, &theme, callbacks))
     }
 
-    pub(crate) fn is_settings_dropdown_visible(&self) -> bool {
-        self.sidebar.active_view == WorkspaceView::Settings
-            && !self
-                .tabs
-                .active_tab()
-                .as_ref()
-                .is_some_and(WorkspaceTab::is_ephemeral)
-            && self.settings_dropdown.is_any_open()
-    }
-
     pub(crate) fn render_workspace(
         &mut self,
         window_width: f32,
@@ -514,129 +515,113 @@ impl OrbitShell {
     ) -> AnyElement {
         let theme = OrbitTheme::get(cx).clone();
 
-        let body = if self.sidebar.active_view == WorkspaceView::Settings
-            && !self
-                .tabs
-                .active_tab()
-                .as_ref()
-                .is_some_and(WorkspaceTab::is_ephemeral)
-        {
-            self.render_settings_workspace(&theme, cx)
-        } else {
-            match &self.state.connection_state {
-                ClusterConnectionState::Disconnected => {
-                    let select_entity = cx.entity().clone();
-                    let on_select =
-                        std::rc::Rc::new(move |cid: String, _window: &mut Window, cx: &mut App| {
-                            select_entity.update(cx, |shell, cx| {
-                                shell.select_cluster(&cid, cx);
+        let body = match &self.state.connection_state {
+            ClusterConnectionState::Disconnected => {
+                let select_entity = cx.entity().clone();
+                let on_select =
+                    std::rc::Rc::new(move |cid: String, _window: &mut Window, cx: &mut App| {
+                        select_entity.update(cx, |shell, cx| {
+                            shell.select_cluster(&cid, cx);
+                        });
+                    });
+                let refresh_entity = cx.entity().clone();
+                let on_refresh = move |_window: &mut Window, cx: &mut App| {
+                    refresh_entity.update(cx, |shell, cx| {
+                        shell.refresh_workspace(cx);
+                    });
+                };
+                let add_entity = cx.entity().clone();
+                let on_add_cluster = move |window: &mut Window, cx: &mut App| {
+                    add_entity.update(cx, |shell, cx| {
+                        shell.open_add_cluster_modal(window, cx);
+                    });
+                };
+                views::welcome::render_welcome_view(
+                    &self.state.clusters,
+                    self.state.kubeconfig_error.as_deref(),
+                    &theme,
+                    on_select,
+                    on_refresh,
+                    on_add_cluster,
+                )
+            }
+            ClusterConnectionState::Connecting {
+                cluster_id,
+                display_name,
+            } => Self::render_connecting_workspace(cluster_id, display_name, &theme),
+            ClusterConnectionState::Connected {
+                cluster_id,
+                display_name,
+                k8s_version,
+            } => {
+                if self.tabs.open_tabs().is_empty() {
+                    let open_view_entity = cx.entity().clone();
+                    let on_open_view = std::rc::Rc::new(
+                        move |view: WorkspaceView, _window: &mut Window, cx: &mut App| {
+                            open_view_entity.update(cx, |shell, cx| {
+                                shell.select_workspace_view(view, cx);
                             });
-                        });
-                    let refresh_entity = cx.entity().clone();
-                    let on_refresh = move |_window: &mut Window, cx: &mut App| {
-                        refresh_entity.update(cx, |shell, cx| {
-                            shell.refresh_workspace(cx);
-                        });
-                    };
-                    let add_entity = cx.entity().clone();
-                    let on_add_cluster = move |window: &mut Window, cx: &mut App| {
-                        add_entity.update(cx, |shell, cx| {
-                            shell.open_add_cluster_modal(window, cx);
+                        },
+                    );
+                    let open_picker_entity = cx.entity().clone();
+                    let on_open_picker = move |window: &mut Window, cx: &mut App| {
+                        open_picker_entity.update(cx, |shell, cx| {
+                            shell.open_or_toggle_picker(false, window, cx);
                         });
                     };
-                    views::welcome::render_welcome_view(
-                        &self.state.clusters,
-                        self.state.kubeconfig_error.as_deref(),
+                    views::welcome::render_empty_tabs_workspace(
+                        display_name,
                         &theme,
-                        on_select,
-                        on_refresh,
-                        on_add_cluster,
+                        on_open_view,
+                        on_open_picker,
+                    )
+                } else {
+                    let cluster_id = cluster_id.clone();
+                    let display_name = display_name.clone();
+                    let k8s_version = k8s_version.clone();
+                    self.ensure_kit_table_for_view(self.sidebar.active_view, &theme, window, cx);
+                    self.render_connected_workspace(
+                        &cluster_id,
+                        &display_name,
+                        k8s_version.as_deref(),
+                        &theme,
+                        window,
+                        cx,
                     )
                 }
-                ClusterConnectionState::Connecting {
-                    cluster_id,
-                    display_name,
-                } => Self::render_connecting_workspace(cluster_id, display_name, &theme),
-                ClusterConnectionState::Connected {
-                    cluster_id,
-                    display_name,
-                    k8s_version,
-                } => {
-                    if self.tabs.open_tabs().is_empty() {
-                        let open_view_entity = cx.entity().clone();
-                        let on_open_view = std::rc::Rc::new(
-                            move |view: WorkspaceView, _window: &mut Window, cx: &mut App| {
-                                open_view_entity.update(cx, |shell, cx| {
-                                    shell.select_workspace_view(view, cx);
-                                });
-                            },
-                        );
-                        let open_picker_entity = cx.entity().clone();
-                        let on_open_picker = move |window: &mut Window, cx: &mut App| {
-                            open_picker_entity.update(cx, |shell, cx| {
-                                shell.open_or_toggle_picker(false, window, cx);
-                            });
-                        };
-                        views::welcome::render_empty_tabs_workspace(
-                            display_name,
-                            &theme,
-                            on_open_view,
-                            on_open_picker,
-                        )
-                    } else {
-                        let cluster_id = cluster_id.clone();
-                        let display_name = display_name.clone();
-                        let k8s_version = k8s_version.clone();
-                        self.ensure_kit_table_for_view(
-                            self.sidebar.active_view,
-                            &theme,
-                            window,
-                            cx,
-                        );
-                        self.render_connected_workspace(
-                            &cluster_id,
-                            &display_name,
-                            k8s_version.as_deref(),
-                            &theme,
-                            window,
-                            cx,
-                        )
-                    }
-                }
-                ClusterConnectionState::Unreachable { .. }
-                | ClusterConnectionState::Error { .. } => {
-                    if let Some(model) =
-                        views::offline::offline_view_model(&self.state.connection_state)
-                    {
-                        let retry_entity = cx.entity().clone();
-                        let on_retry = move |_window: &mut Window, cx: &mut App| {
-                            retry_entity.update(cx, |shell, cx| {
-                                shell.reconnect_cluster(cx);
-                            });
-                        };
-                        let switch_entity = cx.entity().clone();
-                        let on_switch = move |_window: &mut Window, cx: &mut App| {
-                            switch_entity.update(cx, |shell, cx| {
-                                shell.state.dropdown_open = true;
-                                cx.notify();
-                            });
-                        };
-                        let disconnect_entity = cx.entity().clone();
-                        let on_disconnect = move |_window: &mut Window, cx: &mut App| {
-                            disconnect_entity.update(cx, |shell, cx| {
-                                shell.disconnect_cluster(cx);
-                            });
-                        };
-                        views::offline::render_offline_view(
-                            &model,
-                            &theme,
-                            on_retry,
-                            on_switch,
-                            on_disconnect,
-                        )
-                    } else {
-                        div().into_any_element()
-                    }
+            }
+            ClusterConnectionState::Unreachable { .. } | ClusterConnectionState::Error { .. } => {
+                if let Some(model) =
+                    views::offline::offline_view_model(&self.state.connection_state)
+                {
+                    let retry_entity = cx.entity().clone();
+                    let on_retry = move |_window: &mut Window, cx: &mut App| {
+                        retry_entity.update(cx, |shell, cx| {
+                            shell.reconnect_cluster(cx);
+                        });
+                    };
+                    let switch_entity = cx.entity().clone();
+                    let on_switch = move |_window: &mut Window, cx: &mut App| {
+                        switch_entity.update(cx, |shell, cx| {
+                            shell.state.dropdown_open = true;
+                            cx.notify();
+                        });
+                    };
+                    let disconnect_entity = cx.entity().clone();
+                    let on_disconnect = move |_window: &mut Window, cx: &mut App| {
+                        disconnect_entity.update(cx, |shell, cx| {
+                            shell.disconnect_cluster(cx);
+                        });
+                    };
+                    views::offline::render_offline_view(
+                        &model,
+                        &theme,
+                        on_retry,
+                        on_switch,
+                        on_disconnect,
+                    )
+                } else {
+                    div().into_any_element()
                 }
             }
         };
@@ -673,16 +658,7 @@ impl OrbitShell {
                 .flex()
                 .flex_col()
                 .gap_4()
-                .when(
-                    should_render_workspace_view_header(
-                        self.sidebar.active_view,
-                        self.tabs
-                            .active_tab()
-                            .as_ref()
-                            .is_some_and(WorkspaceTab::is_ephemeral),
-                    ),
-                    |el| el.child(self.render_workspace_view_header(&theme, cx)),
-                )
+                .child(self.render_workspace_view_header(&theme, cx))
                 .child(body)
         };
 

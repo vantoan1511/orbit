@@ -14,7 +14,7 @@ use crate::components::{
     set_text_input_value,
 };
 use crate::state::AddClusterKeyResult;
-use crate::{OpenCommandPalette, OrbitShell};
+use crate::{OpenCommandPalette, OpenSettings, OrbitShell};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveShellDialog {
@@ -25,6 +25,7 @@ pub enum ActiveShellDialog {
     WorkloadConfirm,
     StopAllPortForwards,
     CommandPalette,
+    Settings,
 }
 
 pub fn is_alert_dialog(kind: ActiveShellDialog) -> bool {
@@ -68,6 +69,11 @@ pub fn dialog_layout_spec(kind: ActiveShellDialog) -> ShellDialogLayoutSpec {
             centered: false,
             margin_top_px: Some(72.0),
         },
+        ActiveShellDialog::Settings => ShellDialogLayoutSpec {
+            width_px: 820.0,
+            centered: true,
+            margin_top_px: None,
+        },
     }
 }
 
@@ -97,9 +103,9 @@ impl ShellDialogHostView {
 
 impl Render for ShellDialogHostView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = self
-            .shell
-            .update(cx, |shell, cx| shell.render_dialog_content(self.kind, window, cx));
+        let content = self.shell.update(cx, |shell, cx| {
+            shell.render_dialog_content(self.kind, window, cx)
+        });
         let Some(content) = content else {
             return div().into_any_element();
         };
@@ -107,12 +113,20 @@ impl Render for ShellDialogHostView {
         let shell_for_key = self.shell.clone();
         let shell_for_capture = self.shell.clone();
         let shell_for_action = self.shell.clone();
+        let shell_for_settings = self.shell.clone();
         let kind = self.kind;
 
         div()
             .id("shell-dialog-host")
             .w_full()
             .track_focus(&self.focus_handle)
+            .when(kind == ActiveShellDialog::Settings, |el| {
+                el.on_action(move |_: &OpenSettings, window, cx| {
+                    shell_for_settings.update(cx, |shell, cx| {
+                        shell.close_settings_dialog(window, cx);
+                    });
+                })
+            })
             .when(kind == ActiveShellDialog::CommandPalette, |el| {
                 el.on_action(move |_: &OpenCommandPalette, window, cx| {
                     shell_for_action.update(cx, |shell, cx| {
@@ -157,7 +171,9 @@ impl OrbitShell {
                 WorkloadActionDialogState::Scale(_) => Some(ActiveShellDialog::WorkloadScale),
                 WorkloadActionDialogState::Confirm(_) => Some(ActiveShellDialog::WorkloadConfirm),
                 WorkloadActionDialogState::Closed => {
-                    if self.command_palette.is_open {
+                    if self.settings_open {
+                        Some(ActiveShellDialog::Settings)
+                    } else if self.command_palette.is_open {
                         Some(ActiveShellDialog::CommandPalette)
                     } else {
                         None
@@ -170,9 +186,10 @@ impl OrbitShell {
     pub(crate) fn can_dismiss_dialog(&self, kind: ActiveShellDialog) -> bool {
         match kind {
             ActiveShellDialog::AddCluster => !self.add_cluster.is_submitting,
-            ActiveShellDialog::PortForward => {
-                !self.port_forward_modal.as_ref().is_some_and(|m| m.submitting)
-            }
+            ActiveShellDialog::PortForward => !self
+                .port_forward_modal
+                .as_ref()
+                .is_some_and(|m| m.submitting),
             ActiveShellDialog::PendingEditClose => !self
                 .pending_edit_close
                 .as_ref()
@@ -188,7 +205,7 @@ impl OrbitShell {
                     WorkloadActionDialogState::Confirm(confirm) => !confirm.dialog.submitting,
                 }
             }
-            ActiveShellDialog::CommandPalette => true,
+            ActiveShellDialog::CommandPalette | ActiveShellDialog::Settings => true,
         }
     }
 
@@ -221,6 +238,7 @@ impl OrbitShell {
                 cx.notify();
             }
             ActiveShellDialog::CommandPalette => self.close_command_palette(window, cx),
+            ActiveShellDialog::Settings => self.close_settings_dialog(window, cx),
         }
     }
 
@@ -240,7 +258,17 @@ impl OrbitShell {
             ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
                 self.render_workload_action_modal_overlay(cx)
             }
-            ActiveShellDialog::CommandPalette => self.render_command_palette_overlay_view(window, cx),
+            ActiveShellDialog::CommandPalette => {
+                self.render_command_palette_overlay_view(window, cx)
+            }
+            ActiveShellDialog::Settings => self.settings_open.then(|| {
+                crate::views::settings::render_settings_dialog_content(
+                    self,
+                    cx.entity().clone(),
+                    window,
+                    cx,
+                )
+            }),
         }
     }
 
@@ -266,9 +294,12 @@ impl OrbitShell {
         let key_char = event.keystroke.key_char.as_deref();
 
         match kind {
-            ActiveShellDialog::AddCluster => {
-                self.handle_add_cluster_dialog_key(&key, event.keystroke.modifiers.shift, window, cx)
-            }
+            ActiveShellDialog::AddCluster => self.handle_add_cluster_dialog_key(
+                &key,
+                event.keystroke.modifiers.shift,
+                window,
+                cx,
+            ),
             ActiveShellDialog::PortForward => {
                 self.handle_port_forward_dialog_key(&key, key_char, window, cx)
             }
@@ -281,9 +312,9 @@ impl OrbitShell {
             ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
                 self.handle_workload_action_dialog_key(kind, &key, key_char, window, cx)
             }
-            ActiveShellDialog::CommandPalette => {
+            ActiveShellDialog::CommandPalette | ActiveShellDialog::Settings => {
                 // CommandPalette navigation keys are intercepted in capture_key_down above
-                // before gpui-kit Input consumes Up/Down/Tab.
+                // before gpui-kit Input consumes Up/Down/Tab; Settings handles its own keys.
             }
         }
     }
@@ -310,7 +341,7 @@ impl OrbitShell {
             ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
                 self.handle_workload_action_dialog_key(kind, "enter", None, window, cx)
             }
-            ActiveShellDialog::CommandPalette => {}
+            ActiveShellDialog::CommandPalette | ActiveShellDialog::Settings => {}
         }
     }
 
@@ -537,7 +568,7 @@ impl OrbitShell {
             ActiveShellDialog::WorkloadScale => {
                 focus_text_input(&self.scale_modal_input, window, cx);
             }
-            ActiveShellDialog::AddCluster => {
+            ActiveShellDialog::AddCluster | ActiveShellDialog::Settings => {
                 self.dialog_focus_handle.focus(window, cx);
             }
         }
@@ -661,7 +692,7 @@ fn configure_shell_dialog(
 
     let mut dialog = dialog
         .p_0()
-        .close_button(false)
+        .close_button(kind == ActiveShellDialog::Settings)
         .width(px(spec.width_px))
         .overlay(true)
         .overlay_closable(true)

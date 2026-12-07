@@ -20,7 +20,6 @@ impl OrbitShell {
 
     pub(crate) fn select_workspace_view(&mut self, view: WorkspaceView, cx: &mut Context<Self>) {
         self.inline_edit.cancel();
-        self.settings_dropdown.close();
         self.resources.namespaces.close_dropdown();
         if view != self.sidebar.active_view {
             self.drawer.reset_for_context_change();
@@ -45,7 +44,6 @@ impl OrbitShell {
 
     pub(crate) fn sync_active_tab_view(&mut self, prev_view: WorkspaceView) {
         self.inline_edit.cancel();
-        self.settings_dropdown.close();
         self.resources.namespaces.close_dropdown();
         let active = self.tabs.active_view();
         self.sidebar.sync_for_view(active);

@@ -16,7 +16,6 @@ impl OrbitShell {
     ) {
         self.state.close_dropdown();
         self.resources.namespaces.close_dropdown();
-        self.settings_dropdown.close();
         let previous_focus = window
             .focused(cx)
             .or_else(|| Some(self.focus_handle.clone()));
@@ -537,8 +536,7 @@ impl OrbitShell {
             )),
             WorkspaceView::Overview
             | WorkspaceView::WorkloadsOverview
-            | WorkspaceView::StorageOverview
-            | WorkspaceView::Settings => None,
+            | WorkspaceView::StorageOverview => None,
         }
     }
 

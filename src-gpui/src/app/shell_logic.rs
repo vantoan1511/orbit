@@ -67,7 +67,7 @@ pub fn should_pace_after_batch(
     }
 }
 
-gpui::actions!(orbit_shell, [OpenCommandPalette, ToggleSidebar]);
+gpui::actions!(orbit_shell, [OpenCommandPalette, ToggleSidebar, OpenSettings]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlobalWorkspaceShortcut {
@@ -229,13 +229,6 @@ pub const fn should_show_header_kind_badge(_view: WorkspaceView) -> bool {
     false
 }
 
-pub const fn should_render_workspace_view_header(
-    view: WorkspaceView,
-    has_active_logs_tab: bool,
-) -> bool {
-    !matches!(view, WorkspaceView::Settings) || has_active_logs_tab
-}
-
 pub const fn is_full_bleed_table_view(view: WorkspaceView) -> bool {
     matches!(
         view,
@@ -329,7 +322,6 @@ pub const fn is_workspace_view_loading(
         WorkspaceView::AdmissionWebhooks => loading.admission_webhooks,
         WorkspaceView::Nodes => loading.nodes,
         WorkspaceView::Events => loading.events,
-        _ => false,
     }
 }
 

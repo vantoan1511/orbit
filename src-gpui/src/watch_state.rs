@@ -73,8 +73,7 @@ impl WatchResourceKind {
             WorkspaceView::Overview
             | WorkspaceView::WorkloadsOverview
             | WorkspaceView::StorageOverview
-            | WorkspaceView::PortForward
-            | WorkspaceView::Settings => None,
+            | WorkspaceView::PortForward => None,
         }
     }
 

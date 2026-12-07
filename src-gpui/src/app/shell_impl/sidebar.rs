@@ -290,13 +290,12 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) -> SidebarGroup<SidebarMenu> {
         let mut menu = SidebarMenu::new();
-        let is_settings = self.sidebar.active_view == WorkspaceView::Settings;
 
         for category in SidebarCategory::ALL.iter().copied() {
             if category == SidebarCategory::Clusters {
                 continue;
             }
-            let is_category_active = !is_settings && self.sidebar.active_category == category;
+            let is_category_active = self.sidebar.active_category == category;
             let default_open =
                 matches!(category, SidebarCategory::Core | SidebarCategory::Workloads)
                     || is_category_active;
@@ -452,9 +451,9 @@ impl OrbitShell {
                     menu = menu.item(
                         PopupMenuItem::new("Settings")
                             .icon(IconName::Settings)
-                            .on_click(move |_, _window, cx| {
+                            .on_click(move |_, window, cx| {
                                 settings_entity.update(cx, |shell, cx| {
-                                    shell.select_workspace_view(WorkspaceView::Settings, cx);
+                                    shell.open_settings_dialog(window, cx);
                                 });
                             }),
                     );

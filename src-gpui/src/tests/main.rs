@@ -290,7 +290,6 @@ fn test_namespace_trigger_visibility_and_indicators_preserved() {
         WorkspaceView::PersistentVolumes,
         WorkspaceView::StorageClasses,
         WorkspaceView::AdmissionWebhooks,
-        WorkspaceView::Settings,
     ] {
         assert!(
             !should_show_in_view_namespace_trigger(
@@ -597,10 +596,6 @@ fn test_workspace_view_presentation_and_cluster_connect_sidebar_transition() {
         Some(theme.k8s.service)
     );
 
-    sidebar.select_view(WorkspaceView::Settings);
-    assert_eq!(sidebar.active_view.breadcrumb(), ("Orbit", "Settings"));
-    assert_eq!(sidebar.active_view.resource_kind(), None);
-
     // ClusterConnected transitions state -> Connected and sidebar Clusters -> Core
     let mut switcher = ClusterSwitcherState::new();
     let mut connect_sidebar = SidebarLayoutState::new();
@@ -733,38 +728,6 @@ fn test_is_workspace_view_loading_tracks_active_view_status() {
         WorkspaceLoadingFlags {
             network_policies: true,
             ..Default::default()
-        },
-    ));
-    assert!(!is_workspace_view_loading(
-        WorkspaceView::Settings,
-        WorkspaceLoadingFlags {
-            overview: true,
-            workloads_overview: true,
-            namespaces: true,
-            deployments: true,
-            statefulsets: true,
-            daemonsets: true,
-            replicasets: true,
-            jobs: true,
-            cronjobs: true,
-            pods: true,
-            services: true,
-            ingresses: true,
-            port_forwards: true,
-            configmaps: true,
-            secrets: true,
-            persistent_volumes: true,
-            persistent_volume_claims: true,
-            storage_overview: true,
-            network_policies: true,
-            pod_security: true,
-            resource_quotas: true,
-            hpas: true,
-            storage_classes: true,
-            security_overview: true,
-            admission_webhooks: true,
-            nodes: true,
-            events: true,
         },
     ));
 }
@@ -1865,9 +1828,6 @@ fn test_context_menu_key_handling_and_dropdown_mutual_exclusion(cx: &mut gpui::T
                 view.update(cx, |shell, cx| {
                     shell.state.dropdown_open = true;
                     shell.resources.namespaces.dropdown_open = true;
-                    shell
-                        .settings_dropdown
-                        .toggle(views::settings::SettingsDropdownKind::ThemeMode, 0);
                     shell.open_context_menu(
                         gpui::point(px(20.0), px(30.0)),
                         vec![
@@ -1894,7 +1854,6 @@ fn test_context_menu_key_handling_and_dropdown_mutual_exclusion(cx: &mut gpui::T
         let shell = view.read(cx);
         assert!(!shell.state.dropdown_open);
         assert!(!shell.resources.namespaces.dropdown_open);
-        assert!(!shell.settings_dropdown.is_any_open());
         assert!(shell.context_menu.is_open);
     });
 
@@ -5027,7 +4986,6 @@ fn test_is_full_bleed_table_view_covers_all_24_resource_table_views() {
         WorkspaceView::Overview,
         WorkspaceView::WorkloadsOverview,
         WorkspaceView::StorageOverview,
-        WorkspaceView::Settings,
     ] {
         assert!(
             !is_full_bleed_table_view(non_table_view),
@@ -6282,22 +6240,6 @@ fn test_shortcut_hint_labels_adapt_to_platform() {
 }
 
 #[test]
-fn test_settings_workspace_header_and_dropdown_dismissal_rules() {
-    assert!(!should_render_workspace_view_header(
-        WorkspaceView::Settings,
-        false
-    ));
-    assert!(should_render_workspace_view_header(
-        WorkspaceView::Settings,
-        true
-    ));
-    assert!(should_render_workspace_view_header(
-        WorkspaceView::Overview,
-        false
-    ));
-}
-
-#[test]
 fn drain_event_batch_caps_at_max_and_coalesces_burst() {
     use orbit_core::kubernetes::watchers::WatchUpdate;
 
@@ -6927,7 +6869,6 @@ fn test_shell_open_context_menu_blocks_background_clicks_scroll_and_preserves_dr
         assert!(shell.drawer.is_open);
         assert!(!shell.state.dropdown_open);
         assert!(!shell.resources.namespaces.dropdown_open);
-        assert!(!shell.settings_dropdown.is_any_open());
     });
 
     // Re-open context menu and verify Right-click outside dismisses without closing drawer
@@ -9977,4 +9918,153 @@ fn test_gpui_kit_clipboard_click_writes_clipboard_and_invokes_on_copied(
         *copied.borrow(),
         vec!["api-deployment".to_string(), "lazy-log-line".to_string()]
     );
+}
+
+#[test]
+fn test_dialog_layout_spec_includes_settings() {
+    use crate::shell::dialog::{ShellDialogLayoutSpec, dialog_layout_spec, is_alert_dialog};
+    assert_eq!(
+        dialog_layout_spec(ActiveShellDialog::Settings),
+        ShellDialogLayoutSpec {
+            width_px: 820.0,
+            centered: true,
+            margin_top_px: None,
+        }
+    );
+    assert!(!is_alert_dialog(ActiveShellDialog::Settings));
+}
+
+#[gpui::test]
+fn test_open_and_close_settings_dialog_preserves_active_view_and_tabs(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.select_workspace_view(WorkspaceView::Pods, cx);
+                    let tabs_before = shell.tabs.open_tabs().to_vec();
+                    let active_tab_before = shell.tabs.active_tab();
+                    assert_eq!(shell.sidebar.active_view, WorkspaceView::Pods);
+
+                    shell.open_settings_dialog(window, cx);
+                    assert!(shell.settings_open);
+                    assert_eq!(
+                        shell.desired_active_dialog(),
+                        Some(ActiveShellDialog::Settings)
+                    );
+                    assert_eq!(shell.sidebar.active_view, WorkspaceView::Pods);
+                    assert_eq!(shell.tabs.open_tabs(), tabs_before.as_slice());
+                    assert_eq!(shell.tabs.active_tab(), active_tab_before);
+
+                    shell.close_settings_dialog(window, cx);
+                    assert!(!shell.settings_open);
+                    assert_eq!(shell.desired_active_dialog(), None);
+                    assert_eq!(shell.sidebar.active_view, WorkspaceView::Pods);
+                    assert_eq!(shell.tabs.open_tabs(), tabs_before.as_slice());
+                    assert_eq!(shell.tabs.active_tab(), active_tab_before);
+                });
+            })
+            .expect("window update");
+    });
+}
+
+#[gpui::test]
+fn test_command_palette_open_settings_mounts_settings_dialog_without_changing_view(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.select_workspace_view(WorkspaceView::Deployments, cx);
+                    shell.toggle_command_palette(window, cx);
+                    assert!(shell.command_palette.is_open);
+
+                    shell.execute_command_palette_action(
+                        crate::components::CommandPaletteAction::OpenSettings,
+                        window,
+                        cx,
+                    );
+                    assert!(!shell.command_palette.is_open);
+                    assert!(shell.settings_open);
+                    assert_eq!(
+                        shell.desired_active_dialog(),
+                        Some(ActiveShellDialog::Settings)
+                    );
+                    assert_eq!(shell.sidebar.active_view, WorkspaceView::Deployments);
+                });
+            })
+            .expect("window update");
+    });
+}
+
+#[gpui::test]
+fn test_settings_dialog_dismiss_on_escape_and_close_restores_focus(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::component::WindowExt as _;
+
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    assert!(shell.can_dismiss_dialog(ActiveShellDialog::Settings));
+                    shell.open_settings_dialog(window, cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(
+                    window.has_active_dialog(cx),
+                    "Settings dialog should mount in gpui-kit Root dialog layer"
+                );
+                let shell = view.read(cx);
+                assert!(shell.settings_open);
+                assert_eq!(shell.mounted_dialog, Some(ActiveShellDialog::Settings));
+            })
+            .expect("window update");
+    });
+
+    // Dismiss via Escape keystroke
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                window.dispatch_keystroke(
+                    gpui::Keystroke::parse("escape").expect("keystroke"),
+                    cx,
+                );
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(
+                    !window.has_active_dialog(cx),
+                    "Escape should dismiss Settings dialog from gpui-kit Root"
+                );
+                let shell = view.read(cx);
+                assert!(!shell.settings_open);
+                assert_eq!(shell.mounted_dialog, None);
+                assert!(
+                    shell.focus_handle.is_focused(window),
+                    "Closing Settings dialog should restore focus to OrbitShell::focus_handle"
+                );
+            })
+            .expect("window update");
+    });
 }
