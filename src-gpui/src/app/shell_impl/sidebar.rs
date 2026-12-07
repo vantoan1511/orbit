@@ -34,7 +34,10 @@ impl OrbitShell {
         );
 
         let header = self.render_sidebar_header(is_collapsed, cx);
-        let groups = self.render_sidebar_groups(is_collapsed, is_connected, cx);
+        let groups = vec![
+            self.render_clusters_sidebar_group(is_collapsed, cx),
+            self.render_resources_sidebar_group(is_collapsed, is_connected, cx),
+        ];
         let footer = self.render_sidebar_footer(is_collapsed, cx);
 
         let sidebar = Sidebar::<SidebarGroup<SidebarMenu>>::new("orbit-workspace-sidebar")
@@ -76,10 +79,12 @@ impl OrbitShell {
     }
 
     fn render_sidebar_header(&self, is_collapsed: bool, cx: &mut Context<Self>) -> SidebarHeader {
-        let mut header = SidebarHeader::new().justify_between().items_center();
+        let mut header = SidebarHeader::new().items_center();
 
-        if !is_collapsed {
-            header = header.child(
+        if is_collapsed {
+            header = header.justify_center().p_0();
+        } else {
+            header = header.justify_between().child(
                 div()
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -97,25 +102,6 @@ impl OrbitShell {
                     cx.notify();
                 })),
         )
-    }
-
-    fn render_sidebar_groups(
-        &self,
-        is_collapsed: bool,
-        is_connected: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<SidebarGroup<SidebarMenu>> {
-        let mut groups = Vec::with_capacity(SidebarCategory::ALL.len());
-        groups.push(self.render_clusters_sidebar_group(is_collapsed, cx));
-
-        for category in SidebarCategory::ALL.iter().copied() {
-            if category == SidebarCategory::Clusters {
-                continue;
-            }
-            groups.push(self.render_category_sidebar_group(category, is_connected, cx));
-        }
-
-        groups
     }
 
     fn render_clusters_sidebar_group(
@@ -227,38 +213,80 @@ impl OrbitShell {
             })
     }
 
-    fn render_category_sidebar_group(
+    fn render_resources_sidebar_group(
         &self,
-        category: SidebarCategory,
+        is_collapsed: bool,
         is_connected: bool,
         cx: &mut Context<Self>,
     ) -> SidebarGroup<SidebarMenu> {
         let mut menu = SidebarMenu::new();
+        let is_settings = self.sidebar.active_view == WorkspaceView::Settings;
 
-        for view in category.nav_items().iter().copied() {
-            let is_active = self.sidebar.active_view == view;
-            let badge_count = self.resources.sidebar_badge_count(view, is_connected);
-
-            let mut item = SidebarMenuItem::new(view.label())
-                .icon(view.kit_icon())
-                .active(is_active)
-                .on_click(cx.listener(move |this, _event, _window, cx| {
-                    this.select_workspace_view(view, cx);
-                }));
-
-            if let Some(count) = badge_count {
-                item = item.suffix(move |_, cx| {
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(count.to_string())
-                });
+        for category in SidebarCategory::ALL.iter().copied() {
+            if category == SidebarCategory::Clusters {
+                continue;
             }
+            let is_category_active = !is_settings && self.sidebar.active_category == category;
+            let default_open =
+                matches!(category, SidebarCategory::Core | SidebarCategory::Workloads)
+                    || is_category_active;
 
-            menu = menu.child(item);
+            let sub_items: Vec<SidebarMenuItem> = category
+                .nav_items()
+                .iter()
+                .copied()
+                .map(|view| self.render_resource_sub_item(view, is_connected, cx))
+                .collect();
+
+            menu = menu.child(
+                SidebarMenuItem::new(category.label())
+                    .icon(category.kit_icon())
+                    .active(is_collapsed && is_category_active)
+                    .default_open(default_open)
+                    .click_to_toggle(true)
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        if this.sidebar.is_collapsed {
+                            this.sidebar.toggle_collapse();
+                            if let Some(default_view) = category.default_view() {
+                                this.select_workspace_view(default_view, cx);
+                            } else {
+                                cx.notify();
+                            }
+                        }
+                    }))
+                    .children(sub_items),
+            );
         }
 
-        SidebarGroup::new(category.label()).child(menu)
+        SidebarGroup::new("Resources").child(menu)
+    }
+
+    fn render_resource_sub_item(
+        &self,
+        view: WorkspaceView,
+        is_connected: bool,
+        cx: &mut Context<Self>,
+    ) -> SidebarMenuItem {
+        let is_active = self.sidebar.active_view == view;
+        let badge_count = self.resources.sidebar_badge_count(view, is_connected);
+
+        let mut item = SidebarMenuItem::new(view.label())
+            .icon(view.kit_icon())
+            .active(is_active)
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                this.select_workspace_view(view, cx);
+            }));
+
+        if let Some(count) = badge_count {
+            item = item.suffix(move |_, cx| {
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(count.to_string())
+            });
+        }
+
+        item
     }
 
     fn render_sidebar_footer(&self, is_collapsed: bool, cx: &mut Context<Self>) -> SidebarFooter {

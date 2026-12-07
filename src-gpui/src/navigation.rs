@@ -954,12 +954,19 @@ mod tests {
 
     #[test]
     fn test_sidebar_categories_and_workspace_views_map_kit_icons() {
+        use gpui::AssetSource as _;
+
+        let assets = gpui::assets::AllAssets;
         for category in SidebarCategory::ALL {
             let path = category.kit_icon().path();
             assert!(!path.is_empty(), "{category:?} kit_icon path must not be empty");
             assert!(
                 path.ends_with(".svg"),
                 "{category:?} kit_icon path must end with .svg, got {path}"
+            );
+            assert!(
+                assets.load(path.as_ref()).ok().flatten().is_some(),
+                "{category:?} kit_icon SVG {path} must exist in AllAssets"
             );
         }
 
@@ -969,6 +976,10 @@ mod tests {
             assert!(
                 path.ends_with(".svg"),
                 "{view:?} kit_icon path must end with .svg, got {path}"
+            );
+            assert!(
+                assets.load(path.as_ref()).ok().flatten().is_some(),
+                "{view:?} kit_icon SVG {path} must exist in AllAssets"
             );
         }
 

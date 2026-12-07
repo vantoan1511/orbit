@@ -118,6 +118,17 @@ mod tests {
 
     #[test]
     fn test_theme_mode_kit_icon_maps_all_modes() {
+        use gpui::AssetSource as _;
+
+        let assets = gpui::assets::AllAssets;
+        for mode in [ThemeMode::Dark, ThemeMode::Light, ThemeMode::System] {
+            let path = theme_mode_kit_icon(mode).path();
+            assert!(
+                assets.load(path.as_ref()).ok().flatten().is_some(),
+                "{mode:?} kit_icon SVG {path} must exist in AllAssets"
+            );
+        }
+
         assert_eq!(
             theme_mode_kit_icon(ThemeMode::Dark).path().as_ref(),
             IconName::Moon.path().as_ref()

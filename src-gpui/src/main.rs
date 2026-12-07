@@ -30,7 +30,7 @@ fn main() -> std::process::ExitCode {
     let open_failed_for_run = std::sync::Arc::clone(&open_failed);
 
     gpui::application()
-        .with_assets(gpui::assets::Assets)
+        .with_assets(gpui::assets::AllAssets)
         .run(move |cx: &mut App| {
             gpui::init(cx);
             startup_timer.mark(StartupPhase::GpuiInit);
