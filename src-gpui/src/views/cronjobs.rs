@@ -262,6 +262,7 @@ pub fn build_cronjob_context_menu_entries(
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
     on_view_yaml: impl 'static + Fn(&mut Window, &mut App),
     on_edit: impl 'static + Fn(&mut Window, &mut App),
+    on_clone: impl 'static + Fn(&mut Window, &mut App),
     on_trigger_now: impl 'static + Fn(&mut Window, &mut App),
     on_delete: impl 'static + Fn(&mut Window, &mut App),
 ) -> Vec<ContextMenuEntry> {
@@ -301,6 +302,7 @@ pub fn build_cronjob_context_menu_entries(
                 .icon(Icon::Pencil)
                 .on_select(on_edit),
         ),
+        super::clone_context_menu_entry(on_clone),
         ContextMenuEntry::Separator,
         ContextMenuEntry::Item(
             ContextMenuItem::new("trigger-now", "Trigger Now")
@@ -950,12 +952,13 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
         );
 
-        assert_eq!(entries.len(), 12);
+        assert_eq!(entries.len(), 13);
         assert!(matches!(entries[4], ContextMenuEntry::Separator));
-        assert!(matches!(entries[8], ContextMenuEntry::Separator));
-        assert!(matches!(entries[10], ContextMenuEntry::Separator));
+        assert!(matches!(entries[9], ContextMenuEntry::Separator));
+        assert!(matches!(entries[11], ContextMenuEntry::Separator));
 
         let labels: Vec<&str> = entries
             .iter()
@@ -974,6 +977,7 @@ mod tests {
                 "View Details",
                 "View YAML",
                 "Edit",
+                "Clone",
                 "Trigger Now",
                 "Delete CronJob",
             ]
@@ -984,7 +988,7 @@ mod tests {
                 if item.id.as_ref() == "copy-image" && !item.disabled && item.on_select.is_some()
         ));
 
-        match &entries[11] {
+        match &entries[12] {
             ContextMenuEntry::Item(delete_item) => {
                 assert!(delete_item.danger);
                 assert!(!delete_item.disabled);
@@ -997,6 +1001,7 @@ mod tests {
         cj_no_images.images.clear();
         let disabled_entries = build_cronjob_context_menu_entries(
             &cj_no_images,
+            |_, _| {},
             |_, _| {},
             |_, _| {},
             |_, _| {},

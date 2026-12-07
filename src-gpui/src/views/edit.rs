@@ -23,7 +23,9 @@ use orbit_core::kubernetes::edit_forms::{
     merge_preserved_server_fields, transition_edit_mode, validate_edit_form,
 };
 use orbit_core::kubernetes::models::ResourceApiScope;
-use orbit_core::kubernetes::raw::{parse_resource_yaml, resolve_resource_scope};
+use orbit_core::kubernetes::raw::{
+    parse_resource_yaml, prepare_manifest_for_clone, resolve_resource_scope,
+};
 use serde_json::Value;
 
 use crate::icons::render_icon;
@@ -218,16 +220,45 @@ impl EditSessionState {
         }
     }
 
-    pub fn new_create(target: EditTabTarget, mut manifest: Value) -> Self {
+    pub fn new_create(target: EditTabTarget, manifest: Value) -> Self {
+        let mut session = Self::new_clone_loading(target, 0);
+        session.populate_create_manifest(manifest);
+        session
+    }
+
+    pub fn new_clone_loading(target: EditTabTarget, load_request_id: u64) -> Self {
         let active_sub_tab = initial_sub_tab_for_kind(&target.kind);
-        let namespaced = is_namespaced_kind(&target.kind);
-        let create_name = manifest
+        let create_namespace = target.namespace.clone();
+        Self {
+            target,
+            mode: EditMode::Form,
+            status: EditTabStatus::Loading,
+            active_sub_tab,
+            active_container_index: 0,
+            load_request_id,
+            save_request_id: None,
+            initial_yaml: String::new(),
+            yaml_content: String::new(),
+            raw_data: None,
+            form_model: None,
+            create_name: String::new(),
+            create_namespace,
+            yaml_parse_error: None,
+            inline_error: None,
+            form_validation_error: None,
+            form_structure_revision: 0,
+        }
+    }
+
+    fn populate_create_manifest(&mut self, mut manifest: Value) {
+        let namespaced = is_namespaced_kind(&self.target.kind);
+        self.create_name = manifest
             .get("metadata")
             .and_then(|m| m.get("name"))
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let create_namespace = if namespaced {
+        self.create_namespace = if namespaced {
             let ns = manifest
                 .get("metadata")
                 .and_then(|m| m.get("namespace"))
@@ -235,7 +266,7 @@ impl EditSessionState {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
-                .or_else(|| target.namespace.clone())
+                .or_else(|| self.target.namespace.clone())
                 .unwrap_or_else(|| "default".to_string());
             Some(ns)
         } else {
@@ -243,33 +274,22 @@ impl EditSessionState {
         };
         apply_create_metadata(
             &mut manifest,
-            &create_name,
-            create_namespace.as_deref(),
+            &self.create_name,
+            self.create_namespace.as_deref(),
             namespaced,
         );
         let editable_yaml = format_editable_resource_yaml(&manifest).unwrap_or_default();
-        let form = extract_edit_form(&target.kind, &manifest);
-        let mut session = Self {
-            target,
-            mode: EditMode::Form,
-            status: EditTabStatus::Ready,
-            active_sub_tab,
-            active_container_index: 0,
-            load_request_id: 0,
-            save_request_id: None,
-            initial_yaml: editable_yaml.clone(),
-            yaml_content: editable_yaml,
-            raw_data: Some(manifest),
-            form_model: Some(form),
-            create_name,
-            create_namespace,
-            yaml_parse_error: None,
-            inline_error: None,
-            form_validation_error: None,
-            form_structure_revision: 1,
-        };
-        session.recompute_form_validation_error();
-        session
+        let form = extract_edit_form(&self.target.kind, &manifest);
+        self.raw_data = Some(manifest);
+        self.form_model = Some(form);
+        self.clamp_active_container_index();
+        self.initial_yaml = editable_yaml.clone();
+        self.yaml_content = editable_yaml;
+        self.status = EditTabStatus::Ready;
+        self.yaml_parse_error = None;
+        self.inline_error = None;
+        self.form_structure_revision = self.form_structure_revision.wrapping_add(1);
+        self.recompute_form_validation_error();
     }
 
     pub fn is_create(&self) -> bool {
@@ -420,6 +440,15 @@ impl EditSessionState {
         self.yaml_parse_error = None;
         self.inline_error = None;
         self.form_structure_revision = self.form_structure_revision.wrapping_add(1);
+        true
+    }
+
+    pub fn apply_cloned_loaded(&mut self, request_id: u64, raw_json: Value) -> bool {
+        if self.load_request_id != request_id {
+            return false;
+        }
+        let cloned = prepare_manifest_for_clone(&raw_json, &self.target.kind);
+        self.populate_create_manifest(cloned);
         true
     }
 
@@ -756,6 +785,13 @@ impl EditTabEntry {
             entities: None,
         }
     }
+
+    pub fn new_clone_loading(target: EditTabTarget, load_request_id: u64) -> Self {
+        Self {
+            session: EditSessionState::new_clone_loading(target, load_request_id),
+            entities: None,
+        }
+    }
 }
 
 pub type EditActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -1086,7 +1122,9 @@ pub fn render_edit_view(
                             apply_text_step(div(), theme.typography.size_sm)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text.primary)
-                                .child(if session.is_create() {
+                                .child(if session.target.is_clone() {
+                                    format!("Clone {kind}")
+                                } else if session.is_create() {
                                     format!("Create {kind}")
                                 } else {
                                     format!("Edit {kind}")
@@ -3020,6 +3058,7 @@ mod tests {
                 |_, _| {},
                 |_, _| {},
                 |_, _| {},
+                |_, _| {},
             )
         ));
 
@@ -3055,28 +3094,45 @@ mod tests {
                 |_, _| {},
                 |_, _| {},
                 |_, _| {},
-            )
-        ));
-
-        assert!(has_edit(
-            &crate::views::storage_classes::build_storage_class_context_menu_entries(
-                |_, _| {},
-                |_, _| {},
-                |_, _| {},
-                |_, _| {},
                 |_, _| {},
             )
         ));
 
-        assert!(has_edit(
-            &crate::views::admission_webhooks::build_admission_webhook_context_menu_entries(
+        let has_clone = |entries: &[crate::components::ContextMenuEntry]| {
+            entries.iter().any(|entry| {
+                matches!(
+                    entry,
+                    crate::components::ContextMenuEntry::Item(item)
+                        if item.id.as_ref() == "clone"
+                            && item.label.as_ref() == "Clone"
+                            && !item.disabled
+                            && item.on_select.is_some()
+                )
+            })
+        };
+
+        let sc_entries = crate::views::storage_classes::build_storage_class_context_menu_entries(
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+        );
+        assert!(has_edit(&sc_entries));
+        assert!(has_clone(&sc_entries));
+
+        let aw_entries =
+            crate::views::admission_webhooks::build_admission_webhook_context_menu_entries(
                 |_, _| {},
                 |_, _| {},
                 |_, _| {},
                 |_, _| {},
                 |_, _| {},
-            )
-        ));
+                |_, _| {},
+            );
+        assert!(has_edit(&aw_entries));
+        assert!(has_clone(&aw_entries));
 
         let policy = PolicyInfo {
             uid: "uid-1".to_string(),
@@ -3092,8 +3148,8 @@ mod tests {
             description: String::new(),
             rules: String::new(),
         };
-        assert!(has_edit(
-            &crate::views::security_overview::build_security_policy_context_menu_entries(
+        let sec_entries =
+            crate::views::security_overview::build_security_policy_context_menu_entries(
                 &policy,
                 |_, _| {},
                 Some(|_: &mut Window, _: &mut App| {}),
@@ -3101,21 +3157,40 @@ mod tests {
                 |_, _| {},
                 |_, _| {},
                 |_, _| {},
-            )
-        ));
-        assert!(has_edit(
-            &crate::views::pod_security::build_pod_security_context_menu_entries(
-                &policy,
                 |_, _| {},
-                |_, _| {},
-                |_, _| {},
-                |_, _| {},
-                |_, _| {},
-                |_, _| {},
-            )
-        ));
+            );
+        assert!(has_edit(&sec_entries));
+        assert!(has_clone(&sec_entries));
 
-        // Verify Events and PortForward omit Edit
+        let mut non_creatable_policy = policy.clone();
+        non_creatable_policy.kind = "Policy".to_string();
+        let non_creatable_sec_entries =
+            crate::views::security_overview::build_security_policy_context_menu_entries(
+                &non_creatable_policy,
+                |_, _| {},
+                Some(|_: &mut Window, _: &mut App| {}),
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+                |_, _| {},
+            );
+        assert!(!has_clone(&non_creatable_sec_entries));
+
+        let ps_entries = crate::views::pod_security::build_pod_security_context_menu_entries(
+            &policy,
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+        );
+        assert!(has_edit(&ps_entries));
+        assert!(has_clone(&ps_entries));
+
+        // Verify Events, PortForward, and Nodes omit Clone (and Events/PortForward omit Edit)
         let ev = EventInfo {
             uid: "u1".to_string(),
             name: "e1".to_string(),
@@ -3133,18 +3208,18 @@ mod tests {
             labels: Default::default(),
             annotations: Default::default(),
         };
-        assert!(!has_edit(
-            &crate::views::events::build_event_context_menu_entries(
-                &ev,
-                |_, _| {},
-                |_, _| {},
-                |_, _| {},
-                |_, _| {},
-                |_, _| {},
-                |_, _| {},
-                |_, _| {},
-            )
-        ));
+        let ev_entries = crate::views::events::build_event_context_menu_entries(
+            &ev,
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+        );
+        assert!(!has_edit(&ev_entries));
+        assert!(!has_clone(&ev_entries));
 
         let pf = PersistedPortForward {
             id: "pf1".to_string(),
@@ -3155,14 +3230,53 @@ mod tests {
             local_port: 8080,
             remote_port: 80,
         };
-        assert!(!has_edit(
-            &crate::views::port_forward::build_port_forward_context_menu_entries(
-                &pf,
-                |_, _| {},
-                |_, _| {},
-                |_, _| {},
-            )
-        ));
+        let pf_entries = crate::views::port_forward::build_port_forward_context_menu_entries(
+            &pf,
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+        );
+        assert!(!has_edit(&pf_entries));
+        assert!(!has_clone(&pf_entries));
+
+        let node = orbit_core::kubernetes::models::NodeInfo {
+            name: "node-1".to_string(),
+            status: "Ready".to_string(),
+            role: "worker".to_string(),
+            version: "v1.31.0".to_string(),
+            cpu_pct: 10.0,
+            cpu_used: "0.4".to_string(),
+            cpu_total: "4".to_string(),
+            mem_pct: 25.0,
+            mem_used: "2Gi".to_string(),
+            mem_total: "8Gi".to_string(),
+            pods_count: 10,
+            pods_limit: 110,
+            uptime: "10d".to_string(),
+            created_at: None,
+            labels: Vec::new(),
+            labels_map: Default::default(),
+            annotations: Default::default(),
+            is_cordoned: false,
+            node_info: None,
+            addresses: Vec::new(),
+            conditions: Vec::new(),
+            taints: Vec::new(),
+            capacity: None,
+            allocatable: None,
+            images_count: 0,
+        };
+        let node_entries = crate::views::nodes::build_node_context_menu_entries(
+            &node,
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+        );
+        assert!(has_edit(&node_entries));
+        assert!(!has_clone(&node_entries));
     }
 
     #[test]
@@ -3374,5 +3488,60 @@ mod tests {
         assert_eq!(session.create_namespace.as_deref(), Some(""));
         assert!(!session.can_save());
         assert!(session.begin_save(12).is_err());
+    }
+
+    #[test]
+    fn test_edit_session_clone_loading_and_apply_cloned_loaded() {
+        let target = EditTabTarget::new_clone("Deployment", Some("prod".to_string()), "api");
+        let mut session = EditSessionState::new_clone_loading(target, 7);
+        assert_eq!(session.status, EditTabStatus::Loading);
+        assert!(session.is_create());
+        assert!(session.target.is_clone());
+        assert_eq!(session.load_request_id, 7);
+        assert!(session.create_name.is_empty());
+        assert_eq!(session.create_namespace.as_deref(), Some("prod"));
+        assert!(!session.can_save());
+
+        let deployment_json = json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {
+                "name": "api",
+                "namespace": "prod",
+                "uid": "uid-999",
+                "resourceVersion": "42",
+                "creationTimestamp": "2026-01-01T00:00:00Z",
+                "labels": { "app": "api" }
+            },
+            "spec": {
+                "replicas": 2,
+                "template": {
+                    "spec": {
+                        "containers": [{ "name": "api", "image": "nginx:1.27" }]
+                    }
+                }
+            },
+            "status": { "readyReplicas": 2 }
+        });
+
+        assert!(!session.apply_cloned_loaded(999, deployment_json.clone()));
+        assert!(session.apply_cloned_loaded(7, deployment_json));
+        assert_eq!(session.status, EditTabStatus::Ready);
+        assert!(session.is_create());
+        assert_eq!(session.create_name, "api-copy");
+        assert_eq!(session.create_namespace.as_deref(), Some("prod"));
+        assert!(session.form_model.is_some());
+        assert!(!session.yaml_content.contains("uid:"));
+        assert!(!session.yaml_content.contains("resourceVersion:"));
+        assert!(!session.yaml_content.contains("status:"));
+        assert!(session.can_save());
+
+        session.update_create_name("api-canary".to_string());
+        session.update_create_namespace("staging".to_string());
+        let payload = session.begin_save(8).expect("begin_save should succeed");
+        assert_eq!(payload["metadata"]["name"], "api-canary");
+        assert_eq!(payload["metadata"]["namespace"], "staging");
+        assert_eq!(session.status, EditTabStatus::Saving);
+        assert_eq!(session.save_request_id, Some(8));
     }
 }

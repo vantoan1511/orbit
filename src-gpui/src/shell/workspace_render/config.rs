@@ -8,6 +8,8 @@ use crate::state::ClusterConnectionState;
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
+use super::make_clone_callback;
+
 impl OrbitShell {
     pub(super) fn render_config_workspace(
         &mut self,
@@ -131,6 +133,12 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            "ConfigMap",
+                            Some(cm.namespace.clone()),
+                            cm.name.clone(),
+                        );
                         let entries = views::configmaps::build_configmap_context_menu_entries(
                             cm,
                             copy_name,
@@ -139,6 +147,7 @@ impl OrbitShell {
                             view_details,
                             view_yaml,
                             edit_resource,
+                            clone_resource,
                             delete_action,
                         );
                         ctx_entity.update(cx, |shell, cx| {
@@ -317,6 +326,12 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            "Secret",
+                            Some(sec.namespace.clone()),
+                            sec.name.clone(),
+                        );
                         let entries = views::secrets::build_secret_context_menu_entries(
                             sec,
                             copy_name,
@@ -325,6 +340,7 @@ impl OrbitShell {
                             view_details,
                             view_yaml,
                             edit_resource,
+                            clone_resource,
                             delete_action,
                         );
                         ctx_entity.update(cx, |shell, cx| {

@@ -9,6 +9,8 @@ use crate::state::EventTypeFilter;
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::{OrbitShell, views};
 
+use super::make_clone_callback;
+
 impl OrbitShell {
     pub(super) fn render_cluster_workspace(
         &mut self,
@@ -284,6 +286,12 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            "Namespace",
+                            None,
+                            ns.name.clone(),
+                        );
                         let entries = views::namespaces::build_namespace_context_menu_entries(
                             ns,
                             copy_name,
@@ -291,6 +299,7 @@ impl OrbitShell {
                             view_details,
                             view_yaml,
                             edit_resource,
+                            clone_resource,
                             delete_action,
                         );
                         ctx_entity.update(cx, |shell, cx| {

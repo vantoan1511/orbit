@@ -11,7 +11,7 @@ use crate::state::WorkloadActionKind;
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
-use super::make_copy_image_callback;
+use super::{make_clone_callback, make_copy_image_callback};
 
 impl OrbitShell {
     pub(super) fn render_workloads_apps_workspace(
@@ -204,6 +204,12 @@ impl OrbitShell {
                         };
                         let copy_image =
                             make_copy_image_callback(ctx_entity.clone(), deployment.images.clone());
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            "Deployment",
+                            Some(deployment.namespace.clone()),
+                            deployment.name.clone(),
+                        );
                         let entries = views::deployments::build_deployment_context_menu_entries(
                             deployment,
                             copy_name,
@@ -213,6 +219,7 @@ impl OrbitShell {
                             view_details,
                             view_yaml,
                             edit_resource,
+                            clone_resource,
                             view_logs,
                             port_forward_action,
                             move |w, cx| scale_action(w, cx),
@@ -456,6 +463,12 @@ impl OrbitShell {
                             ctx_entity.clone(),
                             statefulset.images.clone(),
                         );
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            "StatefulSet",
+                            Some(statefulset.namespace.clone()),
+                            statefulset.name.clone(),
+                        );
                         let entries = views::statefulsets::build_statefulset_context_menu_entries(
                             statefulset,
                             copy_name,
@@ -465,6 +478,7 @@ impl OrbitShell {
                             view_details,
                             view_yaml,
                             edit_resource,
+                            clone_resource,
                             view_logs,
                             port_forward_action,
                             move |w, cx| scale_action(w, cx),

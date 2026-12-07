@@ -213,6 +213,7 @@ fn render_security_policy_cell(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_security_policy_context_menu_entries(
     policy: &PolicyInfo,
     on_copy_name: impl 'static + Fn(&mut Window, &mut App),
@@ -221,6 +222,7 @@ pub fn build_security_policy_context_menu_entries(
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
     on_view_yaml: impl 'static + Fn(&mut Window, &mut App),
     on_edit: impl 'static + Fn(&mut Window, &mut App),
+    on_clone: impl 'static + Fn(&mut Window, &mut App),
 ) -> Vec<ContextMenuEntry> {
     let mut entries = vec![ContextMenuEntry::Item(
         ContextMenuItem::new("copy-name", "Copy Name")
@@ -263,6 +265,9 @@ pub fn build_security_policy_context_menu_entries(
                 .on_select(on_edit),
         ),
     ]);
+    if orbit_core::kubernetes::raw::is_creatable_resource_kind(&policy.kind) {
+        entries.push(super::clone_context_menu_entry(on_clone));
+    }
     entries
 }
 

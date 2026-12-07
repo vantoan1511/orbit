@@ -230,6 +230,7 @@ pub fn build_network_policy_context_menu_entries(
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
     on_view_yaml: impl 'static + Fn(&mut Window, &mut App),
     on_edit: impl 'static + Fn(&mut Window, &mut App),
+    on_clone: impl 'static + Fn(&mut Window, &mut App),
     on_delete: impl 'static + Fn(&mut Window, &mut App),
 ) -> Vec<ContextMenuEntry> {
     vec![
@@ -267,6 +268,7 @@ pub fn build_network_policy_context_menu_entries(
                 .icon(Icon::Pencil)
                 .on_select(on_edit),
         ),
+        super::clone_context_menu_entry(on_clone),
         ContextMenuEntry::Separator,
         ContextMenuEntry::Item(
             ContextMenuItem::new("delete-network-policy", "Delete NetworkPolicy")
@@ -910,6 +912,7 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
         );
 
         let item_ids: Vec<&str> = entries
@@ -928,6 +931,7 @@ mod tests {
                 "view-details",
                 "view-yaml",
                 "edit",
+                "clone",
                 "delete-network-policy",
             ]
         );

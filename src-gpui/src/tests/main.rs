@@ -1946,6 +1946,7 @@ fn test_resource_row_context_menu_builders_include_actions_separators_and_danger
         |_, _| {},
         |_, _| {},
         |_, _| {},
+        |_, _| {},
     );
     assert!(
         dep_entries
@@ -2051,6 +2052,7 @@ fn test_resource_row_context_menu_builders_include_actions_separators_and_danger
     };
     let ns_entries = views::namespaces::build_namespace_context_menu_entries(
         &ns,
+        |_, _| {},
         |_, _| {},
         |_, _| {},
         |_, _| {},
@@ -2605,6 +2607,7 @@ fn test_build_pod_context_menu_entries_contains_expected_actions() {
         |_, _| {},
         |_, _| {},
         |_, _| {},
+        |_, _| {},
     );
     let items: Vec<&crate::components::ContextMenuItem> = entries
         .iter()
@@ -2624,6 +2627,7 @@ fn test_build_pod_context_menu_entries_contains_expected_actions() {
             "view-details",
             "view-yaml",
             "edit",
+            "clone",
             "view-logs",
             "port-forward",
             "restart-pod",
@@ -2642,6 +2646,7 @@ fn test_build_pod_context_menu_entries_contains_expected_actions() {
     pod_no_images.images.clear();
     let disabled_entries = views::pods::build_pod_context_menu_entries(
         &pod_no_images,
+        |_, _| {},
         |_, _| {},
         |_, _| {},
         |_, _| {},
@@ -2905,6 +2910,7 @@ fn test_service_drawer_and_context_menu_wiring() {
         |_, _| {},
         |_, _| {},
         |_, _| {},
+        |_, _| {},
     );
     let items: Vec<&crate::components::ContextMenuItem> = entries
         .iter()
@@ -3125,6 +3131,7 @@ fn test_configmap_drawer_target_and_context_menu_integration() {
     let cm = make_test_configmap("app-config", "prod");
     let entries = views::configmaps::build_configmap_context_menu_entries(
         &cm,
+        |_, _| {},
         |_, _| {},
         |_, _| {},
         |_, _| {},
@@ -3359,6 +3366,7 @@ fn test_secret_drawer_target_reveal_toggle_and_context_menu_integration() {
     let sec = make_test_secret("db-creds", "prod");
     let entries = views::secrets::build_secret_context_menu_entries(
         &sec,
+        |_, _| {},
         |_, _| {},
         |_, _| {},
         |_, _| {},

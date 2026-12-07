@@ -7,6 +7,8 @@ use crate::navigation::WorkspaceView;
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
+use super::make_clone_callback;
+
 impl OrbitShell {
     pub(super) fn render_storage_workspace(
         &mut self,
@@ -116,6 +118,12 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            "PersistentVolume",
+                            None,
+                            pv.name.clone(),
+                        );
                         let entries =
                             views::persistent_volumes::build_persistent_volume_context_menu_entries(
                                 pv,
@@ -124,6 +132,7 @@ impl OrbitShell {
                                 view_details,
                                 view_yaml,
                                 edit_resource,
+                                clone_resource,
                                 delete_action,
                             );
                         ctx_entity.update(cx, |shell, cx| {
@@ -288,16 +297,23 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            "PersistentVolumeClaim",
+                            Some(pvc.namespace.clone()),
+                            pvc.name.clone(),
+                        );
                         let entries = views::persistent_volume_claims::build_persistent_volume_claim_context_menu_entries(
-                        pvc,
-                        copy_name,
-                        filter_ns,
-                        refresh_cb,
-                        view_details,
-                        view_yaml,
-                        edit_resource,
-                        delete_action,
-                    );
+                            pvc,
+                            copy_name,
+                            filter_ns,
+                            refresh_cb,
+                            view_details,
+                            view_yaml,
+                            edit_resource,
+                            clone_resource,
+                            delete_action,
+                        );
                         ctx_entity.update(cx, |shell, cx| {
                             shell
                                 .resources
@@ -471,6 +487,12 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let clone_resource = make_clone_callback(
+                            ctx_entity.clone(),
+                            "StorageClass",
+                            None,
+                            sc.name.clone(),
+                        );
                         let entries =
                             views::storage_classes::build_storage_class_context_menu_entries(
                                 copy_name,
@@ -478,6 +500,7 @@ impl OrbitShell {
                                 view_details,
                                 view_yaml,
                                 edit_resource,
+                                clone_resource,
                             );
                         ctx_entity.update(cx, |shell, cx| {
                             shell

@@ -26,6 +26,20 @@ pub(super) fn make_copy_image_callback(
     }
 }
 
+pub(super) fn make_clone_callback(
+    entity: gpui::Entity<OrbitShell>,
+    kind: impl Into<String>,
+    namespace: Option<String>,
+    name: String,
+) -> impl 'static + Fn(&mut Window, &mut App) {
+    let kind = kind.into();
+    move |_w: &mut Window, cx: &mut App| {
+        entity.update(cx, |shell, cx| {
+            shell.open_clone_tab(&kind, namespace.as_deref(), &name, cx);
+        });
+    }
+}
+
 impl OrbitShell {
     pub(crate) fn render_connected_workspace(
         &mut self,

@@ -333,6 +333,7 @@ pub fn build_pod_context_menu_entries(
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
     on_view_yaml: impl 'static + Fn(&mut Window, &mut App),
     on_edit: impl 'static + Fn(&mut Window, &mut App),
+    on_clone: impl 'static + Fn(&mut Window, &mut App),
     on_view_logs: impl 'static + Fn(&mut Window, &mut App),
     on_port_forward: impl 'static + Fn(&mut Window, &mut App),
     on_restart_pod: impl 'static + Fn(&mut Window, &mut App),
@@ -374,6 +375,7 @@ pub fn build_pod_context_menu_entries(
                 .icon(Icon::Pencil)
                 .on_select(on_edit),
         ),
+        super::clone_context_menu_entry(on_clone),
         ContextMenuEntry::Item(
             ContextMenuItem::new("view-logs", "View Logs")
                 .icon(Icon::FileText)

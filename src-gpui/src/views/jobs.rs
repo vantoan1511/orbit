@@ -296,6 +296,7 @@ pub fn build_job_context_menu_entries(
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
     on_view_yaml: impl 'static + Fn(&mut Window, &mut App),
     on_edit: impl 'static + Fn(&mut Window, &mut App),
+    on_clone: impl 'static + Fn(&mut Window, &mut App),
     on_view_logs: impl 'static + Fn(&mut Window, &mut App),
     on_delete: impl 'static + Fn(&mut Window, &mut App),
 ) -> Vec<ContextMenuEntry> {
@@ -335,6 +336,7 @@ pub fn build_job_context_menu_entries(
                 .icon(Icon::Pencil)
                 .on_select(on_edit),
         ),
+        super::clone_context_menu_entry(on_clone),
         ContextMenuEntry::Item(
             ContextMenuItem::new("view-logs", "View Logs")
                 .icon(Icon::FileText)
@@ -936,8 +938,9 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
         );
-        assert_eq!(entries.len(), 11);
+        assert_eq!(entries.len(), 12);
 
         let ids: Vec<Option<&str>> = entries
             .iter()
@@ -957,6 +960,7 @@ mod tests {
                 Some("view-details"),
                 Some("view-yaml"),
                 Some("edit"),
+                Some("clone"),
                 Some("view-logs"),
                 None,
                 Some("delete-job"),
@@ -972,7 +976,7 @@ mod tests {
             ContextMenuEntry::Item(item) => assert_eq!(item.label.as_ref(), "Filter by \"prod\""),
             ContextMenuEntry::Separator => unreachable!("Expected filter-namespace item"),
         }
-        match &entries[10] {
+        match &entries[11] {
             ContextMenuEntry::Item(item) => {
                 assert_eq!(item.label.as_ref(), "Delete Job");
                 assert!(item.danger);
@@ -986,6 +990,7 @@ mod tests {
         job_no_images.images.clear();
         let disabled_entries = build_job_context_menu_entries(
             &job_no_images,
+            |_, _| {},
             |_, _| {},
             |_, _| {},
             |_, _| {},
