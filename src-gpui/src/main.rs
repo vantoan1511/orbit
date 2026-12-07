@@ -47,6 +47,8 @@ fn main() -> std::process::ExitCode {
                 gpui::KeyBinding::new("cmd-p", OpenCommandPalette, None),
                 gpui::KeyBinding::new("ctrl-b", ToggleSidebar, None),
                 gpui::KeyBinding::new("cmd-b", ToggleSidebar, None),
+                gpui::KeyBinding::new("ctrl-,", OpenSettings, None),
+                gpui::KeyBinding::new("cmd-,", OpenSettings, None),
             ]);
 
             cx.on_window_closed(|cx, _window_id| {

@@ -9,7 +9,6 @@ impl OrbitShell {
     pub(crate) fn open_add_cluster_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.close_dropdown();
         self.resources.namespaces.close_dropdown();
-        self.settings_dropdown.close();
         self.context_menu.close();
         self.add_cluster.open(&self.state.clusters);
         self.init_add_cluster_inputs(window, cx);

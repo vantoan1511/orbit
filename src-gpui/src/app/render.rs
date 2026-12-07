@@ -76,6 +76,17 @@ impl Render for OrbitShell {
                     cx.notify();
                 }
             }))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                match this.desired_active_dialog() {
+                    None | Some(ActiveShellDialog::CommandPalette) => {
+                        this.open_settings_dialog(window, cx);
+                    }
+                    Some(ActiveShellDialog::Settings) => {
+                        this.close_settings_dialog(window, cx);
+                    }
+                    _ => {}
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.desired_active_dialog().is_some() {
                     return;
@@ -87,21 +98,6 @@ impl Render for OrbitShell {
                         cx.notify();
                     }
                     return;
-                }
-                if this.is_settings_dropdown_visible() {
-                    let key = event.keystroke.key.to_ascii_lowercase();
-                    match this.settings_dropdown.handle_key(&key) {
-                        views::settings::SettingsDropdownKeyAction::Navigated
-                        | views::settings::SettingsDropdownKeyAction::Closed => {
-                            cx.notify();
-                            return;
-                        }
-                        views::settings::SettingsDropdownKeyAction::SelectThemeMode(mode) => {
-                            this.select_theme_mode(mode, window, cx);
-                            return;
-                        }
-                        views::settings::SettingsDropdownKeyAction::Ignored => {}
-                    }
                 }
                 if this.tabs.picker_open {
                     return;
@@ -397,13 +393,6 @@ impl Render for OrbitShell {
                 el.child(self.render_dropdown_backdrop(
                     "namespace-dropdown-backdrop",
                     |this, window, cx| this.close_namespace_dropdown(window, cx),
-                    cx,
-                ))
-            })
-            .when(self.is_settings_dropdown_visible(), |el| {
-                el.child(self.render_dropdown_backdrop(
-                    "settings-dropdown-backdrop",
-                    |this, _window, _cx| this.settings_dropdown.close(),
                     cx,
                 ))
             })

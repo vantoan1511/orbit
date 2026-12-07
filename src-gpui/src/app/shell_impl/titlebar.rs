@@ -83,7 +83,6 @@ impl OrbitShell {
                     cx.stop_propagation();
                     this.dismiss_context_menu();
                     this.state.close_dropdown();
-                    this.settings_dropdown.close();
                     this.toggle_namespace_dropdown(window, cx);
                 }),
             )
@@ -160,7 +159,6 @@ impl OrbitShell {
                     cx.stop_propagation();
                     this.dismiss_context_menu();
                     this.resources.namespaces.close_dropdown();
-                    this.settings_dropdown.close();
                     this.state.toggle_dropdown();
                     cx.notify();
                 }),

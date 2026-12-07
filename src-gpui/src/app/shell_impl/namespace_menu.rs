@@ -1,6 +1,5 @@
 use gpui::{AnyElement, Context, FontWeight, MouseButton, div, prelude::*, px};
 use lucide_icons::Icon;
-use orbit_core::config::OrbitConfig;
 
 use super::super::*;
 use crate::components::{TextInputProps, render_text_input};
@@ -396,76 +395,6 @@ impl OrbitShell {
                 el.child(self.render_namespace_trigger_control(theme, cx))
             })
             .into_any_element()
-    }
-
-    pub(crate) fn render_settings_workspace(
-        &self,
-        theme: &OrbitTheme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let sidebar_status = if self.sidebar.is_collapsed {
-            "Collapsed".to_string()
-        } else {
-            format!("Expanded ({:.0}px)", self.sidebar.panel_width)
-        };
-        let config_file_path = OrbitConfig::file_path().map(|p| p.display().to_string());
-        let model = views::settings::SettingsViewModel {
-            theme,
-            resolved_system_is_dark: self.resolved_system_is_dark,
-            enable_experience_features: self.enable_experience_features,
-            config_file_path,
-            sidebar_status,
-            save_error: self.settings_error.as_deref(),
-            dropdown: &self.settings_dropdown,
-        };
-
-        let mode_entity = cx.entity().clone();
-        let exp_entity = cx.entity().clone();
-        let reset_entity = cx.entity().clone();
-        let toggle_dropdown_entity = cx.entity().clone();
-        let hover_dropdown_entity = cx.entity().clone();
-
-        let callbacks = views::settings::SettingsCallbacks {
-            on_select_theme_mode: std::rc::Rc::new(move |mode, window, cx| {
-                mode_entity.update(cx, |shell, cx| shell.select_theme_mode(mode, window, cx));
-            }),
-            on_toggle_experience_features: std::rc::Rc::new(move |enabled, _window, cx| {
-                exp_entity.update(cx, |shell, cx| {
-                    shell.toggle_experience_features(enabled, cx)
-                });
-            }),
-            on_reset_appearance: std::rc::Rc::new(move |window, cx| {
-                reset_entity.update(cx, |shell, cx| shell.reset_appearance_defaults(window, cx));
-            }),
-            on_toggle_dropdown: std::rc::Rc::new(move |kind, window, cx| {
-                toggle_dropdown_entity.update(cx, |shell, cx| {
-                    shell.state.close_dropdown();
-                    shell.resources.namespaces.close_dropdown();
-                    shell.dismiss_context_menu();
-                    let current_theme = OrbitTheme::get(cx);
-                    let current_index = match kind {
-                        views::settings::SettingsDropdownKind::ThemeMode => {
-                            views::settings::theme_mode_index(current_theme.mode)
-                        }
-                    };
-                    shell.settings_dropdown.toggle(kind, current_index);
-                    if shell.settings_dropdown.is_any_open() {
-                        shell.focus_handle.focus(window, cx);
-                    }
-                    cx.notify();
-                });
-            }),
-            on_hover_dropdown_option: std::rc::Rc::new(move |idx, _window, cx| {
-                hover_dropdown_entity.update(cx, |shell, cx| {
-                    if shell.settings_dropdown.highlighted_index != idx {
-                        shell.settings_dropdown.set_highlight(idx);
-                        cx.notify();
-                    }
-                });
-            }),
-        };
-
-        views::settings::render_settings_view(&model, &callbacks)
     }
 
     pub(crate) fn render_connecting_workspace(

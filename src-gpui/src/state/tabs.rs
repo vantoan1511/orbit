@@ -677,7 +677,6 @@ impl WorkspaceTabsState {
             }
             views.extend_from_slice(category.nav_items());
         }
-        views.push(WorkspaceView::Settings);
 
         if query.is_empty() {
             return views;

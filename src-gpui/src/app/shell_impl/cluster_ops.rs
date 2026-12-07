@@ -520,7 +520,6 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.settings_dropdown.close();
         let updated = OrbitTheme::get(cx).with_mode(mode, window.appearance());
         apply_theme(updated, window, cx);
         self.settings_error = None;
@@ -535,14 +534,6 @@ impl OrbitShell {
         self.settings_error = None;
         self.dispatch_command(ClusterBridgeCommand::SaveEnableExperienceFeatures { enabled });
         cx.notify();
-    }
-
-    pub(crate) fn reset_appearance_defaults(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.select_theme_mode(ThemeMode::Dark, window, cx);
     }
 
     pub fn default_window_bounds(cx: &App) -> Bounds<gpui::Pixels> {

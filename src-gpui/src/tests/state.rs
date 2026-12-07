@@ -3922,7 +3922,6 @@ fn watch_resource_kind_maps_all_resource_views_and_excludes_non_table_views() {
         WorkspaceView::WorkloadsOverview,
         WorkspaceView::StorageOverview,
         WorkspaceView::PortForward,
-        WorkspaceView::Settings,
     ] {
         assert_eq!(WatchResourceKind::from_workspace_view(excluded), None);
     }
@@ -4355,7 +4354,6 @@ fn test_sidebar_badge_count_returns_some_only_when_connected_and_loaded() {
         WorkspaceView::WorkloadsOverview,
         WorkspaceView::StorageOverview,
         WorkspaceView::SecurityOverview,
-        WorkspaceView::Settings,
     ] {
         assert_eq!(resources.sidebar_badge_count(non_countable, true), None);
     }

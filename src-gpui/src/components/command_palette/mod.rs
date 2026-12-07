@@ -541,9 +541,6 @@ fn append_resource_items(items: &mut Vec<CommandPaletteItem>, resources: &Worksp
 
 fn append_view_items(items: &mut Vec<CommandPaletteItem>) {
     for view in WorkspaceView::ALL {
-        if view == WorkspaceView::Settings {
-            continue;
-        }
         let category_label = view
             .category()
             .map(|c| c.label())
