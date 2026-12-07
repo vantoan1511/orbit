@@ -9831,3 +9831,150 @@ fn test_gpui_sidebar_renders_groups_badges_and_toggles_collapse(cx: &mut gpui::T
 
     cx.refresh().expect("collapsed light render");
 }
+
+#[gpui::test]
+fn test_gpui_kit_clipboard_click_writes_clipboard_and_invokes_on_copied(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::component::{Sizable as _, Size, clipboard::Clipboard};
+    use gpui::test::TestWindowExt as _;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    struct ClipboardHarness {
+        copied: Rc<RefCell<Vec<String>>>,
+        lazy_calls: Rc<Cell<usize>>,
+    }
+
+    impl gpui::Render for ClipboardHarness {
+        fn render(
+            &mut self,
+            _window: &mut Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let copied_static = Rc::clone(&self.copied);
+            let copied_lazy = Rc::clone(&self.copied);
+            let lazy_calls = Rc::clone(&self.lazy_calls);
+
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(
+                    div().h(px(32.0)).flex().items_center().child(
+                        Clipboard::new("test-clipboard-static")
+                            .value("api-deployment")
+                            .label("Copy Name")
+                            .with_size(Size::Small)
+                            .on_copied(move |value, _window, _cx| {
+                                copied_static.borrow_mut().push(value.to_string());
+                            }),
+                    ),
+                )
+                .child(
+                    div().h(px(32.0)).flex().items_center().child(
+                        Clipboard::new("test-clipboard-lazy")
+                            .label("Copy Logs")
+                            .with_size(Size::Small)
+                            .value_fn(move |_window, _cx| {
+                                lazy_calls.set(lazy_calls.get() + 1);
+                                SharedString::from("lazy-log-line")
+                            })
+                            .on_copied(move |value, _window, _cx| {
+                                copied_lazy.borrow_mut().push(value.to_string());
+                            }),
+                    ),
+                )
+        }
+    }
+
+    let copied = Rc::new(RefCell::new(Vec::new()));
+    let lazy_calls = Rc::new(Cell::new(0usize));
+    let copied_for_view = Rc::clone(&copied);
+    let lazy_for_view = Rc::clone(&lazy_calls);
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        let theme = OrbitTheme::resolve(
+            ThemeMode::Dark,
+            UiStyle::Flat,
+            AccentColor::Blue,
+            SemanticColorsPreference::default(),
+            gpui::WindowAppearance::Dark,
+        );
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+            cx.new(|_| ClipboardHarness {
+                copied: copied_for_view,
+                lazy_calls: lazy_for_view,
+            })
+        })
+    });
+    let Ok((window, _view)) = opened else {
+        panic!("failed to open ClipboardHarness window");
+    };
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                window.render_frame(cx);
+            })
+            .expect("initial render");
+    });
+
+    // Lazy value_fn must not run during render.
+    assert_eq!(lazy_calls.get(), 0);
+
+    let click_at = |cx: &mut gpui::TestAppContext, pos: gpui::Point<gpui::Pixels>| {
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    window.dispatch_event(
+                        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                            position: pos,
+                            button: MouseButton::Left,
+                            modifiers: gpui::Modifiers::default(),
+                            click_count: 1,
+                            first_mouse: false,
+                        }),
+                        cx,
+                    );
+                    window.dispatch_event(
+                        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                            position: pos,
+                            button: MouseButton::Left,
+                            modifiers: gpui::Modifiers::default(),
+                            click_count: 1,
+                        }),
+                        cx,
+                    );
+                })
+                .expect("dispatch click");
+        });
+        cx.run_until_parked();
+    };
+
+    click_at(cx, gpui::point(px(20.0), px(16.0)));
+    cx.update(|cx| {
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("api-deployment".to_string())
+        );
+    });
+    assert_eq!(*copied.borrow(), vec!["api-deployment".to_string()]);
+    assert_eq!(lazy_calls.get(), 0);
+
+    click_at(cx, gpui::point(px(20.0), px(48.0)));
+    cx.update(|cx| {
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("lazy-log-line".to_string())
+        );
+    });
+    assert_eq!(lazy_calls.get(), 1);
+    assert_eq!(
+        *copied.borrow(),
+        vec!["api-deployment".to_string(), "lazy-log-line".to_string()]
+    );
+}

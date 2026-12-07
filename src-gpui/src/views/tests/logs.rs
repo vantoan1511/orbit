@@ -82,7 +82,11 @@ fn test_pause_buffers_incoming_lines_and_resume_flushes() {
 
     state.toggle_pause();
     assert!(state.is_paused);
-    state.push_lines("pod-1", "app", vec!["line 2".to_string(), "line 3".to_string()]);
+    state.push_lines(
+        "pod-1",
+        "app",
+        vec!["line 2".to_string(), "line 3".to_string()],
+    );
     assert_eq!(state.entries.len(), 1);
     assert_eq!(state.paused_buffer.len(), 2);
 
@@ -136,10 +140,7 @@ fn test_line_selection_click_shift_click_and_copy_selected_text() {
     );
 
     // No selection -> copies all visible lines (unfiltered container omits /app)
-    assert_eq!(
-        state.copy_text(),
-        "1  first\n1  second\n1  third"
-    );
+    assert_eq!(state.copy_text(), "1  first\n1  second\n1  third");
 
     // Single click on line 2
     state.select_line(2, false);
@@ -149,10 +150,7 @@ fn test_line_selection_click_shift_click_and_copy_selected_text() {
     // Shift+click backward to line 0
     state.select_line(0, true);
     assert_eq!(state.selected_range, Some((0, 2)));
-    assert_eq!(
-        state.copy_text(),
-        "1  first\n1  second\n1  third"
-    );
+    assert_eq!(state.copy_text(), "1  first\n1  second\n1  third");
 
     // Drag selection from line 1 to line 2
     state.select_line(1, false);
@@ -193,7 +191,10 @@ fn test_export_rows_reflect_visible_filtered_logs() {
 
 #[test]
 fn test_contains_ignore_ascii_case_matches_without_case_sensitivity() {
-    assert!(contains_ignore_ascii_case("ERROR connection refused", "error"));
+    assert!(contains_ignore_ascii_case(
+        "ERROR connection refused",
+        "error"
+    ));
     assert!(contains_ignore_ascii_case("error timeout", "ERROR"));
     assert!(contains_ignore_ascii_case("anything", ""));
     assert!(!contains_ignore_ascii_case("short", "longer needle"));
@@ -353,10 +354,7 @@ fn test_select_all_handles_empty_unfiltered_and_filtered_logs() {
     state.select_all();
     assert_eq!(state.selected_range, Some((0, 1)));
     assert_eq!(state.selected_anchor, Some(0));
-    assert_eq!(
-        state.copy_text(),
-        "x4k2p  ERROR boom\nx4k2p  ERROR retry"
-    );
+    assert_eq!(state.copy_text(), "x4k2p  ERROR boom\nx4k2p  ERROR retry");
 }
 
 #[test]
@@ -378,4 +376,17 @@ fn test_resolve_logs_selection_shortcut_respects_search_focus() {
         Some(LogsKeyShortcut::CopySearchQuery)
     );
     assert_eq!(resolve_logs_selection_shortcut("a", false, false), None);
+}
+
+#[test]
+fn test_format_logs_copy_label_and_empty_copy_payload() {
+    assert_eq!(format_logs_copy_label(None, 0), "Copy");
+    assert_eq!(format_logs_copy_label(None, 5), "Copy");
+    assert_eq!(format_logs_copy_label(Some((1, 1)), 5), "Copy (1)");
+    assert_eq!(format_logs_copy_label(Some((1, 3)), 5), "Copy (3)");
+    assert_eq!(format_logs_copy_label(Some((2, 10)), 5), "Copy (3)");
+    assert_eq!(format_logs_copy_label(Some((5, 6)), 5), "Copy");
+
+    let state = LogViewerState::new(sample_target(), 1);
+    assert_eq!(state.copy_text(), "");
 }

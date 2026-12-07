@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use gpui::component::{Sizable as _, Size, clipboard::Clipboard};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseButton, MouseDownEvent, SharedString,
     Window, div, prelude::*, px,
@@ -22,9 +23,9 @@ use crate::icons::render_icon;
 use crate::state::{NamespaceFilterState, SecretsLoadStatus, SecretsState};
 use crate::theme::{OrbitTheme, apply_text_step};
 pub use crate::views::{
-    nonzero_metric_text_color, parse_age_seconds, render_action_button,
-    render_add_resource_button, render_resource_error_banner, render_resource_error_state,
-    render_resource_table_layout, render_resource_view_header, render_truncated_cell,
+    nonzero_metric_text_color, parse_age_seconds, render_action_button, render_add_resource_button,
+    render_resource_error_banner, render_resource_error_state, render_resource_table_layout,
+    render_resource_view_header, render_truncated_cell,
 };
 
 pub const MASKED_SECRET_PLACEHOLDER: &str = "••••••••";
@@ -137,6 +138,17 @@ pub fn format_secret_entry_display(encoded: &str, revealed: bool) -> (String, bo
     match decode_secret_value(encoded) {
         DecodedSecretValue::Text(text) => (text, false),
         DecodedSecretValue::Binary { byte_len } => (format!("Binary data ({byte_len} B)"), true),
+    }
+}
+
+/// Resolves the clipboard payload for a Secret entry when revealed (decoded UTF-8 text, or raw base64 for binary).
+pub fn secret_entry_copy_value(encoded: &str, revealed: bool) -> Option<String> {
+    if !revealed {
+        return None;
+    }
+    match decode_secret_value(encoded) {
+        DecodedSecretValue::Text(text) => Some(text),
+        DecodedSecretValue::Binary { .. } => Some(encoded.to_string()),
     }
 }
 
@@ -289,7 +301,8 @@ pub fn render_secrets_view(
     on_sort: impl 'static + Fn(SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_quick_yaml: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
-    on_row_context_menu: impl 'static + Fn(SharedString, &SecretInfo, &MouseDownEvent, &mut Window, &mut App),
+    on_row_context_menu: impl 'static
+    + Fn(SharedString, &SecretInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
 ) -> AnyElement {
@@ -520,7 +533,9 @@ pub fn render_secret_drawer_overview(secret: &SecretInfo, theme: &OrbitTheme) ->
         .flex()
         .flex_col()
         .gap_4()
-        .child(crate::views::render_drawer_section("SUMMARY", summary, theme))
+        .child(crate::views::render_drawer_section(
+            "SUMMARY", summary, theme,
+        ))
         .child(used_by_section)
         .child(crate::views::render_drawer_kv_badges(
             "LABELS",
@@ -565,16 +580,18 @@ fn render_secret_inline_button(
         .into_any_element()
 }
 
+type SecretCopiedCallback = Rc<dyn Fn(&'static str, SharedString, &mut Window, &mut App)>;
+
 pub fn render_secret_drawer_data(
     secret: &SecretInfo,
     revealed_keys: &BTreeSet<String>,
     theme: &OrbitTheme,
     on_toggle_reveal: impl 'static + Fn(String, &mut Window, &mut App),
-    on_copy_value: impl 'static + Fn(String, &mut Window, &mut App),
+    on_copied: impl 'static + Fn(&'static str, SharedString, &mut Window, &mut App),
 ) -> AnyElement {
     let mono = theme.typography.mono_font(FontWeight::NORMAL);
     let on_toggle_rc: super::ValueCallback<String> = Rc::new(on_toggle_reveal);
-    let on_copy_rc: super::ValueCallback<String> = Rc::new(on_copy_value);
+    let on_copied_rc: SecretCopiedCallback = Rc::new(on_copied);
 
     let content = if secret.data.is_empty() {
         apply_text_step(div(), theme.typography.size_xs)
@@ -592,12 +609,9 @@ pub fn render_secret_drawer_data(
                 let (display_value, is_binary) = format_secret_entry_display(encoded, is_revealed);
                 let key_for_toggle = key.clone();
                 let toggle_cb = on_toggle_rc.clone();
-                let value_for_copy = if is_binary {
-                    encoded.clone()
-                } else {
-                    display_value.clone()
-                };
-                let copy_cb = on_copy_rc.clone();
+                let copy_key_cb = on_copied_rc.clone();
+                let copy_val_cb = on_copied_rc.clone();
+                let copy_value = secret_entry_copy_value(encoded, is_revealed);
 
                 div()
                     .w_full()
@@ -620,12 +634,31 @@ pub fn render_secret_drawer_data(
                             .justify_between()
                             .gap_2()
                             .child(
-                                apply_text_step(div(), theme.typography.size_xs)
-                                    .font(mono.clone())
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text.primary)
-                                    .truncate()
-                                    .child(key.clone()),
+                                div()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        apply_text_step(div(), theme.typography.size_xs)
+                                            .min_w_0()
+                                            .font(mono.clone())
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.text.primary)
+                                            .truncate()
+                                            .child(key.clone()),
+                                    )
+                                    .child(
+                                        div().flex_shrink_0().child(
+                                            Clipboard::new(("secret-copy-key", idx))
+                                                .value(key.clone())
+                                                .tooltip("Copy key")
+                                                .with_size(Size::XSmall)
+                                                .on_copied(move |copied, window, cx| {
+                                                    copy_key_cb("key", copied, window, cx);
+                                                }),
+                                        ),
+                                    ),
                             )
                             .child(
                                 div()
@@ -641,27 +674,24 @@ pub fn render_secret_drawer_data(
                                     )
                                     .child(render_secret_inline_button(
                                         SharedString::from(format!("secret-reveal-{idx}")),
-                                        if is_revealed {
-                                            Icon::EyeOff
-                                        } else {
-                                            Icon::Eye
-                                        },
+                                        if is_revealed { Icon::EyeOff } else { Icon::Eye },
                                         if is_revealed { "Hide" } else { "Reveal" },
                                         theme,
                                         move |window, cx| {
                                             toggle_cb(key_for_toggle.clone(), window, cx);
                                         },
                                     ))
-                                    .when(is_revealed, |el| {
-                                        el.child(render_secret_inline_button(
-                                            SharedString::from(format!("secret-copy-{idx}")),
-                                            Icon::Copy,
-                                            "Copy",
-                                            theme,
-                                            move |window, cx| {
-                                                copy_cb(value_for_copy.clone(), window, cx);
-                                            },
-                                        ))
+                                    .when_some(copy_value, |el, value_for_copy| {
+                                        el.child(
+                                            Clipboard::new(("secret-copy-value", idx))
+                                                .value(value_for_copy)
+                                                .label("Copy")
+                                                .tooltip("Copy value")
+                                                .with_size(Size::XSmall)
+                                                .on_copied(move |copied, window, cx| {
+                                                    copy_val_cb("value", copied, window, cx);
+                                                }),
+                                        )
                                     }),
                             ),
                     )
@@ -805,7 +835,11 @@ mod tests {
 
         for right_col in ["keys_count", "size", "mounted_pods", "age"] {
             let col = cols.iter().find(|c| c.id.as_ref() == right_col).unwrap();
-            assert_eq!(col.align, ColumnAlign::Right, "{right_col} must be right-aligned");
+            assert_eq!(
+                col.align,
+                ColumnAlign::Right,
+                "{right_col} must be right-aligned"
+            );
             assert!(col.monospace, "{right_col} must be monospace");
         }
     }
@@ -813,9 +847,27 @@ mod tests {
     #[test]
     fn test_filter_and_sort_secrets_respects_namespaces_type_and_numeric_columns() {
         let secrets = vec![
-            sample_secret("tls-cert", "prod", "kubernetes.io/tls", 2, "4.0 KiB", 2, true, "5d"),
+            sample_secret(
+                "tls-cert",
+                "prod",
+                "kubernetes.io/tls",
+                2,
+                "4.0 KiB",
+                2,
+                true,
+                "5d",
+            ),
             sample_secret("db-pass", "prod", "Opaque", 3, "512 B", 0, false, "12m"),
-            sample_secret("reg-cred", "staging", "kubernetes.io/dockerconfigjson", 1, "2.0 KiB", 1, false, "2h"),
+            sample_secret(
+                "reg-cred",
+                "staging",
+                "kubernetes.io/dockerconfigjson",
+                1,
+                "2.0 KiB",
+                1,
+                false,
+                "2h",
+            ),
         ];
 
         let ns_filter = make_namespace_filter_prod();
@@ -874,7 +926,10 @@ mod tests {
     #[test]
     fn test_secrets_presentation_mode_and_empty_messages() {
         let mut state = SecretsState::default();
-        assert_eq!(secrets_presentation_mode(&state), SecretsPresentationMode::Table);
+        assert_eq!(
+            secrets_presentation_mode(&state),
+            SecretsPresentationMode::Table
+        );
         assert_eq!(
             secrets_empty_message(&state),
             "No secrets found in this cluster."
@@ -888,10 +943,13 @@ mod tests {
         );
 
         // Stale rows present -> keep Table mode (with banner)
-        state
-            .secrets
-            .push(sample_secret("s1", "default", "Opaque", 1, "10 B", 0, false, "1m"));
-        assert_eq!(secrets_presentation_mode(&state), SecretsPresentationMode::Table);
+        state.secrets.push(sample_secret(
+            "s1", "default", "Opaque", 1, "10 B", 0, false, "1m",
+        ));
+        assert_eq!(
+            secrets_presentation_mode(&state),
+            SecretsPresentationMode::Table
+        );
         assert_eq!(
             secrets_empty_message(&state),
             "No secrets found in the selected namespace(s)."
@@ -1000,5 +1058,50 @@ mod tests {
         let matched = filter_events_for_secret(&events, &sec);
         assert_eq!(matched.len(), 1);
         assert_eq!(matched[0].uid, "1");
+    }
+
+    #[test]
+    fn test_secret_entry_copy_value_decodes_text_and_preserves_binary_base64() {
+        assert_eq!(secret_entry_copy_value("c2VjcmV0", false), None);
+        assert_eq!(
+            secret_entry_copy_value("c2VjcmV0", true).as_deref(),
+            Some("secret")
+        );
+
+        let binary_b64 = "/+8AAQ==";
+        assert_eq!(secret_entry_copy_value(binary_b64, false), None);
+        assert_eq!(
+            secret_entry_copy_value(binary_b64, true).as_deref(),
+            Some(binary_b64)
+        );
+    }
+
+    #[test]
+    fn test_render_secret_drawer_data_builds_for_empty_and_populated_maps() {
+        use crate::theme::{AccentColor, SemanticColorsPreference, ThemeMode, UiStyle};
+        use gpui::WindowAppearance;
+
+        let theme = OrbitTheme::resolve(
+            ThemeMode::Dark,
+            UiStyle::Flat,
+            AccentColor::Blue,
+            SemanticColorsPreference::default(),
+            WindowAppearance::Dark,
+        );
+        let empty = sample_secret("empty-sec", "prod", "Opaque", 0, "0 B", 0, false, "1m");
+        let revealed = BTreeSet::new();
+        let _ = render_secret_drawer_data(&empty, &revealed, &theme, |_, _, _| {}, |_, _, _, _| {});
+
+        let mut populated = sample_secret("app-sec", "prod", "Opaque", 2, "64 B", 1, false, "1h");
+        populated
+            .data
+            .insert("password".to_string(), "c2VjcmV0".to_string());
+        populated
+            .data
+            .insert("cert.der".to_string(), "/+8AAQ==".to_string());
+        let mut revealed = BTreeSet::new();
+        revealed.insert("password".to_string());
+        let _ =
+            render_secret_drawer_data(&populated, &revealed, &theme, |_, _, _| {}, |_, _, _, _| {});
     }
 }

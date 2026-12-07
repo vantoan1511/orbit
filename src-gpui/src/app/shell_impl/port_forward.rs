@@ -313,9 +313,7 @@ impl OrbitShell {
     pub(crate) fn copy_port_forward_url(&mut self, local_port: u16, cx: &mut Context<Self>) {
         let url = views::port_forward::format_port_forward_url(local_port);
         cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-        self.action_toast
-            .show_success("Copied URL", format!("Copied {url} to clipboard"));
-        cx.notify();
+        self.notify_copied("Copied URL", format!("Copied {url} to clipboard"), cx);
     }
 
     pub(crate) fn copy_images_to_clipboard(&mut self, images: &[String], cx: &mut Context<Self>) {
@@ -323,9 +321,7 @@ impl OrbitShell {
             return;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-        self.action_toast
-            .show_success("Copied Image", format!("Copied {text} to clipboard"));
-        cx.notify();
+        self.notify_copied("Copied Image", format!("Copied {text} to clipboard"), cx);
     }
 
     pub(crate) fn stop_port_forward(&mut self, id: String, cx: &mut Context<Self>) {

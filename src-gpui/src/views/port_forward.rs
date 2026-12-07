@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use gpui::component::input::InputState;
+use gpui::component::{Sizable as _, Size, clipboard::Clipboard, input::InputState};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent,
     SharedString, Window, div, prelude::*, px,
@@ -15,8 +15,8 @@ use crate::components::data_table::{
 };
 use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::components::{
-    ContextMenuEntry, ContextMenuItem, SemanticStatus, StatusBadgeVariant, TextTooltip,
-    parse_k8s_resource_kind, render_status_badge,
+    ContextMenuEntry, ContextMenuItem, CopiedCallback, SemanticStatus, StatusBadgeVariant,
+    TextTooltip, parse_k8s_resource_kind, render_status_badge,
 };
 use crate::icons::render_icon;
 use crate::state::{
@@ -166,7 +166,7 @@ pub struct PortForwardViewCallbacks {
     pub on_clear_search: PortForwardActionCallback,
     pub on_open_create_modal: PortForwardActionCallback,
     pub on_open_browser: PortForwardValueCallback<u16>,
-    pub on_copy_url: PortForwardValueCallback<u16>,
+    pub on_copied_url: CopiedCallback,
     pub on_stop_tunnel: PortForwardValueCallback<String>,
     pub on_stop_selected: PortForwardActionCallback,
     pub on_stop_all: PortForwardActionCallback,
@@ -253,7 +253,7 @@ pub fn render_port_forward_view(
     let visible_ids_for_select_all = visible_ids.clone();
     let cell_callbacks = PortForwardCellCallbacks {
         on_open_browser: callbacks.on_open_browser.clone(),
-        on_copy_url: callbacks.on_copy_url.clone(),
+        on_copied_url: callbacks.on_copied_url.clone(),
         on_stop_tunnel: callbacks.on_stop_tunnel.clone(),
     };
 
@@ -363,12 +363,15 @@ fn render_port_forward_toolbar(
         }),
     );
 
-    let search_box = div().w(px(TOOLBAR_SEARCH_WIDTH)).min_w_0().child(render_text_input(
-        TextInputProps::new("pf-search-input", search_input)
-            .prefix_icon(Icon::Search)
-            .cleanable(true),
-        theme,
-    ));
+    let search_box = div()
+        .w(px(TOOLBAR_SEARCH_WIDTH))
+        .min_w_0()
+        .child(render_text_input(
+            TextInputProps::new("pf-search-input", search_input)
+                .prefix_icon(Icon::Search)
+                .cleanable(true),
+            theme,
+        ));
 
     let selected_count = state.selected_ids.len();
 
@@ -510,7 +513,7 @@ fn render_port_forward_toolbar(
 
 struct PortForwardCellCallbacks {
     on_open_browser: PortForwardValueCallback<u16>,
-    on_copy_url: PortForwardValueCallback<u16>,
+    on_copied_url: CopiedCallback,
     on_stop_tunnel: PortForwardValueCallback<String>,
 }
 
@@ -523,7 +526,7 @@ fn render_port_forward_cell(
     callbacks: &PortForwardCellCallbacks,
 ) -> AnyElement {
     let on_open_browser = &callbacks.on_open_browser;
-    let on_copy_url = &callbacks.on_copy_url;
+    let on_copied_url = &callbacks.on_copied_url;
     let on_stop_tunnel = &callbacks.on_stop_tunnel;
     match col.id.as_ref() {
         "name" => render_truncated_cell(
@@ -585,7 +588,7 @@ fn render_port_forward_cell(
             let local_port = pf.local_port;
             let pf_id = pf.id.clone();
             let open_cb = on_open_browser.clone();
-            let copy_cb = on_copy_url.clone();
+            let copy_cb = on_copied_url.clone();
             let stop_cb = on_stop_tunnel.clone();
 
             div()
@@ -600,14 +603,13 @@ fn render_port_forward_cell(
                     theme,
                     move |window, cx| open_cb(local_port, window, cx),
                 ))
-                .child(render_inline_icon_action(
-                    ElementId::NamedInteger(SharedString::from("pf-copy"), row_idx as u64),
-                    Icon::Copy,
-                    "Copy Local URL",
-                    theme.text.secondary,
-                    theme,
-                    move |window, cx| copy_cb(local_port, window, cx),
-                ))
+                .child(
+                    Clipboard::new(("pf-copy", row_idx))
+                        .value(format_port_forward_url(local_port))
+                        .tooltip("Copy Local URL")
+                        .with_size(Size::XSmall)
+                        .on_copied(move |url, window, cx| copy_cb(url, window, cx)),
+                )
                 .child(render_inline_icon_action(
                     ElementId::NamedInteger(SharedString::from("pf-stop"), row_idx as u64),
                     Icon::Square,

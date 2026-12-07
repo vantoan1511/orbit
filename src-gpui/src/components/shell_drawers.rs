@@ -1,6 +1,7 @@
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gpui::component::{Sizable as _, Size, clipboard::Clipboard};
 use gpui::{AnyElement, App, FontWeight, MouseButton, Styled, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{ClusterInfo, UserProfileInfo};
@@ -166,6 +167,10 @@ pub fn notifications_tooltip(unread: usize) -> String {
     } else {
         format!("Notifications ({unread} unread)")
     }
+}
+
+pub fn format_notification_copy_payload(item: &NotificationItem) -> String {
+    format!("{}: {}", item.title, item.message)
 }
 
 pub struct NotificationDrawerCallbacks {
@@ -510,7 +515,7 @@ pub fn render_notification_drawer(
                 let age_secs = now_secs.saturating_sub(item.timestamp_secs);
                 let rel_time = format_relative_time(age_secs);
                 let item_id = item.id;
-                let copy_payload = format!("{}: {}", item.title, item.message);
+                let copy_payload = format_notification_copy_payload(item);
                 let on_mark_read = callbacks.on_mark_read.clone();
                 let on_remove = callbacks.on_remove.clone();
                 let on_copy = callbacks.on_copy.clone();
@@ -611,21 +616,18 @@ pub fn render_notification_drawer(
                             .flex_shrink_0()
                             .child(
                                 div()
-                                    .id(("notification-copy-btn", item_id))
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .rounded(theme.style.radius_control)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(theme.surface.control_bg))
-                                    .tooltip(|_, cx| cx.new(|_| TextTooltip::new("Copy")).into())
-                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                         cx.stop_propagation();
-                                        on_copy(copy_payload.clone(), window, cx);
                                     })
-                                    .child(render_icon(Icon::Copy, px(12.0), theme.text.muted)),
+                                    .child(
+                                        Clipboard::new(("notification-copy-btn", item_id))
+                                            .value(copy_payload)
+                                            .tooltip("Copy")
+                                            .with_size(Size::XSmall)
+                                            .on_copied(move |copied, window, cx| {
+                                                on_copy(copied.to_string(), window, cx);
+                                            }),
+                                    ),
                             )
                             .child(
                                 div()
@@ -1140,5 +1142,113 @@ mod tests {
     fn test_notification_button_tooltip_reflects_unread_count() {
         assert_eq!(notifications_tooltip(0), "Notifications");
         assert_eq!(notifications_tooltip(3), "Notifications (3 unread)");
+    }
+
+    #[test]
+    fn test_format_notification_copy_payload_joins_title_and_message() {
+        let item = NotificationItem {
+            id: 1,
+            title: "Deployment Scaled".to_string(),
+            message: "api scaled to 3 replicas".to_string(),
+            severity: NotificationSeverity::Success,
+            timestamp_secs: 100,
+            read: false,
+        };
+        assert_eq!(
+            format_notification_copy_payload(&item),
+            "Deployment Scaled: api scaled to 3 replicas"
+        );
+    }
+
+    #[gpui::test]
+    fn test_notification_drawer_copy_button_does_not_mark_notification_read(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::theme::{AccentColor, SemanticColorsPreference, ThemeMode, UiStyle};
+        use gpui::WindowAppearance;
+        use gpui::test::TestWindowExt as _;
+        use std::cell::Cell;
+
+        struct NotificationDrawerHarness {
+            state: NotificationCenterState,
+            marked_read: Rc<Cell<bool>>,
+            copied: Rc<Cell<bool>>,
+        }
+
+        impl gpui::Render for NotificationDrawerHarness {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let theme = OrbitTheme::resolve(
+                    ThemeMode::Dark,
+                    UiStyle::Flat,
+                    AccentColor::Blue,
+                    SemanticColorsPreference::default(),
+                    WindowAppearance::Dark,
+                );
+                let marked_read = Rc::clone(&self.marked_read);
+                let copied = Rc::clone(&self.copied);
+                div().size_full().child(render_notification_drawer(
+                    &self.state,
+                    420.0,
+                    &theme,
+                    NotificationDrawerCallbacks {
+                        on_close: Rc::new(|_, _| {}),
+                        on_select_filter: Rc::new(|_, _, _| {}),
+                        on_mark_read: Rc::new(move |_, _, _| marked_read.set(true)),
+                        on_mark_all_read: Rc::new(|_, _| {}),
+                        on_remove: Rc::new(|_, _, _| {}),
+                        on_clear_all: Rc::new(|_, _| {}),
+                        on_copy: Rc::new(move |_, _, _| copied.set(true)),
+                    },
+                ))
+            }
+        }
+
+        let mut state = NotificationCenterState::default();
+        state.push(
+            NotificationSeverity::Info,
+            "Deploy",
+            "api ready",
+            current_unix_secs(),
+        );
+        let marked_read = Rc::new(Cell::new(false));
+        let copied = Rc::new(Cell::new(false));
+        let marked_read_view = Rc::clone(&marked_read);
+        let copied_view = Rc::clone(&copied);
+
+        let opened = cx.update(|cx| {
+            gpui::init(cx);
+            let theme = OrbitTheme::resolve(
+                ThemeMode::Dark,
+                UiStyle::Flat,
+                AccentColor::Blue,
+                SemanticColorsPreference::default(),
+                WindowAppearance::Dark,
+            );
+            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+                cx.new(|_| NotificationDrawerHarness {
+                    state,
+                    marked_read: marked_read_view,
+                    copied: copied_view,
+                })
+            })
+        });
+        let Ok((window, _view)) = opened else {
+            panic!("failed to open NotificationDrawerHarness window");
+        };
+
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    window.render_frame(cx);
+                })
+                .expect("render notification drawer");
+        });
+        assert!(!marked_read.get());
+        assert!(!copied.get());
     }
 }

@@ -1,4 +1,4 @@
-use gpui::{AnyElement, App, ClipboardItem, Context, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*};
 
 use crate::components::{
     ResourceDrawerProps, ResourceDrawerTabDef, ResourceDrawerTabId, ResourceDrawerTarget,
@@ -80,12 +80,6 @@ impl OrbitShell {
         if let Some(cmd) = self.drawer.retry_yaml(cluster_id.as_deref()) {
             self.dispatch_command(cmd);
         }
-        cx.notify();
-    }
-
-    fn copy_drawer_yaml(&mut self, yaml: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(yaml));
-        self.drawer.yaml_copied = true;
         cx.notify();
     }
 
@@ -292,15 +286,14 @@ impl OrbitShell {
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let copy_yaml = self.drawer.yaml_content.clone();
         let copy_entity = cx.entity().clone();
-        let on_copy = copy_yaml.map(|yaml| {
-            std::rc::Rc::new(move |_w: &mut Window, cx: &mut App| {
+        let on_copied = std::rc::Rc::new(
+            move |_copied: SharedString, _w: &mut Window, cx: &mut App| {
                 copy_entity.update(cx, |shell, cx| {
-                    shell.copy_drawer_yaml(yaml.clone(), cx);
+                    shell.notify_copied("Copied YAML", "Copied YAML manifest to clipboard", cx);
                 });
-            }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
-        });
+            },
+        );
         let retry_entity = cx.entity().clone();
         let on_retry = std::rc::Rc::new(move |_w: &mut Window, cx: &mut App| {
             retry_entity.update(cx, |shell, cx| {
@@ -314,9 +307,8 @@ impl OrbitShell {
                 cached_document: self.drawer.yaml_document.current(),
                 scroll_handle: Some(self.drawer.yaml_scroll_handle.clone()),
                 error_message: self.drawer.yaml_error.as_deref(),
-                copied: self.drawer.yaml_copied,
                 subtitle: subtitle.into(),
-                on_copy,
+                on_copied: Some(on_copied),
                 on_retry: Some(on_retry),
             },
             theme,
@@ -1054,7 +1046,28 @@ impl OrbitShell {
                         views::configmaps::render_configmap_drawer_overview(cm, theme)
                     }
                     ResourceDrawerTabId::Custom(id) if id.as_ref() == "data" => {
-                        views::configmaps::render_configmap_drawer_data(cm, theme)
+                        let copy_entity = cx.entity().clone();
+                        views::configmaps::render_configmap_drawer_data(
+                            cm,
+                            theme,
+                            move |kind, copied, _window, cx| {
+                                copy_entity.update(cx, |shell, cx| {
+                                    if kind == "key" {
+                                        shell.notify_copied(
+                                            "Copied ConfigMap Key",
+                                            format!("Copied {copied} to clipboard"),
+                                            cx,
+                                        );
+                                    } else {
+                                        shell.notify_copied(
+                                            "Copied ConfigMap Value",
+                                            "Copied ConfigMap value to clipboard",
+                                            cx,
+                                        );
+                                    }
+                                });
+                            },
+                        )
                     }
                     ResourceDrawerTabId::Events => {
                         views::configmaps::render_configmap_drawer_events(
@@ -1130,9 +1143,21 @@ impl OrbitShell {
                                     cx.notify();
                                 });
                             },
-                            move |value, _window, cx| {
-                                copy_entity.update(cx, |_shell, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(value));
+                            move |kind, copied, _window, cx| {
+                                copy_entity.update(cx, |shell, cx| {
+                                    if kind == "key" {
+                                        shell.notify_copied(
+                                            "Copied Secret Key",
+                                            format!("Copied {copied} to clipboard"),
+                                            cx,
+                                        );
+                                    } else {
+                                        shell.notify_copied(
+                                            "Copied Secret Value",
+                                            "Copied secret value to clipboard",
+                                            cx,
+                                        );
+                                    }
                                 });
                             },
                         )
@@ -1455,13 +1480,18 @@ impl OrbitShell {
                 let body = match self.drawer.active_tab {
                     ResourceDrawerTabId::Yaml => {
                         let formatted = orbit_core::kubernetes::raw::format_event_yaml(ev);
-                        let copy_yaml = formatted.clone();
                         let copy_entity = cx.entity().clone();
-                        let on_copy = std::rc::Rc::new(move |_w: &mut Window, cx: &mut App| {
-                            copy_entity.update(cx, |shell, cx| {
-                                shell.copy_drawer_yaml(copy_yaml.clone(), cx);
-                            });
-                        });
+                        let on_copied = std::rc::Rc::new(
+                            move |_copied: SharedString, _w: &mut Window, cx: &mut App| {
+                                copy_entity.update(cx, |shell, cx| {
+                                    shell.notify_copied(
+                                        "Copied YAML",
+                                        "Copied YAML manifest to clipboard",
+                                        cx,
+                                    );
+                                });
+                            },
+                        );
                         render_yaml_viewer(
                             YamlViewerProps {
                                 status: YamlLoadStatus::Loaded,
@@ -1469,12 +1499,11 @@ impl OrbitShell {
                                 cached_document: None,
                                 scroll_handle: Some(self.drawer.yaml_scroll_handle.clone()),
                                 error_message: None,
-                                copied: self.drawer.yaml_copied,
                                 subtitle: SharedString::from(format!(
                                     "{}/{}",
                                     ev.object_kind, ev.object_name
                                 )),
-                                on_copy: Some(on_copy),
+                                on_copied: Some(on_copied),
                                 on_retry: None,
                             },
                             theme,
@@ -1785,6 +1814,13 @@ impl OrbitShell {
                 cx.notify();
             });
         });
+        let copy_title_entity = cx.entity().clone();
+        let on_copied_title =
+            std::rc::Rc::new(move |copied: SharedString, _w: &mut Window, cx: &mut App| {
+                copy_title_entity.update(cx, |shell, cx| {
+                    shell.notify_copied("Copied Name", format!("Copied {copied} to clipboard"), cx);
+                });
+            });
 
         render_resource_drawer(
             true,
@@ -1801,6 +1837,7 @@ impl OrbitShell {
                 on_select_tab,
                 on_close,
                 on_start_resize,
+                on_copied_title: Some(on_copied_title),
                 body,
             }),
             theme,

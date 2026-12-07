@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use gpui::component::{Sizable as _, Size, clipboard::Clipboard};
 use gpui::{
     AnyElement, App, CursorStyle, FontWeight, MouseButton, SharedString, Styled,
     UniformListScrollHandle, Window, div, prelude::*, px,
@@ -327,7 +328,6 @@ pub struct ResourceDrawerState {
     pub yaml_document: YamlDocumentCache,
     pub yaml_scroll_handle: UniformListScrollHandle,
     pub yaml_error: Option<String>,
-    pub yaml_copied: bool,
     pub revealed_secret_keys: BTreeSet<String>,
 }
 
@@ -346,7 +346,6 @@ impl Default for ResourceDrawerState {
             yaml_document: YamlDocumentCache::default(),
             yaml_scroll_handle: UniformListScrollHandle::new(),
             yaml_error: None,
-            yaml_copied: false,
             revealed_secret_keys: BTreeSet::new(),
         }
     }
@@ -370,7 +369,6 @@ impl ResourceDrawerState {
         self.is_open = true;
         self.is_resizing = false;
         self.active_tab = initial_tab.clone();
-        self.yaml_copied = false;
 
         if !same_target {
             self.target = Some(target);
@@ -396,7 +394,6 @@ impl ResourceDrawerState {
         tab: ResourceDrawerTabId,
     ) -> Option<ClusterBridgeCommand> {
         self.active_tab = tab.clone();
-        self.yaml_copied = false;
         if tab == ResourceDrawerTabId::Yaml {
             self.ensure_yaml_loaded(cluster_id)
         } else {
@@ -440,7 +437,6 @@ impl ResourceDrawerState {
         self.yaml_content = None;
         self.clear_yaml_cache();
         self.yaml_error = None;
-        self.yaml_copied = false;
 
         Some(ClusterBridgeCommand::LoadResourceYaml {
             cluster_id: cid.to_string(),
@@ -522,7 +518,6 @@ impl ResourceDrawerState {
     pub fn close(&mut self) {
         self.is_open = false;
         self.is_resizing = false;
-        self.yaml_copied = false;
         self.yaml_generation = self.yaml_generation.saturating_add(1);
         self.revealed_secret_keys.clear();
     }
@@ -551,7 +546,6 @@ impl ResourceDrawerState {
         self.yaml_content = None;
         self.clear_yaml_cache();
         self.yaml_error = None;
-        self.yaml_copied = false;
         self.revealed_secret_keys.clear();
     }
 
@@ -587,6 +581,7 @@ pub fn effective_drawer_width(requested_width: f32, window_width: f32) -> f32 {
 
 pub type DrawerActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type DrawerTabSelectCallback = Rc<dyn Fn(ResourceDrawerTabId, &mut Window, &mut App)>;
+pub type CopiedCallback = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
 pub struct ResourceDrawerProps {
     pub title: SharedString,
@@ -601,6 +596,7 @@ pub struct ResourceDrawerProps {
     pub on_select_tab: DrawerTabSelectCallback,
     pub on_close: DrawerActionCallback,
     pub on_start_resize: DrawerActionCallback,
+    pub on_copied_title: Option<CopiedCallback>,
     pub body: AnyElement,
 }
 
@@ -693,13 +689,30 @@ pub fn render_resource_drawer(
                 )
                 .child(close_button),
         )
-        .child(
-            apply_text_step(div(), theme.typography.size_lg)
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme.text.primary)
-                .truncate()
-                .child(props.title),
-        )
+        .child({
+            let copy_title = Clipboard::new("resource-drawer-copy-title")
+                .value(props.title.clone())
+                .tooltip("Copy resource name")
+                .with_size(Size::XSmall)
+                .when_some(props.on_copied_title, |el, cb| {
+                    el.on_copied(move |copied, window, cx| cb(copied, window, cx))
+                });
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(
+                    apply_text_step(div(), theme.typography.size_lg)
+                        .min_w_0()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.text.primary)
+                        .truncate()
+                        .child(props.title),
+                )
+                .child(div().flex_shrink_0().child(copy_title))
+        })
         .when(!meta_parts.is_empty(), |el| {
             el.child(
                 div()
@@ -1593,5 +1606,79 @@ mod tests {
         assert!(state.is_open);
         assert!(state.close_if_deleted("Event", "prod", "api.123"));
         assert!(!state.is_open);
+    }
+
+    #[gpui::test]
+    fn test_render_resource_drawer_with_clipboard_title_action(cx: &mut gpui::TestAppContext) {
+        use crate::theme::{AccentColor, SemanticColorsPreference, ThemeMode, UiStyle};
+        use gpui::WindowAppearance;
+        use gpui::test::TestWindowExt as _;
+
+        struct DrawerHarness;
+
+        impl gpui::Render for DrawerHarness {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let theme = OrbitTheme::resolve(
+                    ThemeMode::Dark,
+                    UiStyle::Flat,
+                    AccentColor::Blue,
+                    SemanticColorsPreference::default(),
+                    WindowAppearance::Dark,
+                );
+                let drawer = render_resource_drawer(
+                    true,
+                    Some(ResourceDrawerProps {
+                        title: SharedString::from("api-deployment"),
+                        kind: SharedString::from("Deployment"),
+                        namespace: Some(SharedString::from("prod")),
+                        age: Some(SharedString::from("2d")),
+                        status: Some(SharedString::from("Running")),
+                        tabs: vec![ResourceDrawerTabDef {
+                            id: ResourceDrawerTabId::Overview,
+                            label: SharedString::from("Overview"),
+                            badge: None,
+                        }],
+                        active_tab: ResourceDrawerTabId::Overview,
+                        width: DEFAULT_DRAWER_WIDTH,
+                        window_width: 1280.0,
+                        on_select_tab: Rc::new(|_, _, _| {}),
+                        on_close: Rc::new(|_, _| {}),
+                        on_start_resize: Rc::new(|_, _| {}),
+                        on_copied_title: Some(Rc::new(|_, _, _| {})),
+                        body: div().into_any_element(),
+                    }),
+                    &theme,
+                );
+                div().size_full().children(drawer)
+            }
+        }
+
+        let opened = cx.update(|cx| {
+            gpui::init(cx);
+            let theme = OrbitTheme::resolve(
+                ThemeMode::Dark,
+                UiStyle::Flat,
+                AccentColor::Blue,
+                SemanticColorsPreference::default(),
+                WindowAppearance::Dark,
+            );
+            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+                cx.new(|_| DrawerHarness)
+            })
+        });
+        let Ok((window, _view)) = opened else {
+            panic!("failed to open test window");
+        };
+
+        cx.update(|cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                window.render_frame(cx);
+            });
+        });
     }
 }
