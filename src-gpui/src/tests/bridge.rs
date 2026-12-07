@@ -2135,3 +2135,107 @@ async fn test_create_resource_without_active_client_emits_create_failed() {
         other => panic!("Expected ResourceCreateFailed, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn test_bulk_workload_action_result_aggregation_and_summary() {
+    use crate::state::{BulkActionTarget, BulkWorkloadActionKind, format_bulk_action_summary};
+
+    // 1. Aggregation tallies succeeded, failed, and preserves first_error
+    let (ok, fail, first_err) = commands::actions::aggregate_bulk_action_results([
+        Ok(()),
+        Err("forbidden".to_string()),
+        Ok(()),
+        Err("not found".to_string()),
+    ]);
+    assert_eq!(ok, 2);
+    assert_eq!(fail, 2);
+    assert_eq!(first_err.as_deref(), Some("forbidden"));
+
+    // 2. Summary formatting across all-ok, partial failure, and all-failed
+    let (title, msg) = format_bulk_action_summary(
+        BulkWorkloadActionKind::Scale { replicas: 3 },
+        "Deployment",
+        3,
+        0,
+        None,
+    );
+    assert_eq!(title, "Scaled 3 Deployment(s)");
+    assert!(msg.contains("to 3 replica(s)"));
+
+    let (title, msg) = format_bulk_action_summary(
+        BulkWorkloadActionKind::Delete,
+        "Pod",
+        1,
+        2,
+        Some("rbac denied"),
+    );
+    assert_eq!(title, "Bulk Terminate partially failed");
+    assert!(msg.contains("Terminated 1 Pod(s)"));
+    assert!(msg.contains("2 failed"));
+    assert!(msg.contains("rbac denied"));
+
+    let (title, msg) = format_bulk_action_summary(
+        BulkWorkloadActionKind::Redeploy,
+        "StatefulSet",
+        0,
+        2,
+        Some("timeout"),
+    );
+    assert_eq!(title, "Bulk Redeploy failed");
+    assert!(msg.contains("timeout"));
+
+    // 3. Bridge command without active client emits BulkWorkloadActionCompleted with failed count
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    handle_bridge_command(
+        ClusterBridgeCommand::ExecuteBulkWorkloadAction {
+            cluster_id: "missing-ctx".to_string(),
+            kind: "Deployment".to_string(),
+            action: BulkWorkloadActionKind::Delete,
+            targets: vec![
+                BulkActionTarget {
+                    kind: None,
+                    namespace: Some("default".to_string()),
+                    name: "web".to_string(),
+                },
+                BulkActionTarget {
+                    kind: None,
+                    namespace: Some("default".to_string()),
+                    name: "api".to_string(),
+                },
+            ],
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+
+    let event = event_rx
+        .recv()
+        .await
+        .expect("Expected BulkWorkloadActionCompleted event");
+    match event {
+        ClusterBridgeEvent::BulkWorkloadActionCompleted {
+            cluster_id,
+            kind,
+            action,
+            succeeded,
+            failed,
+            first_error,
+        } => {
+            assert_eq!(cluster_id, "missing-ctx");
+            assert_eq!(kind, "Deployment");
+            assert_eq!(action, BulkWorkloadActionKind::Delete);
+            assert_eq!(succeeded, 0);
+            assert_eq!(failed, 2);
+            assert!(
+                first_error
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("No active Kubernetes client")
+            );
+        }
+        other => panic!("Expected BulkWorkloadActionCompleted, got {other:?}"),
+    }
+}

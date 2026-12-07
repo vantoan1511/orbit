@@ -12,7 +12,7 @@ use super::*;
 /// Defines a cluster-scoped, generation-guarded list state machine.
 /// Namespace filtering is applied client-side by the views (see `NamespaceFilterState`).
 macro_rules! cluster_list_state {
-    (@methods $state:ident, $status:ident, $field:ident, $item:ty, $cmd:ident) => {
+    (@methods $state:ident, $status:ident, $field:ident, $item:ty, $cmd:ident, $row_key:expr) => {
         pub fn begin_load_for_cluster(&mut self, cluster_id: &str) -> ClusterBridgeCommand {
             let switching_cluster = self.cluster_id.as_deref() != Some(cluster_id);
             self.generation += 1;
@@ -25,6 +25,7 @@ macro_rules! cluster_list_state {
                 self.row_cache.clear();
                 self.data_revision = self.data_revision.wrapping_add(1);
                 self.table.selected_row_key = None;
+                self.table.clear_checked_rows();
             }
             self.table.loading = self.$field.is_empty();
             self.table.refreshing = !self.$field.is_empty();
@@ -68,6 +69,7 @@ macro_rules! cluster_list_state {
             self.data_revision = self.data_revision.wrapping_add(1);
             self.error_message = None;
             self.table.selected_row_key = None;
+            self.table.clear_checked_rows();
             self.table.loading = false;
             self.table.refreshing = false;
         }
@@ -82,6 +84,8 @@ macro_rules! cluster_list_state {
                 self.status = $status::Loaded;
                 self.$field = items;
                 self.key_index.rebuild(&self.$field);
+                self.table
+                    .reconcile_checked_rows(self.$field.iter().map($row_key));
                 self.row_cache.clear();
                 self.data_revision = self.data_revision.wrapping_add(1);
                 self.error_message = None;
@@ -111,6 +115,10 @@ macro_rules! cluster_list_state {
                 update,
                 |_, _| {},
             );
+            if mutated {
+                self.table
+                    .reconcile_checked_rows(self.$field.iter().map($row_key));
+            }
             self.status = $status::Loaded;
             self.error_message = None;
             self.table.loading = false;
@@ -137,6 +145,10 @@ macro_rules! cluster_list_state {
                 prefix,
                 update,
             );
+            if mutated {
+                self.table
+                    .reconcile_checked_rows(self.$field.iter().map($row_key));
+            }
             self.status = $status::Loaded;
             self.error_message = None;
             self.table.loading = false;
@@ -166,6 +178,16 @@ macro_rules! cluster_list_state {
         }
     };
     ($state:ident, $status:ident, $field:ident, $item:ty, $cmd:ident) => {
+        cluster_list_state!(
+            $state,
+            $status,
+            $field,
+            $item,
+            $cmd,
+            IndexedResourceKey::indexed_key
+        );
+    };
+    ($state:ident, $status:ident, $field:ident, $item:ty, $cmd:ident, $row_key:expr) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
         pub enum $status {
             #[default]
@@ -190,7 +212,7 @@ macro_rules! cluster_list_state {
         }
 
         impl $state {
-            cluster_list_state!(@methods $state, $status, $field, $item, $cmd);
+            cluster_list_state!(@methods $state, $status, $field, $item, $cmd, $row_key);
         }
     };
     (paginated: $table_id:literal, $state:ident, $status:ident, $field:ident, $item:ty, $cmd:ident) => {
@@ -249,7 +271,14 @@ macro_rules! cluster_list_state {
                     .hydrate_from_preferences($table_id, cluster_id, prefs, columns);
             }
 
-            cluster_list_state!(@methods $state, $status, $field, $item, $cmd);
+            cluster_list_state!(
+                @methods $state,
+                $status,
+                $field,
+                $item,
+                $cmd,
+                IndexedResourceKey::indexed_key
+            );
         }
     };
 }
@@ -343,6 +372,10 @@ impl PodsState {
                 }
             },
         );
+        if mutated {
+            self.table
+                .reconcile_checked_rows(self.pods.iter().map(IndexedResourceKey::indexed_key));
+        }
         self.status = PodsLoadStatus::Loaded;
         self.error_message = None;
         self.table.loading = false;
@@ -432,14 +465,16 @@ cluster_list_state!(
     NetworkPoliciesLoadStatus,
     network_policies,
     PolicyInfo,
-    LoadNetworkPolicies
+    LoadNetworkPolicies,
+    |policy: &PolicyInfo| format!("{}/{}", policy.namespace, policy.name)
 );
 cluster_list_state!(
     PodSecurityState,
     PodSecurityLoadStatus,
     policies,
     PolicyInfo,
-    LoadPodSecurity
+    LoadPodSecurity,
+    |policy: &PolicyInfo| format!("{}/{}", policy.namespace, policy.name)
 );
 cluster_list_state!(
     paginated: "hpas",
@@ -461,14 +496,16 @@ cluster_list_state!(
     SecurityOverviewLoadStatus,
     policies,
     PolicyInfo,
-    LoadSecurityOverview
+    LoadSecurityOverview,
+    |policy: &PolicyInfo| format!("{}/{}/{}", policy.kind, policy.namespace, policy.name)
 );
 cluster_list_state!(
     AdmissionWebhooksState,
     AdmissionWebhooksLoadStatus,
     policies,
     PolicyInfo,
-    LoadAdmissionWebhooks
+    LoadAdmissionWebhooks,
+    |policy: &PolicyInfo| format!("{}/{}", policy.kind, policy.name)
 );
 
 /// Read-only list views that share the same cluster-scoped load lifecycle

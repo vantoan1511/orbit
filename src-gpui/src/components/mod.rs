@@ -39,7 +39,8 @@ pub use context_menu::{
 };
 
 pub use data_table::{
-    ColumnAlign, ColumnConfigCallbacks, ColumnWidth, DEFAULT_MIN_COLUMN_WIDTH, DataTableCallbacks,
+    BulkActionButtonSpec, BulkActionSeverity, BulkActionsBarConfig, ColumnAlign,
+    ColumnConfigCallbacks, ColumnWidth, DEFAULT_MIN_COLUMN_WIDTH, DataTableCallbacks,
     DataTableEnhancementCallbacks, DataTableState, DataTableSurfaceStyle, EmptyStateAction,
     HYDRATED_COLUMN_MAX_VIEWPORT_RATIO, MAX_COLUMN_WIDTH, PageChangeCallback, PageSlice,
     PaginationMode, RowClickCallback, RowContextMenuCallback, RowHoverActionSpec,
@@ -49,11 +50,12 @@ pub use data_table::{
     TableExtraFilterCallback, TableFilterChipGroup, TableFilterChipOption, TableFilterState,
     TablePaginationState, TableToolbarCallbacks, apply_column_alignment, apply_column_width,
     clamp_column_width, format_paginator_report, hydrated_column_max_width, paginate_rows_range,
-    render_column_config_popover, render_data_table, render_empty_state,
-    render_enhanced_data_table, render_loading_skeleton, render_table_cell, render_table_header,
-    render_table_paginator, render_table_toolbar, resolve_data_table_surface_style,
-    resolve_row_hover_actions, resolve_selection_header_state, resolve_table_column_px,
-    selection_kit_column, sort_rows_stable,
+    render_bulk_actions_toolbar, render_column_config_popover, render_data_table,
+    render_empty_state, render_enhanced_data_table, render_loading_skeleton, render_table_cell,
+    render_table_header, render_table_paginator, render_table_toolbar,
+    resolve_data_table_surface_style, resolve_row_hover_actions, resolve_selection_header_state,
+    resolve_table_column_px, selection_kit_column, should_show_bulk_actions_toolbar,
+    sort_rows_stable,
 };
 pub use inline_edit::{
     ActiveInlineEdit, BeginImageEditCallback, BeginReplicasEditCallback, InlineEditColumn,

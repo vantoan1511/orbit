@@ -1,7 +1,9 @@
 use gpui::{Context, DismissEvent, Focusable, Pixels, Point, Window, div, prelude::*};
 
 use super::super::*;
-use crate::components::{ContextMenuEntry, build_popup_menu, focus_text_input, set_text_input_value};
+use crate::components::{
+    ContextMenuEntry, build_popup_menu, focus_text_input, set_text_input_value,
+};
 use crate::navigation::WorkspaceView;
 use crate::state::ClusterBridgeCommand;
 use crate::theme::OrbitTheme;
@@ -470,6 +472,7 @@ impl OrbitShell {
                     },
                 ),
             },
+            bulk_actions: self.build_bulk_actions_bar(view, cx),
         }
     }
 
@@ -534,6 +537,47 @@ impl OrbitShell {
                 "admission_webhooks",
                 &mut self.resources.list_views.admission_webhooks.table,
             )),
+            WorkspaceView::Overview
+            | WorkspaceView::WorkloadsOverview
+            | WorkspaceView::StorageOverview => None,
+        }
+    }
+
+    pub(crate) fn table_ref_for_view(
+        &self,
+        view: WorkspaceView,
+    ) -> Option<&crate::components::DataTableState> {
+        match view {
+            WorkspaceView::Namespaces => Some(&self.resources.namespaces_view.table),
+            WorkspaceView::Nodes => Some(&self.resources.nodes.table),
+            WorkspaceView::Events => Some(&self.resources.events.table),
+            WorkspaceView::Deployments => Some(&self.resources.deployments.table),
+            WorkspaceView::StatefulSets => Some(&self.resources.statefulsets.table),
+            WorkspaceView::DaemonSets => Some(&self.resources.daemonsets.table),
+            WorkspaceView::ReplicaSets => Some(&self.resources.replicasets.table),
+            WorkspaceView::Jobs => Some(&self.resources.jobs.table),
+            WorkspaceView::CronJobs => Some(&self.resources.cronjobs.table),
+            WorkspaceView::Pods => Some(&self.resources.pods.table),
+            WorkspaceView::Hpas => Some(&self.resources.list_views.hpas.table),
+            WorkspaceView::Services => Some(&self.resources.services.table),
+            WorkspaceView::Ingresses => Some(&self.resources.ingresses.table),
+            WorkspaceView::PortForward => Some(&self.resources.port_forwards.table),
+            WorkspaceView::PersistentVolumes => Some(&self.resources.persistent_volumes.table),
+            WorkspaceView::PersistentVolumeClaims => {
+                Some(&self.resources.persistent_volume_claims.table)
+            }
+            WorkspaceView::StorageClasses => Some(&self.resources.list_views.storage_classes.table),
+            WorkspaceView::ConfigMaps => Some(&self.resources.configmaps.table),
+            WorkspaceView::Secrets => Some(&self.resources.secrets.table),
+            WorkspaceView::SecurityOverview => {
+                Some(&self.resources.list_views.security_overview.table)
+            }
+            WorkspaceView::NetworkPolicies => Some(&self.resources.network_policies.table),
+            WorkspaceView::PodSecurity => Some(&self.resources.pod_security.table),
+            WorkspaceView::ResourceQuotas => Some(&self.resources.resource_quotas.table),
+            WorkspaceView::AdmissionWebhooks => {
+                Some(&self.resources.list_views.admission_webhooks.table)
+            }
             WorkspaceView::Overview
             | WorkspaceView::WorkloadsOverview
             | WorkspaceView::StorageOverview => None,

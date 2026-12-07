@@ -11,7 +11,7 @@ use crate::components::confirm_dialog::{
 };
 use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::icons::render_icon;
-use crate::state::WorkloadActionKind;
+use crate::state::{BulkActionTarget, BulkWorkloadActionKind, WorkloadActionKind};
 use crate::theme::OrbitTheme;
 
 pub const MAX_SCALE_REPLICAS: i32 = 10_000;
@@ -34,6 +34,7 @@ pub struct ScaleModalState {
     pub input_value: String,
     pub submitting: bool,
     pub error: Option<String>,
+    pub bulk_targets: Vec<BulkActionTarget>,
 }
 
 impl ScaleModalState {
@@ -54,6 +55,29 @@ impl ScaleModalState {
             input_value: clamped.to_string(),
             submitting: false,
             error: None,
+            bulk_targets: Vec::new(),
+        }
+    }
+
+    pub fn new_bulk(
+        cluster_name: impl Into<String>,
+        kind: impl Into<String>,
+        targets: Vec<BulkActionTarget>,
+        initial_replicas: i32,
+    ) -> Self {
+        let kind = kind.into();
+        let clamped = initial_replicas.max(0);
+        let summary_name = format!("{} selected {kind}(s)", targets.len());
+        Self {
+            cluster_name: cluster_name.into(),
+            kind,
+            namespace: String::new(),
+            name: summary_name,
+            current_replicas: clamped,
+            input_value: clamped.to_string(),
+            submitting: false,
+            error: None,
+            bulk_targets: targets,
         }
     }
 
@@ -89,10 +113,14 @@ impl ScaleModalState {
     }
 
     pub fn can_submit(&self) -> bool {
-        !self.submitting
-            && self
-                .parsed_replicas()
-                .is_some_and(|replicas| replicas != self.current_replicas)
+        if self.submitting {
+            return false;
+        }
+        if !self.bulk_targets.is_empty() {
+            return self.parsed_replicas().is_some();
+        }
+        self.parsed_replicas()
+            .is_some_and(|replicas| replicas != self.current_replicas)
     }
 
     pub fn increment(&mut self) {
@@ -160,6 +188,8 @@ impl ScaleModalState {
 pub struct ConfirmModalState {
     pub action: WorkloadActionKind,
     pub dialog: ConfirmDialogState,
+    pub bulk_targets: Vec<BulkActionTarget>,
+    pub bulk_action: Option<BulkWorkloadActionKind>,
 }
 
 impl ConfirmModalState {
@@ -227,6 +257,87 @@ impl ConfirmModalState {
                 destructive,
                 requires_typed_confirmation,
             }),
+            bulk_targets: Vec::new(),
+            bulk_action: None,
+        }
+    }
+
+    pub fn new_bulk(
+        cluster_name: impl Into<String>,
+        bulk_action: BulkWorkloadActionKind,
+        kind: impl Into<String>,
+        targets: Vec<BulkActionTarget>,
+    ) -> Self {
+        let cluster_name = cluster_name.into();
+        let kind = kind.into();
+        let count = targets.len();
+        let is_pod = kind.eq_ignore_ascii_case("Pod");
+        let action = match bulk_action {
+            BulkWorkloadActionKind::Redeploy => WorkloadActionKind::Restart,
+            BulkWorkloadActionKind::RestartPod => WorkloadActionKind::RestartPod,
+            BulkWorkloadActionKind::Scale { .. } => WorkloadActionKind::Scale,
+            BulkWorkloadActionKind::Delete => WorkloadActionKind::Delete,
+        };
+        let destructive = matches!(
+            bulk_action,
+            BulkWorkloadActionKind::Delete | BulkWorkloadActionKind::RestartPod
+        );
+        let (icon, title, description, submit_label, submitting_label) = match bulk_action {
+            BulkWorkloadActionKind::Delete if is_pod => (
+                Icon::Trash2,
+                "Confirm Bulk Terminate".to_string(),
+                format!(
+                    "Are you sure you want to terminate {count} selected Pod(s)? This action cannot be undone."
+                ),
+                format!("Terminate {count} Pod(s)"),
+                "Terminating...".to_string(),
+            ),
+            BulkWorkloadActionKind::Delete => (
+                Icon::Trash2,
+                "Confirm Bulk Delete".to_string(),
+                format!(
+                    "Are you sure you want to delete {count} selected {kind}(s)? This action cannot be undone."
+                ),
+                format!("Delete {count} {kind}(s)"),
+                "Deleting...".to_string(),
+            ),
+            BulkWorkloadActionKind::RestartPod => (
+                Icon::RotateCw,
+                "Confirm Bulk Restart".to_string(),
+                format!(
+                    "Are you sure you want to restart {count} selected Pod(s)? Their managing controllers will recreate replacements."
+                ),
+                format!("Restart {count} Pod(s)"),
+                "Restarting...".to_string(),
+            ),
+            _ => (
+                Icon::RefreshCw,
+                "Confirm Bulk Redeploy".to_string(),
+                format!(
+                    "Are you sure you want to trigger a rolling restart for {count} selected {kind}(s)?"
+                ),
+                format!("Redeploy {count} {kind}(s)"),
+                "Redeploying...".to_string(),
+            ),
+        };
+
+        Self {
+            action,
+            dialog: ConfirmDialogState::new(ConfirmDialogSpec {
+                cluster_name,
+                kind: kind.clone(),
+                namespace: String::new(),
+                name: format!("{count} selected {kind}(s)"),
+                title,
+                description,
+                submit_label,
+                submitting_label,
+                icon,
+                destructive,
+                requires_typed_confirmation: false,
+            }),
+            bulk_targets: targets,
+            bulk_action: Some(bulk_action),
         }
     }
 
@@ -320,6 +431,36 @@ impl WorkloadActionModalState {
         ));
     }
 
+    pub fn open_bulk_scale(
+        &mut self,
+        cluster_name: impl Into<String>,
+        kind: impl Into<String>,
+        targets: Vec<BulkActionTarget>,
+        initial_replicas: i32,
+    ) {
+        self.dialog = WorkloadActionDialogState::Scale(ScaleModalState::new_bulk(
+            cluster_name,
+            kind,
+            targets,
+            initial_replicas,
+        ));
+    }
+
+    pub fn open_bulk_confirm(
+        &mut self,
+        cluster_name: impl Into<String>,
+        action: BulkWorkloadActionKind,
+        kind: impl Into<String>,
+        targets: Vec<BulkActionTarget>,
+    ) {
+        self.dialog = WorkloadActionDialogState::Confirm(ConfirmModalState::new_bulk(
+            cluster_name,
+            action,
+            kind,
+            targets,
+        ));
+    }
+
     pub fn close(&mut self) {
         self.dialog = WorkloadActionDialogState::Closed;
     }
@@ -393,9 +534,12 @@ pub fn render_workload_action_modal(
 ) -> Option<AnyElement> {
     match &state.dialog {
         WorkloadActionDialogState::Closed => None,
-        WorkloadActionDialogState::Scale(scale) => {
-            Some(render_scale_modal_card(scale, scale_input, theme, callbacks))
-        }
+        WorkloadActionDialogState::Scale(scale) => Some(render_scale_modal_card(
+            scale,
+            scale_input,
+            theme,
+            callbacks,
+        )),
         WorkloadActionDialogState::Confirm(confirm) => Some(render_confirm_dialog(
             &confirm.dialog,
             Some(confirm_input),
@@ -436,7 +580,11 @@ fn render_scale_modal_card(
             } else {
                 theme.accent.accent
             },
-            format!("Scale {}", scale.kind),
+            if scale.bulk_targets.is_empty() {
+                format!("Scale {}", scale.kind)
+            } else {
+                format!("Scale {} {}(s)", scale.bulk_targets.len(), scale.kind)
+            },
             theme,
             Some(on_close_btn),
         ))
@@ -476,7 +624,15 @@ fn render_scale_modal_card(
                                     div()
                                         .text_xs()
                                         .text_color(theme.text.muted)
-                                        .child(format!("Current: {}", scale.current_replicas)),
+                                        .child(if scale.bulk_targets.is_empty() {
+                                            format!("Current: {}", scale.current_replicas)
+                                        } else {
+                                            format!(
+                                                "Applies to {} selected {}(s)",
+                                                scale.bulk_targets.len(),
+                                                scale.kind
+                                            )
+                                        }),
                                 ),
                         )
                         .child(
@@ -541,7 +697,11 @@ fn render_scale_modal_card(
                     el.child(
                         Alert::warning(
                             "scale-zero-warning",
-                            "Scaling to 0 replicas will stop all pods for this workload.",
+                            if scale.bulk_targets.is_empty() {
+                                "Scaling to 0 replicas will stop all pods for this workload."
+                            } else {
+                                "Scaling to 0 replicas will stop all pods for the selected workloads."
+                            },
                         )
                         .xsmall(),
                     )
@@ -739,7 +899,13 @@ mod tests {
     #[test]
     fn test_delete_confirm_modal_state_lifecycle_and_keys() {
         let mut modal = WorkloadActionModalState::default();
-        modal.open_confirm("prod-ctx", WorkloadActionKind::Delete, "Deployment", "prod", "api");
+        modal.open_confirm(
+            "prod-ctx",
+            WorkloadActionKind::Delete,
+            "Deployment",
+            "prod",
+            "api",
+        );
         let WorkloadActionDialogState::Confirm(ref confirm) = modal.dialog else {
             panic!("expected Confirm dialog");
         };
@@ -770,7 +936,13 @@ mod tests {
         );
 
         // Cluster-scoped resource deletion requires exact typed resource name
-        modal.open_confirm("prod-ctx", WorkloadActionKind::Delete, "Node", "", "worker-1");
+        modal.open_confirm(
+            "prod-ctx",
+            WorkloadActionKind::Delete,
+            "Node",
+            "",
+            "worker-1",
+        );
         let WorkloadActionDialogState::Confirm(ref node_confirm) = modal.dialog else {
             panic!("expected Confirm dialog for Node");
         };

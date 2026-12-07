@@ -14,6 +14,27 @@ pub type PageChangeCallback = Rc<dyn Fn(usize, usize, &mut Window, &mut App)>;
 pub type RowSelectToggleCallback = Rc<dyn Fn(usize, SharedString, bool, &mut Window, &mut App)>;
 pub type SelectAllToggleCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BulkActionSeverity {
+    Secondary,
+    Danger,
+}
+
+#[derive(Clone)]
+pub struct BulkActionButtonSpec {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub icon: Icon,
+    pub severity: BulkActionSeverity,
+    pub on_click: TableActionCallback,
+}
+
+#[derive(Clone)]
+pub struct BulkActionsBarConfig {
+    pub actions: Vec<BulkActionButtonSpec>,
+    pub on_clear_selection: TableActionCallback,
+}
+
 #[derive(Clone)]
 pub struct EmptyStateAction {
     pub label: SharedString,
@@ -36,6 +57,7 @@ where
     pub on_empty_action: Option<EmptyStateAction>,
     pub on_toggle_row_select: Option<RowSelectToggleCallback>,
     pub on_toggle_select_all: Option<SelectAllToggleCallback>,
+    pub bulk_actions: Option<BulkActionsBarConfig>,
 }
 
 impl<K, C> DataTableCallbacks<K, C>
@@ -55,6 +77,7 @@ where
             on_empty_action: None,
             on_toggle_row_select: None,
             on_toggle_select_all: None,
+            bulk_actions: None,
         }
     }
 
@@ -118,6 +141,11 @@ where
         self.on_toggle_select_all = Some(Rc::new(callback));
         self
     }
+
+    pub fn bulk_actions(mut self, config: Option<BulkActionsBarConfig>) -> Self {
+        self.bulk_actions = config;
+        self
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -158,4 +186,5 @@ pub struct DataTableEnhancementCallbacks {
     pub on_page_change: PageChangeCallback,
     pub toolbar: TableToolbarCallbacks,
     pub column_config: ColumnConfigCallbacks,
+    pub bulk_actions: Option<BulkActionsBarConfig>,
 }

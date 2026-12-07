@@ -244,6 +244,12 @@ pub enum ClusterBridgeCommand {
         kind: String,
         name: String,
     },
+    ExecuteBulkWorkloadAction {
+        cluster_id: String,
+        kind: String,
+        action: BulkWorkloadActionKind,
+        targets: Vec<BulkActionTarget>,
+    },
     StartLogStream {
         cluster_id: String,
         stream_id: u64,
@@ -296,6 +302,82 @@ pub enum WorkloadActionKind {
     RestartPod,
     TriggerCronJob,
     Delete,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkActionTarget {
+    pub kind: Option<String>,
+    pub namespace: Option<String>,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BulkWorkloadActionKind {
+    Redeploy,
+    RestartPod,
+    Scale { replicas: i32 },
+    Delete,
+}
+
+impl BulkWorkloadActionKind {
+    pub fn verb_past(self, kind: &str) -> &'static str {
+        match self {
+            Self::Redeploy => "Redeployed",
+            Self::RestartPod => "Restarted",
+            Self::Scale { .. } => "Scaled",
+            Self::Delete if kind.eq_ignore_ascii_case("Pod") => "Terminated",
+            Self::Delete => "Deleted",
+        }
+    }
+
+    pub fn label(self, kind: &str) -> &'static str {
+        match self {
+            Self::Redeploy => "Redeploy",
+            Self::RestartPod => "Restart",
+            Self::Scale { .. } => "Scale",
+            Self::Delete if kind.eq_ignore_ascii_case("Pod") => "Terminate",
+            Self::Delete => "Delete",
+        }
+    }
+}
+
+pub fn format_bulk_action_summary(
+    action: BulkWorkloadActionKind,
+    kind: &str,
+    succeeded: usize,
+    failed: usize,
+    first_error: Option<&str>,
+) -> (String, String) {
+    let past = action.verb_past(kind);
+    let label = action.label(kind);
+    let scale_suffix = match action {
+        BulkWorkloadActionKind::Scale { replicas } => format!(" to {replicas} replica(s)"),
+        _ => String::new(),
+    };
+
+    if failed == 0 {
+        let title = format!("{past} {succeeded} {kind}(s)");
+        let message = format!("{past} {succeeded} {kind}(s){scale_suffix}.");
+        (title, message)
+    } else if succeeded > 0 {
+        let title = format!("Bulk {label} partially failed");
+        let detail = first_error
+            .map(|err| format!(" First error: {err}"))
+            .unwrap_or_default();
+        let message =
+            format!("{past} {succeeded} {kind}(s){scale_suffix}, {failed} failed.{detail}");
+        (title, message)
+    } else {
+        let title = format!("Bulk {label} failed");
+        let detail = first_error
+            .map(|err| format!(": {err}"))
+            .unwrap_or_default();
+        let message = format!(
+            "Failed to {} {failed} {kind}(s){detail}",
+            label.to_lowercase()
+        );
+        (title, message)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -686,6 +768,14 @@ pub enum ClusterBridgeEvent {
         namespace: String,
         name: String,
         message: String,
+    },
+    BulkWorkloadActionCompleted {
+        cluster_id: String,
+        kind: String,
+        action: BulkWorkloadActionKind,
+        succeeded: usize,
+        failed: usize,
+        first_error: Option<String>,
     },
     LogTargetsResolved {
         cluster_id: String,

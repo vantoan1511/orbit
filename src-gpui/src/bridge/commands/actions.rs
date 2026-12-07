@@ -11,7 +11,77 @@ use orbit_core::kubernetes::workloads::{
 use tokio::sync::{RwLock, mpsc};
 
 use super::super::*;
-use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent, WorkloadActionKind};
+use crate::state::{
+    BulkActionTarget, BulkWorkloadActionKind, ClusterBridgeCommand, ClusterBridgeEvent,
+    WorkloadActionKind,
+};
+
+const MAX_BULK_CONCURRENCY: usize = 8;
+
+pub(crate) fn aggregate_bulk_action_results(
+    results: impl IntoIterator<Item = Result<(), String>>,
+) -> (usize, usize, Option<String>) {
+    let mut succeeded = 0usize;
+    let mut failed = 0usize;
+    let mut first_error = None;
+    for result in results {
+        match result {
+            Ok(()) => succeeded += 1,
+            Err(err) => {
+                failed += 1;
+                if first_error.is_none() {
+                    first_error = Some(err);
+                }
+            }
+        }
+    }
+    (succeeded, failed, first_error)
+}
+
+async fn execute_single_bulk_target(
+    client: kube::Client,
+    kind: String,
+    action: BulkWorkloadActionKind,
+    target: BulkActionTarget,
+) -> Result<(), String> {
+    let effective_kind = target.kind.as_deref().unwrap_or(&kind);
+    let normalized_ns = target
+        .namespace
+        .as_deref()
+        .map(str::trim)
+        .filter(|ns| !ns.is_empty())
+        .map(str::to_string);
+
+    match action {
+        BulkWorkloadActionKind::Redeploy => {
+            let ns = normalized_ns.as_deref().ok_or_else(|| {
+                format!("Missing namespace for {effective_kind} '{}'", target.name)
+            })?;
+            execute_restart_resource(&client, ns, effective_kind, &target.name).await
+        }
+        BulkWorkloadActionKind::RestartPod => {
+            let ns = normalized_ns
+                .as_deref()
+                .ok_or_else(|| format!("Missing namespace for Pod '{}'", target.name))?;
+            execute_restart_pod(&client, ns, &target.name).await
+        }
+        BulkWorkloadActionKind::Scale { replicas } => {
+            let ns = normalized_ns.as_deref().ok_or_else(|| {
+                format!("Missing namespace for {effective_kind} '{}'", target.name)
+            })?;
+            execute_scale_resource(&client, ns, effective_kind, &target.name, replicas).await
+        }
+        BulkWorkloadActionKind::Delete => {
+            execute_delete_resource(
+                &client,
+                normalized_ns.as_deref(),
+                effective_kind,
+                &target.name,
+            )
+            .await
+        }
+    }
+}
 
 pub(super) async fn handle(
     cmd: ClusterBridgeCommand,
@@ -332,6 +402,71 @@ pub(super) async fn handle(
                     namespace: event_namespace,
                     name,
                     message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                });
+            }
+        }
+        ClusterBridgeCommand::ExecuteBulkWorkloadAction {
+            cluster_id,
+            kind,
+            action,
+            targets,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    let mut join_set = tokio::task::JoinSet::new();
+                    let mut results = Vec::with_capacity(targets.len());
+                    let mut iter = targets.into_iter();
+
+                    for target in iter.by_ref().take(MAX_BULK_CONCURRENCY) {
+                        join_set.spawn(execute_single_bulk_target(
+                            client.clone(),
+                            kind.clone(),
+                            action,
+                            target,
+                        ));
+                    }
+
+                    while let Some(joined) = join_set.join_next().await {
+                        match joined {
+                            Ok(res) => results.push(res),
+                            Err(err) => results.push(Err(format!("Task failed: {err}"))),
+                        }
+                        if let Some(next_target) = iter.next() {
+                            join_set.spawn(execute_single_bulk_target(
+                                client.clone(),
+                                kind.clone(),
+                                action,
+                                next_target,
+                            ));
+                        }
+                    }
+
+                    let (succeeded, failed, first_error) = aggregate_bulk_action_results(results);
+                    let _ = tx.send(ClusterBridgeEvent::BulkWorkloadActionCompleted {
+                        cluster_id,
+                        kind,
+                        action,
+                        succeeded,
+                        failed,
+                        first_error,
+                    });
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::BulkWorkloadActionCompleted {
+                    cluster_id: cluster_id.clone(),
+                    kind,
+                    action,
+                    succeeded: 0,
+                    failed: targets.len().max(1),
+                    first_error: Some(format!(
+                        "No active Kubernetes client for cluster '{cluster_id}'"
+                    )),
                 });
             }
         }

@@ -263,6 +263,7 @@ pub fn render_configmaps_view(
     + Fn(SharedString, &ConfigMapInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
+    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
 ) -> AnyElement {
     let columns = configmap_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::ConfigMaps);
@@ -353,7 +354,8 @@ pub fn render_configmaps_view(
                 if let Some(cm) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, cm, event, window, cx);
                 }
-            });
+            })
+            .bulk_actions(bulk_actions);
 
             render_data_table(
                 "configmaps-table",

@@ -240,6 +240,7 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::ResourceYamlLoadFailed { .. }
             | ClusterBridgeEvent::WorkloadActionSucceeded { .. }
             | ClusterBridgeEvent::WorkloadActionFailed { .. }
+            | ClusterBridgeEvent::BulkWorkloadActionCompleted { .. }
             | ClusterBridgeEvent::LogTargetsResolved { .. }
             | ClusterBridgeEvent::LogLinesReceived { .. }
             | ClusterBridgeEvent::LogLinesBatch { .. }

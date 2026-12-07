@@ -170,6 +170,7 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    self.build_bulk_actions_bar(WorkspaceView::PodSecurity, cx),
                 )
             }
             WorkspaceView::ResourceQuotas => {
@@ -391,6 +392,7 @@ impl OrbitShell {
                         &views::resource_quotas::RESOURCE_QUOTA_CREATE_KINDS,
                         cx,
                     ),
+                    self.build_bulk_actions_bar(WorkspaceView::ResourceQuotas, cx),
                 )
             }
             WorkspaceView::AdmissionWebhooks => {
@@ -561,6 +563,7 @@ impl OrbitShell {
                         &views::admission_webhooks::ADMISSION_WEBHOOK_CREATE_KINDS,
                         cx,
                     ),
+                    self.build_bulk_actions_bar(WorkspaceView::AdmissionWebhooks, cx),
                 )
             }
             WorkspaceView::SecurityOverview => {

@@ -11,6 +11,114 @@ use crate::components::tooltip::TextTooltip;
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
 
+pub fn should_show_bulk_actions_toolbar(state: &DataTableState, has_bulk_config: bool) -> bool {
+    state.selection_enabled && state.checked_row_count() > 0 && has_bulk_config
+}
+
+pub fn render_bulk_actions_toolbar(
+    table_id: &str,
+    checked_count: usize,
+    config: BulkActionsBarConfig,
+    theme: &OrbitTheme,
+) -> AnyElement {
+    let on_clear = config.on_clear_selection;
+    let clear_hover_bg = theme.surface.control_hover;
+
+    let left_group = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            apply_text_step(div(), theme.typography.size_xs)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text.primary)
+                .child(SharedString::from(format!("{checked_count} selected"))),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!(
+                    "{table_id}-bulk-clear-selection"
+                )))
+                .h(px(TOOLBAR_CONTROL_HEIGHT))
+                .px_2()
+                .rounded(theme.style.radius_control)
+                .border_1()
+                .border_color(theme.border.default)
+                .bg(theme.surface.bg_panel)
+                .flex()
+                .items_center()
+                .gap_1()
+                .cursor_pointer()
+                .hover(move |s| s.bg(clear_hover_bg))
+                .tooltip(|_window, cx| cx.new(|_| TextTooltip::new("Clear selection")).into())
+                .on_click(move |_, window, cx| on_clear(window, cx))
+                .child(render_icon(Icon::X, px(12.0), theme.text.secondary))
+                .child(
+                    apply_text_step(div(), theme.typography.size_xs)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text.secondary)
+                        .child("Clear"),
+                ),
+        );
+
+    let mut right_group = div().flex().items_center().flex_wrap().gap_2();
+    for action in config.actions {
+        let on_click = action.on_click;
+        let (bg, border, text_color, hover_bg) = match action.severity {
+            BulkActionSeverity::Secondary => (
+                theme.surface.bg_panel,
+                theme.border.default,
+                theme.text.primary,
+                theme.surface.control_hover,
+            ),
+            BulkActionSeverity::Danger => (
+                theme.semantic.danger.soft,
+                theme.semantic.danger.solid,
+                theme.semantic.danger.solid,
+                theme.semantic.danger.solid.opacity(0.22),
+            ),
+        };
+        right_group = right_group.child(
+            div()
+                .id(SharedString::from(format!("{table_id}-bulk-{}", action.id)))
+                .h(px(TOOLBAR_CONTROL_HEIGHT))
+                .px_2p5()
+                .rounded(theme.style.radius_control)
+                .border_1()
+                .border_color(border)
+                .bg(bg)
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .on_click(move |_, window, cx| on_click(window, cx))
+                .child(render_icon(action.icon, px(12.0), text_color))
+                .child(
+                    apply_text_step(div(), theme.typography.size_xs)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(text_color)
+                        .child(action.label),
+                ),
+        );
+    }
+
+    div()
+        .id(SharedString::from(format!("{table_id}-bulk-toolbar")))
+        .px(px(RESOURCE_VIEW_HORIZONTAL_PADDING))
+        .py(px(TOOLBAR_VERTICAL_PADDING))
+        .bg(theme.surface.bg_hover)
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .flex_wrap()
+        .child(left_group)
+        .child(right_group)
+        .into_any_element()
+}
+
 pub fn render_table_toolbar(
     table_id: &str,
     search_placeholder: &str,

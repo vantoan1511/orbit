@@ -121,6 +121,7 @@ impl ServicesState {
             self.data_revision = self.data_revision.wrapping_add(1);
             self.type_filter = ServiceTypeFilter::All;
             self.table.selected_row_key = None;
+            self.table.clear_checked_rows();
         }
         self.table.loading = self.services.is_empty();
         self.table.refreshing = !self.services.is_empty();
@@ -155,6 +156,7 @@ impl ServicesState {
         self.type_filter = ServiceTypeFilter::All;
         self.error_message = None;
         self.table.selected_row_key = None;
+        self.table.clear_checked_rows();
         self.table.loading = false;
         self.table.refreshing = false;
     }
@@ -172,6 +174,7 @@ impl ServicesState {
         self.type_filter = ServiceTypeFilter::All;
         self.error_message = None;
         self.table.selected_row_key = None;
+        self.table.clear_checked_rows();
         self.table.loading = false;
         self.table.refreshing = false;
     }
@@ -186,6 +189,8 @@ impl ServicesState {
             self.status = ServicesLoadStatus::Loaded;
             self.services = services;
             self.key_index.rebuild(&self.services);
+            self.table
+                .reconcile_checked_rows(self.services.iter().map(IndexedResourceKey::indexed_key));
             self.row_cache.clear();
             self.data_revision = self.data_revision.wrapping_add(1);
             self.error_message = None;
@@ -231,6 +236,10 @@ impl ServicesState {
                     svc.endpoints_list = snap.endpoints_list.clone();
                 }
             }
+        }
+        if mutated {
+            self.table
+                .reconcile_checked_rows(self.services.iter().map(IndexedResourceKey::indexed_key));
         }
         self.status = ServicesLoadStatus::Loaded;
         self.error_message = None;
