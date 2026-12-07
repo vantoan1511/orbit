@@ -2,11 +2,11 @@ use gpui::{
     AnyElement, Context, CursorStyle, FontWeight, MouseButton, SharedString,
     assets::IconName,
     component::{
-        ActiveTheme as _, Selectable as _, Side, Sizable as _,
+        ActiveTheme as _, Icon, Selectable as _, Side, Sizable as _,
         badge::Badge,
         button::{Button, ButtonVariants as _},
         h_flex,
-        menu::PopupMenuItem,
+        menu::{DropdownMenu as _, PopupMenuItem},
         sidebar::{
             Sidebar, SidebarCollapsible, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu,
             SidebarMenuItem, SidebarToggleButton,
@@ -15,7 +15,7 @@ use gpui::{
     },
     div,
     prelude::*,
-    px,
+    px, relative,
 };
 
 use super::super::*;
@@ -34,10 +34,7 @@ impl OrbitShell {
         );
 
         let header = self.render_sidebar_header(is_collapsed, cx);
-        let groups = vec![
-            self.render_clusters_sidebar_group(is_collapsed, cx),
-            self.render_resources_sidebar_group(is_collapsed, is_connected, cx),
-        ];
+        let resources_group = self.render_resources_sidebar_group(is_collapsed, is_connected, cx);
         let footer = self.render_sidebar_footer(is_collapsed, cx);
 
         let sidebar = Sidebar::<SidebarGroup<SidebarMenu>>::new("orbit-workspace-sidebar")
@@ -46,7 +43,7 @@ impl OrbitShell {
             .collapsed(is_collapsed)
             .w(px(self.sidebar.panel_width))
             .header(header)
-            .children(groups)
+            .child(resources_group)
             .footer(footer);
 
         div()
@@ -78,139 +75,213 @@ impl OrbitShell {
             .into_any_element()
     }
 
-    fn render_sidebar_header(&self, is_collapsed: bool, cx: &mut Context<Self>) -> SidebarHeader {
-        let mut header = SidebarHeader::new().items_center();
+    fn render_sidebar_header(&self, is_collapsed: bool, cx: &mut Context<Self>) -> AnyElement {
+        let toggle_btn = SidebarToggleButton::new()
+            .collapsed(is_collapsed)
+            .accessibility_label("Toggle sidebar")
+            .on_click(cx.listener(|this, _event, _window, cx| {
+                this.sidebar.toggle_collapse();
+                cx.notify();
+            }));
 
         if is_collapsed {
-            header = header.justify_center().p_0();
-        } else {
-            header = header.justify_between().child(
+            return h_flex()
+                .w_full()
+                .items_center()
+                .justify_center()
+                .child(toggle_btn)
+                .into_any_element();
+        }
+
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap_1()
+            .child(
                 div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(cx.theme().sidebar_foreground)
-                    .child("Orbit"),
-            );
-        }
-
-        header.child(
-            SidebarToggleButton::new()
-                .collapsed(is_collapsed)
-                .accessibility_label("Toggle sidebar")
-                .on_click(cx.listener(|this, _event, _window, cx| {
-                    this.sidebar.toggle_collapse();
-                    cx.notify();
-                })),
-        )
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.render_cluster_dropdown_header(cx)),
+            )
+            .child(toggle_btn)
+            .into_any_element()
     }
 
-    fn render_clusters_sidebar_group(
-        &self,
-        is_collapsed: bool,
-        cx: &mut Context<Self>,
-    ) -> SidebarGroup<SidebarMenu> {
-        let mut menu = SidebarMenu::new();
-
-        if self.state.clusters.is_empty() {
-            menu = menu.child(
-                SidebarMenuItem::new("Add Cluster")
-                    .icon(IconName::Plus)
-                    .on_click(cx.listener(|this, _event, window, cx| {
-                        this.open_add_cluster_modal(window, cx);
-                    })),
-            );
-        } else {
-            let orbit_theme = OrbitTheme::get(cx).clone();
-            for cluster in &self.state.clusters {
-                menu = menu.child(self.render_cluster_menu_item(cluster, &orbit_theme, cx));
-            }
-        }
-
-        let mut group = SidebarGroup::new("Clusters").child(menu);
-        if !is_collapsed {
-            let entity = cx.entity().clone();
-            group = group.suffix(move |_, _| {
-                let entity = entity.clone();
-                Button::new("sidebar-add-cluster-btn")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Plus)
-                    .tooltip("Add Cluster")
-                    .on_click(move |_, window, cx| {
-                        entity.update(cx, |shell, cx| {
-                            shell.open_add_cluster_modal(window, cx);
-                        });
-                    })
-            });
-        }
-        group
-    }
-
-    fn render_cluster_menu_item(
-        &self,
-        cluster: &orbit_core::kubernetes::models::ClusterInfo,
-        orbit_theme: &OrbitTheme,
-        cx: &mut Context<Self>,
-    ) -> SidebarMenuItem {
-        let cluster_id = cluster.id.clone();
-        let click_cluster_id = cluster_id.clone();
-        let connect_cluster_id = cluster_id.clone();
-        let is_active = self.state.active_cluster_id.as_deref() == Some(cluster_id.as_str());
-        let can_reconnect = is_active
+    fn render_cluster_dropdown_header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (active_label, status_label, badge_bg, badge_fg) = self.cluster_header_presentation(cx);
+        let clusters: Vec<(String, String, bool)> = self
+            .state
+            .clusters
+            .iter()
+            .map(|c| {
+                let is_active = self.state.active_cluster_id.as_deref() == Some(c.id.as_str());
+                (c.id.clone(), cluster_display_label(c), is_active)
+            })
+            .collect();
+        let has_active_cluster = self.state.active_cluster_id.is_some();
+        let can_reconnect = has_active_cluster
             && !matches!(
                 self.state.connection_state,
                 ClusterConnectionState::Connecting { .. }
             );
-        let display = cluster_display_label(cluster);
-        let dot_color = cluster_dot_color(cluster, orbit_theme);
-        let entity_for_menu = cx.entity().clone();
+        let entity = cx.entity().clone();
 
-        SidebarMenuItem::new(SharedString::from(display))
-            .icon(IconName::Server)
-            .active(is_active)
-            .suffix(move |_, _| {
+        SidebarHeader::new()
+            .w_full()
+            .items_center()
+            .child(
                 div()
-                    .w(px(7.0))
-                    .h(px(7.0))
-                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size_8()
+                    .rounded(cx.theme().radius)
                     .flex_shrink_0()
-                    .bg(dot_color)
-            })
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                this.select_cluster(&click_cluster_id, cx);
-            }))
-            .context_menu(move |menu, _window, _cx| {
-                if is_active {
-                    let reconnect_entity = entity_for_menu.clone();
-                    let disconnect_entity = entity_for_menu.clone();
-                    menu.item(
-                        PopupMenuItem::new("Reconnect")
-                            .disabled(!can_reconnect)
+                    .bg(badge_bg)
+                    .text_color(badge_fg)
+                    .child(Icon::new(IconName::Server).size_4()),
+            )
+            .child(
+                v_flex()
+                    .gap_0()
+                    .flex_1()
+                    .min_w_0()
+                    .line_height(relative(1.25))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().sidebar_foreground)
+                            .truncate()
+                            .child(active_label),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(status_label),
+                    ),
+            )
+            .child(
+                Icon::new(IconName::ChevronsUpDown)
+                    .size_4()
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .dropdown_menu(move |mut menu, _window, _cx| {
+                for (id, label, is_active) in &clusters {
+                    let select_entity = entity.clone();
+                    let cluster_id = id.clone();
+                    let icon = if *is_active {
+                        IconName::Check
+                    } else {
+                        IconName::Server
+                    };
+                    menu = menu.item(
+                        PopupMenuItem::new(SharedString::from(label.clone()))
+                            .icon(icon)
                             .on_click(move |_, _window, cx| {
-                                reconnect_entity.update(cx, |shell, cx| {
-                                    shell.reconnect_cluster(cx);
+                                select_entity.update(cx, |shell, cx| {
+                                    shell.select_cluster(&cluster_id, cx);
                                 });
                             }),
-                    )
-                    .item(
-                        PopupMenuItem::new("Disconnect").on_click(move |_, _window, cx| {
-                            disconnect_entity.update(cx, |shell, cx| {
-                                shell.disconnect_cluster(cx);
-                            });
-                        }),
-                    )
-                } else {
-                    let connect_entity = entity_for_menu.clone();
-                    let connect_id = connect_cluster_id.clone();
-                    menu.item(
-                        PopupMenuItem::new("Connect").on_click(move |_, _window, cx| {
-                            connect_entity.update(cx, |shell, cx| {
-                                shell.select_cluster(&connect_id, cx);
-                            });
-                        }),
-                    )
+                    );
                 }
+
+                if has_active_cluster {
+                    let reconnect_entity = entity.clone();
+                    let disconnect_entity = entity.clone();
+                    menu = menu
+                        .separator()
+                        .item(
+                            PopupMenuItem::new("Reconnect")
+                                .icon(IconName::RefreshCw)
+                                .disabled(!can_reconnect)
+                                .on_click(move |_, _window, cx| {
+                                    reconnect_entity.update(cx, |shell, cx| {
+                                        shell.reconnect_cluster(cx);
+                                    });
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new("Disconnect")
+                                .icon(IconName::Unplug)
+                                .on_click(move |_, _window, cx| {
+                                    disconnect_entity.update(cx, |shell, cx| {
+                                        shell.disconnect_cluster(cx);
+                                    });
+                                }),
+                        );
+                }
+
+                if !clusters.is_empty() {
+                    menu = menu.separator();
+                }
+
+                let add_entity = entity.clone();
+                menu.item(
+                    PopupMenuItem::new("Add Cluster…")
+                        .icon(IconName::Plus)
+                        .on_click(move |_, window, cx| {
+                            add_entity.update(cx, |shell, cx| {
+                                shell.open_add_cluster_modal(window, cx);
+                            });
+                        }),
+                )
             })
+            .into_any_element()
+    }
+
+    fn cluster_header_presentation(
+        &self,
+        cx: &Context<Self>,
+    ) -> (SharedString, SharedString, gpui::Hsla, gpui::Hsla) {
+        let theme = cx.theme();
+        match &self.state.connection_state {
+            ClusterConnectionState::Connected { display_name, .. } => (
+                SharedString::from(display_name.clone()),
+                SharedString::from("Connected"),
+                theme.success,
+                theme.success_foreground,
+            ),
+            ClusterConnectionState::Connecting { display_name, .. } => (
+                SharedString::from(display_name.clone()),
+                SharedString::from("Connecting…"),
+                theme.warning,
+                theme.warning_foreground,
+            ),
+            ClusterConnectionState::Unreachable { display_name, .. } => (
+                SharedString::from(display_name.clone()),
+                SharedString::from("Unreachable"),
+                theme.danger,
+                theme.danger_foreground,
+            ),
+            ClusterConnectionState::Error { display_name, .. } => (
+                SharedString::from(
+                    display_name
+                        .clone()
+                        .unwrap_or_else(|| "Select Cluster".to_string()),
+                ),
+                SharedString::from("Error"),
+                theme.danger,
+                theme.danger_foreground,
+            ),
+            ClusterConnectionState::Disconnected => {
+                let label = self
+                    .state
+                    .active_cluster_id
+                    .as_deref()
+                    .and_then(|id| self.state.clusters.iter().find(|c| c.id == id))
+                    .map(cluster_display_label)
+                    .unwrap_or_else(|| "Select Cluster".to_string());
+                (
+                    SharedString::from(label),
+                    SharedString::from("Disconnected"),
+                    theme.secondary,
+                    theme.secondary_foreground,
+                )
+            }
+        }
     }
 
     fn render_resources_sidebar_group(
