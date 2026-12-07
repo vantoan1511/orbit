@@ -401,6 +401,7 @@ impl OrbitShell {
                     on_row_context_menu,
                     on_refresh,
                     self.namespaced_add_callback(WorkspaceView::Ingresses, "Ingress", cx),
+                    self.build_bulk_actions_bar(WorkspaceView::Ingresses, cx),
                 )
             }
             _ => div().into_any_element(),

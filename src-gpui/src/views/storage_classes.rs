@@ -258,10 +258,10 @@ pub fn render_storage_classes_view(
     ),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
+    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
 ) -> AnyElement {
     let columns = storage_class_columns();
-    let cache_key =
-        crate::state::RowCacheKey::from_table(state.data_revision, 0, &state.table, 0);
+    let cache_key = crate::state::RowCacheKey::from_table(state.data_revision, 0, &state.table, 0);
     let filtered_rows = state.row_cache.get_or_compute(cache_key, || {
         filter_and_sort_storage_classes(&state.classes, "", state.table.sort.as_ref())
             .into_iter()
@@ -341,7 +341,8 @@ pub fn render_storage_classes_view(
                 if let Some(sc) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, sc, event, window, cx);
                 }
-            });
+            })
+            .bulk_actions(bulk_actions);
 
             render_data_table(
                 "storage-classes-table",

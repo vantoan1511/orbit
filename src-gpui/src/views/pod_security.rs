@@ -18,8 +18,8 @@ use crate::state::{NamespaceFilterState, PodSecurityLoadStatus, PodSecurityState
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
     parse_age_seconds, render_drawer_events_list, render_drawer_key_values, render_drawer_section,
-    render_resource_error_banner, render_resource_error_state, render_resource_table_layout, render_resource_view_header,
-    render_truncated_cell, table_numeric_font,
+    render_resource_error_banner, render_resource_error_state, render_resource_table_layout,
+    render_resource_view_header, render_truncated_cell, table_numeric_font,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,8 +273,9 @@ pub fn render_pod_security_view(
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_quick_yaml: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_context_menu: impl 'static
-        + Fn(SharedString, &PolicyInfo, &MouseDownEvent, &mut Window, &mut App),
+    + Fn(SharedString, &PolicyInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
 ) -> AnyElement {
     let columns = pod_security_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::PodSecurity);
@@ -285,10 +286,14 @@ pub fn render_pod_security_view(
         0,
     );
     let filtered_rows = state.row_cache.get_or_compute(cache_key, || {
-        filter_and_sort_pod_security_policies(&state.policies, namespaces, state.table.sort.as_ref())
-            .into_iter()
-            .cloned()
-            .collect()
+        filter_and_sort_pod_security_policies(
+            &state.policies,
+            namespaces,
+            state.table.sort.as_ref(),
+        )
+        .into_iter()
+        .cloned()
+        .collect()
     });
     let total_count = state
         .policies
@@ -367,7 +372,8 @@ pub fn render_pod_security_view(
                 if let Some(policy) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, policy, event, window, cx);
                 }
-            });
+            })
+            .bulk_actions(bulk_actions);
 
             render_data_table(
                 "pod-security-table",
@@ -401,10 +407,7 @@ pub fn filter_events_for_pod_security<'a>(
         .collect()
 }
 
-pub fn render_pod_security_drawer_overview(
-    policy: &PolicyInfo,
-    theme: &OrbitTheme,
-) -> AnyElement {
+pub fn render_pod_security_drawer_overview(policy: &PolicyInfo, theme: &OrbitTheme) -> AnyElement {
     let description = if policy.description.trim().is_empty() {
         "Namespace Pod Security Admission policy".to_string()
     } else {
@@ -444,7 +447,11 @@ pub fn render_pod_security_drawer_overview(
                     .child(policy.rules.trim_end().to_string()),
             )
             .into_any_element();
-        Some(render_drawer_section("POD SECURITY LABELS (YAML)", block, theme))
+        Some(render_drawer_section(
+            "POD SECURITY LABELS (YAML)",
+            block,
+            theme,
+        ))
     };
 
     div()

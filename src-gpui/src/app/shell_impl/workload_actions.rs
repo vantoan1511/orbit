@@ -1,12 +1,207 @@
-use gpui::{AnyElement, Context, Window};
+use gpui::{AnyElement, Context, SharedString, Window};
+use lucide_icons::Icon;
 
 use super::super::*;
 use crate::components::{
-    OrbitActionToast, WorkloadActionDialogState, WorkloadActionModalCallbacks,
-    render_workload_action_modal, set_text_input_value,
+    BulkActionButtonSpec, BulkActionSeverity, BulkActionsBarConfig, OrbitActionToast,
+    WorkloadActionDialogState, WorkloadActionModalCallbacks, render_workload_action_modal,
+    set_text_input_value,
 };
-use crate::state::{ClusterBridgeCommand, WorkloadActionKind};
+use crate::navigation::WorkspaceView;
+use crate::state::{
+    BulkActionTarget, BulkWorkloadActionKind, ClusterBridgeCommand, WorkloadActionKind,
+};
 use crate::theme::OrbitTheme;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BulkActionCapability {
+    Redeploy,
+    Restart,
+    Scale,
+    Delete,
+    Terminate,
+}
+
+pub fn bulk_action_capabilities_for_view(view: WorkspaceView) -> &'static [BulkActionCapability] {
+    match view {
+        WorkspaceView::Deployments | WorkspaceView::StatefulSets => &[
+            BulkActionCapability::Redeploy,
+            BulkActionCapability::Scale,
+            BulkActionCapability::Delete,
+        ],
+        WorkspaceView::DaemonSets => {
+            &[BulkActionCapability::Redeploy, BulkActionCapability::Delete]
+        }
+        WorkspaceView::ReplicaSets => &[BulkActionCapability::Scale, BulkActionCapability::Delete],
+        WorkspaceView::Pods => &[
+            BulkActionCapability::Restart,
+            BulkActionCapability::Terminate,
+        ],
+        WorkspaceView::Jobs
+        | WorkspaceView::CronJobs
+        | WorkspaceView::Services
+        | WorkspaceView::Ingresses
+        | WorkspaceView::ConfigMaps
+        | WorkspaceView::Secrets
+        | WorkspaceView::Nodes
+        | WorkspaceView::Namespaces
+        | WorkspaceView::PersistentVolumes
+        | WorkspaceView::PersistentVolumeClaims
+        | WorkspaceView::StorageClasses
+        | WorkspaceView::Hpas
+        | WorkspaceView::NetworkPolicies
+        | WorkspaceView::ResourceQuotas
+        | WorkspaceView::AdmissionWebhooks => &[BulkActionCapability::Delete],
+        WorkspaceView::Events
+        | WorkspaceView::PodSecurity
+        | WorkspaceView::Overview
+        | WorkspaceView::WorkloadsOverview
+        | WorkspaceView::StorageOverview
+        | WorkspaceView::SecurityOverview
+        | WorkspaceView::PortForward => &[],
+    }
+}
+
+pub fn resource_kind_for_view(view: WorkspaceView) -> Option<&'static str> {
+    match view {
+        WorkspaceView::Deployments => Some("Deployment"),
+        WorkspaceView::StatefulSets => Some("StatefulSet"),
+        WorkspaceView::DaemonSets => Some("DaemonSet"),
+        WorkspaceView::ReplicaSets => Some("ReplicaSet"),
+        WorkspaceView::Jobs => Some("Job"),
+        WorkspaceView::CronJobs => Some("CronJob"),
+        WorkspaceView::Pods => Some("Pod"),
+        WorkspaceView::Services => Some("Service"),
+        WorkspaceView::Ingresses => Some("Ingress"),
+        WorkspaceView::ConfigMaps => Some("ConfigMap"),
+        WorkspaceView::Secrets => Some("Secret"),
+        WorkspaceView::Nodes => Some("Node"),
+        WorkspaceView::Namespaces => Some("Namespace"),
+        WorkspaceView::PersistentVolumes => Some("PersistentVolume"),
+        WorkspaceView::PersistentVolumeClaims => Some("PersistentVolumeClaim"),
+        WorkspaceView::StorageClasses => Some("StorageClass"),
+        WorkspaceView::Hpas => Some("HorizontalPodAutoscaler"),
+        WorkspaceView::NetworkPolicies => Some("NetworkPolicy"),
+        WorkspaceView::PodSecurity => Some("PodSecurity"),
+        WorkspaceView::ResourceQuotas => Some("ResourceQuota"),
+        WorkspaceView::AdmissionWebhooks => Some("AdmissionWebhook"),
+        WorkspaceView::Events => Some("Event"),
+        WorkspaceView::Overview
+        | WorkspaceView::WorkloadsOverview
+        | WorkspaceView::StorageOverview
+        | WorkspaceView::SecurityOverview
+        | WorkspaceView::PortForward => None,
+    }
+}
+
+pub fn parse_checked_row_keys_into_bulk_targets<I, S>(
+    keys: I,
+    cluster_scoped: bool,
+) -> Vec<BulkActionTarget>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut sorted: Vec<String> = keys
+        .into_iter()
+        .map(|k| k.as_ref().trim().to_string())
+        .filter(|k| !k.is_empty())
+        .collect();
+    sorted.sort();
+
+    sorted
+        .into_iter()
+        .map(|key| {
+            if cluster_scoped {
+                BulkActionTarget {
+                    kind: None,
+                    namespace: None,
+                    name: key,
+                }
+            } else if let Some((ns, name)) = key.split_once('/') {
+                BulkActionTarget {
+                    kind: None,
+                    namespace: Some(ns.to_string()),
+                    name: name.to_string(),
+                }
+            } else {
+                BulkActionTarget {
+                    kind: None,
+                    namespace: None,
+                    name: key,
+                }
+            }
+        })
+        .collect()
+}
+
+pub fn parse_checked_row_keys_for_view<I, S>(view: WorkspaceView, keys: I) -> Vec<BulkActionTarget>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    match view {
+        WorkspaceView::ResourceQuotas => {
+            let mut sorted: Vec<String> = keys
+                .into_iter()
+                .map(|k| k.as_ref().trim().to_string())
+                .filter(|k| !k.is_empty())
+                .collect();
+            sorted.sort();
+            sorted
+                .into_iter()
+                .map(|key| {
+                    let mut parts = key.splitn(3, '/');
+                    match (parts.next(), parts.next(), parts.next()) {
+                        (Some(kind), Some(ns), Some(name)) => BulkActionTarget {
+                            kind: Some(kind.to_string()),
+                            namespace: Some(ns.to_string()),
+                            name: name.to_string(),
+                        },
+                        _ => BulkActionTarget {
+                            kind: None,
+                            namespace: None,
+                            name: key,
+                        },
+                    }
+                })
+                .collect()
+        }
+        WorkspaceView::AdmissionWebhooks => {
+            let mut sorted: Vec<String> = keys
+                .into_iter()
+                .map(|k| k.as_ref().trim().to_string())
+                .filter(|k| !k.is_empty())
+                .collect();
+            sorted.sort();
+            sorted
+                .into_iter()
+                .map(|key| match key.split_once('/') {
+                    Some((kind, name)) => BulkActionTarget {
+                        kind: Some(kind.to_string()),
+                        namespace: None,
+                        name: name.to_string(),
+                    },
+                    None => BulkActionTarget {
+                        kind: None,
+                        namespace: None,
+                        name: key,
+                    },
+                })
+                .collect()
+        }
+        _ => {
+            let cluster_scoped = matches!(
+                view,
+                WorkspaceView::Nodes
+                    | WorkspaceView::Namespaces
+                    | WorkspaceView::PersistentVolumes
+                    | WorkspaceView::StorageClasses
+            );
+            parse_checked_row_keys_into_bulk_targets(keys, cluster_scoped)
+        }
+    }
+}
 
 impl OrbitShell {
     pub(crate) fn active_cluster_context_and_name(&self) -> Option<(String, String)> {
@@ -118,6 +313,190 @@ impl OrbitShell {
         cx.notify();
     }
 
+    pub(crate) fn open_bulk_scale_modal(
+        &mut self,
+        view: WorkspaceView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((_, cluster_name)) = self.active_cluster_context_and_name() else {
+            return;
+        };
+        let Some(kind) = resource_kind_for_view(view) else {
+            return;
+        };
+        let targets = self.resolve_checked_targets_for_view(view);
+        if targets.is_empty() {
+            return;
+        }
+        self.state.close_dropdown();
+        self.resources.namespaces.close_dropdown();
+        self.context_menu.close();
+        self.workload_action_modal
+            .open_bulk_scale(cluster_name, kind, targets, 1);
+        set_text_input_value(
+            &self.scale_modal_input,
+            "1",
+            Some(&self.suppress_input_sync),
+            window,
+            cx,
+        );
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn open_bulk_confirm_modal(
+        &mut self,
+        view: WorkspaceView,
+        action: BulkWorkloadActionKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((_, cluster_name)) = self.active_cluster_context_and_name() else {
+            return;
+        };
+        let Some(kind) = resource_kind_for_view(view) else {
+            return;
+        };
+        let targets = self.resolve_checked_targets_for_view(view);
+        if targets.is_empty() {
+            return;
+        }
+        self.state.close_dropdown();
+        self.resources.namespaces.close_dropdown();
+        self.context_menu.close();
+        self.workload_action_modal
+            .open_bulk_confirm(cluster_name, action, kind, targets);
+        set_text_input_value(
+            &self.confirm_dialog_input,
+            "",
+            Some(&self.suppress_input_sync),
+            window,
+            cx,
+        );
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn resolve_checked_targets_for_view(
+        &self,
+        view: WorkspaceView,
+    ) -> Vec<BulkActionTarget> {
+        let Some(table) = self.table_ref_for_view(view) else {
+            return Vec::new();
+        };
+        parse_checked_row_keys_for_view(view, table.checked_row_keys.iter())
+    }
+
+    pub(crate) fn build_bulk_actions_bar(
+        &self,
+        view: WorkspaceView,
+        cx: &mut Context<Self>,
+    ) -> Option<BulkActionsBarConfig> {
+        resource_kind_for_view(view)?;
+        let entity = cx.entity().clone();
+        let on_clear_selection: crate::components::TableActionCallback = {
+            let e = entity.clone();
+            std::rc::Rc::new(move |_, cx| {
+                e.update(cx, |shell, cx| {
+                    if let Some((_, table)) = shell.table_mut_for_view(view) {
+                        table.clear_checked_rows();
+                        cx.notify();
+                    }
+                });
+            })
+        };
+
+        let actions = bulk_action_capabilities_for_view(view)
+            .iter()
+            .map(|cap| {
+                let e = entity.clone();
+                match cap {
+                    BulkActionCapability::Redeploy => BulkActionButtonSpec {
+                        id: SharedString::from("redeploy"),
+                        label: SharedString::from("Redeploy"),
+                        icon: Icon::RefreshCw,
+                        severity: BulkActionSeverity::Secondary,
+                        on_click: std::rc::Rc::new(move |window, cx| {
+                            e.update(cx, |shell, cx| {
+                                shell.open_bulk_confirm_modal(
+                                    view,
+                                    BulkWorkloadActionKind::Redeploy,
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }),
+                    },
+                    BulkActionCapability::Restart => BulkActionButtonSpec {
+                        id: SharedString::from("restart"),
+                        label: SharedString::from("Restart"),
+                        icon: Icon::Power,
+                        severity: BulkActionSeverity::Secondary,
+                        on_click: std::rc::Rc::new(move |window, cx| {
+                            e.update(cx, |shell, cx| {
+                                shell.open_bulk_confirm_modal(
+                                    view,
+                                    BulkWorkloadActionKind::RestartPod,
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }),
+                    },
+                    BulkActionCapability::Scale => BulkActionButtonSpec {
+                        id: SharedString::from("scale"),
+                        label: SharedString::from("Scale"),
+                        icon: Icon::SlidersHorizontal,
+                        severity: BulkActionSeverity::Secondary,
+                        on_click: std::rc::Rc::new(move |window, cx| {
+                            e.update(cx, |shell, cx| {
+                                shell.open_bulk_scale_modal(view, window, cx);
+                            });
+                        }),
+                    },
+                    BulkActionCapability::Delete => BulkActionButtonSpec {
+                        id: SharedString::from("delete"),
+                        label: SharedString::from("Delete"),
+                        icon: Icon::Trash2,
+                        severity: BulkActionSeverity::Danger,
+                        on_click: std::rc::Rc::new(move |window, cx| {
+                            e.update(cx, |shell, cx| {
+                                shell.open_bulk_confirm_modal(
+                                    view,
+                                    BulkWorkloadActionKind::Delete,
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }),
+                    },
+                    BulkActionCapability::Terminate => BulkActionButtonSpec {
+                        id: SharedString::from("terminate"),
+                        label: SharedString::from("Terminate"),
+                        icon: Icon::Trash2,
+                        severity: BulkActionSeverity::Danger,
+                        on_click: std::rc::Rc::new(move |window, cx| {
+                            e.update(cx, |shell, cx| {
+                                shell.open_bulk_confirm_modal(
+                                    view,
+                                    BulkWorkloadActionKind::Delete,
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }),
+                    },
+                }
+            })
+            .collect();
+
+        Some(BulkActionsBarConfig {
+            actions,
+            on_clear_selection,
+        })
+    }
+
     pub(crate) fn submit_workload_action_modal(&mut self, cx: &mut Context<Self>) {
         let Some(cluster_id) = self.state.active_cluster_id.clone() else {
             return;
@@ -131,12 +510,21 @@ impl OrbitShell {
                 let Some(replicas) = scale.parsed_replicas() else {
                     return;
                 };
-                ClusterBridgeCommand::ScaleWorkload {
-                    cluster_id,
-                    namespace: scale.namespace.clone(),
-                    kind: scale.kind.clone(),
-                    name: scale.name.clone(),
-                    replicas,
+                if !scale.bulk_targets.is_empty() {
+                    ClusterBridgeCommand::ExecuteBulkWorkloadAction {
+                        cluster_id,
+                        kind: scale.kind.clone(),
+                        action: BulkWorkloadActionKind::Scale { replicas },
+                        targets: scale.bulk_targets.clone(),
+                    }
+                } else {
+                    ClusterBridgeCommand::ScaleWorkload {
+                        cluster_id,
+                        namespace: scale.namespace.clone(),
+                        kind: scale.kind.clone(),
+                        name: scale.name.clone(),
+                        replicas,
+                    }
                 }
             }
             WorkloadActionDialogState::Confirm(confirm) => {
@@ -144,26 +532,37 @@ impl OrbitShell {
                     return;
                 }
                 let spec = &confirm.dialog.spec;
-                match confirm.action {
-                    WorkloadActionKind::Restart => ClusterBridgeCommand::RestartWorkload {
+                if let Some(bulk_action) = confirm.bulk_action
+                    && !confirm.bulk_targets.is_empty()
+                {
+                    ClusterBridgeCommand::ExecuteBulkWorkloadAction {
                         cluster_id,
-                        namespace: spec.namespace.clone(),
                         kind: spec.kind.clone(),
-                        name: spec.name.clone(),
-                    },
-                    WorkloadActionKind::RestartPod => ClusterBridgeCommand::RestartPod {
-                        cluster_id,
-                        namespace: spec.namespace.clone(),
-                        name: spec.name.clone(),
-                    },
-                    WorkloadActionKind::Delete => ClusterBridgeCommand::DeleteResource {
-                        cluster_id,
-                        namespace: (!spec.namespace.trim().is_empty())
-                            .then(|| spec.namespace.clone()),
-                        kind: spec.kind.clone(),
-                        name: spec.name.clone(),
-                    },
-                    _ => return,
+                        action: bulk_action,
+                        targets: confirm.bulk_targets.clone(),
+                    }
+                } else {
+                    match confirm.action {
+                        WorkloadActionKind::Restart => ClusterBridgeCommand::RestartWorkload {
+                            cluster_id,
+                            namespace: spec.namespace.clone(),
+                            kind: spec.kind.clone(),
+                            name: spec.name.clone(),
+                        },
+                        WorkloadActionKind::RestartPod => ClusterBridgeCommand::RestartPod {
+                            cluster_id,
+                            namespace: spec.namespace.clone(),
+                            name: spec.name.clone(),
+                        },
+                        WorkloadActionKind::Delete => ClusterBridgeCommand::DeleteResource {
+                            cluster_id,
+                            namespace: (!spec.namespace.trim().is_empty())
+                                .then(|| spec.namespace.clone()),
+                            kind: spec.kind.clone(),
+                            name: spec.name.clone(),
+                        },
+                        _ => return,
+                    }
                 }
             }
         };
@@ -285,3 +684,7 @@ impl OrbitShell {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/workload_actions.rs"]
+mod tests;

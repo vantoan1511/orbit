@@ -1198,3 +1198,40 @@ fn test_orbit_table_delegate_header_selection_state_computation() {
         SelectionHeaderState::Checked
     );
 }
+
+#[test]
+fn test_reconcile_checked_rows_prunes_deleted_and_preserves_existing() {
+    let mut state = DataTableState::new();
+    state.set_row_checked("a", true);
+    state.set_row_checked("b", true);
+    state.set_row_checked("c", true);
+
+    assert!(state.reconcile_checked_rows(["b", "c", "d"]));
+    assert_eq!(state.checked_row_count(), 2);
+    assert!(!state.is_row_checked("a"));
+    assert!(state.is_row_checked("b"));
+    assert!(state.is_row_checked("c"));
+    assert!(!state.is_row_checked("d"));
+
+    // Reconciling again against the same set is a no-op
+    assert!(!state.reconcile_checked_rows(["b", "c", "d"]));
+    assert_eq!(state.checked_row_count(), 2);
+
+    // Reconciling when empty is a no-op
+    state.clear_checked_rows();
+    assert!(!state.reconcile_checked_rows(["b", "c"]));
+}
+
+#[test]
+fn test_should_show_bulk_actions_toolbar_predicate() {
+    let mut state = DataTableState::new();
+    assert!(!should_show_bulk_actions_toolbar(&state, true));
+    assert!(!should_show_bulk_actions_toolbar(&state, false));
+
+    state.set_row_checked("default/web", true);
+    assert!(should_show_bulk_actions_toolbar(&state, true));
+    assert!(!should_show_bulk_actions_toolbar(&state, false));
+
+    state.selection_enabled = false;
+    assert!(!should_show_bulk_actions_toolbar(&state, true));
+}

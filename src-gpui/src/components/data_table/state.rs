@@ -197,6 +197,25 @@ impl DataTableState {
         self.checked_row_keys.clear();
     }
 
+    /// Retains only checked keys that exist in `valid_row_keys`.
+    /// Returns `true` if any stale keys were removed.
+    pub fn reconcile_checked_rows<I, S>(&mut self, valid_row_keys: I) -> bool
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        if self.checked_row_keys.is_empty() {
+            return false;
+        }
+        let valid: HashSet<String> = valid_row_keys
+            .into_iter()
+            .map(|k| k.as_ref().to_string())
+            .collect();
+        let before = self.checked_row_keys.len();
+        self.checked_row_keys.retain(|key| valid.contains(key));
+        self.checked_row_keys.len() != before
+    }
+
     pub fn checked_row_count(&self) -> usize {
         self.checked_row_keys.len()
     }

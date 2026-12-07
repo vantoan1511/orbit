@@ -66,6 +66,7 @@ impl ResourceQuotasState {
             self.data_revision = self.data_revision.wrapping_add(1);
             self.kind_filter = ResourceQuotaKindFilter::All;
             self.table.selected_row_key = None;
+            self.table.clear_checked_rows();
         }
         self.table.loading = self.policies.is_empty();
         self.table.refreshing = !self.policies.is_empty();
@@ -99,6 +100,7 @@ impl ResourceQuotasState {
         self.kind_filter = ResourceQuotaKindFilter::All;
         self.error_message = None;
         self.table.selected_row_key = None;
+        self.table.clear_checked_rows();
         self.table.loading = false;
         self.table.refreshing = false;
     }
@@ -115,8 +117,13 @@ impl ResourceQuotasState {
         self.kind_filter = ResourceQuotaKindFilter::All;
         self.error_message = None;
         self.table.selected_row_key = None;
+        self.table.clear_checked_rows();
         self.table.loading = false;
         self.table.refreshing = false;
+    }
+
+    fn policy_table_row_key(policy: &PolicyInfo) -> String {
+        format!("{}/{}/{}", policy.kind, policy.namespace, policy.name)
     }
 
     pub fn apply_loaded(
@@ -129,6 +136,8 @@ impl ResourceQuotasState {
             self.status = ResourceQuotasLoadStatus::Loaded;
             self.policies = policies;
             self.key_index.rebuild(&self.policies);
+            self.table
+                .reconcile_checked_rows(self.policies.iter().map(Self::policy_table_row_key));
             self.row_cache.clear();
             self.data_revision = self.data_revision.wrapping_add(1);
             self.error_message = None;
@@ -159,6 +168,10 @@ impl ResourceQuotasState {
             prefix,
             update,
         );
+        if mutated {
+            self.table
+                .reconcile_checked_rows(self.policies.iter().map(Self::policy_table_row_key));
+        }
         self.status = ResourceQuotasLoadStatus::Loaded;
         self.error_message = None;
         self.table.loading = false;

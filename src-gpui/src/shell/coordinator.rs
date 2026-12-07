@@ -1,8 +1,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::components::{
-    ActionToastKind, ActionToastState, ConfirmDialogSpec, ConfirmDialogState,
-    NotificationSeverity, ResourceDrawerTarget,
+    ActionToastKind, ActionToastState, ConfirmDialogSpec, ConfirmDialogState, NotificationSeverity,
+    ResourceDrawerTarget,
 };
 use crate::navigation::{EditTabTarget, LogsTabTarget, SidebarLayoutState, WorkspaceView};
 use crate::state::{
@@ -136,10 +136,14 @@ pub fn apply_resource_watch_update(
     let mut follow_ups = Vec::new();
     let mutated = match payload {
         ResourceWatchPayload::Namespaces(update) => {
-            let (changed, pruned) =
+            let (changed, pruned) = resources
+                .namespaces
+                .apply_watch_update(cluster_id, generation, update);
+            if changed {
                 resources
-                    .namespaces
-                    .apply_watch_update(cluster_id, generation, update);
+                    .namespaces_view
+                    .reconcile_checked_rows(&resources.namespaces.namespaces);
+            }
             for (view_id, pruned_selection) in pruned {
                 follow_ups.push(ClusterBridgeCommand::SaveNamespaceSelection {
                     cluster_id: cluster_id.to_string(),
@@ -149,69 +153,45 @@ pub fn apply_resource_watch_update(
             }
             changed
         }
-        ResourceWatchPayload::Deployments(update) => {
-            resources
-                .deployments
-                .apply_watch_update(cluster_id, generation, update)
-        }
-        ResourceWatchPayload::StatefulSets(update) => {
-            resources
-                .statefulsets
-                .apply_watch_update(cluster_id, generation, update)
-        }
-        ResourceWatchPayload::DaemonSets(update) => {
-            resources
-                .daemonsets
-                .apply_watch_update(cluster_id, generation, update)
-        }
-        ResourceWatchPayload::ReplicaSets(update) => {
-            resources
-                .replicasets
-                .apply_watch_update(cluster_id, generation, update)
-        }
-        ResourceWatchPayload::Jobs(update) => {
-            resources
-                .jobs
-                .apply_watch_update(cluster_id, generation, update)
-        }
-        ResourceWatchPayload::CronJobs(update) => {
-            resources
-                .cronjobs
-                .apply_watch_update(cluster_id, generation, update)
-        }
-        ResourceWatchPayload::Pods(update) => {
-            resources
-                .pods
-                .apply_pod_watch_update(cluster_id, generation, update)
-        }
-        ResourceWatchPayload::PodMetrics(metrics) => {
-            resources
-                .pods
-                .apply_pod_metrics_batch(cluster_id, generation, &metrics)
-        }
-        ResourceWatchPayload::Services(update) => {
-            resources
-                .services
-                .apply_watch_update(cluster_id, generation, update)
-        }
+        ResourceWatchPayload::Deployments(update) => resources
+            .deployments
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::StatefulSets(update) => resources
+            .statefulsets
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::DaemonSets(update) => resources
+            .daemonsets
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::ReplicaSets(update) => resources
+            .replicasets
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::Jobs(update) => resources
+            .jobs
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::CronJobs(update) => resources
+            .cronjobs
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::Pods(update) => resources
+            .pods
+            .apply_pod_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::PodMetrics(metrics) => resources
+            .pods
+            .apply_pod_metrics_batch(cluster_id, generation, &metrics),
+        ResourceWatchPayload::Services(update) => resources
+            .services
+            .apply_watch_update(cluster_id, generation, update),
         ResourceWatchPayload::ServiceEndpoints(update) => resources
             .services
             .apply_endpoints_watch_update(cluster_id, generation, update),
-        ResourceWatchPayload::Ingresses(update) => {
-            resources
-                .ingresses
-                .apply_watch_update(cluster_id, generation, update)
-        }
-        ResourceWatchPayload::ConfigMaps(update) => {
-            resources
-                .configmaps
-                .apply_watch_update(cluster_id, generation, update)
-        }
-        ResourceWatchPayload::Secrets(update) => {
-            resources
-                .secrets
-                .apply_watch_update(cluster_id, generation, update)
-        }
+        ResourceWatchPayload::Ingresses(update) => resources
+            .ingresses
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::ConfigMaps(update) => resources
+            .configmaps
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::Secrets(update) => resources
+            .secrets
+            .apply_watch_update(cluster_id, generation, update),
         ResourceWatchPayload::PersistentVolumes(update) => resources
             .persistent_volumes
             .apply_watch_update(cluster_id, generation, update),
@@ -222,20 +202,16 @@ pub fn apply_resource_watch_update(
             .list_views
             .storage_classes
             .apply_watch_update(cluster_id, generation, update),
-        ResourceWatchPayload::Hpas(update) => {
-            resources
-                .list_views
-                .hpas
-                .apply_watch_update(cluster_id, generation, update)
-        }
+        ResourceWatchPayload::Hpas(update) => resources
+            .list_views
+            .hpas
+            .apply_watch_update(cluster_id, generation, update),
         ResourceWatchPayload::NetworkPolicies(update) => resources
             .network_policies
             .apply_watch_update(cluster_id, generation, update),
-        ResourceWatchPayload::PodSecurity(update) => {
-            resources
-                .pod_security
-                .apply_watch_update(cluster_id, generation, update)
-        }
+        ResourceWatchPayload::PodSecurity(update) => resources
+            .pod_security
+            .apply_watch_update(cluster_id, generation, update),
         ResourceWatchPayload::ResourceQuotas { prefix, update } => resources
             .resource_quotas
             .apply_watch_update_prefixed(cluster_id, generation, prefix, update),
@@ -247,16 +223,12 @@ pub fn apply_resource_watch_update(
             .list_views
             .security_overview
             .apply_watch_update_prefixed(cluster_id, generation, prefix, update),
-        ResourceWatchPayload::Nodes(update) => {
-            resources
-                .nodes
-                .apply_watch_update(cluster_id, generation, update)
-        }
-        ResourceWatchPayload::Events(update) => {
-            resources
-                .events
-                .apply_watch_update(cluster_id, generation, update)
-        }
+        ResourceWatchPayload::Nodes(update) => resources
+            .nodes
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::Events(update) => resources
+            .events
+            .apply_watch_update(cluster_id, generation, update),
     };
 
     let visible = kind == WatchResourceKind::Namespaces
@@ -301,7 +273,8 @@ pub fn select_workspace_view_with_tabs(
     if let Some(cmd) = select_workspace_view_with_state(state, sidebar, resources, view) {
         commands.push(cmd);
     }
-    if let Some(sync_cmd) = sync_active_watchers_command(state, resources, tabs, sidebar.active_view)
+    if let Some(sync_cmd) =
+        sync_active_watchers_command(state, resources, tabs, sidebar.active_view)
     {
         commands.push(sync_cmd);
     }
@@ -419,7 +392,8 @@ pub fn handle_tab_shortcut_with_state(
     if let Some(cmd) = load_command_for_active_view(state, resources, active) {
         commands.push(cmd);
     }
-    if let Some(sync_cmd) = sync_active_watchers_command(state, resources, tabs, sidebar.active_view)
+    if let Some(sync_cmd) =
+        sync_active_watchers_command(state, resources, tabs, sidebar.active_view)
     {
         commands.push(sync_cmd);
     }
@@ -530,10 +504,15 @@ pub fn apply_cluster_event_with_workspace(
             generation,
             namespaces: loaded_namespaces,
         } => {
-            let (_applied, pruned) =
+            let (applied, pruned) =
                 resources
                     .namespaces
                     .apply_loaded(&cluster_id, generation, loaded_namespaces);
+            if applied {
+                resources
+                    .namespaces_view
+                    .reconcile_checked_rows(&resources.namespaces.namespaces);
+            }
             for (view_id, pruned_selection) in pruned {
                 commands.push(ClusterBridgeCommand::SaveNamespaceSelection {
                     cluster_id: cluster_id.clone(),
@@ -953,6 +932,7 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::SettingsSaveFailed { .. }
         | ClusterBridgeEvent::WorkloadActionSucceeded { .. }
         | ClusterBridgeEvent::WorkloadActionFailed { .. }
+        | ClusterBridgeEvent::BulkWorkloadActionCompleted { .. }
         | ClusterBridgeEvent::LogTargetsResolved { .. }
         | ClusterBridgeEvent::LogLinesReceived { .. }
         | ClusterBridgeEvent::LogLinesBatch { .. }
@@ -1770,106 +1750,42 @@ pub fn apply_workload_action_event(
                 WorkloadActionKind::Delete => format!("Deleted {kind}"),
             };
             let toast_id = toast.show_success(title, message.clone());
-            let mut refresh_commands = Vec::new();
-            match kind.as_str() {
-                "Deployment" => {
-                    if let Some(cmd) = resources.deployments.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "StatefulSet" => {
-                    if let Some(cmd) = resources.statefulsets.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "DaemonSet" => {
-                    if let Some(cmd) = resources.daemonsets.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "ReplicaSet" => {
-                    if let Some(cmd) = resources.replicasets.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "Pod" => {
-                    if let Some(cmd) = resources.pods.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "CronJob" => {
-                    if let Some(cmd) = resources.cronjobs.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                    if !resources.jobs.jobs.is_empty()
-                        && let Some(cmd) = resources.jobs.begin_refresh()
-                    {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "Job" => {
-                    if let Some(cmd) = resources.jobs.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "Service" => {
-                    if let Some(cmd) = resources.services.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "Ingress" => {
-                    if let Some(cmd) = resources.ingresses.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "ConfigMap" => {
-                    if let Some(cmd) = resources.configmaps.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "Secret" => {
-                    if let Some(cmd) = resources.secrets.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "NetworkPolicy" => {
-                    if let Some(cmd) = resources.network_policies.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "ResourceQuota" | "LimitRange" => {
-                    if let Some(cmd) = resources.resource_quotas.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "Namespace" => {
-                    if let Some(cmd) = resources.namespaces.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "PersistentVolume" => {
-                    if let Some(cmd) = resources.persistent_volumes.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "PersistentVolumeClaim" => {
-                    if let Some(cmd) = resources.persistent_volume_claims.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "Node" => {
-                    if let Some(cmd) = resources.nodes.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                "Event" => {
-                    if let Some(cmd) = resources.events.begin_refresh() {
-                        refresh_commands.push(cmd);
-                    }
-                }
-                _ => {}
-            }
+            let refresh_commands = refresh_commands_for_kind(resources, kind);
             Some((toast_id, ActionToastKind::Success, refresh_commands))
+        }
+        ClusterBridgeEvent::BulkWorkloadActionCompleted {
+            cluster_id,
+            kind,
+            action,
+            succeeded,
+            failed,
+            first_error,
+        } => {
+            if active_cluster_id != Some(cluster_id.as_str()) {
+                return None;
+            }
+            modal.close();
+            clear_checked_rows_for_kind(resources, kind);
+            let (title, message) = crate::state::format_bulk_action_summary(
+                *action,
+                kind,
+                *succeeded,
+                *failed,
+                first_error.as_deref(),
+            );
+            let (toast_id, toast_kind) = if *failed == 0 {
+                (toast.show_success(title, message), ActionToastKind::Success)
+            } else if *succeeded > 0 {
+                (toast.show_warning(title, message), ActionToastKind::Warning)
+            } else {
+                (toast.show_error(title, message), ActionToastKind::Error)
+            };
+            let refresh_commands = if *succeeded > 0 {
+                refresh_commands_for_kind(resources, kind)
+            } else {
+                Vec::new()
+            };
+            Some((toast_id, toast_kind, refresh_commands))
         }
         ClusterBridgeEvent::WorkloadActionFailed {
             cluster_id,
@@ -1896,6 +1812,173 @@ pub fn apply_workload_action_event(
             Some((toast_id, ActionToastKind::Error, Vec::new()))
         }
         _ => None,
+    }
+}
+
+fn refresh_commands_for_kind(
+    resources: &mut WorkspaceResourcesState,
+    kind: &str,
+) -> Vec<ClusterBridgeCommand> {
+    let mut refresh_commands = Vec::new();
+    match kind {
+        "Deployment" => {
+            if let Some(cmd) = resources.deployments.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "StatefulSet" => {
+            if let Some(cmd) = resources.statefulsets.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "DaemonSet" => {
+            if let Some(cmd) = resources.daemonsets.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "ReplicaSet" => {
+            if let Some(cmd) = resources.replicasets.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "Pod" => {
+            if let Some(cmd) = resources.pods.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "CronJob" => {
+            if let Some(cmd) = resources.cronjobs.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+            if !resources.jobs.jobs.is_empty()
+                && let Some(cmd) = resources.jobs.begin_refresh()
+            {
+                refresh_commands.push(cmd);
+            }
+        }
+        "Job" => {
+            if let Some(cmd) = resources.jobs.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "Service" => {
+            if let Some(cmd) = resources.services.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "Ingress" => {
+            if let Some(cmd) = resources.ingresses.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "ConfigMap" => {
+            if let Some(cmd) = resources.configmaps.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "Secret" => {
+            if let Some(cmd) = resources.secrets.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "NetworkPolicy" => {
+            if let Some(cmd) = resources.network_policies.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "PodSecurity" => {
+            if let Some(cmd) = resources.pod_security.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "ResourceQuota" | "LimitRange" => {
+            if let Some(cmd) = resources.resource_quotas.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "AdmissionWebhook" | "ValidatingWebhookConfiguration" | "MutatingWebhookConfiguration" => {
+            if let Some(cmd) = resources.list_views.admission_webhooks.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "HorizontalPodAutoscaler" => {
+            if let Some(cmd) = resources.list_views.hpas.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "StorageClass" => {
+            if let Some(cmd) = resources.list_views.storage_classes.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "Namespace" => {
+            if let Some(cmd) = resources.namespaces.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "PersistentVolume" => {
+            if let Some(cmd) = resources.persistent_volumes.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "PersistentVolumeClaim" => {
+            if let Some(cmd) = resources.persistent_volume_claims.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "Node" => {
+            if let Some(cmd) = resources.nodes.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "Event" => {
+            if let Some(cmd) = resources.events.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        _ => {}
+    }
+    refresh_commands
+}
+
+fn clear_checked_rows_for_kind(resources: &mut WorkspaceResourcesState, kind: &str) {
+    match kind {
+        "Deployment" => resources.deployments.table.clear_checked_rows(),
+        "StatefulSet" => resources.statefulsets.table.clear_checked_rows(),
+        "DaemonSet" => resources.daemonsets.table.clear_checked_rows(),
+        "ReplicaSet" => resources.replicasets.table.clear_checked_rows(),
+        "Pod" => resources.pods.table.clear_checked_rows(),
+        "CronJob" => resources.cronjobs.table.clear_checked_rows(),
+        "Job" => resources.jobs.table.clear_checked_rows(),
+        "Service" => resources.services.table.clear_checked_rows(),
+        "Ingress" => resources.ingresses.table.clear_checked_rows(),
+        "ConfigMap" => resources.configmaps.table.clear_checked_rows(),
+        "Secret" => resources.secrets.table.clear_checked_rows(),
+        "NetworkPolicy" => resources.network_policies.table.clear_checked_rows(),
+        "PodSecurity" => resources.pod_security.table.clear_checked_rows(),
+        "ResourceQuota" | "LimitRange" => resources.resource_quotas.table.clear_checked_rows(),
+        "AdmissionWebhook" | "ValidatingWebhookConfiguration" | "MutatingWebhookConfiguration" => {
+            resources
+                .list_views
+                .admission_webhooks
+                .table
+                .clear_checked_rows()
+        }
+        "HorizontalPodAutoscaler" => resources.list_views.hpas.table.clear_checked_rows(),
+        "StorageClass" => resources
+            .list_views
+            .storage_classes
+            .table
+            .clear_checked_rows(),
+        "Namespace" => resources.namespaces_view.table.clear_checked_rows(),
+        "PersistentVolume" => resources.persistent_volumes.table.clear_checked_rows(),
+        "PersistentVolumeClaim" => resources
+            .persistent_volume_claims
+            .table
+            .clear_checked_rows(),
+        "Node" => resources.nodes.table.clear_checked_rows(),
+        "Event" => resources.events.table.clear_checked_rows(),
+        _ => {}
     }
 }
 
@@ -1976,6 +2059,30 @@ pub fn notification_from_bridge_event(
             format!("Action failed: {kind} {name}"),
             message.clone(),
         )),
+        ClusterBridgeEvent::BulkWorkloadActionCompleted {
+            kind,
+            action,
+            succeeded,
+            failed,
+            first_error,
+            ..
+        } => {
+            let (title, message) = crate::state::format_bulk_action_summary(
+                *action,
+                kind,
+                *succeeded,
+                *failed,
+                first_error.as_deref(),
+            );
+            let severity = if *failed == 0 {
+                NotificationSeverity::Success
+            } else if *succeeded > 0 {
+                NotificationSeverity::Warning
+            } else {
+                NotificationSeverity::Error
+            };
+            Some((severity, title, message))
+        }
         ClusterBridgeEvent::ResourceApplied {
             kind,
             name,
@@ -2504,7 +2611,10 @@ mod tests {
             "app-cfg",
         );
         assert!(cmd2.is_none());
-        assert_eq!(tabs.active_tab(), Some(crate::navigation::WorkspaceTab::Edit(target.clone())));
+        assert_eq!(
+            tabs.active_tab(),
+            Some(crate::navigation::WorkspaceTab::Edit(target.clone()))
+        );
         assert!(edit_tabs.get(&target).expect("entry").session.is_dirty());
     }
 
@@ -2750,7 +2860,7 @@ mod tests {
 
     #[test]
     fn test_open_create_tab_in_state_initializes_locally_without_bridge_load_and_prefills_namespace()
-    {
+     {
         let mut tabs = WorkspaceTabsState::new();
         tabs.activate_cluster("prod");
         let mut edit_tabs = HashMap::new();
@@ -2786,7 +2896,12 @@ mod tests {
         tabs.activate_cluster("prod");
         let mut edit_tabs = HashMap::new();
 
-        for kind in ["Service", "Ingress", "NetworkPolicy", "HorizontalPodAutoscaler"] {
+        for kind in [
+            "Service",
+            "Ingress",
+            "NetworkPolicy",
+            "HorizontalPodAutoscaler",
+        ] {
             assert!(
                 open_create_tab_in_state(&mut tabs, &mut edit_tabs, kind, Some("payments")),
                 "{kind} must open a local Create tab"

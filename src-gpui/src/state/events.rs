@@ -91,6 +91,7 @@ impl EventsState {
             self.data_revision = self.data_revision.wrapping_add(1);
             self.type_filter = EventTypeFilter::All;
             self.table.selected_row_key = None;
+            self.table.clear_checked_rows();
         }
         self.table.loading = self.events.is_empty();
         self.table.refreshing = !self.events.is_empty();
@@ -124,6 +125,7 @@ impl EventsState {
         self.type_filter = EventTypeFilter::All;
         self.error_message = None;
         self.table.selected_row_key = None;
+        self.table.clear_checked_rows();
         self.table.loading = false;
         self.table.refreshing = false;
     }
@@ -140,8 +142,17 @@ impl EventsState {
         self.type_filter = EventTypeFilter::All;
         self.error_message = None;
         self.table.selected_row_key = None;
+        self.table.clear_checked_rows();
         self.table.loading = false;
         self.table.refreshing = false;
+    }
+
+    fn event_table_row_key(ev: &EventInfo) -> String {
+        if !ev.uid.is_empty() {
+            ev.uid.clone()
+        } else {
+            format!("{}/{}/{}", ev.namespace, ev.reason, ev.object_name)
+        }
     }
 
     fn enforce_retention_cap(&mut self) {
@@ -167,6 +178,8 @@ impl EventsState {
             self.status = EventsLoadStatus::Loaded;
             self.events = events;
             self.key_index.rebuild(&self.events);
+            self.table
+                .reconcile_checked_rows(self.events.iter().map(Self::event_table_row_key));
             self.row_cache.clear();
             self.data_revision = self.data_revision.wrapping_add(1);
             self.error_message = None;
@@ -197,6 +210,10 @@ impl EventsState {
             |_, _| {},
         );
         self.enforce_retention_cap();
+        if mutated {
+            self.table
+                .reconcile_checked_rows(self.events.iter().map(Self::event_table_row_key));
+        }
         self.status = EventsLoadStatus::Loaded;
         self.error_message = None;
         self.table.loading = false;

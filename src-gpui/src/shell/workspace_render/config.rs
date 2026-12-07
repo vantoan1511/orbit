@@ -203,6 +203,7 @@ impl OrbitShell {
                     on_row_context_menu,
                     on_refresh,
                     self.namespaced_add_callback(WorkspaceView::ConfigMaps, "ConfigMap", cx),
+                    self.build_bulk_actions_bar(WorkspaceView::ConfigMaps, cx),
                 )
             }
             WorkspaceView::Secrets => {
@@ -382,6 +383,7 @@ impl OrbitShell {
                     on_row_context_menu,
                     on_refresh,
                     self.namespaced_add_callback(WorkspaceView::Secrets, "Secret", cx),
+                    self.build_bulk_actions_bar(WorkspaceView::Secrets, cx),
                 )
             }
             _ => div().into_any_element(),

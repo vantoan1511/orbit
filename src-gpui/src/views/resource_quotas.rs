@@ -30,9 +30,7 @@ pub const RESOURCE_QUOTA_CREATE_KINDS: [(&str, &str); 2] = [
     ("LimitRange", "New LimitRange"),
 ];
 
-pub fn resolve_resource_quota_create_kind(
-    filter: ResourceQuotaKindFilter,
-) -> Option<&'static str> {
+pub fn resolve_resource_quota_create_kind(filter: ResourceQuotaKindFilter) -> Option<&'static str> {
     match filter {
         ResourceQuotaKindFilter::All => None,
         ResourceQuotaKindFilter::ResourceQuota => Some("ResourceQuota"),
@@ -340,9 +338,10 @@ pub fn render_resource_quotas_view(
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_quick_yaml: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_context_menu: impl 'static
-        + Fn(SharedString, &PolicyInfo, &MouseDownEvent, &mut Window, &mut App),
+    + Fn(SharedString, &PolicyInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::AddMenuCallback>,
+    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
 ) -> AnyElement {
     let columns = resource_quota_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::ResourceQuotas);
@@ -374,13 +373,12 @@ pub fn render_resource_quotas_view(
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
     let on_kind_filter_rc: KindFilterCallback = Rc::new(on_kind_filter);
 
-    let count_label = if ns_filter.is_all_namespaces()
-        && state.kind_filter == ResourceQuotaKindFilter::All
-    {
-        format!("{total_count} resource policies")
-    } else {
-        format!("{visible_count} of {total_count} resource policies")
-    };
+    let count_label =
+        if ns_filter.is_all_namespaces() && state.kind_filter == ResourceQuotaKindFilter::All {
+            format!("{total_count} resource policies")
+        } else {
+            format!("{visible_count} of {total_count} resource policies")
+        };
 
     let kind_chips = div().flex().items_center().gap_1p5().children(
         ResourceQuotaKindFilter::ALL_OPTIONS.into_iter().map(|opt| {
@@ -507,7 +505,8 @@ pub fn render_resource_quotas_view(
                 if let Some(policy) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, policy, event, window, cx);
                 }
-            });
+            })
+            .bulk_actions(bulk_actions);
 
             render_data_table(
                 "resource-quotas-table",
@@ -728,14 +727,13 @@ mod tests {
         };
 
         // All excludes NetworkPolicy decoy
-        let all = filter_and_sort_resource_policies(
-            &policies,
-            &ns,
-            ResourceQuotaKindFilter::All,
-            None,
-        );
+        let all =
+            filter_and_sort_resource_policies(&policies, &ns, ResourceQuotaKindFilter::All, None);
         let names: Vec<&str> = all.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, vec!["compute-quota", "default-limits", "empty-limits"]);
+        assert_eq!(
+            names,
+            vec!["compute-quota", "default-limits", "empty-limits"]
+        );
 
         // Kind filter: ResourceQuota
         let only_rq = filter_and_sort_resource_policies(

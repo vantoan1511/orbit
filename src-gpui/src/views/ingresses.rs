@@ -341,9 +341,11 @@ pub fn render_ingresses_view(
     on_sort: impl 'static + Fn(SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_quick_yaml: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
-    on_row_context_menu: impl 'static + Fn(SharedString, &IngressInfo, &MouseDownEvent, &mut Window, &mut App),
+    on_row_context_menu: impl 'static
+    + Fn(SharedString, &IngressInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
+    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
 ) -> AnyElement {
     let columns = ingress_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Ingresses);
@@ -434,7 +436,8 @@ pub fn render_ingresses_view(
                 if let Some(ing) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, ing, event, window, cx);
                 }
-            });
+            })
+            .bulk_actions(bulk_actions);
 
             render_data_table(
                 "ingresses-table",
@@ -650,7 +653,9 @@ pub fn render_ingress_drawer_rules(ing: &IngressInfo, theme: &OrbitTheme) -> Any
                     .w_full()
                     .px_2p5()
                     .py_2()
-                    .when(idx > 0, |el| el.border_t_1().border_color(theme.border.default))
+                    .when(idx > 0, |el| {
+                        el.border_t_1().border_color(theme.border.default)
+                    })
                     .flex()
                     .items_center()
                     .gap_3()

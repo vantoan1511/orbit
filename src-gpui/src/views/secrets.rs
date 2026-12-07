@@ -305,6 +305,7 @@ pub fn render_secrets_view(
     + Fn(SharedString, &SecretInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
+    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
 ) -> AnyElement {
     let columns = secret_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Secrets);
@@ -395,7 +396,8 @@ pub fn render_secrets_view(
                 if let Some(sec) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, sec, event, window, cx);
                 }
-            });
+            })
+            .bulk_actions(bulk_actions);
 
             render_data_table(
                 "secrets-table",

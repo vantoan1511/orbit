@@ -63,7 +63,11 @@ fn compare_persistent_volumes_by_col(
     b: &PersistentVolumeInfo,
     col_id: &str,
 ) -> Ordering {
-    let tie_break = || a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase());
+    let tie_break = || {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    };
 
     match col_id {
         "name" => tie_break(),
@@ -286,13 +290,19 @@ pub fn render_persistent_volumes_view(
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_quick_yaml: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_context_menu: impl 'static
-        + Fn(SharedString, &PersistentVolumeInfo, &MouseDownEvent, &mut Window, &mut App),
+    + Fn(
+        SharedString,
+        &PersistentVolumeInfo,
+        &MouseDownEvent,
+        &mut Window,
+        &mut App,
+    ),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
+    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
 ) -> AnyElement {
     let columns = persistent_volume_columns();
-    let cache_key =
-        crate::state::RowCacheKey::from_table(state.data_revision, 0, &state.table, 0);
+    let cache_key = crate::state::RowCacheKey::from_table(state.data_revision, 0, &state.table, 0);
     let sorted_rows = state.row_cache.get_or_compute(cache_key, || {
         sort_persistent_volumes(&state.persistent_volumes, state.table.sort.as_ref())
             .into_iter()
@@ -371,7 +381,8 @@ pub fn render_persistent_volumes_view(
                 if let Some(pv) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, pv, event, window, cx);
                 }
-            });
+            })
+            .bulk_actions(bulk_actions);
 
             render_data_table(
                 "persistent-volumes-table",
@@ -835,9 +846,7 @@ mod tests {
         let delete_item = entries
             .iter()
             .find_map(|e| match e {
-                ContextMenuEntry::Item(item)
-                    if item.id.as_ref() == "delete-persistent-volume" =>
-                {
+                ContextMenuEntry::Item(item) if item.id.as_ref() == "delete-persistent-volume" => {
                     Some(item)
                 }
                 _ => None,

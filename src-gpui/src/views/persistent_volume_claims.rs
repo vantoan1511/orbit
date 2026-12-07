@@ -337,9 +337,16 @@ pub fn render_persistent_volume_claims_view(
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_quick_yaml: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_context_menu: impl 'static
-        + Fn(SharedString, &PersistentVolumeClaimInfo, &MouseDownEvent, &mut Window, &mut App),
+    + Fn(
+        SharedString,
+        &PersistentVolumeClaimInfo,
+        &MouseDownEvent,
+        &mut Window,
+        &mut App,
+    ),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
+    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
 ) -> AnyElement {
     let columns = persistent_volume_claim_columns();
     let ns_filter =
@@ -440,7 +447,8 @@ pub fn render_persistent_volume_claims_view(
                 if let Some(pvc) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, pvc, event, window, cx);
                 }
-            });
+            })
+            .bulk_actions(bulk_actions);
 
             render_data_table(
                 "persistent-volume-claims-table",

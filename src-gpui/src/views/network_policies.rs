@@ -287,9 +287,10 @@ pub fn render_network_policies_view(
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_quick_yaml: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_context_menu: impl 'static
-        + Fn(SharedString, &PolicyInfo, &MouseDownEvent, &mut Window, &mut App),
+    + Fn(SharedString, &PolicyInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
+    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
 ) -> AnyElement {
     let columns = network_policy_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::NetworkPolicies);
@@ -392,7 +393,8 @@ pub fn render_network_policies_view(
                 if let Some(policy) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, policy, event, window, cx);
                 }
-            });
+            })
+            .bulk_actions(bulk_actions);
 
             render_data_table(
                 "network-policies-table",
@@ -468,7 +470,11 @@ pub fn render_network_policy_drawer_overview(
                     .child(policy.rules.trim_end().to_string()),
             )
             .into_any_element();
-        Some(render_drawer_section("RULES SPEC (YAML)", rules_block, theme))
+        Some(render_drawer_section(
+            "RULES SPEC (YAML)",
+            rules_block,
+            theme,
+        ))
     };
 
     div()
@@ -570,7 +576,7 @@ mod tests {
 
     #[test]
     fn test_filter_and_sort_network_policies_filters_non_network_policies_and_respects_namespace_filter()
-    {
+     {
         let policies = vec![
             sample_policy(
                 "zeta-deny",
@@ -626,7 +632,8 @@ mod tests {
         assert_eq!(all_names, vec!["alpha-allow", "beta-egress", "zeta-deny"]);
 
         // Single namespace filter
-        ns_filter.toggle_namespace_for_view(crate::navigation::WorkspaceView::NetworkPolicies, "prod");
+        ns_filter
+            .toggle_namespace_for_view(crate::navigation::WorkspaceView::NetworkPolicies, "prod");
         let prod_only = filter_and_sort_network_policies(&policies, &ns_filter, None);
         let prod_names: Vec<&str> = prod_only.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(prod_names, vec!["beta-egress", "zeta-deny"]);
@@ -940,6 +947,9 @@ mod tests {
             }
             _ => None,
         });
-        assert!(delete_item.is_some_and(|item| item.danger && !item.disabled && item.on_select.is_some()));
+        assert!(
+            delete_item
+                .is_some_and(|item| item.danger && !item.disabled && item.on_select.is_some())
+        );
     }
 }

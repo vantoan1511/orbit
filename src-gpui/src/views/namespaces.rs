@@ -61,7 +61,11 @@ pub fn namespace_columns() -> Vec<TableColumn> {
 }
 
 fn compare_namespaces_by_col(a: &NamespaceInfo, b: &NamespaceInfo, col_id: &str) -> Ordering {
-    let tie_break = || a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase());
+    let tie_break = || {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    };
 
     match col_id {
         "name" => tie_break(),
@@ -183,7 +187,11 @@ fn render_namespace_cell(
                             .map(|entry| render_label_chip(entry, false, theme)),
                     )
                     .when(summary.extra > 0, |el| {
-                        el.child(render_label_chip(format!("+{}", summary.extra), true, theme))
+                        el.child(render_label_chip(
+                            format!("+{}", summary.extra),
+                            true,
+                            theme,
+                        ))
                     })
                     .into_any_element()
             }
@@ -253,9 +261,10 @@ pub fn render_namespaces_view(
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_quick_yaml: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_context_menu: impl 'static
-        + Fn(SharedString, &NamespaceInfo, &MouseDownEvent, &mut Window, &mut App),
+    + Fn(SharedString, &NamespaceInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
+    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
 ) -> AnyElement {
     let columns = namespace_columns();
     let cache_key =
@@ -333,7 +342,8 @@ pub fn render_namespaces_view(
                 if let Some(ns) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, ns, event, window, cx);
                 }
-            });
+            })
+            .bulk_actions(bulk_actions);
 
             render_data_table(
                 "namespaces-table",
@@ -346,11 +356,12 @@ pub fn render_namespaces_view(
         }
     };
 
-    let visible_error_banner = if namespaces_presentation_mode(state) == NamespacesPresentationMode::Table {
-        error_banner
-    } else {
-        None
-    };
+    let visible_error_banner =
+        if namespaces_presentation_mode(state) == NamespacesPresentationMode::Table {
+            error_banner
+        } else {
+            None
+        };
 
     render_resource_table_layout(header, None, visible_error_banner, body)
 }
@@ -397,7 +408,9 @@ pub fn render_namespace_drawer_overview(ns: &NamespaceInfo, theme: &OrbitTheme) 
         .flex()
         .flex_col()
         .gap_4()
-        .child(crate::views::render_drawer_section("SUMMARY", summary, theme))
+        .child(crate::views::render_drawer_section(
+            "SUMMARY", summary, theme,
+        ))
         .child(crate::views::render_drawer_kv_badges(
             "LABELS",
             &ns.labels,
@@ -452,7 +465,10 @@ mod tests {
         let ids: Vec<&str> = cols.iter().map(|c| c.id.as_ref()).collect();
         assert_eq!(ids, vec!["name", "status", "system", "labels", "age"]);
 
-        let age_col = cols.iter().find(|c| c.id.as_ref() == "age").expect("age col");
+        let age_col = cols
+            .iter()
+            .find(|c| c.id.as_ref() == "age")
+            .expect("age col");
         assert_eq!(age_col.align, ColumnAlign::Right);
         assert!(age_col.monospace);
     }

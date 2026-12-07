@@ -393,6 +393,7 @@ pub struct NamespacesViewState {
 impl NamespacesViewState {
     pub fn reset_for_cluster(&mut self) {
         self.table.selected_row_key = None;
+        self.table.clear_checked_rows();
         self.table.loading = false;
         self.table.refreshing = false;
         self.row_cache.clear();
@@ -400,8 +401,14 @@ impl NamespacesViewState {
 
     pub fn reset_for_disconnected(&mut self) {
         self.table.selected_row_key = None;
+        self.table.clear_checked_rows();
         self.table.loading = false;
         self.table.refreshing = false;
         self.row_cache.clear();
+    }
+
+    pub fn reconcile_checked_rows(&mut self, namespaces: &[NamespaceInfo]) -> bool {
+        self.table
+            .reconcile_checked_rows(namespaces.iter().map(|ns| ns.name.as_str()))
     }
 }

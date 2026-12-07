@@ -4295,8 +4295,14 @@ fn test_sidebar_badge_count_returns_some_only_when_connected_and_loaded() {
     }
 
     resources.pods.status = PodsLoadStatus::Loaded;
-    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Pods, true), Some(0));
-    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Pods, false), None);
+    assert_eq!(
+        resources.sidebar_badge_count(WorkspaceView::Pods, true),
+        Some(0)
+    );
+    assert_eq!(
+        resources.sidebar_badge_count(WorkspaceView::Pods, false),
+        None
+    );
 
     resources.deployments.status = DeploymentsLoadStatus::Loaded;
     resources
@@ -4332,22 +4338,46 @@ fn test_sidebar_badge_count_returns_some_only_when_connected_and_loaded() {
         .hpas
         .push(sample_hpa("api-hpa", "default"));
     resources.resource_quotas.status = ResourceQuotasLoadStatus::Loaded;
-    resources.resource_quotas.policies.push(sample_resource_quota_policy(
-        "mem-quota",
-        "default",
-        "ResourceQuota",
-    ));
-    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Services, true), Some(0));
-    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Nodes, true), Some(1));
-    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Events, true), Some(1));
-    assert_eq!(resources.sidebar_badge_count(WorkspaceView::ConfigMaps, true), Some(0));
-    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Secrets, true), Some(0));
-    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Hpas, true), Some(1));
+    resources
+        .resource_quotas
+        .policies
+        .push(sample_resource_quota_policy(
+            "mem-quota",
+            "default",
+            "ResourceQuota",
+        ));
+    assert_eq!(
+        resources.sidebar_badge_count(WorkspaceView::Services, true),
+        Some(0)
+    );
+    assert_eq!(
+        resources.sidebar_badge_count(WorkspaceView::Nodes, true),
+        Some(1)
+    );
+    assert_eq!(
+        resources.sidebar_badge_count(WorkspaceView::Events, true),
+        Some(1)
+    );
+    assert_eq!(
+        resources.sidebar_badge_count(WorkspaceView::ConfigMaps, true),
+        Some(0)
+    );
+    assert_eq!(
+        resources.sidebar_badge_count(WorkspaceView::Secrets, true),
+        Some(0)
+    );
+    assert_eq!(
+        resources.sidebar_badge_count(WorkspaceView::Hpas, true),
+        Some(1)
+    );
     assert_eq!(
         resources.sidebar_badge_count(WorkspaceView::ResourceQuotas, true),
         Some(1)
     );
-    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Nodes, false), None);
+    assert_eq!(
+        resources.sidebar_badge_count(WorkspaceView::Nodes, false),
+        None
+    );
 
     for non_countable in [
         WorkspaceView::Overview,
@@ -4357,4 +4387,62 @@ fn test_sidebar_badge_count_returns_some_only_when_connected_and_loaded() {
     ] {
         assert_eq!(resources.sidebar_badge_count(non_countable, true), None);
     }
+}
+
+#[test]
+fn test_resource_state_clears_checked_rows_on_cluster_reset_and_prunes_on_reload() {
+    let mut deployments = DeploymentsState::new();
+    let _ = deployments.begin_load_for_cluster("cluster-a");
+    deployments.table.set_row_checked("default/web", true);
+    deployments.table.set_row_checked("default/gone", true);
+
+    let generation = deployments.generation;
+    assert!(deployments.apply_loaded(
+        "cluster-a",
+        generation,
+        vec![sample_deployment("web", "default")],
+    ));
+    assert_eq!(deployments.table.checked_row_count(), 1);
+    assert!(deployments.table.is_row_checked("default/web"));
+    assert!(!deployments.table.is_row_checked("default/gone"));
+
+    // Watch delete also prunes checked row
+    let watch_gen = deployments.watch_generation;
+    assert!(deployments.apply_watch_update(
+        "cluster-a",
+        watch_gen,
+        WatchUpdate::Delta(vec![orbit_core::kubernetes::watchers::WatchItem {
+            action: WatchAction::Deleted,
+            key: "default/web".to_string(),
+            item: sample_deployment("web", "default"),
+        }]),
+    ));
+    assert_eq!(deployments.table.checked_row_count(), 0);
+
+    // Cluster reset and disconnect clear checked rows across state types
+    deployments.table.set_row_checked("default/web", true);
+    deployments.reset_for_cluster("cluster-b");
+    assert_eq!(deployments.table.checked_row_count(), 0);
+
+    let mut services = ServicesState::new();
+    services.table.set_row_checked("default/api", true);
+    services.reset_for_cluster("cluster-b");
+    assert_eq!(services.table.checked_row_count(), 0);
+
+    let mut events = EventsState::new();
+    events.table.set_row_checked("uid-1", true);
+    events.reset_for_disconnected();
+    assert_eq!(events.table.checked_row_count(), 0);
+
+    let mut quotas = ResourceQuotasState::default();
+    quotas
+        .table
+        .set_row_checked("ResourceQuota/default/q1", true);
+    quotas.reset_for_cluster("cluster-b");
+    assert_eq!(quotas.table.checked_row_count(), 0);
+
+    let mut ns_view = NamespacesViewState::default();
+    ns_view.table.set_row_checked("default", true);
+    ns_view.reset_for_cluster();
+    assert_eq!(ns_view.table.checked_row_count(), 0);
 }

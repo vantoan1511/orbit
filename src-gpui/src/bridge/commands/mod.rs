@@ -6,7 +6,7 @@ use tokio::sync::{RwLock, mpsc};
 use super::*;
 use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
 
-mod actions;
+pub(crate) mod actions;
 mod cluster;
 mod editing;
 mod loaders_resources;
@@ -85,7 +85,8 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::RestartWorkload { .. }
         | ClusterBridgeCommand::RestartPod { .. }
         | ClusterBridgeCommand::TriggerCronJob { .. }
-        | ClusterBridgeCommand::DeleteResource { .. }) => {
+        | ClusterBridgeCommand::DeleteResource { .. }
+        | ClusterBridgeCommand::ExecuteBulkWorkloadAction { .. }) => {
             let _ = actions::handle(cmd, manager, event_tx, tracker).await;
         }
         cmd @ (ClusterBridgeCommand::StartLogStream { .. }

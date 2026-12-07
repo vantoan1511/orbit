@@ -334,6 +334,7 @@ impl OrbitShell {
                     on_row_context_menu,
                     on_refresh,
                     self.cluster_add_callback("Namespace", cx),
+                    self.build_bulk_actions_bar(WorkspaceView::Namespaces, cx),
                 )
             }
             WorkspaceView::Nodes => {

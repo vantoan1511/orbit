@@ -433,6 +433,7 @@ impl OrbitShell {
                         "NetworkPolicy",
                         cx,
                     ),
+                    self.build_bulk_actions_bar(WorkspaceView::NetworkPolicies, cx),
                 )
             }
             _ => div().into_any_element(),

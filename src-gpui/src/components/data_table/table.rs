@@ -40,14 +40,27 @@ where
     callbacks = callbacks.on_page_change(move |first, size, window, cx| {
         (enh.on_page_change)(first, size, window, cx);
     });
-    let toolbar = render_table_toolbar(
-        table_id.as_ref(),
-        search_placeholder,
-        filter_groups,
-        state,
-        theme,
-        enh.toolbar,
-    );
+    let cb_bulk = callbacks.bulk_actions.take();
+    let bulk_cfg = enh.bulk_actions.or(cb_bulk);
+    let toolbar = if should_show_bulk_actions_toolbar(state, bulk_cfg.is_some())
+        && let Some(bulk_cfg) = bulk_cfg
+    {
+        render_bulk_actions_toolbar(
+            table_id.as_ref(),
+            state.checked_row_count(),
+            bulk_cfg,
+            theme,
+        )
+    } else {
+        render_table_toolbar(
+            table_id.as_ref(),
+            search_placeholder,
+            filter_groups,
+            state,
+            theme,
+            enh.toolbar,
+        )
+    };
     let table = render_data_table(
         table_id.clone(),
         columns,
@@ -183,13 +196,26 @@ pub fn render_data_table<K, C>(
     row_count: usize,
     state: &DataTableState,
     theme: &OrbitTheme,
-    callbacks: DataTableCallbacks<K, C>,
+    mut callbacks: DataTableCallbacks<K, C>,
 ) -> AnyElement
 where
     K: 'static + Fn(usize) -> String,
     C: 'static + Fn(usize, &TableColumn, &OrbitTheme) -> AnyElement,
 {
     let table_id_str = table_id.into();
+    let bulk_cfg = callbacks.bulk_actions.take();
+    let bulk_toolbar = if should_show_bulk_actions_toolbar(state, bulk_cfg.is_some()) {
+        bulk_cfg.map(|cfg| {
+            render_bulk_actions_toolbar(
+                table_id_str.as_ref(),
+                state.checked_row_count(),
+                cfg,
+                theme,
+            )
+        })
+    } else {
+        None
+    };
     let visible_cols = state.resolved_visible_columns(columns);
     let fallback_cols = state.resolved_fallback_columns(columns);
 
@@ -570,7 +596,7 @@ where
     });
 
     let refreshing_bar_id = SharedString::from(format!("{table_id_str}-refreshing-bar"));
-    div()
+    let table_el = div()
         .id(table_id_str)
         .relative()
         .bg(surface.background)
@@ -597,5 +623,19 @@ where
         .when_some(header, |el, header| el.child(header))
         .child(body)
         .when_some(paginator, |el, paginator| el.child(paginator))
-        .into_any_element()
+        .into_any_element();
+
+    if let Some(bulk_toolbar) = bulk_toolbar {
+        div()
+            .flex_1()
+            .w_full()
+            .min_h(px(0.0))
+            .flex()
+            .flex_col()
+            .child(bulk_toolbar)
+            .child(table_el)
+            .into_any_element()
+    } else {
+        table_el
+    }
 }

@@ -270,10 +270,10 @@ pub fn render_admission_webhooks_view(
     + Fn(SharedString, &PolicyInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::AddMenuCallback>,
+    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
 ) -> AnyElement {
     let columns = admission_webhook_columns();
-    let cache_key =
-        crate::state::RowCacheKey::from_table(state.data_revision, 0, &state.table, 0);
+    let cache_key = crate::state::RowCacheKey::from_table(state.data_revision, 0, &state.table, 0);
     let filtered_rows = state.row_cache.get_or_compute(cache_key, || {
         filter_and_sort_admission_webhooks(&state.policies, state.table.sort.as_ref())
             .into_iter()
@@ -352,7 +352,8 @@ pub fn render_admission_webhooks_view(
                 if let Some(policy) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, policy, event, window, cx);
                 }
-            });
+            })
+            .bulk_actions(bulk_actions);
 
             render_data_table(
                 "admission-webhooks-table",
