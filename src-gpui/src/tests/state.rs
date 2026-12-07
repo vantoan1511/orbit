@@ -4277,3 +4277,86 @@ fn services_state_applies_cached_endpoints_when_endpoints_arrive_before_services
     assert_eq!(state.services[0].endpoints, "2 ready");
     assert_eq!(state.services[0].endpoints_list.len(), 2);
 }
+
+#[test]
+fn test_sidebar_badge_count_returns_some_only_when_connected_and_loaded() {
+    let mut resources = WorkspaceResourcesState::default();
+
+    for view in WorkspaceView::ALL {
+        assert_eq!(
+            resources.sidebar_badge_count(view, true),
+            None,
+            "{view:?} must be None before load"
+        );
+        assert_eq!(
+            resources.sidebar_badge_count(view, false),
+            None,
+            "{view:?} must be None when disconnected"
+        );
+    }
+
+    resources.pods.status = PodsLoadStatus::Loaded;
+    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Pods, true), Some(0));
+    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Pods, false), None);
+
+    resources.deployments.status = DeploymentsLoadStatus::Loaded;
+    resources
+        .deployments
+        .deployments
+        .push(sample_deployment("api", "default"));
+    assert_eq!(
+        resources.sidebar_badge_count(WorkspaceView::Deployments, true),
+        Some(1)
+    );
+    assert_eq!(
+        resources.sidebar_badge_count(WorkspaceView::Deployments, false),
+        None
+    );
+
+    resources.services.status = ServicesLoadStatus::Loaded;
+    resources.nodes.status = NodesLoadStatus::Loaded;
+    resources
+        .nodes
+        .nodes
+        .push(sample_node("node-1", "Ready", false));
+    resources.events.status = EventsLoadStatus::Loaded;
+    resources
+        .events
+        .events
+        .push(sample_event("ev-1", "Normal", "Scheduled", "default"));
+    resources.configmaps.status = ConfigMapsLoadStatus::Loaded;
+    resources.secrets.status = SecretsLoadStatus::Loaded;
+    resources.list_views.hpas.status = HpasLoadStatus::Loaded;
+    resources
+        .list_views
+        .hpas
+        .hpas
+        .push(sample_hpa("api-hpa", "default"));
+    resources.resource_quotas.status = ResourceQuotasLoadStatus::Loaded;
+    resources.resource_quotas.policies.push(sample_resource_quota_policy(
+        "mem-quota",
+        "default",
+        "ResourceQuota",
+    ));
+    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Services, true), Some(0));
+    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Nodes, true), Some(1));
+    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Events, true), Some(1));
+    assert_eq!(resources.sidebar_badge_count(WorkspaceView::ConfigMaps, true), Some(0));
+    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Secrets, true), Some(0));
+    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Hpas, true), Some(1));
+    assert_eq!(
+        resources.sidebar_badge_count(WorkspaceView::ResourceQuotas, true),
+        Some(1)
+    );
+    assert_eq!(resources.sidebar_badge_count(WorkspaceView::Nodes, false), None);
+
+    for non_countable in [
+        WorkspaceView::Overview,
+        WorkspaceView::WorkloadsOverview,
+        WorkspaceView::StorageOverview,
+        WorkspaceView::SecurityOverview,
+        WorkspaceView::Settings,
+    ] {
+        assert_eq!(resources.sidebar_badge_count(non_countable, true), None);
+    }
+}
