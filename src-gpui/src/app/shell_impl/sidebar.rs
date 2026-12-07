@@ -1,10 +1,9 @@
 use gpui::{
-    AnyElement, Context, CursorStyle, FontWeight, MouseButton, SharedString,
+    Anchor, AnyElement, Context, CursorStyle, FontWeight, MouseButton, SharedString,
     assets::IconName,
     component::{
-        ActiveTheme as _, Icon, Selectable as _, Side, Sizable as _,
+        ActiveTheme as _, Icon, Side,
         badge::Badge,
-        button::{Button, ButtonVariants as _},
         h_flex,
         menu::{DropdownMenu as _, PopupMenuItem},
         sidebar::{
@@ -19,7 +18,7 @@ use gpui::{
 };
 
 use super::super::*;
-use crate::components::{ActiveShellDrawer, notifications_tooltip};
+use crate::components::ActiveShellDrawer;
 use crate::icons::{theme_mode_kit_icon, theme_mode_tooltip};
 use crate::navigation::{SidebarCategory, WorkspaceView};
 use crate::state::ClusterConnectionState;
@@ -360,94 +359,126 @@ impl OrbitShell {
         item
     }
 
-    fn render_sidebar_footer(&self, is_collapsed: bool, cx: &mut Context<Self>) -> SidebarFooter {
+    fn render_sidebar_footer(&self, is_collapsed: bool, cx: &mut Context<Self>) -> AnyElement {
         let orbit_theme = OrbitTheme::get(cx).clone();
-        let is_settings = self.sidebar.active_view == WorkspaceView::Settings;
         let unread = self.notifications.unread_count();
-        let is_notifications_open = self.active_shell_drawer == ActiveShellDrawer::Notifications;
-        let is_profile_open = self.active_shell_drawer == ActiveShellDrawer::UserProfile;
-        let theme_tooltip = theme_mode_tooltip(orbit_theme.mode, orbit_theme.is_dark);
-        let notif_tooltip = notifications_tooltip(unread);
+        let theme_label = theme_mode_tooltip(orbit_theme.mode, orbit_theme.is_dark);
+        let theme_icon = theme_mode_kit_icon(orbit_theme.mode);
+        let notifications_label = if unread > 0 {
+            format!("Notifications ({unread})")
+        } else {
+            "Notifications".to_string()
+        };
+        let profile_label = self
+            .state
+            .active_profile
+            .as_ref()
+            .and_then(|p| p.user_name.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("User Profile")
+            .to_string();
 
-        let settings_btn = Button::new("sidebar-settings-btn")
-            .ghost()
-            .small()
-            .selected(is_settings)
-            .icon(IconName::Settings)
-            .tooltip("Settings")
-            .on_click(cx.listener(|this, _event, _window, cx| {
-                this.select_workspace_view(WorkspaceView::Settings, cx);
-            }));
-
-        let theme_btn = Button::new("sidebar-theme-toggle-btn")
-            .ghost()
-            .small()
-            .icon(theme_mode_kit_icon(orbit_theme.mode))
-            .tooltip(theme_tooltip)
-            .on_click(cx.listener(|this, _event, window, cx| {
-                let next_mode = OrbitTheme::get(cx).mode.next();
-                this.select_theme_mode(next_mode, window, cx);
-            }));
-
-        let notifications_btn = Button::new("sidebar-notifications-btn")
-            .ghost()
-            .small()
-            .selected(is_notifications_open)
-            .icon(IconName::Bell)
-            .tooltip(notif_tooltip)
-            .on_click(cx.listener(|this, _event, _window, cx| {
-                this.active_shell_drawer
-                    .toggle(ActiveShellDrawer::Notifications);
-                cx.notify();
-            }));
-
-        let notifications_el: AnyElement = if unread > 0 {
+        let avatar_icon: AnyElement = if unread > 0 {
             Badge::new()
                 .dot()
-                .child(notifications_btn)
+                .child(Icon::new(IconName::CircleUser))
                 .into_any_element()
         } else {
-            notifications_btn.into_any_element()
+            Icon::new(IconName::CircleUser).into_any_element()
         };
 
-        let profile_btn = Button::new("sidebar-profile-btn")
-            .ghost()
-            .small()
-            .selected(is_profile_open)
-            .icon(IconName::User)
-            .tooltip("User Profile")
-            .on_click(cx.listener(|this, _event, _window, cx| {
-                this.active_shell_drawer
-                    .toggle(ActiveShellDrawer::UserProfile);
-                cx.notify();
-            }));
+        let entity = cx.entity().clone();
+        let mut footer = SidebarFooter::new().items_center();
 
-        let github_btn = Button::new("sidebar-github-btn")
-            .ghost()
-            .small()
-            .icon(IconName::GitBranch)
-            .tooltip("GitHub Repository")
-            .on_click(|_event, _window, cx| {
-                cx.open_url(ORBIT_GITHUB_REPO_URL);
-            });
-
-        let container = if is_collapsed {
-            v_flex().items_center()
+        if is_collapsed {
+            footer = footer.justify_center().child(avatar_icon);
         } else {
-            h_flex().items_center().justify_between()
-        };
+            footer = footer
+                .justify_between()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .flex_1()
+                        .min_w_0()
+                        .child(avatar_icon)
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().sidebar_foreground)
+                                .truncate()
+                                .child(profile_label),
+                        ),
+                )
+                .child(Icon::new(IconName::ChevronsUpDown).text_color(cx.theme().muted_foreground));
+        }
 
-        let controls = container
-            .gap_1()
-            .w_full()
-            .when(ORBIT_SHELL_CHROME.show_activity_settings_btn, |el| {
-                el.child(settings_btn)
+        footer
+            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |mut menu, _window, _cx| {
+                let profile_entity = entity.clone();
+                let notifications_entity = entity.clone();
+                let settings_entity = entity.clone();
+                let theme_entity = entity.clone();
+
+                menu = menu
+                    .item(
+                        PopupMenuItem::new("User Profile")
+                            .icon(IconName::CircleUser)
+                            .on_click(move |_, _window, cx| {
+                                profile_entity.update(cx, |shell, cx| {
+                                    shell
+                                        .active_shell_drawer
+                                        .toggle(ActiveShellDrawer::UserProfile);
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(SharedString::from(notifications_label.clone()))
+                            .icon(IconName::Bell)
+                            .on_click(move |_, _window, cx| {
+                                notifications_entity.update(cx, |shell, cx| {
+                                    shell
+                                        .active_shell_drawer
+                                        .toggle(ActiveShellDrawer::Notifications);
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .separator();
+
+                if ORBIT_SHELL_CHROME.show_activity_settings_btn {
+                    menu = menu.item(
+                        PopupMenuItem::new("Settings")
+                            .icon(IconName::Settings)
+                            .on_click(move |_, _window, cx| {
+                                settings_entity.update(cx, |shell, cx| {
+                                    shell.select_workspace_view(WorkspaceView::Settings, cx);
+                                });
+                            }),
+                    );
+                }
+
+                menu.item(
+                    PopupMenuItem::new(SharedString::from(theme_label.clone()))
+                        .icon(theme_icon)
+                        .on_click(move |_, window, cx| {
+                            theme_entity.update(cx, |shell, cx| {
+                                let next_mode = OrbitTheme::get(cx).mode.next();
+                                shell.select_theme_mode(next_mode, window, cx);
+                            });
+                        }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new("GitHub Repository")
+                        .icon(IconName::GitBranch)
+                        .on_click(|_, _window, cx| {
+                            cx.open_url(ORBIT_GITHUB_REPO_URL);
+                        }),
+                )
             })
-            .child(theme_btn)
-            .child(notifications_el)
-            .child(profile_btn)
-            .child(github_btn);
-
-        SidebarFooter::new().child(controls)
+            .into_any_element()
     }
 }
