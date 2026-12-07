@@ -857,7 +857,7 @@ fn test_footer_omits_sidebar_width_debug_and_preserves_cluster_status() {
     assert!(!sidebar.is_collapsed);
 
     sidebar.begin_resize();
-    sidebar.update_resize_from_window_x(ACTIVITY_BAR_WIDTH + 300.0);
+    sidebar.update_resize_from_window_x(300.0);
     sidebar.end_resize();
     assert!(!sidebar.is_collapsed);
     assert_eq!(sidebar.panel_width, 300.0);
@@ -9786,4 +9786,48 @@ fn test_deferred_bridge_channels_buffer_commands_before_thread_spawn() {
         .try_recv()
         .expect("buffered command must be available for deferred worker");
     assert!(matches!(received, ClusterBridgeCommand::LoadContexts));
+}
+
+#[gpui::test]
+fn test_gpui_sidebar_renders_groups_badges_and_toggles_collapse(cx: &mut gpui::TestAppContext) {
+    let mut config = OrbitConfig::default();
+    config.update_theme_mode("dark");
+
+    cx.update(|cx| {
+        gpui::init(cx);
+        assert!(crate::icons::register_lucide_font(cx).is_ok());
+    });
+
+    let config_for_window = config.clone();
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+        apply_theme(resolved_theme, window, cx);
+        OrbitShell::new_for_test(&config_for_window, window, cx)
+    });
+
+    cx.refresh().expect("initial expanded dark render");
+
+    cx.update(|window, cx| {
+        view.update(cx, |shell, cx| {
+            assert!(!shell.sidebar.is_collapsed);
+            shell.select_workspace_view(WorkspaceView::Pods, cx);
+            assert_eq!(shell.sidebar.active_view, WorkspaceView::Pods);
+            assert_eq!(shell.sidebar.active_category, SidebarCategory::Workloads);
+
+            shell.resources.pods.status = crate::state::PodsLoadStatus::Loaded;
+            assert_eq!(
+                shell
+                    .resources
+                    .sidebar_badge_count(WorkspaceView::Pods, true),
+                Some(0)
+            );
+
+            shell.sidebar.toggle_collapse();
+            assert!(shell.sidebar.is_collapsed);
+            shell.select_theme_mode(ThemeMode::Light, window, cx);
+            cx.notify();
+        });
+    });
+
+    cx.refresh().expect("collapsed light render");
 }

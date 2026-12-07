@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 
 use gpui::{
-    App, Div, Font, FontFeatures, FontStyle, FontWeight, Pixels, Rgba, SharedString, div,
-    prelude::*,
+    App, Div, Font, FontFeatures, FontStyle, FontWeight, Pixels, Rgba, SharedString,
+    assets::IconName, div, prelude::*,
 };
 use lucide_icons::{Icon, LUCIDE_FONT_BYTES};
 
@@ -29,6 +29,14 @@ pub const fn theme_mode_icon(mode: ThemeMode) -> Icon {
         ThemeMode::Dark => Icon::Moon,
         ThemeMode::Light => Icon::Sun,
         ThemeMode::System => Icon::Laptop,
+    }
+}
+
+pub const fn theme_mode_kit_icon(mode: ThemeMode) -> IconName {
+    match mode {
+        ThemeMode::Dark => IconName::Moon,
+        ThemeMode::Light => IconName::Sun,
+        ThemeMode::System => IconName::Laptop,
     }
 }
 
@@ -105,6 +113,22 @@ mod tests {
         assert_eq!(
             theme_mode_tooltip(ThemeMode::System, false),
             "Theme: System (Light)"
+        );
+    }
+
+    #[test]
+    fn test_theme_mode_kit_icon_maps_all_modes() {
+        assert_eq!(
+            theme_mode_kit_icon(ThemeMode::Dark).path().as_ref(),
+            IconName::Moon.path().as_ref()
+        );
+        assert_eq!(
+            theme_mode_kit_icon(ThemeMode::Light).path().as_ref(),
+            IconName::Sun.path().as_ref()
+        );
+        assert_eq!(
+            theme_mode_kit_icon(ThemeMode::System).path().as_ref(),
+            IconName::Laptop.path().as_ref()
         );
     }
 }

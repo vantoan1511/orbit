@@ -1,3 +1,4 @@
+use gpui::assets::IconName;
 use lucide_icons::Icon;
 
 use crate::theme::K8sResourceKind;
@@ -63,6 +64,18 @@ impl SidebarCategory {
             Self::Storage => Icon::HardDrive,
             Self::Config => Icon::Settings2,
             Self::Security => Icon::ShieldCheck,
+        }
+    }
+
+    pub const fn kit_icon(self) -> IconName {
+        match self {
+            Self::Clusters => IconName::Server,
+            Self::Core => IconName::LayoutDashboard,
+            Self::Workloads => IconName::Boxes,
+            Self::Network => IconName::Network,
+            Self::Storage => IconName::HardDrive,
+            Self::Config => IconName::Settings2,
+            Self::Security => IconName::ShieldCheck,
         }
     }
 
@@ -559,6 +572,39 @@ impl WorkspaceView {
         }
     }
 
+    pub const fn kit_icon(self) -> IconName {
+        match self {
+            Self::Overview => IconName::LayoutDashboard,
+            Self::Nodes => IconName::Server,
+            Self::Namespaces => IconName::FolderOpen,
+            Self::Events => IconName::Activity,
+            Self::WorkloadsOverview => IconName::Boxes,
+            Self::Pods => IconName::Box,
+            Self::Deployments => IconName::Layers,
+            Self::StatefulSets => IconName::Database,
+            Self::DaemonSets => IconName::Ghost,
+            Self::ReplicaSets => IconName::Copy,
+            Self::Jobs => IconName::Hammer,
+            Self::CronJobs => IconName::Clock,
+            Self::Hpas => IconName::TrendingUp,
+            Self::Services => IconName::Network,
+            Self::Ingresses => IconName::Globe,
+            Self::PortForward => IconName::Cable,
+            Self::StorageOverview => IconName::HardDrive,
+            Self::PersistentVolumes => IconName::Archive,
+            Self::PersistentVolumeClaims => IconName::FileDown,
+            Self::StorageClasses => IconName::Settings2,
+            Self::ConfigMaps => IconName::FileBraces,
+            Self::Secrets => IconName::KeyRound,
+            Self::SecurityOverview => IconName::ShieldCheck,
+            Self::NetworkPolicies => IconName::Network,
+            Self::PodSecurity => IconName::ShieldAlert,
+            Self::ResourceQuotas => IconName::SlidersHorizontal,
+            Self::AdmissionWebhooks => IconName::Webhook,
+            Self::Settings => IconName::Settings,
+        }
+    }
+
     pub const fn resource_kind(self) -> Option<K8sResourceKind> {
         match self {
             Self::Nodes => Some(K8sResourceKind::Node),
@@ -701,7 +747,7 @@ impl SidebarLayoutState {
         if !self.is_resizing {
             return;
         }
-        let raw_width = window_x - ACTIVITY_BAR_WIDTH;
+        let raw_width = window_x;
         if raw_width < COLLAPSE_THRESHOLD {
             self.is_collapsed = true;
         } else {
@@ -907,6 +953,36 @@ mod tests {
     }
 
     #[test]
+    fn test_sidebar_categories_and_workspace_views_map_kit_icons() {
+        for category in SidebarCategory::ALL {
+            let path = category.kit_icon().path();
+            assert!(!path.is_empty(), "{category:?} kit_icon path must not be empty");
+            assert!(
+                path.ends_with(".svg"),
+                "{category:?} kit_icon path must end with .svg, got {path}"
+            );
+        }
+
+        for view in WorkspaceView::ALL {
+            let path = view.kit_icon().path();
+            assert!(!path.is_empty(), "{view:?} kit_icon path must not be empty");
+            assert!(
+                path.ends_with(".svg"),
+                "{view:?} kit_icon path must end with .svg, got {path}"
+            );
+        }
+
+        assert_eq!(
+            WorkspaceView::ConfigMaps.kit_icon().path().as_ref(),
+            "icons/file-braces.svg"
+        );
+        assert_eq!(
+            WorkspaceView::ResourceQuotas.kit_icon().path().as_ref(),
+            "icons/sliders-horizontal.svg"
+        );
+    }
+
+    #[test]
     fn test_toggle_category_switches_view_and_collapses_when_clicking_active() {
         let mut sidebar = SidebarLayoutState::new();
         assert_eq!(sidebar.active_category, SidebarCategory::Clusters);
@@ -946,20 +1022,20 @@ mod tests {
         sidebar.begin_resize();
         assert!(sidebar.is_resizing);
 
-        sidebar.update_resize_from_window_x(ACTIVITY_BAR_WIDTH + 340.0);
+        sidebar.update_resize_from_window_x(340.0);
         assert_eq!(sidebar.panel_width, 340.0);
         assert_eq!(sidebar.last_valid_width, 340.0);
         assert!(!sidebar.is_collapsed);
 
-        sidebar.update_resize_from_window_x(ACTIVITY_BAR_WIDTH + 900.0);
+        sidebar.update_resize_from_window_x(900.0);
         assert_eq!(sidebar.panel_width, MAX_PANEL_WIDTH);
         assert_eq!(sidebar.last_valid_width, MAX_PANEL_WIDTH);
 
-        sidebar.update_resize_from_window_x(ACTIVITY_BAR_WIDTH + 120.0);
+        sidebar.update_resize_from_window_x(120.0);
         assert_eq!(sidebar.panel_width, MIN_PANEL_WIDTH);
         assert_eq!(sidebar.last_valid_width, MIN_PANEL_WIDTH);
 
-        sidebar.update_resize_from_window_x(ACTIVITY_BAR_WIDTH + 50.0);
+        sidebar.update_resize_from_window_x(50.0);
         assert!(sidebar.is_collapsed);
 
         sidebar.end_resize();

@@ -368,8 +368,7 @@ impl Render for OrbitShell {
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_hidden()
-                    .child(self.render_activity_bar(cx))
-                    .when_some(self.render_sidebar_panel(cx), |el, panel| el.child(panel))
+                    .child(self.render_workspace_sidebar(cx))
                     .child(
                         div()
                             .flex()

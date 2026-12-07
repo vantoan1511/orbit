@@ -248,4 +248,78 @@ impl WorkspaceResourcesState {
             || self.secrets.status == SecretsLoadStatus::Loading
             || self.ingresses.status == IngressesLoadStatus::Loading
     }
+
+    pub fn sidebar_badge_count(&self, view: WorkspaceView, is_connected: bool) -> Option<usize> {
+        if !is_connected {
+            return None;
+        }
+        match view {
+            WorkspaceView::Nodes => {
+                (self.nodes.status == NodesLoadStatus::Loaded).then_some(self.nodes.nodes.len())
+            }
+            WorkspaceView::Namespaces => (self.namespaces.status == NamespaceLoadStatus::Loaded)
+                .then_some(self.namespaces.namespaces.len()),
+            WorkspaceView::Events => {
+                (self.events.status == EventsLoadStatus::Loaded).then_some(self.events.events.len())
+            }
+            WorkspaceView::Pods => {
+                (self.pods.status == PodsLoadStatus::Loaded).then_some(self.pods.pods.len())
+            }
+            WorkspaceView::Deployments => (self.deployments.status
+                == DeploymentsLoadStatus::Loaded)
+                .then_some(self.deployments.deployments.len()),
+            WorkspaceView::StatefulSets => (self.statefulsets.status
+                == StatefulSetsLoadStatus::Loaded)
+                .then_some(self.statefulsets.statefulsets.len()),
+            WorkspaceView::DaemonSets => (self.daemonsets.status == DaemonSetsLoadStatus::Loaded)
+                .then_some(self.daemonsets.daemonsets.len()),
+            WorkspaceView::ReplicaSets => (self.replicasets.status
+                == ReplicaSetsLoadStatus::Loaded)
+                .then_some(self.replicasets.replicasets.len()),
+            WorkspaceView::Jobs => {
+                (self.jobs.status == JobsLoadStatus::Loaded).then_some(self.jobs.jobs.len())
+            }
+            WorkspaceView::CronJobs => (self.cronjobs.status == CronJobsLoadStatus::Loaded)
+                .then_some(self.cronjobs.cronjobs.len()),
+            WorkspaceView::Hpas => (self.list_views.hpas.status == HpasLoadStatus::Loaded)
+                .then_some(self.list_views.hpas.hpas.len()),
+            WorkspaceView::Services => (self.services.status == ServicesLoadStatus::Loaded)
+                .then_some(self.services.services.len()),
+            WorkspaceView::Ingresses => (self.ingresses.status == IngressesLoadStatus::Loaded)
+                .then_some(self.ingresses.ingresses.len()),
+            WorkspaceView::PortForward => (self.port_forwards.status
+                == PortForwardsLoadStatus::Loaded)
+                .then_some(self.port_forwards.port_forwards.len()),
+            WorkspaceView::PersistentVolumes => (self.persistent_volumes.status
+                == PersistentVolumesLoadStatus::Loaded)
+                .then_some(self.persistent_volumes.persistent_volumes.len()),
+            WorkspaceView::PersistentVolumeClaims => (self.persistent_volume_claims.status
+                == PersistentVolumeClaimsLoadStatus::Loaded)
+                .then_some(self.persistent_volume_claims.persistent_volume_claims.len()),
+            WorkspaceView::StorageClasses => (self.list_views.storage_classes.status
+                == StorageClassesLoadStatus::Loaded)
+                .then_some(self.list_views.storage_classes.classes.len()),
+            WorkspaceView::ConfigMaps => (self.configmaps.status == ConfigMapsLoadStatus::Loaded)
+                .then_some(self.configmaps.configmaps.len()),
+            WorkspaceView::Secrets => (self.secrets.status == SecretsLoadStatus::Loaded)
+                .then_some(self.secrets.secrets.len()),
+            WorkspaceView::NetworkPolicies => (self.network_policies.status
+                == NetworkPoliciesLoadStatus::Loaded)
+                .then_some(self.network_policies.network_policies.len()),
+            WorkspaceView::PodSecurity => (self.pod_security.status
+                == PodSecurityLoadStatus::Loaded)
+                .then_some(self.pod_security.policies.len()),
+            WorkspaceView::ResourceQuotas => (self.resource_quotas.status
+                == ResourceQuotasLoadStatus::Loaded)
+                .then_some(self.resource_quotas.policies.len()),
+            WorkspaceView::AdmissionWebhooks => (self.list_views.admission_webhooks.status
+                == AdmissionWebhooksLoadStatus::Loaded)
+                .then_some(self.list_views.admission_webhooks.policies.len()),
+            WorkspaceView::Overview
+            | WorkspaceView::WorkloadsOverview
+            | WorkspaceView::StorageOverview
+            | WorkspaceView::SecurityOverview
+            | WorkspaceView::Settings => None,
+        }
+    }
 }
