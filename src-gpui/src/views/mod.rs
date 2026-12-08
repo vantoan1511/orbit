@@ -314,7 +314,7 @@ pub fn render_resource_error_banner(
         .into_any_element()
 }
 
-/// Shared full-bleed root container for all resource table views.
+/// Shared root container for all resource table views.
 /// Enforces consistent flex column sizing, zero outer margin/padding, and vertical rhythm:
 /// `[header] -> [optional toolbar] -> [optional error_banner] -> [body (DataTable or ErrorCard)]`.
 pub fn render_resource_table_layout(
@@ -328,7 +328,6 @@ pub fn render_resource_table_layout(
         .flex_col()
         .flex_1()
         .min_h(px(0.0))
-        .p(px(crate::components::data_table::TABLE_OUTER_PADDING))
         .gap_0()
         .child(header)
         .when_some(toolbar, |el, bar| el.child(bar))

@@ -1,5 +1,6 @@
 ---
-trigger: always_on
+trigger: model_decision
+description: Frontend engineering rules for Orbit's Vue 3 + Tauri v2 frontend (src/). Load when editing Vue components, composables, stores, or Tauri IPC services.
 ---
 
 # Orbit Frontend Engineering

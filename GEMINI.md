@@ -4,14 +4,25 @@
 
 Orbit is a lightweight, high-performance native desktop Kubernetes dashboard.
 
-### Technology Stack
-- **Desktop Runtime**: Tauri v2
-- **Backend Engine**: Rust (`src-tauri/`)
-- **Frontend**: Vue 3 (Composition API + `<script setup>`), TypeScript, Vite
-- **Styling & UI**: Tailwind CSS v4, PrimeVue v4 (Nora Noir Theme), PrimeIcons
-- **State & Routing**: Pinia, Vue Router
+### Technology Stack & Workspace Layout
+Orbit is a Cargo workspace with a native Rust GPUI desktop frontend (primary active development) alongside the legacy Tauri + Vue frontend:
+- **Native Desktop Frontend (Primary)**: Rust GPUI (`src-gpui/`, binary crate `orbit-gpui` with `[[bin]] name = "orbit"`, no `--lib` target) using `gpui-kit` (`gpui = { package = "gpui-kit" }`) and `lucide-icons`.
+- **Shared Core & UI Crates**: `crates/orbit-core/` (Kubernetes client, kubeconfig, state, config, releases, background services) and `crates/orbit-ui/`.
+- **Legacy Desktop Runtime (Tauri/Vue)**: `src-tauri/` (Rust) + `src/` (Vue 3 Composition API, TypeScript, Vite, Tailwind CSS v4, PrimeVue v4 Nora Noir, Pinia, Vue Router).
 
-The frontend communicates with the Rust backend exclusively through Tauri IPC (`dispatch_engine` commands and event emitters). Rust manages all privileged operations (Kubernetes APIs, OS filesystem, background processes), while Vue presents data and handles user interactions.
+#### Canonical Verification & Tooling Commands
+- **Rust / GPUI (Primary)**:
+  - Combined micro-validation: `python .agents/scripts/verify_gpui.py [--filter <test>] [--crate orbit-gpui|orbit-core|orbit-ui|all] [--clippy] [--smoke]`
+  - Targeted GPUI tests: `cargo test -p orbit-gpui --bin orbit <filter>` *(note: `orbit-gpui` is a binary-only crate — never pass `--lib`)*
+  - Core / UI crate tests: `cargo test -p orbit-core <filter>` / `cargo test -p orbit-ui <filter>`
+  - Workspace lint: `cargo clippy --workspace --all-targets`
+- **Legacy Vue / Tauri (`src/` changes only)**:
+  - `npm test`, `npm run type-check`, `npm run lint`
+- **Search & Shell Conventions (Windows PowerShell 5.1)**:
+  - `rg` (ripgrep) is **not installed** in this environment. Use `codegraph_explore` for structural discovery and `git grep -n "<pattern>" -- <path>` for fast text search instead of `rg` or `Select-String`.
+  - For all multi-line `gh` write commands (`gh pr create`, `gh issue edit`, `gh issue create`), **always** write Markdown to a file and pass `--body-file <path>` (never inline `--body` or PowerShell here-strings with backticks).
+- **GPUI UI Reference Gate**:
+  - Before implementing or modifying GPUI views/components in `src-gpui/`, inspect the stock `gpui-kit` component API/examples in the local Cargo registry (`$env:USERPROFILE\.cargo\registry\src\*\gpui-kit-*`) and confirm layout expectations (wireframe or screenshot reference) during `/specify`.
 
 ---
 
@@ -84,12 +95,9 @@ Orbit delegates detailed guidelines to specialized workspace rules and skills:
 ## 5. Definition of Done
 
 A task is complete only when:
-- The requested behavior is implemented according to repository evidence discovered via `codegraph_explore`.
-- Existing components and patterns were evaluated for reuse before introducing new code.
-- PrimeVue v4 Nora controls and `v-tooltip` directives are used (no raw `<button>`, `<input>`, `<select>` or native `title="..."`).
-- Design tokens from `src/assets/base.css` are used (no hardcoded hex colors).
+- The requested behavior is implemented according to repository evidence discovered via `codegraph_explore` or `git grep`.
+- Existing components and patterns (`gpui-kit` stock components for GPUI; PrimeVue v4 Nora for legacy Vue) were evaluated for reuse before introducing new code.
 - Shift-left scanner passes: `python .agents/scripts/verify_shift_left.py --changed`.
-- Fast unit tests pass: `npm test` (and `cargo test` if backend modified).
-- Type checking passes: `npm run type-check`.
-- Linting passes: `npm run lint`.
+- **If Rust / GPUI (`src-gpui/`, `crates/`) modified**: `python .agents/scripts/verify_gpui.py` (or targeted `cargo test -p orbit-gpui --bin orbit` / `cargo test -p orbit-core`) and `cargo clippy --workspace --all-targets` pass with zero warnings/errors.
+- **If legacy Vue (`src/`) modified**: PrimeVue v4 Nora controls, `v-tooltip`, and `src/assets/base.css` tokens are used, and `npm test`, `npm run type-check`, and `npm run lint` pass.
 - Final git diff is atomic and contains only changes within requested scope.

@@ -1,5 +1,6 @@
 ---
-trigger: always_on
+trigger: model_decision
+description: Authoritative visual design system for Orbit UI (Vue/PrimeVue Nora theme, tokens, typography, spacing, and Kubernetes status colors). Load when implementing or reviewing UI screens, layouts, or styling.
 ---
 
 # Orbit Design System

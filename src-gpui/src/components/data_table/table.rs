@@ -625,7 +625,7 @@ where
         .when_some(paginator, |el, paginator| el.child(paginator))
         .into_any_element();
 
-    if let Some(bulk_toolbar) = bulk_toolbar {
+    let inner = if let Some(bulk_toolbar) = bulk_toolbar {
         div()
             .flex_1()
             .w_full()
@@ -637,5 +637,17 @@ where
             .into_any_element()
     } else {
         table_el
-    }
+    };
+
+    let outer_padding = px(TABLE_OUTER_PADDING);
+    div()
+        .flex_1()
+        .w_full()
+        .min_h(px(0.0))
+        .flex()
+        .flex_col()
+        .px(outer_padding)
+        .pb(outer_padding)
+        .child(inner)
+        .into_any_element()
 }

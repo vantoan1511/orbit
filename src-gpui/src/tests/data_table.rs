@@ -358,7 +358,8 @@ fn test_table_dimensions_follow_4pt_8pt_scale() {
     assert_eq!(RESOURCE_VIEW_HORIZONTAL_PADDING % 4.0, 0.0);
     assert_eq!(TOOLBAR_VERTICAL_PADDING, 8.0);
     assert_eq!(TOOLBAR_VERTICAL_PADDING % 4.0, 0.0);
-    assert_eq!(TABLE_OUTER_PADDING, 0.0);
+    assert_eq!(TABLE_OUTER_PADDING, 8.0);
+    assert_eq!(TABLE_OUTER_PADDING % 4.0, 0.0);
     assert_eq!(TOOLBAR_CONTROL_HEIGHT, 28.0);
     assert_eq!(TOOLBAR_CONTROL_HEIGHT % 4.0, 0.0);
 }
