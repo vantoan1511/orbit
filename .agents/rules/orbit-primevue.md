@@ -1,5 +1,6 @@
 ---
-trigger: always_on
+trigger: model_decision
+description: PrimeVue v4 / Nora theme customization and design token hygiene rules for Orbit's Vue frontend (src/). Load when modifying PrimeVue components, themes, or CSS tokens.
 ---
 
 # Orbit PrimeVue v4 / Nora Rules

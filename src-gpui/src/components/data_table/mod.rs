@@ -11,8 +11,8 @@ pub const TOOLBAR_SEARCH_WIDTH: f32 = 220.0;
 pub const RESOURCE_VIEW_HORIZONTAL_PADDING: f32 = 16.0;
 /// Canonical vertical padding (8px = `py_2()`) for table toolbars, establishing the toolbar-to-table gap.
 pub const TOOLBAR_VERTICAL_PADDING: f32 = 8.0;
-/// Full-bleed DataTable outer padding/margin (0px): table frame sits flush edge-to-edge under header/toolbar.
-pub const TABLE_OUTER_PADDING: f32 = 0.0;
+/// Outer horizontal and bottom spacing (8px) between the DataTable and the view border.
+pub const TABLE_OUTER_PADDING: f32 = 8.0;
 pub const COLUMN_POPOVER_WIDTH: f32 = 240.0;
 pub const COLUMN_POPOVER_MAX_HEIGHT: f32 = 260.0;
 pub const DEFAULT_SKELETON_ROWS: usize = 6;

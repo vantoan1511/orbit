@@ -7,6 +7,14 @@
     "test": "npm test",
     "build": "npm run build"
   },
+  "rust_commands": {
+    "check": "cargo check --workspace --all-targets",
+    "clippy": "cargo clippy --workspace --all-targets",
+    "test_core": "cargo test -p orbit-core",
+    "test_gpui": "cargo test -p orbit-gpui --bin orbit",
+    "test_ui": "cargo test -p orbit-ui",
+    "verify_gpui": "python .agents/scripts/verify_gpui.py"
+  },
   "github_project": {
     "project_id": "PVT_kwHOBz_QRM4Brit7",
     "project_number": 5,
