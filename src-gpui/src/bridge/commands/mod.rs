@@ -41,6 +41,8 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::SaveClusterTableFilters { .. }
         | ClusterBridgeCommand::SaveThemeMode { .. }
         | ClusterBridgeCommand::SaveEnableExperienceFeatures { .. }
+        | ClusterBridgeCommand::CheckAppUpdate { .. }
+        | ClusterBridgeCommand::DismissBanner { .. }
         | ClusterBridgeCommand::AddCluster(_)) => {
             let _ = cluster::handle(cmd, manager, event_tx, tracker).await;
         }

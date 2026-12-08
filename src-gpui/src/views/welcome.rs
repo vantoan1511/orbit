@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use gpui::component::{Sizable as _, alert::Alert};
 use gpui::{
     AnyElement, App, FontWeight, InteractiveElement, MouseButton, SharedString,
     StatefulInteractiveElement, Window, div, prelude::*, px,
@@ -151,7 +152,11 @@ fn render_cluster_section(
         .flex()
         .items_center()
         .gap_1p5()
-        .child(render_icon(Icon::Plus, px(12.0), crate::theme::rgb_hex(0xffffff)))
+        .child(render_icon(
+            Icon::Plus,
+            px(12.0),
+            crate::theme::rgb_hex(0xffffff),
+        ))
         .child(apply_text_step(div(), theme.typography.size_xs).child("Add Cluster"))
         .on_click(move |_, window, cx| {
             on_add_cluster(window, cx);
@@ -214,17 +219,8 @@ fn render_cluster_section(
         );
 
     if let Some(err) = kubeconfig_error {
-        section = section.child(
-            apply_text_step(div(), theme.typography.size_xs)
-                .px_3()
-                .py_2()
-                .rounded(theme.style.radius_control)
-                .bg(theme.semantic.danger.soft)
-                .border_1()
-                .border_color(theme.semantic.danger.solid)
-                .text_color(theme.semantic.danger.solid)
-                .child(err.to_string()),
-        );
+        section =
+            section.child(Alert::error("welcome-kubeconfig-error-alert", err.to_string()).xsmall());
     }
 
     if !prompt.is_empty {

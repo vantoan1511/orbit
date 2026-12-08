@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use gpui::component::{
     Disableable as _, IconName, Sizable as _, Size,
+    alert::Alert,
     button::{Button, ButtonVariants as _},
     clipboard::Clipboard,
     input::InputState,
@@ -1131,24 +1132,12 @@ pub fn render_logs_view(
         );
 
     let status_banner = state.status_message.as_ref().map(|msg| {
-        let (bg, fg) = if state.status_is_error {
-            (theme.semantic.danger.soft, theme.semantic.danger.solid)
+        let alert = if state.status_is_error {
+            Alert::error("logs-status-banner", msg.clone())
         } else {
-            (theme.semantic.info.soft, theme.semantic.info.solid)
+            Alert::info("logs-status-banner", msg.clone())
         };
-        div()
-            .w_full()
-            .px_3()
-            .py_1p5()
-            .flex_shrink_0()
-            .bg(bg)
-            .border_b_1()
-            .border_color(theme.border.default)
-            .child(
-                apply_text_step(div(), theme.typography.size_xs)
-                    .text_color(fg)
-                    .child(msg.clone()),
-            )
+        alert.banner().xsmall()
     });
 
     let scroll_handle = state.scroll_handle.clone();

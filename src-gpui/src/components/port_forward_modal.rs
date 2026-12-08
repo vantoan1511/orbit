@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use gpui::component::{
     Sizable as _,
+    alert::Alert,
     input::{Input, InputState},
 };
 use gpui::{
@@ -567,46 +568,18 @@ pub fn render_port_forward_modal(
         })
         .when(local_collision, |el| {
             el.child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .rounded(theme.style.radius_control)
-                    .bg(theme.semantic.warning.soft)
-                    .border_1()
-                    .border_color(theme.semantic.warning.solid)
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(render_icon(
-                        Icon::AlertTriangle,
-                        px(14.0),
-                        theme.semantic.warning.solid,
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_xs()
-                            .text_color(theme.text.primary)
-                            .child(format!(
-                                "Local port {} is already in use by another active tunnel.",
-                                state.local_port_input.trim()
-                            )),
+                Alert::warning(
+                    "pf-local-port-collision-alert",
+                    format!(
+                        "Local port {} is already in use by another active tunnel.",
+                        state.local_port_input.trim()
                     ),
+                )
+                .xsmall(),
             )
         })
         .when_some(state.error.as_ref(), |el, err| {
-            el.child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .rounded(theme.style.radius_control)
-                    .bg(theme.semantic.danger.soft)
-                    .border_1()
-                    .border_color(theme.semantic.danger.solid)
-                    .text_xs()
-                    .text_color(theme.semantic.danger.solid)
-                    .child(err.clone()),
-            )
+            el.child(Alert::error("pf-modal-error-alert", err.clone()).xsmall())
         });
 
     div()
@@ -1437,5 +1410,13 @@ mod tests {
             }],
         };
         assert_eq!(extract_ports_from_pod(&pod), vec![80, 443]);
+    }
+
+    #[test]
+    fn test_port_forward_modal_alerts_use_gpui_kit_alert() {
+        let src = include_str!("port_forward_modal.rs");
+        assert!(src.contains("Alert::warning("));
+        assert!(src.contains("\"pf-local-port-collision-alert\""));
+        assert!(src.contains("Alert::error(\"pf-modal-error-alert\""));
     }
 }

@@ -1,13 +1,17 @@
+use gpui::component::{Sizable as _, alert::Alert};
 use gpui::{
-    Anchor, AnyElement, Context, FontWeight, MouseButton, Window, anchored, deferred, div, point,
-    prelude::*, px,
+    Anchor, AnyElement, App, ClickEvent, Context, FontWeight, MouseButton, SharedString, Window,
+    anchored, deferred, div, point, prelude::*, px,
 };
 use lucide_icons::Icon;
 
 use super::super::*;
 use crate::components::{TITLEBAR_CONTROL_HEIGHT, TextTooltip};
 use crate::icons::render_icon;
+use crate::state::{ClusterBridgeCommand, KUBECONFIG_ERROR_BANNER_ID, WorkspaceBanner};
 use crate::theme::{OrbitTheme, apply_text_step};
+
+pub(crate) type BannerCloseHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 impl OrbitShell {
     pub(crate) fn render_anchored_dropdown(menu: AnyElement) -> AnyElement {
@@ -349,75 +353,63 @@ impl OrbitShell {
             .into_any_element()
     }
 
-    pub(crate) fn render_error_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.state.error_banner_dismissed {
+    pub(crate) fn dismiss_workspace_banner(&mut self, banner_id: &str, cx: &mut Context<Self>) {
+        if banner_id == KUBECONFIG_ERROR_BANNER_ID {
+            self.state.dismiss_error_banner();
+        }
+        if let Some(persist_id) = self.banners.dismiss(banner_id) {
+            self.dispatch_command(ClusterBridgeCommand::DismissBanner {
+                banner_id: persist_id,
+            });
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn build_workspace_banner_alert(
+        banner: &WorkspaceBanner,
+        on_close: Option<BannerCloseHandler>,
+    ) -> Alert {
+        let mut alert = Alert::new(
+            SharedString::from(format!("workspace-banner-{}", banner.id)),
+            banner.message.clone(),
+        )
+        .with_variant(banner.variant.to_alert_variant())
+        .banner()
+        .small();
+
+        if banner.closable
+            && let Some(handler) = on_close
+        {
+            alert = alert.on_close(move |event, window, cx| handler(event, window, cx));
+        }
+
+        alert
+    }
+
+    pub(crate) fn render_workspace_banners(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let visible = self.banners.visible_banners();
+        if visible.is_empty() {
             return None;
         }
-        let message = self.state.kubeconfig_error.as_ref()?.clone();
-        let theme = OrbitTheme::get(cx).clone();
-        let control_hover = theme.surface.control_hover;
 
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .px_4()
-                .py_2p5()
-                .rounded(theme.style.radius_control)
-                .bg(theme.semantic.danger.soft)
-                .border_1()
-                .border_color(theme.semantic.danger.solid)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .child(render_icon(
-                                    Icon::CircleAlert,
-                                    px(13.0),
-                                    theme.semantic.danger.solid,
-                                ))
-                                .child(
-                                    apply_text_step(div(), theme.typography.size_xs)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.semantic.danger.solid)
-                                        .child("KUBECONFIG ERROR"),
-                                ),
-                        )
-                        .child(
-                            apply_text_step(div(), theme.typography.size_xs)
-                                .text_color(theme.text.primary)
-                                .child(message),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("dismiss-error-banner-btn")
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .px_2()
-                        .py_1()
-                        .rounded(theme.style.radius_control)
-                        .cursor_pointer()
-                        .text_color(theme.text.secondary)
-                        .hover(move |style| style.bg(control_hover))
-                        .on_click(cx.listener(|this, _event, _window, cx| {
-                            this.state.dismiss_error_banner();
-                            cx.notify();
-                        }))
-                        .child(render_icon(Icon::X, px(12.0), theme.text.secondary))
-                        .child(apply_text_step(div(), theme.typography.size_xs).child("Dismiss")),
-                )
-                .into_any_element(),
-        )
+        let mut stack = div().flex().flex_col().w_full().flex_shrink_0();
+        for banner in visible {
+            let banner_id = banner.id.clone();
+            let shell_entity = cx.entity().clone();
+            let on_close: Option<BannerCloseHandler> = if banner.closable {
+                Some(Box::new(move |_event, _window, cx| {
+                    let id = banner_id.clone();
+                    shell_entity.update(cx, |shell, cx| {
+                        shell.dismiss_workspace_banner(&id, cx);
+                    });
+                }))
+            } else {
+                None
+            };
+            stack = stack.child(Self::build_workspace_banner_alert(banner, on_close));
+        }
+
+        Some(stack.into_any_element())
     }
 
     pub(crate) fn render_cluster_dropdown_menu(

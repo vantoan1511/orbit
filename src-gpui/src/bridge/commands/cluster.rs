@@ -179,6 +179,26 @@ pub(super) async fn handle(
                 let _ = event_tx.send(ClusterBridgeEvent::SettingsSaveFailed { message });
             }
         }
+        ClusterBridgeCommand::CheckAppUpdate { current_version } => {
+            let tx = event_tx.clone();
+            tokio::spawn(async move {
+                if let Ok(Some(info)) =
+                    orbit_core::releases::check_latest_release(&current_version).await
+                {
+                    let _ = tx.send(ClusterBridgeEvent::AppUpdateAvailable(info));
+                }
+            });
+        }
+        ClusterBridgeCommand::DismissBanner { banner_id } => {
+            let mut guard = manager.write().await;
+            if let Err(err) = guard.config.set_banner_dismissed(&banner_id) {
+                tracing::warn!(
+                    banner_id = %banner_id,
+                    error = %err,
+                    "Failed to persist dismissed banner"
+                );
+            }
+        }
         ClusterBridgeCommand::AddCluster(request) => {
             let mut guard = manager.write().await;
             match guard.register_kubeconfig(request).await {

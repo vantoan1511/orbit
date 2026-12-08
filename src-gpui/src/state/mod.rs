@@ -1,6 +1,7 @@
 pub use crate::add_cluster_state::*;
 pub use crate::watch_state::*;
 
+mod banners;
 mod bridge_types;
 mod cluster_switcher;
 mod events;
@@ -15,6 +16,7 @@ mod storage;
 mod tabs;
 mod workloads_overview;
 
+pub use banners::*;
 pub use bridge_types::*;
 pub use cluster_switcher::*;
 pub use events::*;
