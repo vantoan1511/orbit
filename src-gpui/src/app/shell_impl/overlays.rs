@@ -1,5 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gpui::component::{ActiveTheme as _, status_bar::StatusBar};
 use gpui::{AnyElement, App, Context, FontWeight, Window, div, prelude::*, px};
 
 use super::super::*;
@@ -13,7 +14,7 @@ use crate::components::{
 };
 use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::state::ClusterConnectionState;
-use crate::theme::{OrbitTheme, apply_text_step};
+use crate::theme::OrbitTheme;
 
 impl OrbitShell {
     pub(crate) fn notify_copied(
@@ -677,56 +678,26 @@ impl OrbitShell {
     }
 
     pub(crate) fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = OrbitTheme::get(cx).clone();
-        let presentation = format_cluster_status(&self.state, &theme);
+        let presentation = format_cluster_status(&self.state);
         let k8s_version = match &self.state.connection_state {
             ClusterConnectionState::Connected { k8s_version, .. } => k8s_version.clone(),
             _ => None,
         };
+        let kit_theme = cx.theme();
+        let dot_color = presentation.tone.kit_color(kit_theme);
+        let label_color = kit_theme.foreground;
 
-        div()
-            .id("orbit-footer-status-bar")
-            .h(px(Self::FOOTER_HEIGHT))
+        StatusBar::new()
             .flex_shrink_0()
-            .px_3()
-            .border_t_1()
-            .border_color(theme.border.default)
-            .bg(theme.surface.bg_sidebar)
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(div().flex().items_center().gap_3())
-            .child(
+            .right(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(dot_color))
+            .right(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .w(px(7.0))
-                            .h(px(7.0))
-                            .rounded_full()
-                            .bg(presentation.color),
-                    )
-                    .child(
-                        apply_text_step(div(), theme.typography.size_2xs)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text.primary)
-                            .child(presentation.pill_label),
-                    )
-                    .child(
-                        apply_text_step(div(), theme.typography.size_2xs)
-                            .text_color(theme.text.muted)
-                            .child(presentation.status_label),
-                    )
-                    .when_some(k8s_version, |el, ver| {
-                        el.child(
-                            apply_text_step(div(), theme.typography.size_2xs)
-                                .text_color(theme.text.muted)
-                                .child(format!("• {ver}")),
-                        )
-                    }),
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(label_color)
+                    .child(presentation.pill_label),
             )
+            .right(presentation.status_label)
+            .when_some(k8s_version, |bar, ver| bar.right(format!("• {ver}")))
             .into_any_element()
     }
 }

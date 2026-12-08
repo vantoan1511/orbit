@@ -141,41 +141,57 @@ pub const fn focus_target_for_namespace_dropdown_transition(
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusTone {
+    Muted,
+    Warning,
+    Success,
+    Danger,
+}
+
+impl StatusTone {
+    pub fn kit_color(self, theme: &gpui::component::theme::Theme) -> gpui::Hsla {
+        match self {
+            Self::Muted => theme.muted_foreground,
+            Self::Warning => theme.warning,
+            Self::Success => theme.success,
+            Self::Danger => theme.danger,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusPresentation {
     pub status_label: &'static str,
-    pub color: Rgba,
+    pub tone: StatusTone,
     pub pill_label: String,
 }
 
-pub fn format_cluster_status(
-    state: &ClusterSwitcherState,
-    theme: &OrbitTheme,
-) -> StatusPresentation {
+pub fn format_cluster_status(state: &ClusterSwitcherState) -> StatusPresentation {
     match &state.connection_state {
         ClusterConnectionState::Disconnected => StatusPresentation {
             status_label: "Disconnected",
-            color: theme.text.muted,
+            tone: StatusTone::Muted,
             pill_label: "Select Cluster".to_string(),
         },
         ClusterConnectionState::Connecting { display_name, .. } => StatusPresentation {
             status_label: "Connecting",
-            color: theme.semantic.warning.solid,
+            tone: StatusTone::Warning,
             pill_label: display_name.clone(),
         },
         ClusterConnectionState::Connected { display_name, .. } => StatusPresentation {
             status_label: "Connected",
-            color: theme.semantic.success.solid,
+            tone: StatusTone::Success,
             pill_label: display_name.clone(),
         },
         ClusterConnectionState::Unreachable { display_name, .. } => StatusPresentation {
             status_label: "Unreachable",
-            color: theme.semantic.danger.solid,
+            tone: StatusTone::Danger,
             pill_label: display_name.clone(),
         },
         ClusterConnectionState::Error { display_name, .. } => StatusPresentation {
             status_label: "Error",
-            color: theme.semantic.danger.solid,
+            tone: StatusTone::Danger,
             pill_label: display_name
                 .clone()
                 .unwrap_or_else(|| "Select Cluster".to_string()),

@@ -477,10 +477,10 @@ fn test_status_formatting_uses_orbit_theme_and_window_background_tracks_style() 
 
     let mut state = ClusterSwitcherState::new();
     assert_eq!(
-        format_cluster_status(&state, &theme_flat),
+        format_cluster_status(&state),
         StatusPresentation {
             status_label: "Disconnected",
-            color: theme_flat.text.muted,
+            tone: StatusTone::Muted,
             pill_label: "Select Cluster".to_string(),
         }
     );
@@ -490,10 +490,10 @@ fn test_status_formatting_uses_orbit_theme_and_window_background_tracks_style() 
         display_name: "Prod US".to_string(),
     };
     assert_eq!(
-        format_cluster_status(&state, &theme_flat),
+        format_cluster_status(&state),
         StatusPresentation {
             status_label: "Connecting",
-            color: theme_flat.semantic.warning.solid,
+            tone: StatusTone::Warning,
             pill_label: "Prod US".to_string(),
         }
     );
@@ -504,10 +504,10 @@ fn test_status_formatting_uses_orbit_theme_and_window_background_tracks_style() 
         k8s_version: Some("v1.31.2".to_string()),
     };
     assert_eq!(
-        format_cluster_status(&state, &theme_flat),
+        format_cluster_status(&state),
         StatusPresentation {
             status_label: "Connected",
-            color: theme_flat.semantic.success.solid,
+            tone: StatusTone::Success,
             pill_label: "Prod US".to_string(),
         }
     );
@@ -519,10 +519,10 @@ fn test_status_formatting_uses_orbit_theme_and_window_background_tracks_style() 
         error_message: "connection refused".to_string(),
     };
     assert_eq!(
-        format_cluster_status(&state, &theme_flat),
+        format_cluster_status(&state),
         StatusPresentation {
             status_label: "Unreachable",
-            color: theme_flat.semantic.danger.solid,
+            tone: StatusTone::Danger,
             pill_label: "Prod US".to_string(),
         }
     );
@@ -533,10 +533,10 @@ fn test_status_formatting_uses_orbit_theme_and_window_background_tracks_style() 
         error_message: "No kubeconfig loaded".to_string(),
     };
     assert_eq!(
-        format_cluster_status(&state, &theme_flat),
+        format_cluster_status(&state),
         StatusPresentation {
             status_label: "Error",
-            color: theme_flat.semantic.danger.solid,
+            tone: StatusTone::Danger,
             pill_label: "Select Cluster".to_string(),
         }
     );
@@ -798,20 +798,21 @@ fn test_footer_omits_sidebar_width_debug_and_preserves_cluster_status() {
         assert!(!ORBIT_SHELL_CHROME.show_footer_sidebar_width_debug);
     }
 
-    let theme = OrbitTheme::from_config(&OrbitConfig::default(), WindowAppearance::Dark);
     let mut state = ClusterSwitcherState::new();
-    let disconnected = format_cluster_status(&state, &theme);
+    let disconnected = format_cluster_status(&state);
     assert_eq!(disconnected.pill_label, "Select Cluster");
     assert_eq!(disconnected.status_label, "Disconnected");
+    assert_eq!(disconnected.tone, StatusTone::Muted);
 
     state.connection_state = ClusterConnectionState::Connected {
         cluster_id: "prod-ctx".to_string(),
         display_name: "Prod US".to_string(),
         k8s_version: Some("v1.31.2".to_string()),
     };
-    let connected = format_cluster_status(&state, &theme);
+    let connected = format_cluster_status(&state);
     assert_eq!(connected.pill_label, "Prod US");
     assert_eq!(connected.status_label, "Connected");
+    assert_eq!(connected.tone, StatusTone::Success);
 
     let mut sidebar = SidebarLayoutState::new();
     sidebar.toggle_collapse();
@@ -824,6 +825,60 @@ fn test_footer_omits_sidebar_width_debug_and_preserves_cluster_status() {
     sidebar.end_resize();
     assert!(!sidebar.is_collapsed);
     assert_eq!(sidebar.panel_width, 300.0);
+}
+
+#[gpui::test]
+fn test_status_tone_maps_to_aurora_light_and_dark_theme_tokens(cx: &mut gpui::TestAppContext) {
+    use gpui::component::theme::{Theme as KitTheme, ThemeMode as KitMode};
+
+    cx.update(|cx| {
+        gpui::init(cx);
+
+        for mode in [KitMode::Light, KitMode::Dark] {
+            KitTheme::change(mode, None, cx);
+            let kit = KitTheme::global(cx);
+            assert_eq!(StatusTone::Muted.kit_color(kit), kit.muted_foreground);
+            assert_eq!(StatusTone::Warning.kit_color(kit), kit.warning);
+            assert_eq!(StatusTone::Success.kit_color(kit), kit.success);
+            assert_eq!(StatusTone::Danger.kit_color(kit), kit.danger);
+        }
+    });
+}
+
+#[test]
+fn test_render_footer_uses_stock_gpui_kit_status_bar_without_custom_overrides() {
+    let overlays_src = include_str!("../app/shell_impl/overlays.rs");
+    let render_footer_idx = overlays_src
+        .find("fn render_footer(")
+        .expect("render_footer must exist");
+    let render_footer_body = &overlays_src[render_footer_idx..];
+
+    assert!(
+        render_footer_body.contains("StatusBar::new()"),
+        "render_footer must construct gpui-kit StatusBar"
+    );
+    for forbidden in [
+        "OrbitTheme::get",
+        "apply_text_step",
+        "FOOTER_HEIGHT",
+        "theme.surface.bg_sidebar",
+        "theme.border.default",
+    ] {
+        assert!(
+            !render_footer_body.contains(forbidden),
+            "render_footer must not contain custom styling override `{forbidden}`"
+        );
+    }
+    for preserved in [
+        "presentation.pill_label",
+        "presentation.status_label",
+        "format!(\"• {ver}\")",
+    ] {
+        assert!(
+            render_footer_body.contains(preserved),
+            "render_footer must preserve `{preserved}`"
+        );
+    }
 }
 
 #[test]
