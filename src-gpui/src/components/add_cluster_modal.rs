@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use gpui::component::{
     Sizable as _,
+    alert::Alert,
     input::{InputState, Textarea, TextareaState},
 };
 use gpui::{
@@ -15,8 +16,7 @@ use crate::add_cluster_state::{
     AddClusterFieldId, AddClusterModalState, AddClusterTab, CLUSTER_COLOR_PRESETS,
 };
 use crate::components::text_input::{
-    TextInputProps, clear_text_input, create_text_input_state, focus_text_input,
-    render_text_input,
+    TextInputProps, clear_text_input, create_text_input_state, focus_text_input, render_text_input,
 };
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, rgb_hex, rgba_hex};
@@ -85,11 +85,7 @@ impl AddClusterInputs {
             ),
             cluster_name: create_text_input_state("e.g. prod-eks", window, cx),
             context_name: create_text_input_state("Defaults to cluster name", window, cx),
-            server_url: create_text_input_state(
-                "https://api.cluster.example.com:6443",
-                window,
-                cx,
-            ),
+            server_url: create_text_input_state("https://api.cluster.example.com:6443", window, cx),
             token: create_textarea_state("eyJhbGciOi...", window, cx),
             client_cert: create_textarea_state("-----BEGIN CERTIFICATE-----", window, cx),
             client_key: create_textarea_state("Paste PEM or base64 client key", window, cx),
@@ -242,7 +238,9 @@ pub fn render_add_cluster_modal(
                 .when(!state.discovered_contexts.is_empty(), |el| {
                     el.child(render_discovered_contexts(state, theme, callbacks))
                 })
-                .child(render_customization_section(state, inputs, theme, callbacks)),
+                .child(render_customization_section(
+                    state, inputs, theme, callbacks,
+                )),
         )
         // Footer
         .child(render_modal_footer(state, theme, callbacks))
@@ -387,7 +385,7 @@ fn render_file_tab(
                 ),
         )
         .when_some(state.file_error.clone(), |el, err| {
-            el.child(render_inline_error(&err, theme))
+            el.child(render_inline_error("add-cluster-file-error-alert", &err))
         })
         .into_any_element()
 }
@@ -444,7 +442,11 @@ fn render_yaml_tab(
                                     cx.stop_propagation();
                                     on_paste(window, cx);
                                 })
-                                .child(render_icon(Icon::ClipboardPaste, px(12.0), theme.text.secondary))
+                                .child(render_icon(
+                                    Icon::ClipboardPaste,
+                                    px(12.0),
+                                    theme.text.secondary,
+                                ))
                                 .child("Paste from Clipboard"),
                         )
                         .when(!is_empty, |el| {
@@ -479,7 +481,7 @@ fn render_yaml_tab(
                 .font_family(theme.typography.mono_family.clone()),
         )
         .when_some(state.yaml_error.clone(), |el, err| {
-            el.child(render_inline_error(&err, theme))
+            el.child(render_inline_error("add-cluster-yaml-error-alert", &err))
         })
         .into_any_element()
 }
@@ -657,7 +659,10 @@ fn render_manual_tab(
                     cx.stop_propagation();
                     on_toggle_tls(window, cx);
                 })
-                .child(render_checkbox(state.manual.insecure_skip_tls_verify, theme))
+                .child(render_checkbox(
+                    state.manual.insecure_skip_tls_verify,
+                    theme,
+                ))
                 .child(
                     div()
                         .text_xs()
@@ -675,7 +680,7 @@ fn render_manual_tab(
             ))
         })
         .when_some(state.manual_error.clone(), |el, err| {
-            el.child(render_inline_error(&err, theme))
+            el.child(render_inline_error("add-cluster-manual-error-alert", &err))
         });
 
     container.into_any_element()
@@ -689,59 +694,55 @@ fn render_discovered_contexts(
     let on_select_all = callbacks.on_select_all_contexts.clone();
     let on_deselect_all = callbacks.on_deselect_all_contexts.clone();
 
-    let mut list = div()
-        .flex()
-        .flex_col()
-        .gap_1p5()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text.secondary)
-                        .child(format!(
-                            "Discovered Contexts ({})",
-                            state.discovered_contexts.len()
-                        )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .id("add-cluster-select-all-btn")
-                                .text_xs()
-                                .text_color(theme.accent.accent)
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                    on_select_all(window, cx);
-                                })
-                                .child("Select All"),
-                        )
-                        .child(
-                            div()
-                                .id("add-cluster-deselect-all-btn")
-                                .text_xs()
-                                .text_color(theme.text.muted)
-                                .cursor_pointer()
-                                .hover(|s| s.text_color(theme.text.primary))
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                    on_deselect_all(window, cx);
-                                })
-                                .child("Deselect All"),
-                        ),
-                ),
-        );
+    let mut list = div().flex().flex_col().gap_1p5().child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text.secondary)
+                    .child(format!(
+                        "Discovered Contexts ({})",
+                        state.discovered_contexts.len()
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("add-cluster-select-all-btn")
+                            .text_xs()
+                            .text_color(theme.accent.accent)
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                on_select_all(window, cx);
+                            })
+                            .child("Select All"),
+                    )
+                    .child(
+                        div()
+                            .id("add-cluster-deselect-all-btn")
+                            .text_xs()
+                            .text_color(theme.text.muted)
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(theme.text.primary))
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                on_deselect_all(window, cx);
+                            })
+                            .child("Deselect All"),
+                    ),
+            ),
+    );
 
     for ctx in &state.discovered_contexts {
         let existing = state.is_context_existing(&ctx.name);
@@ -771,14 +772,12 @@ fn render_discovered_contexts(
                 .justify_between()
                 .gap_2()
                 .when(!existing, |el| {
-                    el.cursor_pointer().on_mouse_down(
-                        MouseButton::Left,
-                        move |_, window, cx| {
+                    el.cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                             window.prevent_default();
                             cx.stop_propagation();
                             on_toggle(ctx_name.clone(), window, cx);
-                        },
-                    )
+                        })
                 })
                 .child(
                     div()
@@ -1028,11 +1027,14 @@ fn render_customization_section(
                                             .cursor_pointer()
                                             .text_xs()
                                             .text_color(theme.text.primary)
-                                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                                window.prevent_default();
-                                                cx.stop_propagation();
-                                                on_add_tag(window, cx);
-                                            })
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                move |_, window, cx| {
+                                                    window.prevent_default();
+                                                    cx.stop_propagation();
+                                                    on_add_tag(window, cx);
+                                                },
+                                            )
                                             .child("Add"),
                                     ),
                             )
@@ -1062,7 +1064,7 @@ fn render_modal_footer(
         .flex_col()
         .gap_2p5()
         .when_some(state.submit_error.clone(), |el, err| {
-            el.child(render_inline_error(&err, theme))
+            el.child(render_inline_error("add-cluster-submit-error-alert", &err))
         })
         .child(
             div()
@@ -1244,25 +1246,9 @@ fn render_mini_badge(label: &str, text_color: Rgba, bg_color: Rgba) -> AnyElemen
         .into_any_element()
 }
 
-fn render_inline_error(message: &str, theme: &OrbitTheme) -> AnyElement {
-    theme
-        .style_control(div())
-        .px_3()
-        .py_2()
-        .bg(theme.semantic.danger.soft)
-        .border_1()
-        .border_color(theme.semantic.danger.solid)
-        .flex()
-        .items_center()
-        .gap_2()
-        .text_xs()
-        .text_color(theme.semantic.danger.solid)
-        .child(render_icon(
-            Icon::CircleAlert,
-            px(13.0),
-            theme.semantic.danger.solid,
-        ))
-        .child(div().flex_1().child(message.to_string()))
+fn render_inline_error(id: &'static str, message: &str) -> AnyElement {
+    Alert::error(id, message.to_string())
+        .xsmall()
         .into_any_element()
 }
 
@@ -1376,14 +1362,33 @@ users:
                 assert_eq!(inputs.tag_input.read(cx).value().as_ref(), "");
 
                 inputs.focus_field(AddClusterFieldId::ClusterName, window, cx);
-                assert!(inputs.cluster_name.read(cx).focus_handle(cx).is_focused(window));
+                assert!(
+                    inputs
+                        .cluster_name
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                );
 
                 inputs.focus_field(AddClusterFieldId::Token, window, cx);
                 assert!(inputs.token.read(cx).focus_handle(cx).is_focused(window));
 
                 inputs.focus_field(AddClusterFieldId::YamlContent, window, cx);
-                assert!(inputs.yaml_content.read(cx).focus_handle(cx).is_focused(window));
+                assert!(
+                    inputs
+                        .yaml_content
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                );
             });
         });
+    }
+
+    #[test]
+    fn test_add_cluster_modal_inline_error_uses_gpui_kit_alert() {
+        let _el = render_inline_error("add-cluster-test-error-alert", "Invalid kubeconfig");
+        let src = include_str!("add_cluster_modal.rs");
+        assert!(src.contains("Alert::error(id, message.to_string())"));
     }
 }

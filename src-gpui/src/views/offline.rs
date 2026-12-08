@@ -1,3 +1,4 @@
+use gpui::component::{Sizable as _, alert::Alert};
 use gpui::{AnyElement, App, FontWeight, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 
@@ -91,16 +92,7 @@ pub fn render_offline_view(
     }
 
     card = card
-        .child(
-            apply_text_step(div(), theme.typography.size_xs)
-                .p_3()
-                .rounded(theme.style.radius_control)
-                .bg(theme.surface.bg_panel)
-                .border_1()
-                .border_color(theme.border.default)
-                .text_color(theme.text.secondary)
-                .child(model.error_message.clone()),
-        )
+        .child(Alert::error("offline-error-alert", model.error_message.clone()).xsmall())
         .child(render_offline_actions(
             model.can_retry,
             model.can_disconnect,
@@ -180,11 +172,7 @@ fn render_offline_actions(
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .child(render_icon(
-                    Icon::RefreshCw,
-                    px(12.0),
-                    theme.accent.accent,
-                ))
+                .child(render_icon(Icon::RefreshCw, px(12.0), theme.accent.accent))
                 .child(apply_text_step(div(), theme.typography.size_xs).child("Retry Connection"))
                 .on_click(move |_, window, cx| {
                     on_retry(window, cx);
@@ -315,5 +303,23 @@ mod tests {
         })
         .expect("unreachable model");
         assert!(unreachable.can_disconnect);
+    }
+
+    #[test]
+    fn test_offline_view_uses_gpui_kit_alert_for_error_message() {
+        let model = offline_view_model(&ClusterConnectionState::Unreachable {
+            cluster_id: "ctx-1".to_string(),
+            display_name: "Ctx 1".to_string(),
+            server_url: Some("https://10.0.0.1:6443".to_string()),
+            error_message: "connection refused".to_string(),
+        })
+        .expect("unreachable model");
+        let theme = OrbitTheme::from_config(
+            &orbit_core::config::OrbitConfig::default(),
+            gpui::WindowAppearance::Dark,
+        );
+        let _el = render_offline_view(&model, &theme, |_, _| {}, |_, _| {}, |_, _| {});
+        let src = include_str!("offline.rs");
+        assert!(src.contains("Alert::error(\"offline-error-alert\""));
     }
 }

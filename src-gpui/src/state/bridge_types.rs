@@ -206,6 +206,12 @@ pub enum ClusterBridgeCommand {
     SaveEnableExperienceFeatures {
         enabled: bool,
     },
+    CheckAppUpdate {
+        current_version: String,
+    },
+    DismissBanner {
+        banner_id: String,
+    },
     AddCluster(AddClusterRequest),
     ScaleWorkload {
         cluster_id: String,
@@ -832,4 +838,5 @@ pub enum ClusterBridgeEvent {
         generation: u64,
         payload: ResourceWatchPayload,
     },
+    AppUpdateAvailable(orbit_core::releases::ReleaseUpdateInfo),
 }

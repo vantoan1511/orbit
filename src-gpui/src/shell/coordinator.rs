@@ -942,7 +942,8 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::PortForwardStarted { .. }
         | ClusterBridgeEvent::PortForwardStopped { .. }
         | ClusterBridgeEvent::PortForwardsCleared { .. }
-        | ClusterBridgeEvent::PortForwardFailed { .. } => {}
+        | ClusterBridgeEvent::PortForwardFailed { .. }
+        | ClusterBridgeEvent::AppUpdateAvailable(_) => {}
         ClusterBridgeEvent::ClusterAdded { .. } => {
             state.apply_event(event);
         }
@@ -1504,9 +1505,11 @@ pub fn apply_edit_bridge_event(
                 return None;
             }
             let target = EditTabTarget::new_edit(kind.clone(), namespace.clone(), name.clone());
-            let applied = edit_tabs
-                .get_mut(&target)
-                .is_some_and(|entry| entry.session.apply_load_failed(*request_id, message.clone()));
+            let applied = edit_tabs.get_mut(&target).is_some_and(|entry| {
+                entry
+                    .session
+                    .apply_load_failed(*request_id, message.clone())
+            });
             if !applied
                 && let Some(entry) = edit_tabs.values_mut().find(|entry| {
                     entry.session.is_create() && entry.session.load_request_id == *request_id
@@ -3377,8 +3380,7 @@ mod tests {
         )
         .expect("load command");
 
-        let clone_target =
-            EditTabTarget::new_clone("Service", Some("default".to_string()), "api");
+        let clone_target = EditTabTarget::new_clone("Service", Some("default".to_string()), "api");
         let mut resources = WorkspaceResourcesState::default();
         let mut drawer = ResourceDrawerState::default();
         let mut toast = ActionToastState::default();

@@ -43,6 +43,7 @@ use std::rc::Rc;
 
 use gpui::component::{
     Disableable as _, IconName, Sizable as _,
+    alert::Alert,
     button::{Button, ButtonVariants as _},
 };
 use gpui::{
@@ -289,33 +290,17 @@ pub fn render_resource_error_banner(
         .child(
             div()
                 .w_full()
-                .px_3()
-                .py_2()
-                .rounded(theme.style.radius_control)
-                .bg(theme.semantic.danger.soft)
-                .border_1()
-                .border_color(theme.semantic.danger.solid)
                 .flex()
                 .items_center()
-                .justify_between()
-                .gap_3()
+                .gap_2()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .min_w(px(0.0))
-                        .child(render_icon(
-                            Icon::AlertTriangle,
-                            px(14.0),
-                            theme.semantic.danger.solid,
-                        ))
-                        .child(
-                            apply_text_step(div(), theme.typography.size_xs)
-                                .text_color(theme.text.primary)
-                                .truncate()
-                                .child(message.into()),
-                        ),
+                    div().flex_1().min_w(px(0.0)).child(
+                        Alert::error(
+                            SharedString::from(format!("{retry_btn_id}-alert")),
+                            message.into(),
+                        )
+                        .xsmall(),
+                    ),
                 )
                 .child(render_action_button(
                     retry_btn_id,
@@ -1571,7 +1556,10 @@ mod tests {
                 "persistent_volume_claims.rs",
                 include_str!("persistent_volume_claims.rs"),
             ),
-            ("persistent_volumes.rs", include_str!("persistent_volumes.rs")),
+            (
+                "persistent_volumes.rs",
+                include_str!("persistent_volumes.rs"),
+            ),
             ("storage_classes.rs", include_str!("storage_classes.rs")),
             ("namespaces.rs", include_str!("namespaces.rs")),
         ];
@@ -1641,5 +1629,30 @@ mod tests {
                 unreachable!("expected clone menu item, got separator")
             }
         }
+    }
+
+    #[test]
+    fn test_render_resource_error_banner_uses_gpui_kit_alert() {
+        let theme = OrbitTheme::from_config(
+            &orbit_core::config::OrbitConfig::default(),
+            gpui::WindowAppearance::Dark,
+        );
+        let _banner = render_resource_error_banner(
+            "pods-retry-btn",
+            "Failed to list pods",
+            false,
+            &theme,
+            Rc::new(|_, _| {}),
+        );
+        let mod_src = include_str!("mod.rs");
+        let Some(start) = mod_src.find("pub fn render_resource_error_banner(") else {
+            unreachable!("render_resource_error_banner must exist");
+        };
+        let Some(end) = mod_src[start..].find("pub fn render_resource_table_layout(") else {
+            unreachable!("render_resource_table_layout must follow render_resource_error_banner");
+        };
+        let body = &mod_src[start..start + end];
+        assert!(body.contains("Alert::error("));
+        assert!(!body.contains("theme.semantic.danger.soft"));
     }
 }

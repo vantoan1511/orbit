@@ -962,6 +962,52 @@ impl OrbitConfig {
         self.save()
     }
 
+    /// Returns the persisted list of dismissed workspace banner IDs, trimmed and deduplicated.
+    pub fn dismissed_banners(&self) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        self.values
+            .get("dismissedBanners")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| item.as_str())
+                    .map(|id| id.trim().to_string())
+                    .filter(|id| !id.is_empty() && seen.insert(id.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Returns whether a workspace banner ID has been permanently dismissed.
+    pub fn is_banner_dismissed(&self, banner_id: &str) -> bool {
+        let trimmed = banner_id.trim();
+        !trimmed.is_empty() && self.dismissed_banners().iter().any(|id| id == trimmed)
+    }
+
+    /// Marks a workspace banner ID as dismissed in memory (trimmed and deduplicated).
+    pub fn dismiss_banner(&mut self, banner_id: &str) {
+        let trimmed = banner_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let mut banners = self.dismissed_banners();
+        if !banners.iter().any(|id| id == trimmed) {
+            banners.push(trimmed.to_string());
+        }
+        self.values
+            .insert("dismissedBanners".to_string(), serde_json::json!(banners));
+    }
+
+    /// Marks a workspace banner ID as dismissed and persists the configuration to disk.
+    pub fn set_banner_dismissed(&mut self, banner_id: &str) -> Result<(), String> {
+        let trimmed = banner_id.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        self.dismiss_banner(trimmed);
+        self.save()
+    }
+
     /// Returns the persisted DataTable preferences (per-table config + per-cluster filters).
     pub fn table_preferences(&self) -> PersistedTablePreferences {
         self.values
@@ -2278,5 +2324,48 @@ mod tests {
         assert!(!loaded.values.contains_key("max_log_files"));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_dismissed_banners_defaults_empty_and_deduplicates() {
+        let mut config = OrbitConfig::default();
+        assert!(config.dismissed_banners().is_empty());
+        assert!(!config.is_banner_dismissed("app-update-v0.21.0"));
+
+        config.dismiss_banner("");
+        config.dismiss_banner("   ");
+        assert!(config.dismissed_banners().is_empty());
+
+        config.dismiss_banner("app-update-v0.21.0");
+        config.dismiss_banner("  app-update-v0.21.0  ");
+        assert_eq!(
+            config.dismissed_banners(),
+            vec!["app-update-v0.21.0".to_string()]
+        );
+        assert!(config.is_banner_dismissed("app-update-v0.21.0"));
+        assert!(config.is_banner_dismissed("  app-update-v0.21.0  "));
+    }
+
+    #[test]
+    fn test_set_banner_dismissed_persists_across_reload() {
+        let guard = TestConfigDirGuard::new("dismissed_banners");
+        let mut config = OrbitConfig::default();
+
+        config
+            .set_banner_dismissed("app-update-v0.21.0")
+            .expect("persisting dismissed banner should succeed");
+        config
+            .set_banner_dismissed("  app-update-v0.21.0  ")
+            .expect("persisting duplicate banner should succeed");
+        config
+            .set_banner_dismissed("")
+            .expect("ignoring empty banner id should succeed");
+
+        let reloaded = OrbitConfig::load_from_dir(&guard.temp_dir);
+        assert_eq!(
+            reloaded.dismissed_banners(),
+            vec!["app-update-v0.21.0".to_string()]
+        );
+        assert!(reloaded.is_banner_dismissed("app-update-v0.21.0"));
     }
 }

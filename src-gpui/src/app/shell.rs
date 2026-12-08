@@ -17,7 +17,8 @@ use crate::shell::coordinator::*;
 use crate::shell::dialog::ActiveShellDialog;
 use crate::state::{
     AddClusterModalState, ClusterBridgeCommand, ClusterBridgeEvent, ClusterSwitcherState,
-    WorkspaceResourcesState, WorkspaceTabsState,
+    KUBECONFIG_ERROR_BANNER_ID, WorkspaceBannerState, WorkspaceResourcesState, WorkspaceTabsState,
+    app_update_banner, kubeconfig_error_banner,
 };
 use crate::theme::{OrbitTheme, ThemeMode, sync_native_titlebar_appearance};
 
@@ -25,6 +26,7 @@ pub struct OrbitShell {
     pub(crate) state: ClusterSwitcherState,
     pub(crate) sidebar: SidebarLayoutState,
     pub(crate) resources: WorkspaceResourcesState,
+    pub(crate) banners: WorkspaceBannerState,
     pub(crate) drawer: ResourceDrawerState,
     pub(crate) tabs: WorkspaceTabsState,
     pub(crate) log_tabs: HashMap<LogsTabTarget, views::logs::LogViewerState>,
@@ -170,8 +172,29 @@ impl OrbitShell {
                             summary.pure_watch_batch = false;
                             summary.should_notify = true;
 
-                            if let ClusterBridgeEvent::SettingsSaveFailed { ref message } = event {
-                                shell.settings_error = Some(message.clone());
+                            match &event {
+                                ClusterBridgeEvent::SettingsSaveFailed { message } => {
+                                    shell.settings_error = Some(message.clone());
+                                }
+                                ClusterBridgeEvent::AppUpdateAvailable(info) => {
+                                    shell.banners.upsert(app_update_banner(info));
+                                }
+                                ClusterBridgeEvent::ContextsLoaded {
+                                    kubeconfig_error: Some(err),
+                                    ..
+                                } => {
+                                    shell
+                                        .banners
+                                        .reset_session_dismissal(KUBECONFIG_ERROR_BANNER_ID);
+                                    shell.banners.upsert(kubeconfig_error_banner(err.clone()));
+                                }
+                                ClusterBridgeEvent::ContextsLoaded {
+                                    kubeconfig_error: None,
+                                    ..
+                                } => {
+                                    shell.banners.remove(KUBECONFIG_ERROR_BANNER_ID);
+                                }
+                                _ => {}
                             }
                             if let Some((severity, title, message)) =
                                 notification_from_bridge_event(&event)
@@ -281,7 +304,13 @@ impl OrbitShell {
         })
         .detach();
 
-        Self::new_inner(config, command_tx, startup_timer, window, cx)
+        let shell = Self::new_inner(config, command_tx, startup_timer, window, cx);
+        if config.auto_check_updates() {
+            shell.dispatch_command(ClusterBridgeCommand::CheckAppUpdate {
+                current_version: env!("CARGO_PKG_VERSION").to_string(),
+            });
+        }
+        shell
     }
 
     #[cfg(test)]
@@ -634,6 +663,7 @@ impl OrbitShell {
             state: ClusterSwitcherState::new(),
             sidebar: SidebarLayoutState::new(),
             resources: WorkspaceResourcesState::from_config(config),
+            banners: WorkspaceBannerState::from_persisted(config.dismissed_banners()),
             drawer: ResourceDrawerState::default(),
             tabs: WorkspaceTabsState::from_config(config),
             log_tabs: HashMap::new(),

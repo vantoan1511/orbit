@@ -372,7 +372,9 @@ impl Render for OrbitShell {
                             .flex_1()
                             .min_w(px(0.0))
                             .overflow_hidden()
-                            .when_some(self.render_error_banner(cx), |el, banner| el.child(banner))
+                            .when_some(self.render_workspace_banners(cx), |el, banners| {
+                                el.child(banners)
+                            })
                             .when_some(self.render_tab_bar(cx), |el, tab_bar| el.child(tab_bar))
                             .child(self.render_workspace(f32::from(viewport.width), window, cx)),
                     ),

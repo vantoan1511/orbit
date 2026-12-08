@@ -390,3 +390,11 @@ fn test_format_logs_copy_label_and_empty_copy_payload() {
     let state = LogViewerState::new(sample_target(), 1);
     assert_eq!(state.copy_text(), "");
 }
+
+#[test]
+fn test_logs_status_banner_uses_gpui_kit_alert() {
+    let src = include_str!("../logs.rs");
+    assert!(src.contains("Alert::error(\"logs-status-banner\""));
+    assert!(src.contains("Alert::info(\"logs-status-banner\""));
+    assert!(src.contains(".banner().xsmall()"));
+}

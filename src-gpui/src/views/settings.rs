@@ -1,16 +1,16 @@
 use gpui::assets::IconName;
 use gpui::component::{
+    Sizable as _,
+    alert::Alert,
     group_box::GroupBoxVariant,
     setting::{SettingField, SettingGroup, SettingItem, SettingPage, Settings},
 };
 use gpui::{
     AnyElement, App, Entity, FontWeight, SharedString, StyleRefinement, Window, div, prelude::*, px,
 };
-use lucide_icons::Icon;
 use orbit_core::config::OrbitConfig;
 
 use crate::OrbitShell;
-use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, ThemeMode, apply_text_step};
 
 pub fn theme_mode_dropdown_label(mode: ThemeMode, resolved_system_is_dark: bool) -> String {
@@ -31,9 +31,8 @@ pub fn render_settings_dialog_content(
     shell: &OrbitShell,
     shell_entity: Entity<OrbitShell>,
     window: &Window,
-    cx: &App,
+    _cx: &App,
 ) -> AnyElement {
-    let theme = OrbitTheme::get(cx).clone();
     let sidebar_status = if shell.sidebar.is_collapsed {
         "Collapsed".to_string()
     } else {
@@ -160,7 +159,7 @@ pub fn render_settings_dialog_content(
                     .px_4()
                     .pt_3()
                     .pr(px(44.0))
-                    .child(render_save_error_banner(&theme, &error_msg)),
+                    .child(render_save_error_banner(&error_msg)),
             )
         })
         .child(div().flex_1().min_h(px(0.0)).w_full().child(settings));
@@ -174,29 +173,13 @@ pub fn render_settings_dialog_content(
     container.into_any_element()
 }
 
-fn render_save_error_banner(theme: &OrbitTheme, message: &str) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .py_2()
-        .rounded(theme.style.radius_control)
-        .bg(theme.semantic.danger.soft)
-        .border_1()
-        .border_color(theme.semantic.danger.solid)
-        .child(render_icon(
-            Icon::AlertTriangle,
-            px(14.0),
-            theme.semantic.danger.solid,
-        ))
-        .child(
-            apply_text_step(div(), theme.typography.size_xs)
-                .text_color(theme.semantic.danger.solid)
-                .font_weight(FontWeight::MEDIUM)
-                .child(format!("Failed to save settings: {message}")),
-        )
-        .into_any_element()
+fn render_save_error_banner(message: &str) -> AnyElement {
+    Alert::error(
+        "settings-save-error-alert",
+        format!("Failed to save settings: {message}"),
+    )
+    .xsmall()
+    .into_any_element()
 }
 
 fn render_mono_value(theme: &OrbitTheme, value: String) -> AnyElement {
@@ -317,8 +300,8 @@ mod tests {
             cx.set_global(theme.clone());
             gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
                 let config = OrbitConfig::default();
-                let shell =
-                    cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
+                let shell = cx
+                    .new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
                 cx.new(|_| SettingsDialogHarness { shell })
             })
         });
@@ -373,5 +356,13 @@ mod tests {
             saw_save,
             "toggling Native GPUI Preview Shell should dispatch SaveEnableExperienceFeatures {{ enabled: true }}"
         );
+    }
+
+    #[test]
+    fn test_settings_save_error_banner_uses_gpui_kit_alert() {
+        let _banner = render_save_error_banner("disk full");
+        let src = include_str!("settings.rs");
+        assert!(src.contains("Alert::error("));
+        assert!(src.contains("\"settings-save-error-alert\""));
     }
 }

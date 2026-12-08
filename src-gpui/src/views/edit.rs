@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use gpui::component::{
     Disableable as _, Sizable as _,
+    alert::Alert,
     button::{Button, ButtonVariants as _},
     form::{field, v_form},
     input::{
@@ -1265,29 +1266,12 @@ pub fn render_edit_view(
         );
 
     let error_banner = session.active_error_banner().map(|message| {
-        div().w_full().px_4().pt_3().flex_shrink_0().child(
-            div()
-                .w_full()
-                .px_3()
-                .py_2()
-                .rounded(theme.style.radius_control)
-                .bg(theme.semantic.danger.soft)
-                .border_1()
-                .border_color(theme.semantic.danger.solid)
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(render_icon(
-                    Icon::AlertTriangle,
-                    px(14.0),
-                    theme.semantic.danger.solid,
-                ))
-                .child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .text_color(theme.text.primary)
-                        .child(message.to_string()),
-                ),
-        )
+        div()
+            .w_full()
+            .px_4()
+            .pt_3()
+            .flex_shrink_0()
+            .child(Alert::error("edit-tab-error-alert", message.to_string()).xsmall())
     });
 
     let body = match &session.status {
