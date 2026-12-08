@@ -3,7 +3,7 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::models::ClusterInfo;
 use tokio::sync::mpsc;
 
-use crate::components::{ContextMenuEntry, parse_hex_color};
+use crate::components::ContextMenuEntry;
 use crate::navigation::{
     self, ACTIVITY_BAR_WIDTH, SidebarLayoutState, WorkspaceTab, WorkspaceView,
 };
@@ -207,21 +207,6 @@ pub(crate) fn cluster_display_label(cluster: &ClusterInfo) -> String {
         .filter(|s| !s.is_empty())
         .map(ToString::to_string)
         .unwrap_or_else(|| cluster.name.clone())
-}
-
-pub(crate) fn cluster_dot_color(cluster: &ClusterInfo, theme: &OrbitTheme) -> Rgba {
-    cluster
-        .color
-        .as_deref()
-        .map(str::trim)
-        .and_then(parse_hex_color)
-        .unwrap_or_else(|| {
-            if cluster.status == "healthy" {
-                theme.semantic.success.solid
-            } else {
-                theme.text.muted
-            }
-        })
 }
 
 pub(crate) fn apply_theme(updated: OrbitTheme, window: &mut Window, cx: &mut App) {

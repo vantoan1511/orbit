@@ -368,22 +368,29 @@ fn test_namespace_trigger_visibility_and_indicators_preserved() {
 #[test]
 fn test_titlebar_left_controls_does_not_render_namespace_trigger() {
     let main_src = include_str!("../app/shell_impl/titlebar.rs");
-    let fn_start = main_src
-        .find("fn render_titlebar_left_controls(")
-        .expect("render_titlebar_left_controls must exist");
-    let fn_end = main_src[fn_start..]
-        .find("fn render_titlebar_right_controls(")
-        .expect("render_titlebar_right_controls must follow render_titlebar_left_controls");
-    let fn_body = &main_src[fn_start..fn_start + fn_end];
-
     assert!(
-        !fn_body.contains("render_namespace_trigger_control"),
-        "render_titlebar_left_controls must not render the namespace trigger control"
+        main_src.contains("fn render_titlebar_center_controls("),
+        "titlebar.rs must define render_titlebar_center_controls"
     );
     assert!(
-        !fn_body.contains("should_show_namespace_trigger")
-            && !fn_body.contains("should_show_in_view_namespace_trigger"),
-        "render_titlebar_left_controls must not check namespace trigger visibility"
+        !main_src.contains("fn render_titlebar_left_controls("),
+        "titlebar.rs must not define render_titlebar_left_controls"
+    );
+    assert!(
+        !main_src.contains("fn render_titlebar_right_controls("),
+        "titlebar.rs must not define render_titlebar_right_controls"
+    );
+    assert!(
+        !main_src.contains("cluster-switcher-btn"),
+        "titlebar.rs must not render cluster-switcher-btn"
+    );
+    assert!(
+        !main_src.contains("refresh-clusters-btn"),
+        "titlebar.rs must not render refresh-clusters-btn"
+    );
+    assert!(
+        !main_src.contains("switch-to-old-ui"),
+        "titlebar.rs must not render switch-to-old-ui"
     );
 }
 
@@ -6519,28 +6526,28 @@ fn test_shell_titlebar_interactive_controls_do_not_block_empty_drag_or_lose_clic
         let _ = window.update(cx, |_, window, cx| {
             window.render_frame(cx);
 
-            assert!(window.try_find("cluster-switcher-btn").is_some());
+            assert!(window.try_find("cluster-switcher-btn").is_none());
+            assert!(window.try_find("refresh-clusters-btn").is_none());
+            assert!(window.try_find("switch-to-old-ui").is_none());
+            assert!(window.try_find("orbit-titlebar-left-slot").is_none());
+            assert!(window.try_find("orbit-titlebar-right-slot").is_none());
             assert!(window.try_find("namespace-selector-btn").is_some());
             assert!(window.try_find("command-palette-trigger-btn").is_some());
-            assert!(window.try_find("refresh-clusters-btn").is_some());
-            assert!(window.try_find("switch-to-old-ui").is_some());
 
-            // 1. Clicking cluster-switcher-btn opens cluster dropdown.
-            let cluster_center = window.find("cluster-switcher-btn").bounds().center();
-            let (down, _) = dispatch_mouse(window, cx, cluster_center, 1);
-            assert!(!down.propagate);
-            assert!(down.default_prevented);
-        });
-    });
-    cx.update(|cx| {
-        assert!(view.read(cx).state.dropdown_open);
-        view.update(cx, |shell, cx| {
-            shell.state.close_dropdown();
-            cx.notify();
+            // Verify close button sits flush with top-right viewport edge even when unmaximized.
+            let layout = components::resolve_titlebar_layout_spec(
+                components::TitlebarPlatform::current(),
+                window.window_decorations(),
+            );
+            if layout.show_window_controls {
+                let close_bounds = window.find("orbit-titlebar-close").bounds();
+                assert_eq!(close_bounds.top(), px(0.0));
+                assert_eq!(close_bounds.right(), window.viewport_size().width);
+            }
         });
     });
 
-    // 2. Clicking namespace-selector-btn opens namespace dropdown.
+    // 1. Clicking namespace-selector-btn opens namespace dropdown.
     cx.update(|cx| {
         let _ = window.update(cx, |_, window, cx| {
             window.render_frame(cx);
@@ -6559,7 +6566,7 @@ fn test_shell_titlebar_interactive_controls_do_not_block_empty_drag_or_lose_clic
         });
     });
 
-    // 3. Clicking command-palette-trigger-btn opens command palette.
+    // 2. Clicking command-palette-trigger-btn opens command palette.
     cx.update(|cx| {
         let _ = window.update(cx, |_, window, cx| {
             window.render_frame(cx);
@@ -6577,17 +6584,14 @@ fn test_shell_titlebar_interactive_controls_do_not_block_empty_drag_or_lose_clic
         });
     });
 
-    // 4. Empty space in drag-region, left-slot, and right-slot leaves menus closed & propagates on Windows.
+    // 3. Empty space in left and right drag regions leaves menus closed & propagates on Windows.
     cx.update(|cx| {
         let _ = window.update(cx, |_, window, cx| {
             window.render_frame(cx);
-            let drag_center = window.find("orbit-titlebar-drag-region").bounds().center();
-            let left_slot = window.find("orbit-titlebar-left-slot").bounds();
-            let empty_left = gpui::point(left_slot.left() + px(2.0), left_slot.top() + px(2.0));
-            let right_slot = window.find("orbit-titlebar-right-slot").bounds();
-            let empty_right = gpui::point(right_slot.right() - px(2.0), right_slot.top() + px(2.0));
+            let drag_left = window.find("orbit-titlebar-drag-region-left").bounds().center();
+            let drag_right = window.find("orbit-titlebar-drag-region").bounds().center();
 
-            for pos in [drag_center, empty_left, empty_right] {
+            for pos in [drag_left, drag_right] {
                 let (down_1, _) = dispatch_mouse(window, cx, pos, 1);
                 let (down_2, _) = dispatch_mouse(window, cx, pos, 2);
                 if components::TitlebarPlatform::current() == components::TitlebarPlatform::Windows
@@ -8088,12 +8092,12 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
     cx.update(|cx| {
         let _ = window.update(cx, |_, window, cx| {
             window.render_frame(cx);
-            let titlebar_left = window.find("orbit-titlebar-left-slot").bounds();
+            let titlebar = window.find("orbit-custom-titlebar").bounds();
             let ns_btn = window
                 .try_find("namespace-selector-btn")
                 .expect("Pods must render in-view namespace-selector-btn");
             assert!(
-                ns_btn.bounds().top() >= titlebar_left.bottom(),
+                ns_btn.bounds().top() >= titlebar.bottom(),
                 "namespace-selector-btn must render below the global titlebar"
             );
 
@@ -8137,11 +8141,11 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
                     .is_all_namespaces()
             );
 
-            let titlebar_left = window.find("orbit-titlebar-left-slot").bounds();
+            let titlebar = window.find("orbit-custom-titlebar").bounds();
             let ns_btn = window
                 .try_find("namespace-selector-btn")
                 .expect("WorkloadsOverview must render in-view namespace-selector-btn");
-            assert!(ns_btn.bounds().top() >= titlebar_left.bottom());
+            assert!(ns_btn.bounds().top() >= titlebar.bottom());
 
             // Command Palette namespace filtering operates on active namespaced tab view.
             view.update(cx, |shell, cx| {
@@ -8193,11 +8197,11 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
                 shell.select_workspace_view(WorkspaceView::StorageOverview, cx);
             });
             window.render_frame(cx);
-            let titlebar_left = window.find("orbit-titlebar-left-slot").bounds();
+            let titlebar = window.find("orbit-custom-titlebar").bounds();
             let ns_btn = window
                 .try_find("namespace-selector-btn")
                 .expect("StorageOverview must render in-view namespace-selector-btn");
-            assert!(ns_btn.bounds().top() >= titlebar_left.bottom());
+            assert!(ns_btn.bounds().top() >= titlebar.bottom());
         });
     });
 

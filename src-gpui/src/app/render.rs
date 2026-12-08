@@ -343,13 +343,11 @@ impl Render for OrbitShell {
             .font(theme.typography.ui_font(FontWeight::NORMAL))
             .bg(theme.surface.bg_app)
             .text_color(theme.text.primary)
-            .when_some(chrome.outer_border_color, |el, c| {
-                el.border_1().border_color(c)
-            })
             .child(render_custom_titlebar(
                 TitlebarSlots {
-                    left_controls: Some(self.render_titlebar_left_controls(cx)),
-                    right_controls: Some(self.render_titlebar_right_controls(cx)),
+                    left_controls: None,
+                    center_controls: Some(self.render_titlebar_center_controls(cx)),
+                    right_controls: None,
                 },
                 is_window_active,
                 is_maximized,
@@ -361,36 +359,46 @@ impl Render for OrbitShell {
             .child(
                 div()
                     .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_hidden()
-                    .child(self.render_workspace_sidebar(cx))
+                    .when_some(chrome.outer_border_color, |el, c| {
+                        el.border_l_1().border_r_1().border_b_1().border_color(c)
+                    })
                     .child(
                         div()
                             .flex()
-                            .flex_col()
                             .flex_1()
-                            .min_w(px(0.0))
+                            .min_h(px(0.0))
                             .overflow_hidden()
-                            .when_some(self.render_workspace_banners(cx), |el, banners| {
-                                el.child(banners)
-                            })
-                            .when_some(self.render_tab_bar(cx), |el, tab_bar| el.child(tab_bar))
-                            .child(self.render_workspace(f32::from(viewport.width), window, cx)),
-                    ),
+                            .child(self.render_workspace_sidebar(cx))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .when_some(self.render_workspace_banners(cx), |el, banners| {
+                                        el.child(banners)
+                                    })
+                                    .when_some(self.render_tab_bar(cx), |el, tab_bar| {
+                                        el.child(tab_bar)
+                                    })
+                                    .child(self.render_workspace(
+                                        f32::from(viewport.width),
+                                        window,
+                                        cx,
+                                    )),
+                            ),
+                    )
+                    .child(self.render_footer(cx)),
             )
-            .child(self.render_footer(cx))
             .when_some(
                 self.render_shell_drawer_overlay(f32::from(viewport.width), cx),
                 |el, overlay| el.child(overlay),
             )
-            .when(self.state.dropdown_open, |el| {
-                el.child(self.render_dropdown_backdrop(
-                    "cluster-dropdown-backdrop",
-                    |this, _window, _cx| this.state.close_dropdown(),
-                    cx,
-                ))
-            })
             .when(self.resources.namespaces.dropdown_open, |el| {
                 el.child(self.render_dropdown_backdrop(
                     "namespace-dropdown-backdrop",
