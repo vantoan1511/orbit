@@ -1,4 +1,4 @@
-use gpui::component::{Sizable as _, alert::Alert};
+use gpui::component::{ActiveTheme as _, Sizable as _, alert::Alert};
 use gpui::{
     Anchor, AnyElement, App, ClickEvent, Context, FontWeight, MouseButton, SharedString, Window,
     anchored, deferred, div, point, prelude::*, px,
@@ -139,7 +139,8 @@ impl OrbitShell {
 
     pub(crate) fn render_titlebar_left_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = OrbitTheme::get(cx).clone();
-        let presentation = format_cluster_status(&self.state, &theme);
+        let presentation = format_cluster_status(&self.state);
+        let dot_color = presentation.tone.kit_color(cx.theme());
         let cluster_chevron = dropdown_chevron_icon(self.state.dropdown_open);
         let control_hover = theme.surface.control_hover;
 
@@ -173,7 +174,7 @@ impl OrbitShell {
                     .h(px(8.0))
                     .rounded_full()
                     .flex_shrink_0()
-                    .bg(presentation.color),
+                    .bg(dot_color),
             )
             .child(
                 apply_text_step(div(), theme.typography.size_xs)

@@ -79,7 +79,6 @@ impl OrbitShell {
     pub const DEFAULT_WIDTH: f32 = 1200.0;
     pub const DEFAULT_HEIGHT: f32 = 800.0;
     pub const TITLEBAR_HEIGHT: f32 = crate::components::TITLEBAR_HEIGHT;
-    pub const FOOTER_HEIGHT: f32 = 26.0;
 
     pub const fn header_dropdown_top_offset() -> f32 {
         Self::TITLEBAR_HEIGHT + 4.0
