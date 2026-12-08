@@ -602,10 +602,9 @@ impl OrbitShell {
                         });
                     };
                     let switch_entity = cx.entity().clone();
-                    let on_switch = move |_window: &mut Window, cx: &mut App| {
+                    let on_switch = move |window: &mut Window, cx: &mut App| {
                         switch_entity.update(cx, |shell, cx| {
-                            shell.state.dropdown_open = true;
-                            cx.notify();
+                            shell.toggle_command_palette(window, cx);
                         });
                     };
                     let disconnect_entity = cx.entity().clone();

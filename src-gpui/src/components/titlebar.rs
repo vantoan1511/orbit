@@ -22,6 +22,7 @@ pub const MACOS_TRAFFIC_LIGHT_Y: f32 = 13.0;
 #[derive(Default)]
 pub struct TitlebarSlots {
     pub left_controls: Option<AnyElement>,
+    pub center_controls: Option<AnyElement>,
     pub right_controls: Option<AnyElement>,
 }
 
@@ -215,41 +216,6 @@ pub fn render_custom_titlebar(
     let layout = resolve_titlebar_layout_spec(platform, decorations);
     let chrome = resolve_window_chrome_style(theme, is_window_active, is_maximized);
 
-    let mut left_slot = div()
-        .id("orbit-titlebar-left-slot")
-        .h_full()
-        .flex()
-        .items_center()
-        .gap_2()
-        .flex_shrink_0();
-    left_slot = if layout.left_inset_px == 0.0 {
-        left_slot.pl_3()
-    } else {
-        left_slot.pl_1()
-    };
-    left_slot = left_slot.child(render_icon(Icon::Orbit, px(15.0), chrome.icon_fg));
-    if let Some(left_controls) = slots.left_controls {
-        left_slot = left_slot.child(left_controls);
-    }
-
-    #[cfg(test)]
-    let left_slot = {
-        use gpui::test::TestSupportExt as _;
-        left_slot.test_support()
-    };
-
-    let drag_region = div()
-        .id("orbit-titlebar-drag-region")
-        .flex_1()
-        .min_w(px(32.0))
-        .h_full();
-
-    #[cfg(test)]
-    let drag_region = {
-        use gpui::test::TestSupportExt as _;
-        drag_region.test_support()
-    };
-
     let mut drag_surface = div()
         .id("orbit-titlebar-drag-surface")
         .flex_1()
@@ -257,9 +223,80 @@ pub fn render_custom_titlebar(
         .h_full()
         .flex()
         .items_center()
-        .window_control_area(WindowControlArea::Drag)
-        .child(left_slot)
-        .child(drag_region);
+        .window_control_area(WindowControlArea::Drag);
+
+    if let Some(left_controls) = slots.left_controls {
+        let mut left_slot = div()
+            .id("orbit-titlebar-left-slot")
+            .h_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .flex_shrink_0();
+        left_slot = if layout.left_inset_px == 0.0 {
+            left_slot.pl_3()
+        } else {
+            left_slot.pl_1()
+        };
+        left_slot = left_slot.child(left_controls);
+
+        #[cfg(test)]
+        let left_slot = {
+            use gpui::test::TestSupportExt as _;
+            left_slot.test_support()
+        };
+
+        drag_surface = drag_surface.child(left_slot);
+    }
+
+    if let Some(center_controls) = slots.center_controls {
+        let drag_region_left = div()
+            .id("orbit-titlebar-drag-region-left")
+            .flex_1()
+            .min_w(px(16.0))
+            .h_full();
+        let center_slot = div()
+            .id("orbit-titlebar-center-slot")
+            .h_full()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .child(center_controls);
+        let drag_region = div()
+            .id("orbit-titlebar-drag-region")
+            .flex_1()
+            .min_w(px(16.0))
+            .h_full();
+
+        #[cfg(test)]
+        let (drag_region_left, center_slot, drag_region) = {
+            use gpui::test::TestSupportExt as _;
+            (
+                drag_region_left.test_support(),
+                center_slot.test_support(),
+                drag_region.test_support(),
+            )
+        };
+
+        drag_surface = drag_surface
+            .child(drag_region_left)
+            .child(center_slot)
+            .child(drag_region);
+    } else {
+        let drag_region = div()
+            .id("orbit-titlebar-drag-region")
+            .flex_1()
+            .min_w(px(32.0))
+            .h_full();
+
+        #[cfg(test)]
+        let drag_region = {
+            use gpui::test::TestSupportExt as _;
+            drag_region.test_support()
+        };
+
+        drag_surface = drag_surface.child(drag_region);
+    }
 
     if let Some(right_controls) = slots.right_controls {
         let right_slot = div()
@@ -412,6 +449,12 @@ pub fn render_custom_titlebar(
         );
     }
 
+    #[cfg(test)]
+    let bar = {
+        use gpui::test::TestSupportExt as _;
+        bar.test_support()
+    };
+
     bar.into_any_element()
 }
 
@@ -466,6 +509,7 @@ mod tests {
 
         let slots = TitlebarSlots::default();
         assert!(slots.left_controls.is_none());
+        assert!(slots.center_controls.is_none());
         assert!(slots.right_controls.is_none());
     }
 
@@ -571,6 +615,7 @@ mod tests {
                 div().size_full().flex().flex_col().child(render_custom_titlebar(
                     TitlebarSlots {
                         left_controls: Some(left_pill.into_any_element()),
+                        center_controls: None,
                         right_controls: Some(right_pill.into_any_element()),
                     },
                     true,
@@ -704,5 +749,162 @@ mod tests {
                 }
             });
         });
+    }
+
+    #[gpui::test]
+    fn test_centered_titlebar_slot_and_flush_close_button_bounds(cx: &mut gpui::TestAppContext) {
+        use gpui::test::TestWindowExt as _;
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        struct CenteredTitlebarHarness {
+            theme: OrbitTheme,
+            center_clicks: Rc<Cell<usize>>,
+        }
+
+        impl gpui::Render for CenteredTitlebarHarness {
+            fn render(
+                &mut self,
+                window: &mut Window,
+                cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let center_clicks = Rc::clone(&self.center_clicks);
+                let center_pill = {
+                    use gpui::test::TestSupportExt as _;
+                    div()
+                        .id("test-center-pill")
+                        .occlude()
+                        .w(px(320.0))
+                        .h(px(TITLEBAR_CONTROL_HEIGHT))
+                        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                            center_clicks.set(center_clicks.get() + 1);
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
+                        .test_support()
+                };
+
+                div().size_full().flex().flex_col().child(render_custom_titlebar(
+                    TitlebarSlots {
+                        left_controls: None,
+                        center_controls: Some(center_pill.into_any_element()),
+                        right_controls: None,
+                    },
+                    true,
+                    false,
+                    Decorations::Client {
+                        tiling: Tiling::default(),
+                    },
+                    &self.theme,
+                    window,
+                    cx,
+                ))
+            }
+        }
+
+        let theme = OrbitTheme::resolve(
+            ThemeMode::Dark,
+            UiStyle::Flat,
+            AccentColor::Blue,
+            SemanticColorsPreference::default(),
+            WindowAppearance::Dark,
+        );
+        let center_clicks = Rc::new(Cell::new(0));
+        let center_clicks_for_view = Rc::clone(&center_clicks);
+
+        let opened = cx.update(|cx| {
+            gpui::init(cx);
+            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            gpui::open_window(gpui::WindowOptions::default(), cx, move |_, cx| {
+                cx.new(|_| CenteredTitlebarHarness {
+                    theme: theme.clone(),
+                    center_clicks: center_clicks_for_view,
+                })
+            })
+        });
+        let Ok((window, _view)) = opened else {
+            panic!("failed to open test window");
+        };
+
+        let dispatch_mouse = |window: &mut Window,
+                              cx: &mut gpui::App,
+                              pos: gpui::Point<gpui::Pixels>,
+                              click_count: usize| {
+            let down = window.dispatch_event(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    position: pos,
+                    button: gpui::MouseButton::Left,
+                    modifiers: gpui::Modifiers::default(),
+                    click_count,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            let up = window.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    position: pos,
+                    button: gpui::MouseButton::Left,
+                    modifiers: gpui::Modifiers::default(),
+                    click_count,
+                }),
+                cx,
+            );
+            (down, up)
+        };
+
+        cx.update(|cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                window.render_frame(cx);
+
+                assert!(window.try_find("orbit-custom-titlebar").is_some());
+                assert!(window.try_find("orbit-titlebar-left-slot").is_none());
+                assert!(window.try_find("orbit-titlebar-right-slot").is_none());
+
+                let left_drag = window.find("orbit-titlebar-drag-region-left").bounds();
+                let center_slot = window.find("orbit-titlebar-center-slot").bounds();
+                let right_drag = window.find("orbit-titlebar-drag-region").bounds();
+
+                assert!(left_drag.right() <= center_slot.left());
+                assert!(center_slot.right() <= right_drag.left());
+                let width_delta = (left_drag.size.width - right_drag.size.width).abs();
+                assert!(
+                    width_delta <= px(2.0),
+                    "expected center slot to be horizontally balanced, got left={:?}, right={:?}",
+                    left_drag.size.width,
+                    right_drag.size.width
+                );
+
+                // Clicking center pill stops propagation.
+                let center_pos = window.find("test-center-pill").bounds().center();
+                let (down, _up) = dispatch_mouse(window, cx, center_pos, 1);
+                assert!(!down.propagate);
+
+                if TitlebarPlatform::current() == TitlebarPlatform::Windows {
+                    let (left_down, _) = dispatch_mouse(window, cx, left_drag.center(), 1);
+                    let (left_dbl, _) = dispatch_mouse(window, cx, left_drag.center(), 2);
+                    assert!(left_down.propagate);
+                    assert!(left_dbl.propagate);
+
+                    let (right_down, _) = dispatch_mouse(window, cx, right_drag.center(), 1);
+                    let (right_dbl, _) = dispatch_mouse(window, cx, right_drag.center(), 2);
+                    assert!(right_down.propagate);
+                    assert!(right_dbl.propagate);
+                }
+
+                let layout = resolve_titlebar_layout_spec(
+                    TitlebarPlatform::current(),
+                    Decorations::Client {
+                        tiling: Tiling::default(),
+                    },
+                );
+                if layout.show_window_controls {
+                    let close_bounds = window.find("orbit-titlebar-close").bounds();
+                    assert_eq!(close_bounds.top(), px(0.0));
+                    assert_eq!(close_bounds.right(), window.viewport_size().width);
+                }
+            });
+        });
+
+        assert_eq!(center_clicks.get(), 1);
     }
 }
