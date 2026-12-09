@@ -1,4 +1,5 @@
-use gpui::{Context, DismissEvent, Focusable, Pixels, Point, Window, div, prelude::*};
+use gpui::component::input::InputState;
+use gpui::{Context, DismissEvent, Entity, Focusable, Pixels, Point, Window, div, prelude::*};
 
 use super::super::*;
 use crate::components::{
@@ -360,9 +361,11 @@ impl OrbitShell {
     pub(crate) fn table_enhancement_callbacks(
         &self,
         view: WorkspaceView,
+        panel_search_input: Option<Entity<InputState>>,
         cx: &mut Context<Self>,
     ) -> crate::components::DataTableEnhancementCallbacks {
         use std::rc::Rc;
+        let search_input = panel_search_input.unwrap_or_else(|| self.table_search_input.clone());
 
         let page_entity = cx.entity().clone();
         let on_page_change: crate::components::PageChangeCallback =
@@ -382,14 +385,16 @@ impl OrbitShell {
             });
 
         let focus_entity = cx.entity().clone();
+        let focus_search_input = search_input.clone();
         let on_focus_search: crate::components::TableBoolCallback =
             Rc::new(move |focused, window, cx| {
+                let focus_search_input = focus_search_input.clone();
                 focus_entity.update(cx, |shell, cx| {
                     if let Some((_, table, _)) = shell.exemplar_table_mut(view) {
                         table.filters.search_focused = focused;
                         table.config_popover_open = false;
                         if focused {
-                            focus_text_input(&shell.table_search_input, window, cx);
+                            focus_text_input(&focus_search_input, window, cx);
                         } else {
                             shell.focus_handle.focus(window, cx);
                         }
@@ -441,7 +446,7 @@ impl OrbitShell {
         crate::components::DataTableEnhancementCallbacks {
             on_page_change,
             toolbar: crate::components::TableToolbarCallbacks {
-                search_input: Some(self.table_search_input.clone()),
+                search_input: Some(search_input),
                 on_focus_search,
                 on_clear_search: self.table_action_cb(view, cx, |shell, table_id, table, _| {
                     table.set_search_query("");

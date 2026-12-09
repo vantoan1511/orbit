@@ -1,5 +1,7 @@
+use gpui::component::input::InputState;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div, prelude::*,
+    AnyElement, App, ClipboardItem, Context, Entity, MouseDownEvent, SharedString, Window, div,
+    prelude::*,
 };
 
 use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
@@ -12,10 +14,12 @@ use super::{make_clone_callback, make_copy_image_callback};
 impl OrbitShell {
     pub(super) fn render_workloads_batch_workspace(
         &mut self,
+        view: WorkspaceView,
+        panel_search_input: Option<Entity<InputState>>,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        match self.sidebar.active_view {
+        match view {
             WorkspaceView::Jobs => {
                 let sort_entity = cx.entity().clone();
                 let on_sort = move |col_id: SharedString,
@@ -205,7 +209,11 @@ impl OrbitShell {
                     on_row_context_menu,
                     on_refresh,
                     self.workload_add_callback(WorkspaceView::Jobs, "Job", cx),
-                    Some(self.table_enhancement_callbacks(WorkspaceView::Jobs, cx)),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::Jobs,
+                        panel_search_input,
+                        cx,
+                    )),
                 )
             }
             WorkspaceView::CronJobs => {
@@ -399,7 +407,11 @@ impl OrbitShell {
                     on_row_context_menu,
                     on_refresh,
                     self.workload_add_callback(WorkspaceView::CronJobs, "CronJob", cx),
-                    Some(self.table_enhancement_callbacks(WorkspaceView::CronJobs, cx)),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::CronJobs,
+                        panel_search_input,
+                        cx,
+                    )),
                 )
             }
             _ => div().into_any_element(),

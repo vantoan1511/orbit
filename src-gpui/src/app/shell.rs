@@ -29,6 +29,8 @@ pub struct OrbitShell {
     pub(crate) banners: WorkspaceBannerState,
     pub(crate) drawer: ResourceDrawerState,
     pub(crate) tabs: WorkspaceTabsState,
+    pub(crate) docks: HashMap<String, crate::shell::dock::ClusterDockWorkspace>,
+    pub(crate) pending_dock_focus_tab: Option<crate::navigation::WorkspaceTab>,
     pub(crate) log_tabs: HashMap<LogsTabTarget, views::logs::LogViewerState>,
     pub(crate) next_log_stream_id: u64,
     pub(crate) edit_tabs: HashMap<EditTabTarget, views::edit::EditTabEntry>,
@@ -140,12 +142,13 @@ impl OrbitShell {
                                 payload,
                             } = event
                             {
-                                let (outcome, follow_ups) = apply_resource_watch_update(
+                                let visible_views = shell.visible_workspace_views(cx);
+                                let (outcome, follow_ups) = apply_resource_watch_update_for_views(
                                     &mut shell.resources,
                                     &cluster_id,
                                     generation,
                                     payload,
-                                    shell.sidebar.active_view,
+                                    &visible_views,
                                     shell.drawer.target.as_ref(),
                                 );
                                 for cmd in follow_ups {
@@ -167,8 +170,9 @@ impl OrbitShell {
                                     shell.state.active_cluster_id.as_deref(),
                                     &event,
                                 );
-                                if log_event_affects_active_tab(
-                                    shell.tabs.active_tab().as_ref(),
+                                let visible_tabs = shell.visible_workspace_tabs(cx);
+                                if crate::shell::dock::log_event_affects_visible_tabs(
+                                    &visible_tabs,
                                     &outcome,
                                 ) {
                                     summary.should_notify = true;
@@ -688,6 +692,8 @@ impl OrbitShell {
             banners: WorkspaceBannerState::from_persisted(config.dismissed_banners()),
             drawer: ResourceDrawerState::default(),
             tabs: WorkspaceTabsState::from_config(config),
+            docks: HashMap::new(),
+            pending_dock_focus_tab: None,
             log_tabs: HashMap::new(),
             next_log_stream_id: 1,
             edit_tabs: HashMap::new(),
@@ -746,6 +752,47 @@ impl OrbitShell {
         };
         shell.hydrate_exemplar_tables();
         shell
+    }
+
+    pub(crate) fn visible_workspace_tabs(
+        &self,
+        cx: &gpui::App,
+    ) -> Vec<crate::navigation::WorkspaceTab> {
+        if let Some(cluster_id) = self.state.active_cluster_id.as_deref()
+            && let Some(dock) = self.docks.get(cluster_id)
+        {
+            let tabs = dock.visible_tabs(cx);
+            if !tabs.is_empty() {
+                return tabs;
+            }
+        }
+        self.tabs.active_tab().into_iter().collect()
+    }
+
+    pub(crate) fn visible_workspace_views(
+        &self,
+        cx: &gpui::App,
+    ) -> Vec<crate::navigation::WorkspaceView> {
+        if let Some(cluster_id) = self.state.active_cluster_id.as_deref()
+            && let Some(dock) = self.docks.get(cluster_id)
+        {
+            let views = dock.visible_views(cx);
+            if !views.is_empty() {
+                return views;
+            }
+        }
+        let mut views = Vec::new();
+        for tab in self.visible_workspace_tabs(cx) {
+            if let crate::navigation::WorkspaceTab::View(view) = tab
+                && !views.contains(&view)
+            {
+                views.push(view);
+            }
+        }
+        if views.is_empty() {
+            views.push(self.sidebar.active_view);
+        }
+        views
     }
 }
 

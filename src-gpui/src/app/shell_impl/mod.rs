@@ -1,5 +1,6 @@
 mod add_cluster;
 mod cluster_ops;
+mod dock;
 mod logs;
 mod namespace_menu;
 mod overlays;

@@ -1,5 +1,7 @@
+use gpui::component::input::InputState;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div, prelude::*,
+    AnyElement, App, ClipboardItem, Context, Entity, MouseDownEvent, SharedString, Window, div,
+    prelude::*,
 };
 
 use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
@@ -13,10 +15,12 @@ use super::make_clone_callback;
 impl OrbitShell {
     pub(super) fn render_network_policies_workspace(
         &mut self,
+        view: WorkspaceView,
+        panel_search_input: Option<Entity<InputState>>,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        match self.sidebar.active_view {
+        match view {
             WorkspaceView::PortForward => {
                 let sort_entity = cx.entity().clone();
                 let on_sort = std::rc::Rc::new(
@@ -128,17 +132,17 @@ impl OrbitShell {
                     },
                 );
 
+                let pf_search_input = panel_search_input
+                    .unwrap_or_else(|| self.port_forward_search_input.clone());
                 let focus_entity = cx.entity().clone();
+                let focus_input = pf_search_input.clone();
                 let on_focus_search =
                     std::rc::Rc::new(move |focused: bool, window: &mut Window, cx: &mut App| {
+                        let focus_input = focus_input.clone();
                         focus_entity.update(cx, |shell, cx| {
                             shell.resources.port_forwards.search_focused = focused;
                             if focused {
-                                crate::components::focus_text_input(
-                                    &shell.port_forward_search_input,
-                                    window,
-                                    cx,
-                                );
+                                crate::components::focus_text_input(&focus_input, window, cx);
                             } else {
                                 shell.focus_handle.focus(window, cx);
                             }
@@ -147,14 +151,12 @@ impl OrbitShell {
                     });
 
                 let clear_entity = cx.entity().clone();
+                let clear_input = pf_search_input.clone();
                 let on_clear_search = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                    let clear_input = clear_input.clone();
                     clear_entity.update(cx, |shell, cx| {
                         shell.resources.port_forwards.search_query.clear();
-                        crate::components::clear_text_input(
-                            &shell.port_forward_search_input,
-                            window,
-                            cx,
-                        );
+                        crate::components::clear_text_input(&clear_input, window, cx);
                         cx.notify();
                     });
                 });
@@ -236,7 +238,7 @@ impl OrbitShell {
                 views::port_forward::render_port_forward_view(
                     &self.resources.port_forwards,
                     &self.resources.namespaces,
-                    &self.port_forward_search_input,
+                    &pf_search_input,
                     theme,
                     views::port_forward::PortForwardViewCallbacks {
                         on_sort,

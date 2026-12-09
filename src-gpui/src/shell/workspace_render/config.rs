@@ -13,10 +13,11 @@ use super::make_clone_callback;
 impl OrbitShell {
     pub(super) fn render_config_workspace(
         &mut self,
+        view: WorkspaceView,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        match self.sidebar.active_view {
+        match view {
             WorkspaceView::ConfigMaps => {
                 let sort_entity = cx.entity().clone();
                 let on_sort = move |col_id: SharedString,

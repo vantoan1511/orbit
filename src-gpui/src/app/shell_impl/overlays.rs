@@ -14,7 +14,7 @@ use crate::components::{
     render_command_palette_overlay, render_notification_drawer, render_profile_drawer,
     render_workspace_tab_bar, text_input_focus_handle,
 };
-use crate::navigation::{WorkspaceTab, WorkspaceView};
+use crate::navigation::WorkspaceView;
 use crate::state::ClusterConnectionState;
 use crate::theme::OrbitTheme;
 
@@ -169,6 +169,7 @@ impl OrbitShell {
     pub(crate) fn dismiss_overlays(&mut self) {
         self.dismiss_context_menu();
         self.tabs.close_picker();
+        self.clear_pending_dock_split();
         self.command_palette.close();
         self.settings_open = false;
         self.state.dropdown_open = false;
@@ -561,7 +562,7 @@ impl OrbitShell {
             ClusterConnectionState::Connected {
                 cluster_id,
                 display_name,
-                k8s_version,
+                k8s_version: _,
             } => {
                 if self.tabs.open_tabs().is_empty() {
                     let open_view_entity = cx.entity().clone();
@@ -586,17 +587,8 @@ impl OrbitShell {
                     )
                 } else {
                     let cluster_id = cluster_id.clone();
-                    let display_name = display_name.clone();
-                    let k8s_version = k8s_version.clone();
-                    self.ensure_kit_table_for_view(self.sidebar.active_view, &theme, window, cx);
-                    self.render_connected_workspace(
-                        &cluster_id,
-                        &display_name,
-                        k8s_version.as_deref(),
-                        &theme,
-                        window,
-                        cx,
-                    )
+                    self.sync_active_cluster_dock(&cluster_id, window, cx)
+                        .into_any_element()
                 }
             }
             ClusterConnectionState::Unreachable { .. } | ClusterConnectionState::Error { .. } => {
@@ -634,17 +626,7 @@ impl OrbitShell {
             }
         };
 
-        let is_full_bleed = (is_full_bleed_table_view(self.sidebar.active_view)
-            || self
-                .tabs
-                .active_tab()
-                .as_ref()
-                .is_some_and(WorkspaceTab::is_ephemeral))
-            && matches!(
-                self.state.connection_state,
-                ClusterConnectionState::Connected { .. }
-            )
-            && !self.tabs.open_tabs().is_empty();
+        let is_full_bleed = self.is_dock_workspace_active();
 
         let workspace_main = if is_full_bleed {
             div()

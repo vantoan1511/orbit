@@ -1,5 +1,7 @@
+use gpui::component::input::InputState;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div, prelude::*,
+    AnyElement, App, ClipboardItem, Context, Entity, MouseDownEvent, SharedString, Window, div,
+    prelude::*,
 };
 
 use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget, extract_ports_from_pod};
@@ -13,10 +15,12 @@ use super::{make_clone_callback, make_copy_image_callback};
 impl OrbitShell {
     pub(super) fn render_workloads_pods_workspace(
         &mut self,
+        view: WorkspaceView,
+        panel_search_input: Option<Entity<InputState>>,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        match self.sidebar.active_view {
+        match view {
             WorkspaceView::Pods => {
                 let sort_entity = cx.entity().clone();
                 let on_sort = move |col_id: SharedString,
@@ -256,7 +260,11 @@ impl OrbitShell {
                     on_row_context_menu,
                     on_refresh,
                     self.workload_add_callback(WorkspaceView::Pods, "Pod", cx),
-                    Some(self.table_enhancement_callbacks(WorkspaceView::Pods, cx)),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::Pods,
+                        panel_search_input,
+                        cx,
+                    )),
                 )
             }
             WorkspaceView::Hpas => {
@@ -429,7 +437,11 @@ impl OrbitShell {
                         "HorizontalPodAutoscaler",
                         cx,
                     ),
-                    Some(self.table_enhancement_callbacks(WorkspaceView::Hpas, cx)),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::Hpas,
+                        panel_search_input,
+                        cx,
+                    )),
                 )
             }
             _ => div().into_any_element(),

@@ -1,6 +1,7 @@
+use gpui::component::input::InputState;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, FontWeight, MouseDownEvent, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Entity, FontWeight, MouseDownEvent, SharedString,
+    Window, div, prelude::*, px,
 };
 
 use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
@@ -12,8 +13,11 @@ use crate::{OrbitShell, views};
 use super::make_clone_callback;
 
 impl OrbitShell {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_cluster_workspace(
         &mut self,
+        view: WorkspaceView,
+        panel_search_input: Option<Entity<InputState>>,
         cluster_id: &str,
         display_name: &str,
         k8s_version: Option<&str>,
@@ -21,7 +25,7 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let version_label = k8s_version.unwrap_or("Connected").to_string();
-        match self.sidebar.active_view {
+        match view {
             WorkspaceView::Events => {
                 let sort_entity = cx.entity().clone();
                 let on_sort = move |col_id: SharedString,
@@ -181,7 +185,11 @@ impl OrbitShell {
                     on_row_context_menu,
                     on_type_filter,
                     on_refresh,
-                    Some(self.table_enhancement_callbacks(WorkspaceView::Events, cx)),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::Events,
+                        panel_search_input,
+                        cx,
+                    )),
                 )
             }
             WorkspaceView::Namespaces => {
@@ -488,11 +496,14 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
-                    Some(self.table_enhancement_callbacks(WorkspaceView::Nodes, cx)),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::Nodes,
+                        panel_search_input,
+                        cx,
+                    )),
                 )
             }
             _ => {
-                let view = self.sidebar.active_view;
                 theme
                     .style_card(div())
                     .flex()

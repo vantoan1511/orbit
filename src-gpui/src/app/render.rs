@@ -82,6 +82,26 @@ impl Render for OrbitShell {
                     this.toggle_terminal_panel(window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &SplitPaneRight, window, cx| {
+                if this.desired_active_dialog().is_none() && this.is_dock_workspace_active() {
+                    this.split_dock_pane_for_panel(
+                        None,
+                        crate::shell::dock::SplitDirection::Right,
+                        window,
+                        cx,
+                    );
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SplitPaneDown, window, cx| {
+                if this.desired_active_dialog().is_none() && this.is_dock_workspace_active() {
+                    this.split_dock_pane_for_panel(
+                        None,
+                        crate::shell::dock::SplitDirection::Down,
+                        window,
+                        cx,
+                    );
+                }
+            }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 match this.desired_active_dialog() {
                     None | Some(ActiveShellDialog::CommandPalette) => {
@@ -185,7 +205,10 @@ impl Render for OrbitShell {
                         if let Some(log_state) = this.log_tabs.get_mut(&target) {
                             log_state.search_focused = true;
                         }
-                        focus_text_input(&this.log_search_input, window, cx);
+                        let input = this
+                            .active_dock_search_input(cx)
+                            .unwrap_or_else(|| this.log_search_input.clone());
+                        focus_text_input(&input, window, cx);
                         cx.notify();
                         return;
                     }
@@ -401,8 +424,10 @@ impl Render for OrbitShell {
                                     .when_some(self.render_workspace_banners(cx), |el, banners| {
                                         el.child(banners)
                                     })
-                                    .when_some(self.render_tab_bar(cx), |el, tab_bar| {
-                                        el.child(tab_bar)
+                                    .when(!self.is_dock_workspace_active(), |el| {
+                                        el.when_some(self.render_tab_bar(cx), |el, tab_bar| {
+                                            el.child(tab_bar)
+                                        })
                                     })
                                     .child(self.render_workspace(
                                         f32::from(viewport.width),
@@ -463,6 +488,7 @@ impl Render for OrbitShell {
                         on_close: std::rc::Rc::new(move |window, cx| {
                             close_entity.update(cx, |shell, cx| {
                                 shell.tabs.close_picker();
+                                shell.clear_pending_dock_split();
                                 clear_text_input(&shell.picker_search_input, window, cx);
                                 shell.apply_focus_target(
                                     focus_target_for_picker_transition(false),
