@@ -22,6 +22,7 @@ impl Render for OrbitShell {
         self.sync_window_dialog(window, cx);
         self.sync_window_notifications(window, cx);
         self.sync_search_inputs_with_active_context(window, cx);
+        self.sync_active_terminal_size(window);
         let theme = OrbitTheme::get(cx).clone();
         let viewport = window.viewport_size();
         let dismiss_entity = cx.entity().clone();
@@ -76,6 +77,11 @@ impl Render for OrbitShell {
                     cx.notify();
                 }
             }))
+            .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
+                if this.desired_active_dialog().is_none() {
+                    this.toggle_terminal_panel(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 match this.desired_active_dialog() {
                     None | Some(ActiveShellDialog::CommandPalette) => {
@@ -100,6 +106,9 @@ impl Render for OrbitShell {
                     return;
                 }
                 if this.tabs.picker_open {
+                    return;
+                }
+                if this.handle_terminal_key_down(event, window, cx) {
                     return;
                 }
                 if this.sidebar.active_view == WorkspaceView::PortForward
@@ -309,10 +318,14 @@ impl Render for OrbitShell {
                     );
                     cx.notify();
                 }
+                if this.terminal.is_resizing {
+                    this.update_terminal_panel_resize(f32::from(event.position.y), window);
+                    cx.notify();
+                }
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _event, _window, cx| {
+                cx.listener(|this, _event, window, cx| {
                     let mut changed = false;
                     for log_state in this.log_tabs.values_mut() {
                         if log_state.is_dragging_selection {
@@ -326,6 +339,11 @@ impl Render for OrbitShell {
                     }
                     if this.drawer.is_resizing {
                         this.drawer.stop_resize();
+                        changed = true;
+                    }
+                    if this.terminal.is_resizing {
+                        this.terminal.is_resizing = false;
+                        this.sync_active_terminal_size(window);
                         changed = true;
                     }
                     if this.tabs.clear_drag_state() {
@@ -390,7 +408,15 @@ impl Render for OrbitShell {
                                         f32::from(viewport.width),
                                         window,
                                         cx,
-                                    )),
+                                    ))
+                                    .when_some(
+                                        self.render_terminal_panel_view(
+                                            f32::from(viewport.height),
+                                            window,
+                                            cx,
+                                        ),
+                                        |el, panel| el.child(panel),
+                                    ),
                             ),
                     )
                     .child(self.render_footer(cx)),

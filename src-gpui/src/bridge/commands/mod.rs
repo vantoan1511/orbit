@@ -11,7 +11,7 @@ mod cluster;
 mod editing;
 mod loaders_resources;
 mod loaders_workloads;
-mod streams;
+pub(crate) mod streams;
 
 #[cfg(test)]
 pub async fn handle_bridge_command(
@@ -98,8 +98,17 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::StopPortForward { .. }
         | ClusterBridgeCommand::StopSelectedPortForwards { .. }
         | ClusterBridgeCommand::StopAllPortForwards { .. }
-        | ClusterBridgeCommand::SyncActiveWatchers { .. }) => {
+        | ClusterBridgeCommand::SyncActiveWatchers { .. }
+        | ClusterBridgeCommand::OpenLocalTerminal { .. }
+        | ClusterBridgeCommand::OpenPodTerminal { .. }
+        | ClusterBridgeCommand::SendTerminalInput { .. }
+        | ClusterBridgeCommand::ResizeTerminal { .. }
+        | ClusterBridgeCommand::CloseTerminal { .. }) => {
             let _ = streams::handle(cmd, manager, event_tx, tracker).await;
+        }
+        ClusterBridgeCommand::Shutdown => {
+            tracker.cancel_all();
+            tracker.terminals.close_all();
         }
     }
 }

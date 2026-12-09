@@ -2670,6 +2670,7 @@ fn test_build_pod_context_menu_entries_contains_expected_actions() {
         |_, _| {},
         |_, _| {},
         |_, _| {},
+        |_, _| {},
     );
     let items: Vec<&crate::components::ContextMenuItem> = entries
         .iter()
@@ -2691,6 +2692,7 @@ fn test_build_pod_context_menu_entries_contains_expected_actions() {
             "edit",
             "clone",
             "view-logs",
+            "exec-shell",
             "port-forward",
             "restart-pod",
             "delete-pod",
@@ -2708,6 +2710,7 @@ fn test_build_pod_context_menu_entries_contains_expected_actions() {
     pod_no_images.images.clear();
     let disabled_entries = views::pods::build_pod_context_menu_entries(
         &pod_no_images,
+        |_, _| {},
         |_, _| {},
         |_, _| {},
         |_, _| {},

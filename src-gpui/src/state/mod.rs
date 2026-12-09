@@ -14,6 +14,7 @@ mod resources;
 mod services;
 mod storage;
 mod tabs;
+mod terminal;
 mod workloads_overview;
 
 pub use banners::*;
@@ -29,6 +30,7 @@ pub use resources::*;
 pub use services::*;
 pub use storage::*;
 pub use tabs::*;
+pub use terminal::*;
 pub use workloads_overview::*;
 
 #[cfg(test)]

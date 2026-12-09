@@ -145,6 +145,22 @@ impl OrbitShell {
                                 });
                             }
                         };
+                        let exec_shell = {
+                            let entity = ctx_entity.clone();
+                            let name = pod.name.clone();
+                            let ns = pod.namespace.clone();
+                            move |window: &mut Window, cx: &mut App| {
+                                entity.update(cx, |shell, cx| {
+                                    shell.open_pod_terminal(
+                                        ns.clone(),
+                                        name.clone(),
+                                        None,
+                                        window,
+                                        cx,
+                                    );
+                                });
+                            }
+                        };
                         let pod_ns = pod.namespace.clone();
                         let pod_name = pod.name.clone();
                         let pod_ports = extract_ports_from_pod(pod);
@@ -190,6 +206,7 @@ impl OrbitShell {
                             edit_resource,
                             clone_resource,
                             view_logs,
+                            exec_shell,
                             port_forward_action,
                             move |w, cx| restart_pod_action(w, cx),
                             delete_action,

@@ -344,6 +344,16 @@ fn test_command_palette_catalog_includes_views_clusters_namespaces_and_actions()
     assert!(
         catalog
             .iter()
+            .any(|i| i.action == CommandPaletteAction::ToggleTerminal)
+    );
+    assert!(
+        catalog
+            .iter()
+            .any(|i| i.action == CommandPaletteAction::NewLocalTerminal)
+    );
+    assert!(
+        catalog
+            .iter()
             .any(|i| i.action == CommandPaletteAction::OpenSettings)
     );
     assert!(

@@ -7,6 +7,18 @@ use tokio::sync::{RwLock, mpsc};
 use super::super::*;
 use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
 
+fn close_pod_terminals(
+    tracker: &mut BridgeTaskTracker,
+    event_tx: &mpsc::UnboundedSender<ClusterBridgeEvent>,
+) {
+    for session_id in tracker.terminals.close_all_pod_sessions() {
+        let _ = event_tx.send(ClusterBridgeEvent::TerminalClosed {
+            session_id,
+            exit_code: None,
+        });
+    }
+}
+
 pub(super) async fn handle(
     cmd: ClusterBridgeCommand,
     manager: &Arc<RwLock<KubeManager>>,
@@ -25,6 +37,7 @@ pub(super) async fn handle(
         }
         ClusterBridgeCommand::SwitchCluster { cluster_id } => {
             tracker.cancel_all();
+            close_pod_terminals(tracker, event_tx);
             stop_all_active_port_forwards(manager).await;
             let mut guard = manager.write().await;
             let result = guard.switch_context_with_status(&cluster_id).await;
@@ -57,6 +70,7 @@ pub(super) async fn handle(
         }
         ClusterBridgeCommand::ReconnectActiveCluster => {
             tracker.cancel_all();
+            close_pod_terminals(tracker, event_tx);
             stop_all_active_port_forwards(manager).await;
             let mut guard = manager.write().await;
             let active_id = guard.active_context.clone();
@@ -90,6 +104,7 @@ pub(super) async fn handle(
         }
         ClusterBridgeCommand::DisconnectCluster => {
             tracker.cancel_all();
+            close_pod_terminals(tracker, event_tx);
             stop_all_active_port_forwards(manager).await;
             let mut guard = manager.write().await;
             let outcome = guard.disconnect_active_cluster();

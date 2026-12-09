@@ -71,6 +71,8 @@ pub enum CommandPaletteAction {
     ToggleNamespace(String),
     RefreshWorkspace,
     ToggleSidebar,
+    ToggleTerminal,
+    NewLocalTerminal,
     OpenSettings,
     AddCluster,
     DisconnectCluster,
@@ -698,6 +700,48 @@ fn append_action_items(
         shortcut: Some(sidebar_shortcut),
         is_active: false,
         action: CommandPaletteAction::ToggleSidebar,
+    });
+    let terminal_shortcut = if cfg!(target_os = "macos") {
+        "⌘`"
+    } else {
+        "Ctrl+`"
+    };
+    items.push(CommandPaletteItem {
+        id: SharedString::from("cmd-action-toggle-terminal"),
+        category: CommandPaletteCategory::Action,
+        label: SharedString::from("Toggle Terminal"),
+        subtitle: SharedString::from("Show or hide integrated terminal panel"),
+        badge: None,
+        keywords: vec![
+            "shell".to_string(),
+            "console".to_string(),
+            "pty".to_string(),
+            "terminal".to_string(),
+        ],
+        icon: Icon::Terminal,
+        resource_kind: None,
+        shortcut: Some(terminal_shortcut),
+        is_active: false,
+        action: CommandPaletteAction::ToggleTerminal,
+    });
+    items.push(CommandPaletteItem {
+        id: SharedString::from("cmd-action-new-local-terminal"),
+        category: CommandPaletteCategory::Action,
+        label: SharedString::from("New Local Terminal"),
+        subtitle: SharedString::from("Open a new local OS shell tab"),
+        badge: None,
+        keywords: vec![
+            "shell".to_string(),
+            "bash".to_string(),
+            "pwsh".to_string(),
+            "zsh".to_string(),
+            "terminal".to_string(),
+        ],
+        icon: Icon::Terminal,
+        resource_kind: None,
+        shortcut: None,
+        is_active: false,
+        action: CommandPaletteAction::NewLocalTerminal,
     });
     items.push(CommandPaletteItem {
         id: SharedString::from("cmd-action-settings"),

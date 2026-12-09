@@ -17,8 +17,8 @@ use crate::shell::coordinator::*;
 use crate::shell::dialog::ActiveShellDialog;
 use crate::state::{
     AddClusterModalState, ClusterBridgeCommand, ClusterBridgeEvent, ClusterSwitcherState,
-    KUBECONFIG_ERROR_BANNER_ID, WorkspaceBannerState, WorkspaceResourcesState, WorkspaceTabsState,
-    app_update_banner, kubeconfig_error_banner,
+    KUBECONFIG_ERROR_BANNER_ID, TerminalPanelState, WorkspaceBannerState, WorkspaceResourcesState,
+    WorkspaceTabsState, app_update_banner, kubeconfig_error_banner,
 };
 use crate::theme::{OrbitTheme, ThemeMode, sync_native_titlebar_appearance};
 
@@ -52,6 +52,7 @@ pub struct OrbitShell {
     pub(crate) command_palette: CommandPaletteState,
     pub(crate) command_palette_input: gpui::Entity<gpui::component::input::InputState>,
     pub(crate) command_tx: mpsc::UnboundedSender<ClusterBridgeCommand>,
+    pub(crate) bridge_thread: std::sync::Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
     pub(crate) enable_experience_features: bool,
     pub(crate) resolved_system_is_dark: bool,
     pub(crate) settings_open: bool,
@@ -69,6 +70,8 @@ pub struct OrbitShell {
     pub(crate) active_shell_drawer: ActiveShellDrawer,
     pub(crate) mounted_dialog: Option<ActiveShellDialog>,
     pub(crate) dialog_focus_handle: FocusHandle,
+    pub(crate) terminal: TerminalPanelState,
+    pub(crate) terminal_focus_handle: FocusHandle,
     pub(crate) notifications: NotificationCenterState,
     pub(crate) table_preferences: orbit_core::config::PersistedTablePreferences,
     pub(crate) startup_timer: Option<StartupTimer>,
@@ -106,8 +109,13 @@ impl OrbitShell {
             bridge_endpoints,
         ) = create_cluster_bridge_channels();
 
+        let bridge_thread = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let bridge_thread_for_defer = std::sync::Arc::clone(&bridge_thread);
         window.defer(cx, move |_window, _cx| {
-            spawn_cluster_bridge_thread(bridge_endpoints);
+            let handle = spawn_cluster_bridge_thread(bridge_endpoints);
+            if let Ok(mut guard) = bridge_thread_for_defer.lock() {
+                *guard = handle;
+            }
         });
 
         cx.spawn(async move |this, cx| {
@@ -163,6 +171,19 @@ impl OrbitShell {
                                     shell.tabs.active_tab().as_ref(),
                                     &outcome,
                                 ) {
+                                    summary.should_notify = true;
+                                }
+                                continue;
+                            }
+
+                            if matches!(
+                                event,
+                                ClusterBridgeEvent::TerminalOutput { .. }
+                                    | ClusterBridgeEvent::TerminalStarted { .. }
+                                    | ClusterBridgeEvent::TerminalClosed { .. }
+                                    | ClusterBridgeEvent::TerminalError { .. }
+                            ) {
+                                if shell.handle_terminal_bridge_event(&event) {
                                     summary.should_notify = true;
                                 }
                                 continue;
@@ -232,6 +253,7 @@ impl OrbitShell {
                                     shell.dispatch_command(cmd);
                                 }
                                 clear_all_edit_tabs_in_state(&mut shell.tabs, &mut shell.edit_tabs);
+                                shell.terminal.close_pod_sessions_for_cluster(None);
                                 shell.pending_edit_close = None;
                                 shell.pending_stop_all_port_forwards = None;
                             }
@@ -303,7 +325,8 @@ impl OrbitShell {
         })
         .detach();
 
-        let shell = Self::new_inner(config, command_tx, startup_timer, window, cx);
+        let mut shell = Self::new_inner(config, command_tx, startup_timer, window, cx);
+        shell.bridge_thread = bridge_thread;
         if config.auto_check_updates() {
             shell.dispatch_command(ClusterBridgeCommand::CheckAppUpdate {
                 current_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -697,6 +720,7 @@ impl OrbitShell {
             command_palette: CommandPaletteState::default(),
             command_palette_input,
             command_tx,
+            bridge_thread: std::sync::Arc::new(std::sync::Mutex::new(None)),
             enable_experience_features: config.enable_experience_features(),
             resolved_system_is_dark,
             settings_open: false,
@@ -714,11 +738,24 @@ impl OrbitShell {
             active_shell_drawer: ActiveShellDrawer::default(),
             mounted_dialog: None,
             dialog_focus_handle: cx.focus_handle(),
+            terminal: TerminalPanelState::default(),
+            terminal_focus_handle: cx.focus_handle(),
             notifications: NotificationCenterState::default(),
             table_preferences: config.table_preferences(),
             startup_timer,
         };
         shell.hydrate_exemplar_tables();
         shell
+    }
+}
+
+impl Drop for OrbitShell {
+    fn drop(&mut self) {
+        let _ = self.command_tx.send(ClusterBridgeCommand::Shutdown);
+        if let Ok(mut guard) = self.bridge_thread.lock()
+            && let Some(handle) = guard.take()
+        {
+            let _ = handle.join();
+        }
     }
 }

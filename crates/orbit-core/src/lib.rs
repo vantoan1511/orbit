@@ -2,6 +2,7 @@ pub mod cache;
 pub mod config;
 pub mod migration;
 pub mod releases;
+pub mod terminal;
 
 pub mod kubernetes {
     pub mod batch;

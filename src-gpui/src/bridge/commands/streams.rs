@@ -8,10 +8,51 @@ use orbit_core::kubernetes::port_forward::{
     PortForwardRequest, get_persisted_for_cluster, restore_cluster_port_forwards,
     start_port_forward_tunnel, stop_cluster_port_forwards, stop_port_forward_tunnel,
 };
+use orbit_core::terminal::{
+    OpenLocalTerminalParams, OpenPodTerminalParams, TerminalDimensions, TerminalStreamEvent,
+};
 use tokio::sync::{RwLock, mpsc};
 
 use super::super::*;
 use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
+
+pub(crate) fn map_terminal_stream_event(event: TerminalStreamEvent) -> ClusterBridgeEvent {
+    match event {
+        TerminalStreamEvent::Started { session_id, shell } => {
+            ClusterBridgeEvent::TerminalStarted { session_id, shell }
+        }
+        TerminalStreamEvent::Output { session_id, data } => {
+            ClusterBridgeEvent::TerminalOutput { session_id, data }
+        }
+        TerminalStreamEvent::Closed {
+            session_id,
+            exit_code,
+        } => ClusterBridgeEvent::TerminalClosed {
+            session_id,
+            exit_code,
+        },
+        TerminalStreamEvent::Error {
+            session_id,
+            message,
+        } => ClusterBridgeEvent::TerminalError {
+            session_id,
+            message,
+        },
+    }
+}
+
+fn spawn_terminal_event_forwarder(
+    mut rx: mpsc::UnboundedReceiver<TerminalStreamEvent>,
+    event_tx: mpsc::UnboundedSender<ClusterBridgeEvent>,
+) {
+    tokio::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            if event_tx.send(map_terminal_stream_event(event)).is_err() {
+                break;
+            }
+        }
+    });
+}
 
 pub(super) async fn handle(
     cmd: ClusterBridgeCommand,
@@ -266,6 +307,77 @@ pub(super) async fn handle(
                         cluster_cancel_rx.clone(),
                     )
                 });
+        }
+        ClusterBridgeCommand::OpenLocalTerminal {
+            session_id,
+            shell,
+            cols,
+            rows,
+        } => {
+            let config_shell = {
+                let guard = manager.read().await;
+                guard.config.default_terminal_shell()
+            };
+            let (term_tx, term_rx) = mpsc::unbounded_channel();
+            spawn_terminal_event_forwarder(term_rx, event_tx.clone());
+            tracker.terminals.open_local(
+                OpenLocalTerminalParams {
+                    session_id,
+                    shell,
+                    size: TerminalDimensions { cols, rows },
+                },
+                config_shell,
+                term_tx,
+            );
+        }
+        ClusterBridgeCommand::OpenPodTerminal {
+            cluster_id,
+            session_id,
+            namespace,
+            pod,
+            container,
+            cols,
+            rows,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+            let Some(client) = client else {
+                let _ = event_tx.send(ClusterBridgeEvent::TerminalError {
+                    session_id,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                });
+                return None;
+            };
+            let (term_tx, term_rx) = mpsc::unbounded_channel();
+            spawn_terminal_event_forwarder(term_rx, event_tx.clone());
+            tracker.terminals.open_pod(
+                client,
+                OpenPodTerminalParams {
+                    session_id,
+                    namespace,
+                    pod,
+                    container,
+                    size: TerminalDimensions { cols, rows },
+                },
+                term_tx,
+            );
+        }
+        ClusterBridgeCommand::SendTerminalInput { session_id, data } => {
+            tracker.terminals.send_input(&session_id, data);
+        }
+        ClusterBridgeCommand::ResizeTerminal {
+            session_id,
+            cols,
+            rows,
+        } => {
+            tracker
+                .terminals
+                .resize(&session_id, TerminalDimensions { cols, rows });
+        }
+        ClusterBridgeCommand::CloseTerminal { session_id } => {
+            tracker.terminals.close_session(&session_id);
         }
         other => return Some(other),
     }

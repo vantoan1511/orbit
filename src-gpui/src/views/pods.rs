@@ -335,6 +335,7 @@ pub fn build_pod_context_menu_entries(
     on_edit: impl 'static + Fn(&mut Window, &mut App),
     on_clone: impl 'static + Fn(&mut Window, &mut App),
     on_view_logs: impl 'static + Fn(&mut Window, &mut App),
+    on_exec_shell: impl 'static + Fn(&mut Window, &mut App),
     on_port_forward: impl 'static + Fn(&mut Window, &mut App),
     on_restart_pod: impl 'static + Fn(&mut Window, &mut App),
     on_delete: impl 'static + Fn(&mut Window, &mut App),
@@ -380,6 +381,11 @@ pub fn build_pod_context_menu_entries(
             ContextMenuItem::new("view-logs", "View Logs")
                 .icon(Icon::FileText)
                 .on_select(on_view_logs),
+        ),
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("exec-shell", "Exec / Shell")
+                .icon(Icon::Terminal)
+                .on_select(on_exec_shell),
         ),
         ContextMenuEntry::Item(
             ContextMenuItem::new("port-forward", "Port Forward...")
