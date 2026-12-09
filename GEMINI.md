@@ -12,7 +12,7 @@ Orbit is a Cargo workspace with a native Rust GPUI desktop frontend (primary act
 
 #### Canonical Verification & Tooling Commands
 - **Rust / GPUI (Primary)**:
-  - Combined micro-validation: `python .agents/scripts/verify_gpui.py [--filter <test>] [--crate orbit-gpui|orbit-core|orbit-ui|all] [--clippy] [--smoke]`
+  - Combined micro-validation: `python .agents/scripts/verify_gpui.py [--check] [--filter <test>] [--crate orbit-gpui|orbit-core|orbit-ui|all] [--clippy] [--smoke] [--verbose]` *(defaults to quiet test output; runs fail-fast `cargo check --tests` before multi-crate/clippy suites)*
   - Targeted GPUI tests: `cargo test -p orbit-gpui --bin orbit <filter>` *(note: `orbit-gpui` is a binary-only crate — never pass `--lib`)*
   - Core / UI crate tests: `cargo test -p orbit-core <filter>` / `cargo test -p orbit-ui <filter>`
   - Workspace lint: `cargo clippy --workspace --all-targets`

@@ -49,11 +49,23 @@ def detect_changed_crates() -> list[str]:
     return crates or ["orbit-gpui"]
 
 
-def cargo_test_cmd(crate: str, test_filter: str | None) -> list[str]:
+def cargo_check_cmd(crates: list[str], verbose: bool = False) -> list[str]:
+    cmd = ["cargo", "check", "--tests"]
+    if not verbose:
+        cmd.append("--quiet")
+    for crate in crates:
+        cmd.extend(["-p", crate])
+    return cmd
+
+
+def cargo_test_cmd(crate: str, test_filter: str | None, verbose: bool = False) -> list[str]:
     cmd = ["cargo", "test", "-p", crate]
     if crate == "orbit-gpui":
         # orbit-gpui is a binary-only crate ([[bin]] name = "orbit").
         cmd.extend(["--bin", "orbit"])
+    if not verbose:
+        # cargo test --quiet suppresses both Cargo progress lines and libtest per-test lines.
+        cmd.append("--quiet")
     if test_filter:
         cmd.append(test_filter)
     return cmd
@@ -74,6 +86,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional cargo test name filter.",
     )
     parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Run fast compile check (cargo check --tests) only and skip running tests/clippy.",
+    )
+    parser.add_argument(
         "--clippy",
         action="store_true",
         help="Also run cargo clippy --workspace --all-targets.",
@@ -82,6 +99,11 @@ def main(argv: list[str] | None = None) -> int:
         "--smoke",
         action="store_true",
         help="Verify orbit-gpui binary compiles cleanly (cargo check --bin orbit).",
+    )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Show full cargo/libtest per-test output instead of compact quiet summaries.",
     )
     parser.add_argument(
         "--skip-shift-left",
@@ -102,18 +124,37 @@ def main(argv: list[str] | None = None) -> int:
     else:
         crates = [args.crate]
 
+    if args.check:
+        rc = run_step("check", cargo_check_cmd(crates, verbose=args.verbose))
+        if rc != 0:
+            return rc
+        print("\n[PASS] Orbit GPUI compile check succeeded.")
+        return 0
+
+    if len(crates) > 1 or args.clippy:
+        # Fail fast on compile errors before running slower multi-crate test suites or clippy.
+        rc = run_step("check", cargo_check_cmd(crates, verbose=args.verbose))
+        if rc != 0:
+            return rc
+
     if args.smoke:
-        rc = run_step("gpui-smoke", ["cargo", "check", "-p", "orbit-gpui", "--bin", "orbit"])
+        smoke_cmd = ["cargo", "check", "-p", "orbit-gpui", "--bin", "orbit"]
+        if not args.verbose:
+            smoke_cmd.append("--quiet")
+        rc = run_step("gpui-smoke", smoke_cmd)
         if rc != 0:
             return rc
 
     for crate in crates:
-        rc = run_step(f"test:{crate}", cargo_test_cmd(crate, args.test_filter))
+        rc = run_step(f"test:{crate}", cargo_test_cmd(crate, args.test_filter, verbose=args.verbose))
         if rc != 0:
             return rc
 
     if args.clippy:
-        rc = run_step("clippy", ["cargo", "clippy", "--workspace", "--all-targets"])
+        clippy_cmd = ["cargo", "clippy", "--workspace", "--all-targets"]
+        if not args.verbose:
+            clippy_cmd.append("--quiet")
+        rc = run_step("clippy", clippy_cmd)
         if rc != 0:
             return rc
 
