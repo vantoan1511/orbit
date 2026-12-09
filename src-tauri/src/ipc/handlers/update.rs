@@ -33,6 +33,41 @@ pub fn resolve_launch_outcome(res: Result<(), InstallerLaunchError>) -> LaunchOu
     }
 }
 
+pub fn validate_update_target(
+    current_version: &str,
+    target_version: &str,
+) -> Result<(), String> {
+    if let Some(orbit_core::releases::UpdateBridgeDecision::RequireBridge { bridge_tag }) =
+        orbit_core::releases::evaluate_bridge_policy(current_version, target_version)
+    {
+        return Err(format!(
+            "Direct upgrade from {current_version} to {target_version} is blocked. Please install the required bridge release {bridge_tag} first."
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_update_request(
+    current_version: &str,
+    target_version: &str,
+    download_url: &str,
+) -> Result<(), String> {
+    validate_update_target(current_version, target_version)?;
+    if let Some(url_tag) = crate::updater::extract_release_tag_from_url(download_url) {
+        validate_update_target(current_version, url_tag)?;
+    }
+    Ok(())
+}
+
+fn evaluate_manifest_update(
+    manifest: crate::updater::UpdateManifest,
+    current_version: &str,
+) -> Option<(crate::updater::UpdateManifest, bool)> {
+    let has_update = manifest.has_update(current_version).unwrap_or(false)
+        && validate_update_target(current_version, &manifest.version).is_ok();
+    Some((manifest, has_update))
+}
+
 pub fn check_for_updates(
     data: Option<Value>,
     writer: Arc<Mutex<WsWriter>>,
@@ -47,10 +82,7 @@ pub fn check_for_updates(
         let check_res = if let Some(url) = explicit_manifest_url {
             crate::updater::UpdateManifest::fetch(&url, current_engine)
                 .await
-                .map(|manifest| {
-                    let has_update = manifest.has_update(current_engine).unwrap_or(false);
-                    Some((manifest, has_update))
-                })
+                .map(|manifest| evaluate_manifest_update(manifest, current_engine))
         } else {
             // First check GitHub Releases API directly (new zip-free updater mechanism)
             match crate::updater::UpdateManifest::fetch_from_github(current_engine).await {
@@ -60,20 +92,14 @@ pub fn check_for_updates(
                     let fallback_url = "https://raw.githubusercontent.com/vantoan1511/orbit/main/update-manifest.json";
                     crate::updater::UpdateManifest::fetch(fallback_url, current_engine)
                         .await
-                        .map(|manifest| {
-                            let has_update = manifest.has_update(current_engine).unwrap_or(false);
-                            Some((manifest, has_update))
-                        })
+                        .map(|manifest| evaluate_manifest_update(manifest, current_engine))
                 }
                 Err(e) => {
                     tracing::warn!(error = ?e, "GitHub direct check failed; trying fallback manifest");
                     let fallback_url = "https://raw.githubusercontent.com/vantoan1511/orbit/main/update-manifest.json";
                     crate::updater::UpdateManifest::fetch(fallback_url, current_engine)
                         .await
-                        .map(|manifest| {
-                            let has_update = manifest.has_update(current_engine).unwrap_or(false);
-                            Some((manifest, has_update))
-                        })
+                        .map(|manifest| evaluate_manifest_update(manifest, current_engine))
                 }
             }
         };
@@ -150,6 +176,24 @@ pub fn apply_update_with_launcher(
                     &token,
                     &OrbitEvent::ErrorOccurred {
                         message: "Untrusted update URL rejected".to_string(),
+                    },
+                ).await;
+                return;
+            }
+
+            if let Err(message) = validate_update_request(current_engine, &target_version, &url) {
+                tracing::warn!(
+                    current_version = %current_engine,
+                    target_version = %target_version,
+                    download_url = %url,
+                    "Blocked direct update across mandatory bridge version"
+                );
+                let _ = Bridge::send_event(
+                    &writer,
+                    &token,
+                    &OrbitEvent::UpdateInstallFailed {
+                        code: UpdateInstallFailureCode::LaunchFailed,
+                        message,
                     },
                 ).await;
                 return;
@@ -300,5 +344,39 @@ mod tests {
         };
         let res = fake.launch(std::path::Path::new("dummy.exe"));
         assert_eq!(res, Err(InstallerLaunchError::ElevationDenied));
+    }
+
+    #[test]
+    fn test_validate_update_target_rejects_v1_from_below_bridge() {
+        let err = validate_update_target("0.20.3", "1.0.0")
+            .expect_err("direct upgrade from 0.20.3 to 1.0.0 must be rejected");
+        assert!(
+            err.contains("v0.20.9"),
+            "error message should mention bridge tag v0.20.9, got: {err}"
+        );
+    }
+
+    #[test]
+    fn test_validate_update_target_allows_bridge_and_v1_from_bridge() {
+        assert_eq!(validate_update_target("0.20.3", "0.20.9"), Ok(()));
+        assert_eq!(validate_update_target("0.20.9", "1.0.0"), Ok(()));
+    }
+
+    #[test]
+    fn test_validate_update_request_rejects_v1_url_even_when_version_omitted() {
+        let v1_url = "https://github.com/vantoan1511/orbit/releases/download/v1.0.0/orbit-native-1.0.0-windows-x64.exe";
+        let err = validate_update_request("0.20.3", "0.20.3", v1_url)
+            .expect_err("v1.0.0 download URL must be blocked for below-bridge client");
+        assert!(err.contains("v0.20.9"));
+
+        let bridge_url = "https://github.com/vantoan1511/orbit/releases/download/v0.20.9/Orbit_0.20.9_x64-setup.exe";
+        assert_eq!(
+            validate_update_request("0.20.3", "0.20.9", bridge_url),
+            Ok(())
+        );
+        assert_eq!(
+            validate_update_request("0.20.9", "1.0.0", v1_url),
+            Ok(())
+        );
     }
 }
