@@ -33,6 +33,7 @@ impl OrbitShell {
         ) {
             self.dispatch_command(cmd);
         }
+        self.pending_dock_focus_tab = self.tabs.active_tab();
         cx.notify();
     }
 
@@ -71,6 +72,7 @@ impl OrbitShell {
     ) {
         let prev_view = self.sidebar.active_view;
         self.tabs.set_active_tab(tab);
+        self.pending_dock_focus_tab = self.tabs.active_tab();
         self.sync_active_tab_view(prev_view);
         cx.notify();
     }
@@ -151,6 +153,9 @@ impl OrbitShell {
             views::edit::PendingCloseTabsAction::CloseRight(tab) => {
                 self.tabs.close_tabs_to_right(tab)
             }
+            views::edit::PendingCloseTabsAction::CloseSubset(targets) => {
+                self.tabs.close_tabs_subset(&targets)
+            }
             views::edit::PendingCloseTabsAction::CloseAll => self.tabs.close_all_tabs(),
         };
         self.cleanup_closed_log_tabs(closed.logs);
@@ -178,6 +183,7 @@ impl OrbitShell {
         ) {
             self.dispatch_command(cmd);
         }
+        self.pending_dock_focus_tab = self.tabs.active_tab();
         cx.notify();
     }
 
@@ -188,6 +194,7 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) {
         if open_create_tab_in_state(&mut self.tabs, &mut self.edit_tabs, kind, default_namespace) {
+            self.pending_dock_focus_tab = self.tabs.active_tab();
             cx.notify();
         }
     }
@@ -211,6 +218,7 @@ impl OrbitShell {
         ) {
             self.dispatch_command(cmd);
         }
+        self.pending_dock_focus_tab = self.tabs.active_tab();
         cx.notify();
     }
 

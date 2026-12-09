@@ -466,6 +466,61 @@ impl WorkspaceTabsState {
         closed
     }
 
+    pub fn close_tabs_subset(&mut self, targets: &[WorkspaceTab]) -> ClosedWorkspaceTabs {
+        if targets.is_empty() {
+            return ClosedWorkspaceTabs::default();
+        }
+        let Some(cluster) = self.current_cluster_mut() else {
+            return ClosedWorkspaceTabs::default();
+        };
+        let mut closed = ClosedWorkspaceTabs::default();
+        cluster.open_tabs.retain(|tab| {
+            if targets.contains(tab) {
+                match tab {
+                    WorkspaceTab::Logs(target) => closed.logs.push(target.clone()),
+                    WorkspaceTab::Edit(target) => closed.edits.push(target.clone()),
+                    WorkspaceTab::View(_) => {}
+                }
+                false
+            } else {
+                true
+            }
+        });
+        if cluster
+            .active_tab
+            .as_ref()
+            .is_some_and(|active| !cluster.open_tabs.contains(active))
+        {
+            cluster.active_tab = cluster.open_tabs.first().cloned();
+        }
+        closed
+    }
+
+    pub fn sync_order_from_dock(
+        &mut self,
+        open_tabs: Vec<WorkspaceTab>,
+        active_tab: Option<WorkspaceTab>,
+    ) -> bool {
+        let Some(cluster) = self.current_cluster_mut() else {
+            return false;
+        };
+        let next_active = active_tab
+            .filter(|tab| open_tabs.contains(tab))
+            .or_else(|| {
+                cluster
+                    .active_tab
+                    .clone()
+                    .filter(|tab| open_tabs.contains(tab))
+            })
+            .or_else(|| open_tabs.first().cloned());
+        if cluster.open_tabs == open_tabs && cluster.active_tab == next_active {
+            return false;
+        }
+        cluster.open_tabs = open_tabs;
+        cluster.active_tab = next_active;
+        true
+    }
+
     pub fn reorder_tab(&mut self, from_index: usize, to_index: usize) {
         let Some(cluster) = self.current_cluster_mut() else {
             return;

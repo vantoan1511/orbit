@@ -51,6 +51,10 @@ fn main() -> std::process::ExitCode {
                 gpui::KeyBinding::new("cmd-,", OpenSettings, Some("!OrbitTerminal")),
                 gpui::KeyBinding::new("ctrl-`", ToggleTerminal, None),
                 gpui::KeyBinding::new("cmd-`", ToggleTerminal, None),
+                gpui::KeyBinding::new("ctrl-\\", SplitPaneRight, Some("!OrbitTerminal")),
+                gpui::KeyBinding::new("cmd-\\", SplitPaneRight, Some("!OrbitTerminal")),
+                gpui::KeyBinding::new("ctrl-shift-\\", SplitPaneDown, Some("!OrbitTerminal")),
+                gpui::KeyBinding::new("cmd-shift-\\", SplitPaneDown, Some("!OrbitTerminal")),
             ]);
 
             cx.on_window_closed(|cx, _window_id| {

@@ -499,6 +499,7 @@ impl OrbitShell {
     }
 
     pub(crate) fn disconnect_cluster(&mut self, cx: &mut Context<Self>) {
+        let disconnected_id = self.active_cluster_id().map(str::to_string);
         if let Some(cmd) = disconnect_cluster_with_state(
             &mut self.state,
             &mut self.sidebar,
@@ -508,6 +509,10 @@ impl OrbitShell {
         ) {
             self.dispatch_command(cmd);
         }
+        if let Some(cluster_id) = disconnected_id {
+            self.docks.remove(&cluster_id);
+        }
+        self.pending_dock_focus_tab = None;
         self.resources.namespaces.close_dropdown();
         self.context_menu.close();
         self.pending_stop_all_port_forwards = None;

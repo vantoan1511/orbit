@@ -4,10 +4,11 @@ use orbit_core::kubernetes::models::ClusterInfo;
 use tokio::sync::mpsc;
 
 use crate::components::ContextMenuEntry;
-use crate::navigation::{
-    self, ACTIVITY_BAR_WIDTH, SidebarLayoutState, WorkspaceTab, WorkspaceView,
-};
-use crate::shell::coordinator::*;
+use crate::navigation::{self, ACTIVITY_BAR_WIDTH, SidebarLayoutState, WorkspaceView};
+#[cfg(test)]
+use crate::navigation::WorkspaceTab;
+#[cfg(test)]
+use crate::shell::coordinator::LogBridgeApplyOutcome;
 use crate::state::{
     ClusterBridgeEvent, ClusterConnectionState, ClusterSwitcherState, NamespaceFilterState,
     NamespaceLoadStatus,
@@ -22,6 +23,7 @@ pub struct BatchApplySummary {
     pub pure_watch_batch: bool,
 }
 
+#[cfg(test)]
 pub(crate) fn log_event_affects_active_tab(
     active_tab: Option<&WorkspaceTab>,
     outcome: &LogBridgeApplyOutcome,
@@ -73,7 +75,9 @@ gpui::actions!(
         OpenCommandPalette,
         ToggleSidebar,
         OpenSettings,
-        ToggleTerminal
+        ToggleTerminal,
+        SplitPaneRight,
+        SplitPaneDown
     ]
 );
 

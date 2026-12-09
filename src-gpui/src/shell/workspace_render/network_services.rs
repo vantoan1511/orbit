@@ -1,5 +1,7 @@
+use gpui::component::input::InputState;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div, prelude::*,
+    AnyElement, App, ClipboardItem, Context, Entity, MouseDownEvent, SharedString, Window, div,
+    prelude::*,
 };
 
 use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget, extract_ports_from_service};
@@ -13,10 +15,12 @@ use super::make_clone_callback;
 impl OrbitShell {
     pub(super) fn render_network_services_workspace(
         &mut self,
+        view: WorkspaceView,
+        panel_search_input: Option<Entity<InputState>>,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        match self.sidebar.active_view {
+        match view {
             WorkspaceView::Services => {
                 let sort_entity = cx.entity().clone();
                 let on_sort = move |col_id: SharedString,
@@ -229,7 +233,11 @@ impl OrbitShell {
                     on_type_filter,
                     on_refresh,
                     self.namespaced_add_callback(WorkspaceView::Services, "Service", cx),
-                    Some(self.table_enhancement_callbacks(WorkspaceView::Services, cx)),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::Services,
+                        panel_search_input,
+                        cx,
+                    )),
                 )
             }
             WorkspaceView::Ingresses => {

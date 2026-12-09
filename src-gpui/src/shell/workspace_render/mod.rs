@@ -1,4 +1,5 @@
-use gpui::{AnyElement, App, Context, Window};
+use gpui::component::input::InputState;
+use gpui::{AnyElement, App, Context, Entity, Window};
 
 use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::theme::OrbitTheme;
@@ -41,8 +42,11 @@ pub(super) fn make_clone_callback(
 }
 
 impl OrbitShell {
-    pub(crate) fn render_connected_workspace(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn render_workspace_tab_body(
         &mut self,
+        tab: &WorkspaceTab,
+        panel_search_input: Option<Entity<InputState>>,
         cluster_id: &str,
         display_name: &str,
         k8s_version: Option<&str>,
@@ -50,60 +54,77 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(WorkspaceTab::Logs(target)) = self.tabs.active_tab() {
-            return self.render_logs_tab_content(&target, theme, cx);
-        }
-        if let Some(WorkspaceTab::Edit(target)) = self.tabs.active_tab() {
-            return self.render_edit_tab_content(&target, theme, window, cx);
-        }
-
-        match self.sidebar.active_view {
-            WorkspaceView::Overview
-            | WorkspaceView::WorkloadsOverview
-            | WorkspaceView::StorageOverview => {
-                self.render_overview_workspace(cluster_id, display_name, k8s_version, theme, cx)
+        match tab {
+            WorkspaceTab::Logs(target) => {
+                self.render_logs_tab_content(target, panel_search_input, theme, cx)
             }
-            WorkspaceView::Deployments | WorkspaceView::StatefulSets => {
-                self.render_workloads_apps_workspace(theme, cx)
+            WorkspaceTab::Edit(target) => {
+                self.render_edit_tab_content(target, theme, window, cx)
             }
-            WorkspaceView::ReplicaSets | WorkspaceView::DaemonSets => {
-                self.render_workloads_sets_workspace(theme, cx)
-            }
-            WorkspaceView::Jobs | WorkspaceView::CronJobs => {
-                self.render_workloads_batch_workspace(theme, cx)
-            }
-            WorkspaceView::Pods | WorkspaceView::Hpas => {
-                self.render_workloads_pods_workspace(theme, cx)
-            }
-            WorkspaceView::Services | WorkspaceView::Ingresses => {
-                self.render_network_services_workspace(theme, cx)
-            }
-            WorkspaceView::PortForward | WorkspaceView::NetworkPolicies => {
-                self.render_network_policies_workspace(theme, cx)
-            }
-            WorkspaceView::ConfigMaps | WorkspaceView::Secrets => {
-                self.render_config_workspace(theme, cx)
-            }
-            WorkspaceView::PersistentVolumes
-            | WorkspaceView::PersistentVolumeClaims
-            | WorkspaceView::StorageClasses => self.render_storage_workspace(theme, cx),
-            WorkspaceView::PodSecurity
-            | WorkspaceView::ResourceQuotas
-            | WorkspaceView::AdmissionWebhooks
-            | WorkspaceView::SecurityOverview => self.render_security_workspace(theme, cx),
-            _ => self.render_cluster_workspace(cluster_id, display_name, k8s_version, theme, cx),
+            WorkspaceTab::View(view) => match *view {
+                WorkspaceView::Overview
+                | WorkspaceView::WorkloadsOverview
+                | WorkspaceView::StorageOverview => self.render_overview_workspace(
+                    *view,
+                    cluster_id,
+                    display_name,
+                    k8s_version,
+                    theme,
+                    cx,
+                ),
+                WorkspaceView::Deployments | WorkspaceView::StatefulSets => {
+                    self.render_workloads_apps_workspace(*view, panel_search_input, theme, cx)
+                }
+                WorkspaceView::ReplicaSets | WorkspaceView::DaemonSets => {
+                    self.render_workloads_sets_workspace(*view, panel_search_input, theme, cx)
+                }
+                WorkspaceView::Jobs | WorkspaceView::CronJobs => {
+                    self.render_workloads_batch_workspace(*view, panel_search_input, theme, cx)
+                }
+                WorkspaceView::Pods | WorkspaceView::Hpas => {
+                    self.render_workloads_pods_workspace(*view, panel_search_input, theme, cx)
+                }
+                WorkspaceView::Services | WorkspaceView::Ingresses => {
+                    self.render_network_services_workspace(*view, panel_search_input, theme, cx)
+                }
+                WorkspaceView::PortForward | WorkspaceView::NetworkPolicies => {
+                    self.render_network_policies_workspace(*view, panel_search_input, theme, cx)
+                }
+                WorkspaceView::ConfigMaps | WorkspaceView::Secrets => {
+                    self.render_config_workspace(*view, theme, cx)
+                }
+                WorkspaceView::PersistentVolumes
+                | WorkspaceView::PersistentVolumeClaims
+                | WorkspaceView::StorageClasses => self.render_storage_workspace(*view, theme, cx),
+                WorkspaceView::PodSecurity
+                | WorkspaceView::ResourceQuotas
+                | WorkspaceView::AdmissionWebhooks
+                | WorkspaceView::SecurityOverview => {
+                    self.render_security_workspace(*view, theme, cx)
+                }
+                _ => self.render_cluster_workspace(
+                    *view,
+                    panel_search_input,
+                    cluster_id,
+                    display_name,
+                    k8s_version,
+                    theme,
+                    cx,
+                ),
+            },
         }
     }
 
     fn render_overview_workspace(
         &mut self,
+        view: WorkspaceView,
         cluster_id: &str,
         display_name: &str,
         k8s_version: Option<&str>,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        match self.sidebar.active_view {
+        match view {
             WorkspaceView::WorkloadsOverview => {
                 let nav_entity = cx.entity().clone();
                 let on_navigate = std::rc::Rc::new(

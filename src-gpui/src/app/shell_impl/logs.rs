@@ -28,6 +28,7 @@ impl OrbitShell {
         ) {
             self.dispatch_command(cmd);
         }
+        self.pending_dock_focus_tab = self.tabs.active_tab();
         cx.notify();
     }
 
@@ -152,10 +153,11 @@ impl OrbitShell {
     pub(crate) fn render_logs_tab_content(
         &mut self,
         target: &LogsTabTarget,
+        panel_search_input: Option<gpui::Entity<gpui::component::input::InputState>>,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let search_input = self.log_search_input.clone();
+        let search_input = panel_search_input.unwrap_or_else(|| self.log_search_input.clone());
         let make_cb = |f: fn(&mut Self, &LogsTabTarget, &mut Window, &mut Context<Self>)| {
             let entity = cx.entity().clone();
             let target = target.clone();
@@ -189,13 +191,21 @@ impl OrbitShell {
                 }
                 shell.restart_log_stream_for_tab(target, cx);
             }),
-            on_focus_search: make_cb(|shell, target, window, cx| {
-                if let Some(s) = shell.log_tabs.get_mut(target) {
-                    s.search_focused = true;
-                }
-                crate::components::focus_text_input(&shell.log_search_input, window, cx);
-                cx.notify();
-            }),
+            on_focus_search: {
+                let entity = cx.entity().clone();
+                let target = target.clone();
+                let focus_input = search_input.clone();
+                std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                    let focus_input = focus_input.clone();
+                    entity.update(cx, |shell, cx| {
+                        if let Some(s) = shell.log_tabs.get_mut(&target) {
+                            s.search_focused = true;
+                        }
+                        crate::components::focus_text_input(&focus_input, window, cx);
+                        cx.notify();
+                    });
+                })
+            },
             on_clear_search: make_cb(|shell, target, _w, cx| {
                 if let Some(s) = shell.log_tabs.get_mut(target) {
                     s.set_search_query(String::new());

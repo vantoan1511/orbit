@@ -48,10 +48,12 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let dock_input = self.active_dock_search_input(cx);
         if let Some(WorkspaceTab::Logs(target)) = self.tabs.active_tab() {
             if let Some(log_state) = self.log_tabs.get_mut(&target) {
                 log_state.search_focused = true;
-                focus_text_input(&self.log_search_input, window, cx);
+                let input = dock_input.unwrap_or_else(|| self.log_search_input.clone());
+                focus_text_input(&input, window, cx);
                 cx.notify();
                 return true;
             }
@@ -59,13 +61,15 @@ impl OrbitShell {
         }
         if let Some((_, table, _)) = self.exemplar_table_mut(self.sidebar.active_view) {
             table.filters.search_focused = true;
-            focus_text_input(&self.table_search_input, window, cx);
+            let input = dock_input.unwrap_or_else(|| self.table_search_input.clone());
+            focus_text_input(&input, window, cx);
             cx.notify();
             return true;
         }
         if self.sidebar.active_view == WorkspaceView::PortForward {
             self.resources.port_forwards.search_focused = true;
-            focus_text_input(&self.port_forward_search_input, window, cx);
+            let input = dock_input.unwrap_or_else(|| self.port_forward_search_input.clone());
+            focus_text_input(&input, window, cx);
             cx.notify();
             return true;
         }

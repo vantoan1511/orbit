@@ -146,6 +146,7 @@ pub enum PendingCloseTabsAction {
     CloseSingle(WorkspaceTab),
     CloseOthers(WorkspaceTab),
     CloseRight(WorkspaceTab),
+    CloseSubset(Vec<WorkspaceTab>),
     CloseAll,
 }
 

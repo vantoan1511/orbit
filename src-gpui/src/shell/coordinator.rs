@@ -67,7 +67,7 @@ pub fn sync_active_watchers_command(
     })
 }
 
-fn drawer_target_matches_watch_kind(
+pub(crate) fn drawer_target_matches_watch_kind(
     target: &ResourceDrawerTarget,
     kind: WatchResourceKind,
 ) -> bool {
@@ -130,6 +130,26 @@ pub fn apply_resource_watch_update(
     generation: u64,
     payload: ResourceWatchPayload,
     active_view: WorkspaceView,
+    drawer_target: Option<&ResourceDrawerTarget>,
+) -> (WatchApplyOutcome, Vec<ClusterBridgeCommand>) {
+    apply_resource_watch_update_for_views(
+        resources,
+        cluster_id,
+        generation,
+        payload,
+        &[active_view],
+        drawer_target,
+    )
+}
+
+/// Applies a live `ResourceWatchPayload` to `WorkspaceResourcesState` and reports whether
+/// the update is visibly relevant to any visible split pane view, open drawer, or namespace header.
+pub fn apply_resource_watch_update_for_views(
+    resources: &mut WorkspaceResourcesState,
+    cluster_id: &str,
+    generation: u64,
+    payload: ResourceWatchPayload,
+    visible_views: &[WorkspaceView],
     drawer_target: Option<&ResourceDrawerTarget>,
 ) -> (WatchApplyOutcome, Vec<ClusterBridgeCommand>) {
     let kind = payload.kind();
@@ -231,9 +251,11 @@ pub fn apply_resource_watch_update(
             .apply_watch_update(cluster_id, generation, update),
     };
 
-    let visible = kind == WatchResourceKind::Namespaces
-        || kind.workspace_view() == active_view
-        || drawer_target.is_some_and(|target| drawer_target_matches_watch_kind(target, kind));
+    let visible = crate::shell::dock::watch_update_affects_visible_views(
+        visible_views,
+        kind,
+        drawer_target,
+    );
 
     (
         WatchApplyOutcome {
@@ -1252,6 +1274,10 @@ pub fn dirty_edit_tabs_for_close_action(
         views::edit::PendingCloseTabsAction::CloseRight(anchor) => {
             tabs.tabs_closed_by_close_right(anchor)
         }
+        views::edit::PendingCloseTabsAction::CloseSubset(targets) => targets
+            .iter()
+            .filter_map(|tab| tab.as_edit().cloned())
+            .collect(),
         views::edit::PendingCloseTabsAction::CloseAll => tabs.all_open_edit_tabs(),
     };
     affected

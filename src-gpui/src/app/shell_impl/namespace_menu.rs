@@ -331,14 +331,27 @@ impl OrbitShell {
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let view = self.sidebar.active_view;
+        let tab = self
+            .tabs
+            .active_tab()
+            .unwrap_or(crate::navigation::WorkspaceTab::View(
+                self.sidebar.active_view,
+            ));
+        self.render_workspace_view_header_for_tab(&tab, theme, cx)
+    }
+
+    pub(crate) fn render_workspace_view_header_for_tab(
+        &self,
+        tab: &crate::navigation::WorkspaceTab,
+        theme: &OrbitTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let view = tab.as_view().unwrap_or(self.sidebar.active_view);
         let resource_kind = should_show_header_kind_badge(view)
             .then(|| view.resource_kind())
             .flatten();
-        let show_namespace_trigger = should_show_in_view_namespace_trigger(
-            &self.state.connection_state,
-            self.tabs.active_tab().as_ref(),
-        );
+        let show_namespace_trigger =
+            should_show_in_view_namespace_trigger(&self.state.connection_state, Some(tab));
 
         div()
             .w_full()

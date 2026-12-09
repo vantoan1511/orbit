@@ -1,5 +1,7 @@
+use gpui::component::input::InputState;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div, prelude::*,
+    AnyElement, App, ClipboardItem, Context, Entity, MouseDownEvent, SharedString, Window, div,
+    prelude::*,
 };
 
 use crate::components::{
@@ -16,10 +18,12 @@ use super::{make_clone_callback, make_copy_image_callback};
 impl OrbitShell {
     pub(super) fn render_workloads_apps_workspace(
         &mut self,
+        view: WorkspaceView,
+        panel_search_input: Option<Entity<InputState>>,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        match self.sidebar.active_view {
+        match view {
             WorkspaceView::Deployments => {
                 let sort_entity = cx.entity().clone();
                 let on_sort = move |col_id: SharedString,
@@ -273,7 +277,11 @@ impl OrbitShell {
                     on_row_context_menu,
                     on_refresh,
                     self.workload_add_callback(WorkspaceView::Deployments, "Deployment", cx),
-                    Some(self.table_enhancement_callbacks(WorkspaceView::Deployments, cx)),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::Deployments,
+                        panel_search_input,
+                        cx,
+                    )),
                     Some(self.inline_edit_view_props(cx)),
                 )
             }
@@ -532,7 +540,11 @@ impl OrbitShell {
                     on_row_context_menu,
                     on_refresh,
                     self.workload_add_callback(WorkspaceView::StatefulSets, "StatefulSet", cx),
-                    Some(self.table_enhancement_callbacks(WorkspaceView::StatefulSets, cx)),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::StatefulSets,
+                        panel_search_input,
+                        cx,
+                    )),
                     Some(self.inline_edit_view_props(cx)),
                 )
             }
