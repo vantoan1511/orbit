@@ -162,21 +162,6 @@ pub fn render_terminal_panel(
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(5.0))
-                        .pr(px(8.0))
-                        .mr(px(4.0))
-                        .border_r_1()
-                        .border_color(theme.border.subtle)
-                        .text_xs()
-                        .text_color(theme.text.secondary)
-                        .child(render_icon(Icon::Terminal, px(13.0), theme.text.secondary))
-                        .child("Terminal"),
-                )
                 .children(tab_elements),
         )
         .child(
