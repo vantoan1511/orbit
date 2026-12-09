@@ -5,6 +5,7 @@ pub struct BridgeTaskTracker {
     handles: Vec<tokio::task::AbortHandle>,
     pub log_streams: LogStreamRegistry,
     pub resource_watchers: ResourceWatcherRegistry,
+    pub terminals: orbit_core::terminal::TerminalSessionManager,
 }
 
 impl BridgeTaskTracker {

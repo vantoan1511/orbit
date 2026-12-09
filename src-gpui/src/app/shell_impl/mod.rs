@@ -7,5 +7,6 @@ mod port_forward;
 mod sidebar;
 mod tables;
 mod tabs;
+mod terminal;
 mod titlebar;
 mod workload_actions;

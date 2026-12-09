@@ -1,0 +1,351 @@
+use gpui::{
+    AnyElement, FontWeight, MouseButton, Rgba, ScrollDelta, SharedString, Styled, div,
+    prelude::*, px,
+};
+use lucide_icons::Icon;
+
+use super::panel::{TerminalActionCallback, TerminalScrollCallback};
+use crate::icons::render_icon;
+use crate::state::{
+    TERMINAL_CELL_HEIGHT_PX, TerminalSessionStatus, TerminalSessionTab,
+};
+use crate::theme::{OrbitTheme, rgb_hex, rgba_u8};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TerminalCellStyle {
+    pub fg: Rgba,
+    pub bg: Option<Rgba>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub is_cursor: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TerminalStyledRun {
+    pub text: String,
+    pub style: TerminalCellStyle,
+}
+
+const ANSI_DARK_16: [u32; 16] = [
+    0x18181b, // 0: black
+    0xef4444, // 1: red
+    0x22c55e, // 2: green
+    0xeab308, // 3: yellow
+    0x3b82f6, // 4: blue
+    0xa855f7, // 5: magenta
+    0x06b6d4, // 6: cyan
+    0xd4d4d8, // 7: white
+    0x71717a, // 8: bright black
+    0xf87171, // 9: bright red
+    0x4ade80, // 10: bright green
+    0xfacc15, // 11: bright yellow
+    0x60a5fa, // 12: bright blue
+    0xc084fc, // 13: bright magenta
+    0x22d3ee, // 14: bright cyan
+    0xfafafa, // 15: bright white
+];
+
+const ANSI_LIGHT_16: [u32; 16] = [
+    0x18181b, // 0: black
+    0xdc2626, // 1: red
+    0x16a34a, // 2: green
+    0xca8a04, // 3: yellow
+    0x2563eb, // 4: blue
+    0x9333ea, // 5: magenta
+    0x0891b2, // 6: cyan
+    0x52525b, // 7: white
+    0x71717a, // 8: bright black
+    0xef4444, // 9: bright red
+    0x22c55e, // 10: bright green
+    0xeab308, // 11: bright yellow
+    0x3b82f6, // 12: bright blue
+    0xa855f7, // 13: bright magenta
+    0x06b6d4, // 14: bright cyan
+    0x09090b, // 15: bright white
+];
+
+pub fn resolve_ansi_color(color: vt100::Color, theme: &OrbitTheme, is_fg: bool) -> Option<Rgba> {
+    match color {
+        vt100::Color::Default => is_fg.then_some(theme.text.primary),
+        vt100::Color::Idx(idx) => {
+            if idx < 16 {
+                let palette = if theme.is_dark {
+                    &ANSI_DARK_16
+                } else {
+                    &ANSI_LIGHT_16
+                };
+                Some(rgb_hex(palette[usize::from(idx)]))
+            } else if idx < 232 {
+                const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+                let n = idx - 16;
+                let r = LEVELS[usize::from(n / 36)];
+                let g = LEVELS[usize::from((n % 36) / 6)];
+                let b = LEVELS[usize::from(n % 6)];
+                Some(rgba_u8(r, g, b, 1.0))
+            } else {
+                let v = 8u8.saturating_add((idx - 232).saturating_mul(10));
+                Some(rgba_u8(v, v, v, 1.0))
+            }
+        }
+        vt100::Color::Rgb(r, g, b) => Some(rgba_u8(r, g, b, 1.0)),
+    }
+}
+
+pub fn coalesce_screen_row(
+    screen: &vt100::Screen,
+    row: u16,
+    show_cursor: bool,
+    theme: &OrbitTheme,
+) -> Vec<TerminalStyledRun> {
+    let (_, cols) = screen.size();
+    let cursor_pos = screen.cursor_position();
+    let cursor_visible = show_cursor && !screen.hide_cursor() && screen.scrollback() == 0;
+
+    let mut runs: Vec<TerminalStyledRun> = Vec::new();
+    for col in 0..cols {
+        let Some(cell) = screen.cell(row, col) else {
+            continue;
+        };
+        if cell.is_wide_continuation() {
+            continue;
+        }
+
+        let is_cursor = cursor_visible && cursor_pos == (row, col);
+        let mut fg = resolve_ansi_color(cell.fgcolor(), theme, true).unwrap_or(theme.text.primary);
+        let mut bg = resolve_ansi_color(cell.bgcolor(), theme, false);
+
+        if cell.inverse() {
+            let orig_bg = bg.unwrap_or(theme.surface.bg_app);
+            bg = Some(fg);
+            fg = orig_bg;
+        }
+        if is_cursor {
+            fg = theme.surface.bg_app;
+            bg = Some(theme.text.primary);
+        }
+
+        let style = TerminalCellStyle {
+            fg,
+            bg,
+            bold: cell.bold(),
+            italic: cell.italic(),
+            underline: cell.underline(),
+            is_cursor,
+        };
+
+        let ch = cell.contents();
+        let text_piece: &str = if ch.is_empty() { " " } else { &ch };
+
+        if let Some(last) = runs.last_mut()
+            && last.style == style
+        {
+            last.text.push_str(text_piece);
+        } else {
+            runs.push(TerminalStyledRun {
+                text: text_piece.to_string(),
+                style,
+            });
+        }
+    }
+
+    // Trim trailing unstyled whitespace so empty screen columns don't create unnecessary DOM/text runs
+    while let Some(last) = runs.last_mut() {
+        if last.style.bg.is_none() && !last.style.is_cursor && !last.style.underline {
+            let trimmed_len = last.text.trim_end_matches(' ').len();
+            last.text.truncate(trimmed_len);
+            if last.text.is_empty() {
+                runs.pop();
+                continue;
+            }
+        }
+        break;
+    }
+
+    runs
+}
+
+pub fn extract_visible_screen_text(screen: &vt100::Screen) -> String {
+    let (rows, cols) = screen.size();
+    let mut lines = Vec::with_capacity(usize::from(rows));
+    for row in 0..rows {
+        let mut line = String::with_capacity(usize::from(cols));
+        for col in 0..cols {
+            let Some(cell) = screen.cell(row, col) else {
+                continue;
+            };
+            if cell.is_wide_continuation() {
+                continue;
+            }
+            let contents = cell.contents();
+            if contents.is_empty() {
+                line.push(' ');
+            } else {
+                line.push_str(&contents);
+            }
+        }
+        lines.push(line.trim_end().to_string());
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
+pub fn render_terminal_viewport(
+    session: &TerminalSessionTab,
+    is_focused: bool,
+    on_focus: TerminalActionCallback,
+    on_scroll_wheel: TerminalScrollCallback,
+    theme: &OrbitTheme,
+) -> AnyElement {
+    let screen = session.parser.screen();
+    let (rows, _) = screen.size();
+    let mono_font = theme.typography.mono_font(FontWeight::NORMAL);
+
+    let mut row_elements: Vec<AnyElement> = Vec::with_capacity(usize::from(rows));
+    for row in 0..rows {
+        let runs = coalesce_screen_row(screen, row, is_focused, theme);
+        let mut row_div = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .h(px(TERMINAL_CELL_HEIGHT_PX))
+            .w_full()
+            .font(mono_font.clone())
+            .text_size(px(12.0))
+            .line_height(px(TERMINAL_CELL_HEIGHT_PX))
+            .whitespace_nowrap();
+
+        for run in runs {
+            let mut span = div().text_color(run.style.fg).child(SharedString::from(run.text));
+            if let Some(bg) = run.style.bg {
+                span = span.bg(bg);
+            }
+            if run.style.bold {
+                span = span.font_weight(FontWeight::BOLD);
+            }
+            if run.style.italic {
+                span = span.italic();
+            }
+            if run.style.underline {
+                span = span.underline();
+            }
+            row_div = row_div.child(span);
+        }
+        row_elements.push(row_div.into_any_element());
+    }
+
+    let status_banner: Option<AnyElement> = match &session.status {
+        TerminalSessionStatus::Connecting => Some(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(10.0))
+                .py(px(4.0))
+                .bg(theme.semantic.warning.soft)
+                .border_b_1()
+                .border_color(theme.border.subtle)
+                .text_xs()
+                .text_color(theme.semantic.warning.solid)
+                .child(render_icon(
+                    Icon::LoaderCircle,
+                    px(12.0),
+                    theme.semantic.warning.solid,
+                ))
+                .child("Connecting to terminal session...")
+                .into_any_element(),
+        ),
+        TerminalSessionStatus::Error(msg) => Some(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(10.0))
+                .py(px(5.0))
+                .bg(theme.semantic.danger.soft)
+                .border_b_1()
+                .border_color(theme.border.subtle)
+                .text_xs()
+                .text_color(theme.semantic.danger.solid)
+                .child(render_icon(
+                    Icon::TriangleAlert,
+                    px(12.0),
+                    theme.semantic.danger.solid,
+                ))
+                .child(SharedString::from(msg.clone()))
+                .into_any_element(),
+        ),
+        TerminalSessionStatus::Exited(code) => {
+            let label = match code {
+                Some(c) => format!("Process exited with status {c}"),
+                None => "Terminal session closed".to_string(),
+            };
+            Some(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .bg(theme.surface.bg_panel)
+                    .border_b_1()
+                    .border_color(theme.border.subtle)
+                    .text_xs()
+                    .text_color(theme.text.muted)
+                    .child(render_icon(Icon::CircleCheck, px(12.0), theme.text.muted))
+                    .child(SharedString::from(label))
+                    .into_any_element(),
+            )
+        }
+        TerminalSessionStatus::Running => None,
+    };
+
+    let mut container = div()
+        .id(SharedString::from(format!("terminal-viewport-{}", session.id)))
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .bg(theme.surface.bg_app)
+        .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            on_focus(window, cx);
+        })
+        .on_scroll(move |event, window, cx| {
+            let delta_lines = match event.delta {
+                ScrollDelta::Lines(delta) => (delta.y * 3.0).round() as isize,
+                ScrollDelta::Pixels(delta) => {
+                    let y: f32 = delta.y.into();
+                    (y / TERMINAL_CELL_HEIGHT_PX).round() as isize
+                }
+            };
+            if delta_lines != 0 {
+                on_scroll_wheel(delta_lines, window, cx);
+            }
+        });
+
+    if let Some(banner) = status_banner {
+        container = container.child(banner);
+    }
+
+    container
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .px(px(8.0))
+                .py(px(6.0))
+                .overflow_hidden()
+                .children(row_elements),
+        )
+        .into_any_element()
+}

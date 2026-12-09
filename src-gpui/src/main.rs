@@ -41,14 +41,16 @@ fn main() -> std::process::ExitCode {
             startup_timer.mark(StartupPhase::RegisterLucideFont);
 
             cx.bind_keys([
-                gpui::KeyBinding::new("ctrl-k", OpenCommandPalette, None),
-                gpui::KeyBinding::new("cmd-k", OpenCommandPalette, None),
-                gpui::KeyBinding::new("ctrl-p", OpenCommandPalette, None),
-                gpui::KeyBinding::new("cmd-p", OpenCommandPalette, None),
-                gpui::KeyBinding::new("ctrl-b", ToggleSidebar, None),
-                gpui::KeyBinding::new("cmd-b", ToggleSidebar, None),
-                gpui::KeyBinding::new("ctrl-,", OpenSettings, None),
-                gpui::KeyBinding::new("cmd-,", OpenSettings, None),
+                gpui::KeyBinding::new("ctrl-k", OpenCommandPalette, Some("!OrbitTerminal")),
+                gpui::KeyBinding::new("cmd-k", OpenCommandPalette, Some("!OrbitTerminal")),
+                gpui::KeyBinding::new("ctrl-p", OpenCommandPalette, Some("!OrbitTerminal")),
+                gpui::KeyBinding::new("cmd-p", OpenCommandPalette, Some("!OrbitTerminal")),
+                gpui::KeyBinding::new("ctrl-b", ToggleSidebar, Some("!OrbitTerminal")),
+                gpui::KeyBinding::new("cmd-b", ToggleSidebar, Some("!OrbitTerminal")),
+                gpui::KeyBinding::new("ctrl-,", OpenSettings, Some("!OrbitTerminal")),
+                gpui::KeyBinding::new("cmd-,", OpenSettings, Some("!OrbitTerminal")),
+                gpui::KeyBinding::new("ctrl-`", ToggleTerminal, None),
+                gpui::KeyBinding::new("cmd-`", ToggleTerminal, None),
             ]);
 
             cx.on_window_closed(|cx, _window_id| {

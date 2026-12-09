@@ -943,7 +943,11 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::PortForwardStopped { .. }
         | ClusterBridgeEvent::PortForwardsCleared { .. }
         | ClusterBridgeEvent::PortForwardFailed { .. }
-        | ClusterBridgeEvent::AppUpdateAvailable(_) => {}
+        | ClusterBridgeEvent::AppUpdateAvailable(_)
+        | ClusterBridgeEvent::TerminalStarted { .. }
+        | ClusterBridgeEvent::TerminalOutput { .. }
+        | ClusterBridgeEvent::TerminalClosed { .. }
+        | ClusterBridgeEvent::TerminalError { .. } => {}
         ClusterBridgeEvent::ClusterAdded { .. } => {
             state.apply_event(event);
         }

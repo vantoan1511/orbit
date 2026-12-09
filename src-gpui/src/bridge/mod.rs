@@ -47,7 +47,9 @@ pub fn create_cluster_bridge_channels() -> (ClusterBridge, ClusterBridgeWorkerEn
     )
 }
 
-pub fn spawn_cluster_bridge_thread(endpoints: ClusterBridgeWorkerEndpoints) {
+pub fn spawn_cluster_bridge_thread(
+    endpoints: ClusterBridgeWorkerEndpoints,
+) -> Option<std::thread::JoinHandle<()>> {
     let ClusterBridgeWorkerEndpoints {
         mut command_rx,
         event_tx,
@@ -85,6 +87,11 @@ pub fn spawn_cluster_bridge_thread(endpoints: ClusterBridgeWorkerEndpoints) {
                 .await;
 
                 while let Some(cmd) = command_rx.recv().await {
+                    if matches!(cmd, ClusterBridgeCommand::Shutdown) {
+                        tracker.cancel_all();
+                        tracker.terminals.close_all();
+                        break;
+                    }
                     handle_bridge_command_with_tracker(
                         cmd,
                         &manager,
@@ -96,13 +103,17 @@ pub fn spawn_cluster_bridge_thread(endpoints: ClusterBridgeWorkerEndpoints) {
             });
         });
 
-    if let Err(err) = spawn_res {
-        tracing::error!(error = %err, "Failed to spawn GPUI kube bridge thread");
-        let _ = event_tx.send(ClusterBridgeEvent::ConnectionError {
-            cluster_id: None,
-            message: format!("Failed to spawn background bridge thread: {err}"),
-            clusters: Vec::new(),
-        });
+    match spawn_res {
+        Ok(handle) => Some(handle),
+        Err(err) => {
+            tracing::error!(error = %err, "Failed to spawn GPUI kube bridge thread");
+            let _ = event_tx.send(ClusterBridgeEvent::ConnectionError {
+                cluster_id: None,
+                message: format!("Failed to spawn background bridge thread: {err}"),
+                clusters: Vec::new(),
+            });
+            None
+        }
     }
 }
 

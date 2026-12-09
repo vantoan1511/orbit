@@ -1,9 +1,11 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::component::{ActiveTheme as _, status_bar::StatusBar};
-use gpui::{AnyElement, App, Context, FontWeight, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, FontWeight, MouseButton, Window, div, prelude::*, px};
+use lucide_icons::Icon;
 
 use super::super::*;
+use crate::icons::render_icon;
 use crate::components::{
     ActiveShellDrawer, CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteItem,
     NotificationDrawerCallbacks, NotificationSeverity, ProfileDrawerCallbacks, ResourceDrawerTabId,
@@ -290,6 +292,12 @@ impl OrbitShell {
             CommandPaletteAction::ToggleSidebar => {
                 self.sidebar.toggle_collapse();
                 cx.notify();
+            }
+            CommandPaletteAction::ToggleTerminal => {
+                self.toggle_terminal_panel(window, cx);
+            }
+            CommandPaletteAction::NewLocalTerminal => {
+                self.open_local_terminal(None, window, cx);
             }
             CommandPaletteAction::OpenSettings => {
                 self.open_settings_dialog(window, cx);
@@ -685,9 +693,57 @@ impl OrbitShell {
         let kit_theme = cx.theme();
         let dot_color = presentation.tone.kit_color(kit_theme);
         let label_color = kit_theme.foreground;
+        let muted_color = kit_theme.muted_foreground;
+        let active_bg = kit_theme.secondary_active;
+        let hover_bg = kit_theme.secondary_hover;
+        let badge_bg = kit_theme.secondary;
+        let session_count = self.terminal.sessions.len();
+        let terminal_open = self.terminal.is_open;
+        let term_entity = cx.entity().clone();
+        let icon_color: gpui::Rgba = if terminal_open {
+            label_color.into()
+        } else {
+            muted_color.into()
+        };
+
+        let terminal_button = div()
+            .id("status-bar-terminal-toggle")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(5.0))
+            .px(px(6.0))
+            .py(px(2.0))
+            .rounded(px(3.0))
+            .cursor_pointer()
+            .when(terminal_open, |el| el.bg(active_bg))
+            .hover(move |s| s.bg(hover_bg))
+            .text_color(if terminal_open {
+                label_color
+            } else {
+                muted_color
+            })
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                term_entity.update(cx, |shell, cx| {
+                    shell.toggle_terminal_panel(window, cx);
+                });
+            })
+            .child(render_icon(Icon::Terminal, px(12.0), icon_color))
+            .child("Terminal")
+            .when(session_count > 0, |el| {
+                el.child(
+                    div()
+                        .px(px(4.0))
+                        .rounded(px(3.0))
+                        .bg(badge_bg)
+                        .text_color(label_color)
+                        .child(format!("{session_count}")),
+                )
+            });
 
         StatusBar::new()
             .flex_shrink_0()
+            .left(terminal_button)
             .right(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(dot_color))
             .right(
                 div()

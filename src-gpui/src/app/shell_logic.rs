@@ -67,7 +67,15 @@ pub fn should_pace_after_batch(
     }
 }
 
-gpui::actions!(orbit_shell, [OpenCommandPalette, ToggleSidebar, OpenSettings]);
+gpui::actions!(
+    orbit_shell,
+    [
+        OpenCommandPalette,
+        ToggleSidebar,
+        OpenSettings,
+        ToggleTerminal
+    ]
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlobalWorkspaceShortcut {

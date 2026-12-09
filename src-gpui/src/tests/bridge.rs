@@ -2239,3 +2239,166 @@ async fn test_bulk_workload_action_result_aggregation_and_summary() {
         other => panic!("Expected BulkWorkloadActionCompleted, got {other:?}"),
     }
 }
+
+#[test]
+fn test_map_terminal_stream_event_preserves_all_variants() {
+    use crate::bridge::commands::streams::map_terminal_stream_event;
+    use orbit_core::terminal::TerminalStreamEvent;
+
+    match map_terminal_stream_event(TerminalStreamEvent::Started {
+        session_id: "s-1".to_string(),
+        shell: "pwsh".to_string(),
+    }) {
+        ClusterBridgeEvent::TerminalStarted { session_id, shell } => {
+            assert_eq!(session_id, "s-1");
+            assert_eq!(shell, "pwsh");
+        }
+        other => panic!("Expected TerminalStarted, got {other:?}"),
+    }
+
+    match map_terminal_stream_event(TerminalStreamEvent::Output {
+        session_id: "s-1".to_string(),
+        data: vec![0x1b, b'[', b'3', b'2', b'm'],
+    }) {
+        ClusterBridgeEvent::TerminalOutput { session_id, data } => {
+            assert_eq!(session_id, "s-1");
+            assert_eq!(data, vec![0x1b, b'[', b'3', b'2', b'm']);
+        }
+        other => panic!("Expected TerminalOutput, got {other:?}"),
+    }
+
+    match map_terminal_stream_event(TerminalStreamEvent::Closed {
+        session_id: "s-1".to_string(),
+        exit_code: Some(0),
+    }) {
+        ClusterBridgeEvent::TerminalClosed {
+            session_id,
+            exit_code,
+        } => {
+            assert_eq!(session_id, "s-1");
+            assert_eq!(exit_code, Some(0));
+        }
+        other => panic!("Expected TerminalClosed, got {other:?}"),
+    }
+
+    match map_terminal_stream_event(TerminalStreamEvent::Error {
+        session_id: "s-1".to_string(),
+        message: "boom".to_string(),
+    }) {
+        ClusterBridgeEvent::TerminalError {
+            session_id,
+            message,
+        } => {
+            assert_eq!(session_id, "s-1");
+            assert_eq!(message, "boom");
+        }
+        other => panic!("Expected TerminalError, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn test_bridge_open_pod_terminal_without_active_client_emits_error() {
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    handle_bridge_command(
+        ClusterBridgeCommand::OpenPodTerminal {
+            cluster_id: "missing-ctx".to_string(),
+            session_id: "pod-term-1".to_string(),
+            namespace: "default".to_string(),
+            pod: "api-0".to_string(),
+            container: None,
+            cols: 80,
+            rows: 24,
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+
+    let event = event_rx
+        .recv()
+        .await
+        .expect("Expected TerminalError event");
+    match event {
+        ClusterBridgeEvent::TerminalError {
+            session_id,
+            message,
+        } => {
+            assert_eq!(session_id, "pod-term-1");
+            assert!(message.contains("No active Kubernetes client"));
+        }
+        other => panic!("Expected TerminalError, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn test_bridge_disconnect_preserves_local_terminal_sessions() {
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let mut tracker = BridgeTaskTracker::default();
+
+    handle_bridge_command_with_tracker(
+        ClusterBridgeCommand::OpenLocalTerminal {
+            session_id: "local-1".to_string(),
+            shell: None,
+            cols: 80,
+            rows: 24,
+        },
+        &manager,
+        &event_tx,
+        &mut tracker,
+    )
+    .await;
+
+    assert!(tracker.terminals.has_session("local-1"));
+
+    handle_bridge_command_with_tracker(
+        ClusterBridgeCommand::DisconnectCluster,
+        &manager,
+        &event_tx,
+        &mut tracker,
+    )
+    .await;
+
+    assert!(
+        tracker.terminals.has_session("local-1"),
+        "DisconnectCluster must preserve local shell sessions"
+    );
+
+    tracker.terminals.close_all();
+    drop(event_rx.try_recv());
+}
+
+#[tokio::test]
+async fn test_bridge_shutdown_closes_all_terminal_sessions() {
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
+    let (event_tx, _event_rx) = mpsc::unbounded_channel();
+    let mut tracker = BridgeTaskTracker::default();
+
+    handle_bridge_command_with_tracker(
+        ClusterBridgeCommand::OpenLocalTerminal {
+            session_id: "local-shutdown".to_string(),
+            shell: None,
+            cols: 80,
+            rows: 24,
+        },
+        &manager,
+        &event_tx,
+        &mut tracker,
+    )
+    .await;
+    assert!(tracker.terminals.has_session("local-shutdown"));
+
+    handle_bridge_command_with_tracker(
+        ClusterBridgeCommand::Shutdown,
+        &manager,
+        &event_tx,
+        &mut tracker,
+    )
+    .await;
+    assert!(
+        !tracker.terminals.has_session("local-shutdown"),
+        "Shutdown must terminate all local and pod terminal sessions"
+    );
+}

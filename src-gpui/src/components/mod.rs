@@ -12,6 +12,7 @@ pub mod resource_kind;
 pub mod shell_drawers;
 pub mod status_badge;
 pub mod tab_bar;
+pub mod terminal;
 pub mod text_input;
 pub mod titlebar;
 pub mod tooltip;
@@ -95,6 +96,11 @@ pub use tab_bar::{
     TabItemPresentation, TabPickerCallbacks, build_tab_context_menu_entries,
     render_tab_resource_picker_overlay, render_workspace_tab_bar, tab_icon_color,
     tab_item_presentation,
+};
+pub use terminal::{
+    TERMINAL_HEADER_HEIGHT, TERMINAL_RESIZE_HANDLE_HEIGHT, TerminalPanelCallbacks,
+    coalesce_screen_row, encode_paste_bytes, encode_terminal_keystroke,
+    extract_visible_screen_text, render_terminal_panel, resolve_ansi_color,
 };
 pub use text_input::{
     TextInputProps, clear_text_input, create_text_input_state, focus_and_select_all_text_input,

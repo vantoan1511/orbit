@@ -1,9 +1,11 @@
-use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, App, Context, MouseButton, SharedString, Window, div, prelude::*, px};
+use lucide_icons::Icon;
 
 use crate::components::{
     ResourceDrawerProps, ResourceDrawerTabDef, ResourceDrawerTabId, ResourceDrawerTarget,
     YamlLoadStatus, YamlViewerProps, render_resource_drawer, render_yaml_viewer,
 };
+use crate::icons::render_icon;
 use crate::state::EventsLoadStatus;
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
@@ -1822,6 +1824,43 @@ impl OrbitShell {
                 });
             });
 
+        let header_action: Option<AnyElement> = match target {
+            ResourceDrawerTarget::Pod { name, namespace } => {
+                let exec_entity = cx.entity().clone();
+                let pod_name = name.clone();
+                let pod_ns = namespace.clone();
+                Some(
+                    div()
+                        .id("pod-drawer-exec-shell-btn")
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .h(px(26.0))
+                        .px(px(8.0))
+                        .rounded(theme.style.radius_control)
+                        .bg(theme.surface.control_bg)
+                        .border_1()
+                        .border_color(theme.border.default)
+                        .hover(|s| s.bg(theme.surface.control_hover))
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(theme.text.primary)
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            cx.stop_propagation();
+                            let ns = pod_ns.clone();
+                            let pod = pod_name.clone();
+                            exec_entity.update(cx, |shell, cx| {
+                                shell.open_pod_terminal(ns, pod, None, window, cx);
+                            });
+                        })
+                        .child(render_icon(Icon::Terminal, px(12.0), theme.text.primary))
+                        .child("Exec / Shell")
+                        .into_any_element(),
+                )
+            }
+            _ => None,
+        };
+
         render_resource_drawer(
             true,
             Some(ResourceDrawerProps {
@@ -1838,6 +1877,7 @@ impl OrbitShell {
                 on_close,
                 on_start_resize,
                 on_copied_title: Some(on_copied_title),
+                header_action,
                 body,
             }),
             theme,

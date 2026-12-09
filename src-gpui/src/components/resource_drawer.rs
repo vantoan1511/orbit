@@ -597,6 +597,7 @@ pub struct ResourceDrawerProps {
     pub on_close: DrawerActionCallback,
     pub on_start_resize: DrawerActionCallback,
     pub on_copied_title: Option<CopiedCallback>,
+    pub header_action: Option<AnyElement>,
     pub body: AnyElement,
 }
 
@@ -687,7 +688,14 @@ pub fn render_resource_drawer(
                             ))
                         }),
                 )
-                .child(close_button),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .when_some(props.header_action, |el, action| el.child(action))
+                        .child(close_button),
+                ),
         )
         .child({
             let copy_title = Clipboard::new("resource-drawer-copy-title")
@@ -1649,6 +1657,7 @@ mod tests {
                         on_close: Rc::new(|_, _| {}),
                         on_start_resize: Rc::new(|_, _| {}),
                         on_copied_title: Some(Rc::new(|_, _, _| {})),
+                        header_action: None,
                         body: div().into_any_element(),
                     }),
                     &theme,

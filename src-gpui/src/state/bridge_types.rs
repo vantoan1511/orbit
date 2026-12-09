@@ -298,6 +298,34 @@ pub enum ClusterBridgeCommand {
         generation: u64,
         kinds: Vec<WatchResourceKind>,
     },
+    OpenLocalTerminal {
+        session_id: String,
+        shell: Option<String>,
+        cols: u16,
+        rows: u16,
+    },
+    OpenPodTerminal {
+        cluster_id: String,
+        session_id: String,
+        namespace: String,
+        pod: String,
+        container: Option<String>,
+        cols: u16,
+        rows: u16,
+    },
+    SendTerminalInput {
+        session_id: String,
+        data: Vec<u8>,
+    },
+    ResizeTerminal {
+        session_id: String,
+        cols: u16,
+        rows: u16,
+    },
+    CloseTerminal {
+        session_id: String,
+    },
+    Shutdown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -839,4 +867,20 @@ pub enum ClusterBridgeEvent {
         payload: ResourceWatchPayload,
     },
     AppUpdateAvailable(orbit_core::releases::ReleaseUpdateInfo),
+    TerminalStarted {
+        session_id: String,
+        shell: String,
+    },
+    TerminalOutput {
+        session_id: String,
+        data: Vec<u8>,
+    },
+    TerminalClosed {
+        session_id: String,
+        exit_code: Option<i32>,
+    },
+    TerminalError {
+        session_id: String,
+        message: String,
+    },
 }
