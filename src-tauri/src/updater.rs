@@ -14,11 +14,20 @@ pub struct UpdateManifest {
 
 const GITHUB_REPO: &str = "vantoan1511/orbit";
 
+const TRUSTED_DOWNLOAD_PREFIX: &str = "https://github.com/vantoan1511/orbit/releases/download/";
+
 /// Enforces trusted download origin for updater installers.
 /// Only permits official GitHub release asset URLs for Orbit.
 pub fn is_trusted_update_url(url: &str) -> bool {
-    const TRUSTED_PREFIX: &str = "https://github.com/vantoan1511/orbit/releases/download/";
-    url.starts_with(TRUSTED_PREFIX)
+    url.starts_with(TRUSTED_DOWNLOAD_PREFIX)
+}
+
+/// Extracts the release tag segment from a trusted Orbit GitHub release download URL.
+pub fn extract_release_tag_from_url(url: &str) -> Option<&str> {
+    url.strip_prefix(TRUSTED_DOWNLOAD_PREFIX)?
+        .split('/')
+        .next()
+        .filter(|tag| !tag.is_empty())
 }
 
 
@@ -40,8 +49,7 @@ pub struct GithubReleaseItem {
 
 impl UpdateManifest {
     /// Matches Windows setup installer asset from release assets.
-    /// Orbit v1.0.0 targets Windows (`windows-latest`) exclusively via NSIS (`*setup.exe`) installers,
-    /// excluding `.msi`, `.zip`, `.sig`, and `.tar.gz`.
+    /// Legacy matcher (`< 1.0.0`): NSIS (`*_setup.exe` or `Orbit_*.exe`), excluding `.msi` and `.zip`.
     pub fn find_windows_installer(assets: &[GithubReleaseAsset]) -> Option<&GithubReleaseAsset> {
         assets.iter().find(|asset| {
             let name = &asset.name;
@@ -51,14 +59,39 @@ impl UpdateManifest {
         })
     }
 
+    /// Matches Windows installer asset for a specific target version.
+    /// For `>= 1.0.0`, prefers `orbit-native-*.exe` (ignored by frozen `<= 0.20.3` clients)
+    /// and falls back to legacy `find_windows_installer`.
+    pub fn find_windows_installer_for_version<'a>(
+        assets: &'a [GithubReleaseAsset],
+        target_version: &semver::Version,
+    ) -> Option<&'a GithubReleaseAsset> {
+        if target_version.major >= 1
+            && let Some(native) = assets
+                .iter()
+                .find(|asset| asset.name.starts_with("orbit-native-") && asset.name.ends_with(".exe"))
+        {
+            return Some(native);
+        }
+        Self::find_windows_installer(assets)
+    }
+
     /// Evaluates a single GitHub release against the running version.
-    /// Returns (UpdateManifest, has_update: bool) or None if the release has no tag, invalid semver, or lacks an installer.
+    /// Returns (UpdateManifest, has_update: bool) or None if the release has no tag, invalid semver,
+    /// requires the mandatory `0.20.9` bridge first, or lacks an installer.
     pub fn from_github_release(release: &GithubReleaseItem, current_version: &str) -> Option<(Self, bool)> {
         let tag = release.tag_name.as_deref()?;
         let target_sem = semver::Version::parse(tag.trim_start_matches('v')).ok()?;
         let current_sem = semver::Version::parse(current_version.trim_start_matches('v')).ok()?;
 
-        let installer = Self::find_windows_installer(&release.assets)?;
+        if matches!(
+            orbit_core::releases::evaluate_bridge_policy(current_version, tag),
+            Some(orbit_core::releases::UpdateBridgeDecision::RequireBridge { .. })
+        ) {
+            return None;
+        }
+
+        let installer = Self::find_windows_installer_for_version(&release.assets, &target_sem)?;
 
         let has_update = target_sem > current_sem;
         let manifest = Self {
@@ -70,7 +103,34 @@ impl UpdateManifest {
         Some((manifest, has_update))
     }
 
+    async fn fetch_release_item_by_url(
+        client: &reqwest::Client,
+        url: &str,
+    ) -> Result<Option<GithubReleaseItem>, Box<dyn std::error::Error + Send + Sync>> {
+        let resp = match client.get(url).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = ?e, url = %url, "Failed to connect to GitHub releases API");
+                return Ok(None);
+            }
+        };
+
+        let status = resp.status();
+        if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            tracing::warn!(status = %status, url = %url, "GitHub releases API rate limited; ignoring check");
+            return Ok(None);
+        }
+
+        if !status.is_success() {
+            tracing::warn!(status = %status, url = %url, "GitHub releases API returned non-success status");
+            return Ok(None);
+        }
+
+        Ok(Some(resp.json::<GithubReleaseItem>().await?))
+    }
+
     /// Fetches the latest release from GitHub API directly without needing update-manifest.json.
+    /// Redirects `< 0.20.9` clients to `v0.20.9` when latest is `>= 1.0.0`.
     /// Handles rate limits (HTTP 403/429) gracefully.
     pub async fn fetch_from_github(current_version: &str) -> Result<Option<(Self, bool)>, Box<dyn std::error::Error + Send + Sync>> {
         let client = reqwest::Client::builder()
@@ -79,30 +139,43 @@ impl UpdateManifest {
             .build()?;
 
         let latest_url = format!("https://api.github.com/repos/{}/releases/latest", GITHUB_REPO);
-        let resp = match client.get(&latest_url).send().await {
-            Ok(r) => r,
-            Err(e) => {
-                tracing::warn!(error = ?e, "Failed to connect to GitHub releases API");
-                return Ok(None);
-            }
+        let Some(latest_release) = Self::fetch_release_item_by_url(&client, &latest_url).await? else {
+            return Ok(None);
         };
 
-        let status = resp.status();
-        if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            tracing::warn!(status = %status, "GitHub releases API rate limited; ignoring check");
-            return Ok(None);
-        }
+        let decision = latest_release
+            .tag_name
+            .as_deref()
+            .and_then(|tag| orbit_core::releases::evaluate_bridge_policy(current_version, tag));
 
-        if !status.is_success() {
-            tracing::warn!(status = %status, "GitHub releases API returned non-success status");
-            return Ok(None);
-        }
+        let (release, is_bridge_redirect) = match decision {
+            Some(orbit_core::releases::UpdateBridgeDecision::RequireBridge { bridge_tag }) => {
+                let bridge_url = format!(
+                    "https://api.github.com/repos/{}/releases/tags/{}",
+                    GITHUB_REPO, bridge_tag
+                );
+                let Some(bridge_release) =
+                    Self::fetch_release_item_by_url(&client, &bridge_url).await?
+                else {
+                    return Ok(None);
+                };
+                (bridge_release, true)
+            }
+            _ => (latest_release, false),
+        };
 
-        let release = resp.json::<GithubReleaseItem>().await?;
         if let Some((mut manifest, has_update)) = Self::from_github_release(&release, current_version) {
             if has_update
-                && let Some(notes) = Self::fetch_github_release_notes(&manifest.version, current_version).await {
+                && let Some(notes) =
+                    Self::fetch_aggregated_release_notes(&client, &manifest.version, current_version)
+                        .await
+            {
                 manifest.release_notes = Some(notes);
+            }
+            if is_bridge_redirect && has_update {
+                manifest.release_notes = Some(orbit_core::releases::prepend_bridge_notice(
+                    manifest.release_notes.take(),
+                ));
             }
             return Ok(Some((manifest, has_update)));
         }
@@ -475,13 +548,111 @@ mod tests {
             ],
         };
 
-        let parsed = UpdateManifest::from_github_release(&release, "0.14.7");
+        let parsed = UpdateManifest::from_github_release(&release, "0.20.9");
         assert!(parsed.is_some());
         let (manifest, has_update) = parsed.unwrap();
         assert!(has_update);
         assert_eq!(manifest.version, "1.0.0");
         assert_eq!(manifest.url, "https://example.com/setup.exe");
         assert_eq!(manifest.release_notes.as_deref(), Some("v1.0.0 GA release"));
+    }
+
+    #[test]
+    fn test_find_windows_installer_prefers_native_asset_for_v1_and_ignores_it_for_v0() {
+        let v1_version = semver::Version::new(1, 0, 0);
+        let v0_version = semver::Version::new(0, 20, 9);
+
+        let mixed_assets = vec![
+            GithubReleaseAsset {
+                name: "Orbit_1.0.0_x64-setup.exe".to_string(),
+                browser_download_url: "https://example.com/legacy-setup.exe".to_string(),
+                size: Some(200),
+            },
+            GithubReleaseAsset {
+                name: "orbit-native-1.0.0-windows-x64.exe".to_string(),
+                browser_download_url: "https://example.com/native.exe".to_string(),
+                size: Some(250),
+            },
+            GithubReleaseAsset {
+                name: "orbit-native-1.0.0-windows-x64.exe.zip".to_string(),
+                browser_download_url: "https://example.com/native.zip".to_string(),
+                size: Some(260),
+            },
+        ];
+
+        let matched_v1 =
+            UpdateManifest::find_windows_installer_for_version(&mixed_assets, &v1_version)
+                .expect("v1 should match native installer");
+        assert_eq!(matched_v1.name, "orbit-native-1.0.0-windows-x64.exe");
+
+        let legacy_only = vec![GithubReleaseAsset {
+            name: "Orbit_1.0.0_x64-setup.exe".to_string(),
+            browser_download_url: "https://example.com/legacy-setup.exe".to_string(),
+            size: Some(200),
+        }];
+        let fallback_v1 =
+            UpdateManifest::find_windows_installer_for_version(&legacy_only, &v1_version)
+                .expect("v1 should fall back to legacy installer when native asset is absent");
+        assert_eq!(fallback_v1.name, "Orbit_1.0.0_x64-setup.exe");
+
+        let native_only = vec![GithubReleaseAsset {
+            name: "orbit-native-1.0.0-windows-x64.exe".to_string(),
+            browser_download_url: "https://example.com/native.exe".to_string(),
+            size: Some(250),
+        }];
+        assert!(
+            UpdateManifest::find_windows_installer(&native_only).is_none(),
+            "legacy matcher (frozen <= 0.20.3 clients) must ignore orbit-native-*.exe"
+        );
+        assert!(
+            UpdateManifest::find_windows_installer_for_version(&native_only, &v0_version).is_none(),
+            "v0.x releases should not match orbit-native-*.exe"
+        );
+    }
+
+    #[test]
+    fn test_manifest_from_github_release_blocks_v1_for_below_bridge_and_allows_bridge() {
+        let v1_release = GithubReleaseItem {
+            tag_name: Some("v1.0.0".to_string()),
+            body: Some("v1.0.0 Native GPUI release".to_string()),
+            assets: vec![GithubReleaseAsset {
+                name: "orbit-native-1.0.0-windows-x64.exe".to_string(),
+                browser_download_url: "https://github.com/vantoan1511/orbit/releases/download/v1.0.0/orbit-native-1.0.0-windows-x64.exe".to_string(),
+                size: Some(500),
+            }],
+        };
+
+        assert!(
+            UpdateManifest::from_github_release(&v1_release, "0.20.8").is_none(),
+            "below-bridge client must never receive v1.0.0 manifest directly"
+        );
+
+        let (manifest, has_update) =
+            UpdateManifest::from_github_release(&v1_release, "0.20.9")
+                .expect("0.20.9 bridge client should allow direct upgrade to v1.0.0");
+        assert!(has_update);
+        assert_eq!(manifest.version, "1.0.0");
+        assert!(manifest.url.ends_with("orbit-native-1.0.0-windows-x64.exe"));
+    }
+
+    #[test]
+    fn test_manifest_from_github_release_allows_bridge_target_for_below_bridge() {
+        let bridge_release = GithubReleaseItem {
+            tag_name: Some("v0.20.9".to_string()),
+            body: Some("Bridge release".to_string()),
+            assets: vec![GithubReleaseAsset {
+                name: "Orbit_0.20.9_x64-setup.exe".to_string(),
+                browser_download_url: "https://github.com/vantoan1511/orbit/releases/download/v0.20.9/Orbit_0.20.9_x64-setup.exe".to_string(),
+                size: Some(300),
+            }],
+        };
+
+        let (manifest, has_update) =
+            UpdateManifest::from_github_release(&bridge_release, "0.20.3")
+                .expect("below-bridge client should be allowed to upgrade to v0.20.9");
+        assert!(has_update);
+        assert_eq!(manifest.version, "0.20.9");
+        assert!(manifest.url.ends_with("Orbit_0.20.9_x64-setup.exe"));
     }
 
     #[test]

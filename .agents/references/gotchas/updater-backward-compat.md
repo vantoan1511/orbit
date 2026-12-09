@@ -39,6 +39,21 @@ When migrating from one desktop app runtime (e.g. Neutralino → Tauri) while ma
    - The legacy `Package Update Zip` and `Update Manifest` steps have been retired from `.github/workflows/release.yml`, and `dist/*.zip` has been removed from release uploads.
    - Future releases (including `v1.0.0+`) do not package or upload `orbit-update.zip`.
 
+### Phase 3: Tauri-to-GPUI Bridge (`v0.20.9` → `v1.0.0`)
+
+1. **Mandatory `v0.20.9` Bridge Gate (`< 0.20.9` → `v0.20.9` → `v1.0.0`)**:
+   - Orbit `v1.0.0` migrates from Tauri v2 + Vue 3 (`0.20.x`) to the standalone native Rust GPUI runtime.
+   - Shared policy in `crates/orbit-core/src/releases.rs` (`evaluate_bridge_policy`) gates any client on `< 0.20.9` whenever `/releases/latest` is `>= 1.0.0`:
+     - Both `orbit-core::releases::check_latest_release` (GPUI release banner) and `src-tauri/src/updater.rs::UpdateManifest::fetch_from_github` redirect `< 0.20.9` clients to `/releases/tags/v0.20.9`.
+     - If `v0.20.9` is unavailable (404 / rate limit), update checks return `Ok(None)` instead of leaking `v1.0.0`.
+     - `src-tauri` caps aggregated release notes at `0.20.9` and prepends `BRIDGE_UPGRADE_NOTICE`.
+     - `src-tauri/src/ipc/handlers/update.rs` enforces defense-in-depth via `validate_update_target`, rejecting direct `>= 1.0.0` installs from `< 0.20.9` before download and emitting `OrbitEvent::UpdateInstallFailed`.
+2. **Native Installer Asset Naming Contract (Issue #375)**:
+   - Frozen Tauri clients (`0.14.8–0.20.3`) hardcode `find_windows_installer` to match `*_setup.exe` or `Orbit_*.exe` from `/releases/latest`.
+   - Therefore, `v1.0.0+` Windows installers produced in #375 **MUST** be named `orbit-native-<version>-windows-x64.exe` (deliberately avoiding `Orbit_*.exe` and `*_setup.exe`).
+   - Frozen `<= 0.20.3` clients ignore `orbit-native-*.exe` and never attempt to jump directly to `v1.0.0`.
+   - Clients on `>= 0.20.9` use `find_windows_installer_for_version`, which prefers `orbit-native-*.exe` for `>= 1.0.0` (with fallback to legacy `Orbit_*.exe` / `*_setup.exe`).
+
 ## Elevation & Installer Spawning (os error 740)
 
 ### Problem
