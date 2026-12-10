@@ -45,10 +45,13 @@ use gpui::component::{
     Disableable as _, IconName, Sizable as _,
     alert::Alert,
     button::{Button, ButtonVariants as _},
+    description_list::{DescriptionItem, DescriptionList},
     empty::{
         Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant,
         EmptyTitle,
     },
+    spinner::Spinner,
+    tag::Tag,
 };
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, Rgba, SharedString, Window, div,
@@ -597,19 +600,26 @@ pub fn render_drawer_key_values(
     rows: Vec<(&'static str, String, bool)>,
     theme: &OrbitTheme,
 ) -> AnyElement {
-    div()
-        .w_full()
-        .px_3()
-        .py_1()
-        .rounded(theme.style.radius_control)
-        .bg(theme.surface.bg_panel)
-        .flex()
-        .flex_col()
-        .children(
-            rows.into_iter()
-                .map(|(label, value, mono)| render_detail_row(label, value, mono, theme)),
-        )
-        .into_any_element()
+    let mut list = DescriptionList::horizontal()
+        .columns(1)
+        .bordered(true)
+        .small();
+    for (label, value, mono) in rows {
+        let item = if mono {
+            DescriptionItem::new(label).value(
+                apply_text_step(div(), theme.typography.size_xs)
+                    .font(theme.typography.mono_font(FontWeight::NORMAL))
+                    .text_color(theme.text.primary)
+                    .truncate()
+                    .child(value)
+                    .into_any_element(),
+            )
+        } else {
+            DescriptionItem::new(label).value(value)
+        };
+        list = list.child(item);
+    }
+    list.into_any_element()
 }
 
 pub fn render_drawer_kv_badges(
@@ -618,7 +628,6 @@ pub fn render_drawer_kv_badges(
     empty_text: &'static str,
     theme: &OrbitTheme,
 ) -> AnyElement {
-    let mono = theme.typography.mono_font(FontWeight::NORMAL);
     let content = if map.is_empty() {
         apply_text_step(div(), theme.typography.size_xs)
             .text_color(theme.text.muted)
@@ -630,18 +639,10 @@ pub fn render_drawer_kv_badges(
             .flex()
             .flex_wrap()
             .gap_1p5()
-            .children(map.iter().map(|(k, v)| {
-                apply_text_step(div(), theme.typography.size_2xs)
-                    .px_2()
-                    .py_0p5()
-                    .rounded(theme.style.radius_control)
-                    .bg(theme.surface.control_bg)
-                    .border_1()
-                    .border_color(theme.border.default)
-                    .font(mono.clone())
-                    .text_color(theme.text.primary)
-                    .child(format!("{k}={v}"))
-            }))
+            .children(
+                map.iter()
+                    .map(|(k, v)| Tag::secondary().small().child(format!("{k}={v}"))),
+            )
             .into_any_element()
     };
 
@@ -653,59 +654,36 @@ pub fn render_drawer_containers_section(
     images: &[String],
     theme: &OrbitTheme,
 ) -> AnyElement {
-    let mono = theme.typography.mono_font(FontWeight::NORMAL);
     let content = if containers.is_empty() && images.is_empty() {
-        apply_text_step(div(), theme.typography.size_xs)
-            .text_color(theme.text.muted)
-            .child("No containers reported.")
+        Empty::new()
+            .header(
+                EmptyHeader::new()
+                    .description(EmptyDescription::new().child("No containers reported.")),
+            )
             .into_any_element()
     } else if !containers.is_empty() {
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(containers.iter().map(|c| {
-                div()
-                    .w_full()
-                    .p_2p5()
-                    .rounded(theme.style.radius_control)
-                    .bg(theme.surface.bg_panel)
-                    .border_1()
-                    .border_color(theme.border.default)
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        apply_text_step(div(), theme.typography.size_xs)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text.primary)
-                            .child(c.name.clone()),
-                    )
-                    .child(
-                        apply_text_step(div(), theme.typography.size_2xs)
-                            .font(mono.clone())
-                            .text_color(theme.text.secondary)
-                            .child(c.image.clone()),
-                    )
-            }))
-            .into_any_element()
+        let mut list = DescriptionList::horizontal()
+            .columns(1)
+            .bordered(true)
+            .small();
+        for c in containers {
+            list = list.child(
+                DescriptionItem::new(c.name.clone())
+                    .value(Tag::secondary().small().child(c.image.clone()).into_any_element()),
+            );
+        }
+        list.into_any_element()
     } else {
         div()
             .w_full()
             .flex()
-            .flex_col()
+            .flex_wrap()
             .gap_1p5()
-            .children(images.iter().map(|img| {
-                apply_text_step(div(), theme.typography.size_2xs)
-                    .px_2p5()
-                    .py_1p5()
-                    .rounded(theme.style.radius_control)
-                    .bg(theme.surface.bg_panel)
-                    .font(mono.clone())
-                    .text_color(theme.text.primary)
-                    .child(img.clone())
-            }))
+            .children(
+                images
+                    .iter()
+                    .map(|img| Tag::secondary().small().child(img.clone())),
+            )
             .into_any_element()
     };
 
@@ -726,7 +704,7 @@ pub fn render_drawer_events_list(
             .items_center()
             .justify_center()
             .gap_2()
-            .child(render_icon(Icon::LoaderCircle, px(15.0), theme.text.muted))
+            .child(Spinner::new().small())
             .child(
                 apply_text_step(div(), theme.typography.size_xs)
                     .text_color(theme.text.secondary)
@@ -743,9 +721,10 @@ pub fn render_drawer_events_list(
             .items_center()
             .justify_center()
             .child(
-                apply_text_step(div(), theme.typography.size_xs)
-                    .text_color(theme.text.muted)
-                    .child(empty_message),
+                Empty::new().header(
+                    EmptyHeader::new()
+                        .description(EmptyDescription::new().child(empty_message)),
+                ),
             )
             .into_any_element();
     }
@@ -1698,5 +1677,72 @@ mod tests {
         let body = &mod_src[start..start + end];
         assert!(body.contains("Alert::error("));
         assert!(!body.contains("theme.semantic.danger.soft"));
+    }
+
+    #[gpui::test]
+    fn test_drawer_helpers_render_description_list_tags_accordion_spinner_and_empty(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::test::TestWindowExt as _;
+
+        struct DrawerHelpersHarness;
+
+        impl gpui::Render for DrawerHelpersHarness {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let theme = OrbitTheme::get(cx).clone();
+                let mut labels = BTreeMap::new();
+                labels.insert("app".to_string(), "orbit".to_string());
+                let containers = vec![ContainerImageInfo {
+                    name: "api".to_string(),
+                    image: "nginx:1.27".to_string(),
+                }];
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(render_drawer_key_values(
+                        vec![("Name", "api-0".to_string(), true)],
+                        &theme,
+                    ))
+                    .child(render_drawer_kv_badges("LABELS", &labels, "None", &theme))
+                    .child(render_drawer_kv_badges(
+                        "ANNOTATIONS",
+                        &BTreeMap::new(),
+                        "None",
+                        &theme,
+                    ))
+                    .child(render_drawer_containers_section(&containers, &[], &theme))
+                    .child(render_drawer_containers_section(&[], &[], &theme))
+                    .child(render_drawer_events_list(&[], true, "No events", &theme))
+                    .child(render_drawer_events_list(&[], false, "No events", &theme))
+            }
+        }
+
+        let opened = cx.update(|cx| {
+            gpui::component::init(cx);
+            let theme = OrbitTheme::from_config(
+                &orbit_core::config::OrbitConfig::default(),
+                gpui::WindowAppearance::Dark,
+            );
+            cx.set_global(theme.clone());
+            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+                cx.new(|_| DrawerHelpersHarness)
+            })
+        });
+        assert!(opened.is_ok(), "failed to open DrawerHelpersHarness window");
+        if let Ok((window, _view)) = opened {
+            cx.update(|cx| {
+                let res = window.update(cx, |_, window, cx| {
+                    window.render_frame(cx);
+                });
+                assert!(res.is_ok(), "render drawer helpers");
+            });
+        }
     }
 }

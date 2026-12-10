@@ -1,11 +1,10 @@
-use gpui::{AnyElement, App, Context, MouseButton, SharedString, Window, div, prelude::*, px};
-use lucide_icons::Icon;
+use gpui::component::Sizable as _;
+use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*};
 
 use crate::components::{
     ResourceDrawerProps, ResourceDrawerTabDef, ResourceDrawerTabId, ResourceDrawerTarget,
     YamlLoadStatus, YamlViewerProps, render_resource_drawer, render_yaml_viewer,
 };
-use crate::icons::render_icon;
 use crate::state::EventsLoadStatus;
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
@@ -60,6 +59,7 @@ impl OrbitShell {
                 }
             }
         }
+        self.active_shell_drawer.close();
         if let Some(cmd) = self
             .drawer
             .open_or_switch(cluster_id.as_deref(), target, initial_tab)
@@ -282,6 +282,27 @@ impl OrbitShell {
         }
     }
 
+    fn sync_yaml_viewer_editor_text(
+        &mut self,
+        yaml: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(editor) = &self.yaml_viewer_editor {
+            if self.yaml_viewer_synced_text.as_deref() != Some(yaml) {
+                let yaml_owned = yaml.to_string();
+                editor.update(cx, |state, cx| {
+                    state.set_value(yaml_owned, window, cx);
+                });
+                self.yaml_viewer_synced_text = Some(yaml.to_string());
+            }
+        } else {
+            let editor = crate::components::new_yaml_viewer_editor(yaml, window, cx);
+            self.yaml_viewer_editor = Some(editor);
+            self.yaml_viewer_synced_text = Some(yaml.to_string());
+        }
+    }
+
     fn render_live_yaml_tab(
         &self,
         subtitle: impl Into<SharedString>,
@@ -306,8 +327,7 @@ impl OrbitShell {
             YamlViewerProps {
                 status: self.drawer.yaml_status,
                 yaml_content: self.drawer.yaml_content.as_deref(),
-                cached_document: self.drawer.yaml_document.current(),
-                scroll_handle: Some(self.drawer.yaml_scroll_handle.clone()),
+                editor_state: self.yaml_viewer_editor.as_ref(),
                 error_message: self.drawer.yaml_error.as_deref(),
                 subtitle: subtitle.into(),
                 on_copied: Some(on_copied),
@@ -1498,8 +1518,7 @@ impl OrbitShell {
                             YamlViewerProps {
                                 status: YamlLoadStatus::Loaded,
                                 yaml_content: Some(&formatted),
-                                cached_document: None,
-                                scroll_handle: Some(self.drawer.yaml_scroll_handle.clone()),
+                                editor_state: self.yaml_viewer_editor.as_ref(),
                                 error_message: None,
                                 subtitle: SharedString::from(format!(
                                     "{}/{}",
@@ -1783,13 +1802,32 @@ impl OrbitShell {
     }
 
     pub(crate) fn render_active_drawer(
-        &self,
+        &mut self,
         window_width: f32,
         theme: &OrbitTheme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.drawer.is_open {
             return None;
+        }
+        if self.drawer.active_tab == ResourceDrawerTabId::Yaml {
+            if let Some(ResourceDrawerTarget::Event {
+                uid,
+                reason,
+                namespace,
+                ..
+            }) = self.drawer.target.as_ref()
+            {
+                if let Some(ev) = self.find_event_for_target(uid, reason, namespace) {
+                    let formatted = orbit_core::kubernetes::raw::format_event_yaml(ev);
+                    self.sync_yaml_viewer_editor_text(&formatted, window, cx);
+                }
+            } else if self.drawer.yaml_status == YamlLoadStatus::Loaded
+                && let Some(yaml) = self.drawer.yaml_content.clone()
+            {
+                self.sync_yaml_viewer_editor_text(&yaml, window, cx);
+            }
         }
         let target = self.drawer.target.as_ref()?;
         let (title, kind, namespace, age, status, tabs, body) =
@@ -1830,31 +1868,17 @@ impl OrbitShell {
                 let pod_name = name.clone();
                 let pod_ns = namespace.clone();
                 Some(
-                    div()
-                        .id("pod-drawer-exec-shell-btn")
-                        .flex()
-                        .items_center()
-                        .gap(px(5.0))
-                        .h(px(26.0))
-                        .px(px(8.0))
-                        .rounded(theme.style.radius_control)
-                        .bg(theme.surface.control_bg)
-                        .border_1()
-                        .border_color(theme.border.default)
-                        .hover(|s| s.bg(theme.surface.control_hover))
-                        .cursor_pointer()
-                        .text_xs()
-                        .text_color(theme.text.primary)
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            cx.stop_propagation();
+                    gpui::component::button::Button::new("pod-drawer-exec-shell-btn")
+                        .outline()
+                        .xsmall()
+                        .label("Exec / Shell")
+                        .on_click(move |_, window, cx| {
                             let ns = pod_ns.clone();
                             let pod = pod_name.clone();
                             exec_entity.update(cx, |shell, cx| {
                                 shell.open_pod_terminal(ns, pod, None, window, cx);
                             });
                         })
-                        .child(render_icon(Icon::Terminal, px(12.0), theme.text.primary))
-                        .child("Exec / Shell")
                         .into_any_element(),
                 )
             }
