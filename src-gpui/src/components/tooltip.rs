@@ -1,5 +1,7 @@
+use gpui::component::{ActiveTheme as _, tooltip::Tooltip};
 use gpui::{
-    Context, FontWeight, IntoElement, Render, SharedString, Styled, Window, div, prelude::*, px,
+    AnyView, App, Context, FontWeight, IntoElement, Render, SharedString, Styled, Window, div,
+    prelude::*, px,
 };
 
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -22,20 +24,44 @@ impl TextTooltip {
         self.monospace = monospace;
         self
     }
+
+    pub fn build(self, window: &mut Window, cx: &mut App) -> AnyView {
+        if !self.monospace && !self.text.contains('\n') {
+            return Tooltip::new(self.text).build(window, cx);
+        }
+
+        let text = self.text;
+        let monospace = self.monospace;
+        Tooltip::element(move |_window, cx| {
+            let theme = OrbitTheme::get(cx);
+            apply_text_step(div(), theme.typography.size_2xs)
+                .max_w(px(480.0))
+                .text_color(cx.theme().tokens.popover_foreground)
+                .when(monospace, |el| {
+                    el.font(theme.typography.mono_font(FontWeight::NORMAL))
+                })
+                .child(text.clone())
+        })
+        .build(window, cx)
+    }
 }
 
 impl Render for TextTooltip {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = OrbitTheme::get(cx);
         let content = apply_text_step(div(), theme.typography.size_2xs)
-            .text_color(theme.text.primary)
+            .text_color(cx.theme().tokens.popover_foreground)
             .when(self.monospace, |el| {
                 el.font(theme.typography.mono_font(FontWeight::NORMAL))
             })
             .child(self.text.clone());
 
-        theme
-            .style_overlay(div())
+        div()
+            .bg(cx.theme().tokens.popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .rounded(theme.style.radius_control)
+            .shadow_md()
             .px_2()
             .py_1()
             .max_w(px(480.0))
@@ -57,5 +83,16 @@ mod tests {
         let mono = TextTooltip::new(full_refs).monospace(true);
         assert_eq!(mono.text.as_ref(), full_refs);
         assert!(mono.monospace);
+    }
+
+    #[gpui::test]
+    fn test_text_tooltip_builds_stock_gpui_kit_tooltip(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let _plain = TextTooltip::new("View YAML").build(window, cx);
+            let _mono = TextTooltip::new("img:v1\nimg:v2")
+                .monospace(true)
+                .build(window, cx);
+        });
     }
 }

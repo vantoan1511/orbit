@@ -731,56 +731,6 @@ impl OrbitShell {
                     });
                 })
             },
-            on_decrement: {
-                let e = entity.clone();
-                std::rc::Rc::new(move |window, cx| {
-                    e.update(cx, |shell, cx| {
-                        let next_value = if let WorkloadActionDialogState::Scale(scale) =
-                            &mut shell.workload_action_modal.dialog
-                        {
-                            scale.decrement();
-                            Some(scale.input_value.clone())
-                        } else {
-                            None
-                        };
-                        if let Some(value) = next_value {
-                            set_text_input_value(
-                                &shell.scale_modal_input,
-                                value,
-                                Some(&shell.suppress_input_sync),
-                                window,
-                                cx,
-                            );
-                            cx.notify();
-                        }
-                    });
-                })
-            },
-            on_increment: {
-                let e = entity.clone();
-                std::rc::Rc::new(move |window, cx| {
-                    e.update(cx, |shell, cx| {
-                        let next_value = if let WorkloadActionDialogState::Scale(scale) =
-                            &mut shell.workload_action_modal.dialog
-                        {
-                            scale.increment();
-                            Some(scale.input_value.clone())
-                        } else {
-                            None
-                        };
-                        if let Some(value) = next_value {
-                            set_text_input_value(
-                                &shell.scale_modal_input,
-                                value,
-                                Some(&shell.suppress_input_sync),
-                                window,
-                                cx,
-                            );
-                            cx.notify();
-                        }
-                    });
-                })
-            },
         };
         render_workload_action_modal(
             &self.workload_action_modal,

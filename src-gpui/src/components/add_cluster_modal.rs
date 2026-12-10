@@ -1,9 +1,12 @@
 use std::rc::Rc;
 
 use gpui::component::{
-    Sizable as _,
+    Disableable as _, IconName, Sizable as _,
     alert::Alert,
+    button::{Button, ButtonVariants as _},
+    dialog::{DialogFooter, DialogHeader, DialogTitle},
     input::{InputState, Textarea, TextareaState},
+    tag::Tag,
 };
 use gpui::{
     AnyElement, App, Entity, Focusable as _, FontWeight, MouseButton, Rgba, SharedString, Window,
@@ -15,6 +18,7 @@ use orbit_core::kubernetes::kubeconfig_import::ManualAuthType;
 use crate::add_cluster_state::{
     AddClusterFieldId, AddClusterModalState, AddClusterTab, CLUSTER_COLOR_PRESETS,
 };
+use crate::components::checkbox::{CheckboxProps, render_checkbox as render_stock_checkbox};
 use crate::components::text_input::{
     TextInputProps, clear_text_input, create_text_input_state, focus_text_input, render_text_input,
 };
@@ -175,45 +179,34 @@ pub fn render_add_cluster_modal(
         .overflow_hidden()
         // Header
         .child(
-            div()
+            DialogHeader::new()
                 .px_5()
                 .py_3()
                 .border_b_1()
                 .border_color(theme.border.default)
-                .flex()
-                .items_center()
-                .justify_between()
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
-                        .child(render_icon(Icon::Server, px(16.0), theme.accent.accent))
+                        .justify_between()
                         .child(
                             div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text.primary)
-                                .child("Add Cluster"),
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(render_icon(Icon::Server, px(16.0), theme.accent.accent))
+                                .child(DialogTitle::new().text_sm().child("Add Cluster")),
+                        )
+                        .child(
+                            Button::new("add-cluster-close-btn")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Close)
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    on_close_btn(window, cx);
+                                }),
                         ),
-                )
-                .child(
-                    div()
-                        .id("add-cluster-close-btn")
-                        .w(px(24.0))
-                        .h(px(24.0))
-                        .rounded(theme.style.radius_control)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme.surface.bg_hover))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            on_close_btn(window, cx);
-                        })
-                        .child(render_icon(Icon::X, px(14.0), theme.text.muted)),
                 ),
         )
         // Tab switcher
@@ -647,29 +640,15 @@ fn render_manual_tab(
     }
 
     container = container
-        .child(
-            div()
-                .id("add-cluster-tls-toggle")
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
+        .child(render_stock_checkbox(
+            CheckboxProps::new("add-cluster-tls-toggle")
+                .checked(state.manual.insecure_skip_tls_verify)
+                .disabled(disabled)
+                .label("Skip TLS certificate verification (insecure)")
+                .on_change(move |_, window, cx| {
                     on_toggle_tls(window, cx);
-                })
-                .child(render_checkbox(
-                    state.manual.insecure_skip_tls_verify,
-                    theme,
-                ))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.text.secondary)
-                        .child("Skip TLS certificate verification (insecure)"),
-                ),
-        )
+                }),
+        ))
         .when(!state.manual.insecure_skip_tls_verify, |el| {
             el.child(render_labeled_textarea(
                 "CA Certificate (Optional PEM or Base64)",
@@ -715,31 +694,24 @@ fn render_discovered_contexts(
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
-                            .id("add-cluster-select-all-btn")
-                            .text_xs()
-                            .text_color(theme.accent.accent)
-                            .cursor_pointer()
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                window.prevent_default();
+                        Button::new("add-cluster-select-all-btn")
+                            .ghost()
+                            .xsmall()
+                            .label("Select All")
+                            .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
                                 on_select_all(window, cx);
-                            })
-                            .child("Select All"),
+                            }),
                     )
                     .child(
-                        div()
-                            .id("add-cluster-deselect-all-btn")
-                            .text_xs()
-                            .text_color(theme.text.muted)
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(theme.text.primary))
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                window.prevent_default();
+                        Button::new("add-cluster-deselect-all-btn")
+                            .ghost()
+                            .xsmall()
+                            .label("Deselect All")
+                            .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
                                 on_deselect_all(window, cx);
-                            })
-                            .child("Deselect All"),
+                            }),
                     ),
             ),
     );
@@ -786,7 +758,14 @@ fn render_discovered_contexts(
                         .gap_2()
                         .min_w_0()
                         .flex_1()
-                        .child(render_checkbox(selected, theme))
+                        .child(render_stock_checkbox(
+                            CheckboxProps::new(SharedString::from(format!(
+                                "add-cluster-ctx-cb-{}",
+                                ctx.name
+                            )))
+                            .checked(selected)
+                            .disabled(existing),
+                        ))
                         .child(
                             div()
                                 .flex()
@@ -942,30 +921,23 @@ fn render_customization_section(
                 let tag_val = tag.clone();
                 let on_rm = callbacks.on_remove_tag.clone();
                 tag_chips = tag_chips.child(
-                    theme
-                        .style_control(div())
-                        .px_2()
-                        .py_0p5()
-                        .bg(theme.surface.bg_hover)
-                        .border_1()
-                        .border_color(theme.border.default)
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_xs()
-                        .text_color(theme.text.primary)
-                        .child(tag.clone())
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("add-cluster-rm-tag-{tag}")))
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                    on_rm(tag_val.clone(), window, cx);
-                                })
-                                .child(render_icon(Icon::X, px(11.0), theme.text.muted)),
-                        ),
+                    Tag::secondary().small().child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(tag.clone())
+                            .child(
+                                Button::new(SharedString::from(format!("add-cluster-rm-tag-{tag}")))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Close)
+                                    .on_click(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        on_rm(tag_val.clone(), window, cx);
+                                    }),
+                            ),
+                    ),
                 );
             }
 
@@ -1016,26 +988,15 @@ fn render_customization_section(
                                         theme,
                                     )))
                                     .child(
-                                        theme
-                                            .style_control(div())
-                                            .id("add-cluster-add-tag-btn")
-                                            .px_2p5()
-                                            .py_1p5()
-                                            .bg(theme.surface.bg_hover)
-                                            .border_1()
-                                            .border_color(theme.border.default)
-                                            .cursor_pointer()
-                                            .text_xs()
-                                            .text_color(theme.text.primary)
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                move |_, window, cx| {
-                                                    window.prevent_default();
-                                                    cx.stop_propagation();
-                                                    on_add_tag(window, cx);
-                                                },
-                                            )
-                                            .child("Add"),
+                                        Button::new("add-cluster-add-tag-btn")
+                                            .outline()
+                                            .small()
+                                            .label("Add")
+                                            .disabled(disabled)
+                                            .on_click(move |_, window, cx| {
+                                                cx.stop_propagation();
+                                                on_add_tag(window, cx);
+                                            }),
                                     ),
                             )
                             .when(!state.tags.is_empty(), |t| t.child(tag_chips)),
@@ -1055,7 +1016,7 @@ fn render_modal_footer(
     let on_submit = callbacks.on_submit.clone();
     let can_submit = state.can_submit();
 
-    div()
+    DialogFooter::new()
         .px_5()
         .py_3()
         .border_t_1()
@@ -1068,84 +1029,46 @@ fn render_modal_footer(
         })
         .child(
             div()
+                .w_full()
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap_3()
-                .child(
-                    div()
-                        .id("add-cluster-switch-context-toggle")
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
+                .child(render_stock_checkbox(
+                    CheckboxProps::new("add-cluster-switch-context-toggle")
+                        .checked(state.switch_context)
+                        .disabled(state.is_submitting)
+                        .label("Connect to cluster after adding")
+                        .on_change(move |_, window, cx| {
                             on_toggle_switch(window, cx);
-                        })
-                        .child(render_checkbox(state.switch_context, theme))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.text.secondary)
-                                .child("Connect to cluster after adding"),
-                        ),
-                )
+                        }),
+                ))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap_2()
                         .child(
-                            theme
-                                .style_control(div())
-                                .id("add-cluster-cancel-btn")
-                                .px_3()
-                                .py_1p5()
-                                .bg(theme.surface.bg_hover)
-                                .border_1()
-                                .border_color(theme.border.default)
-                                .cursor_pointer()
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text.secondary)
-                                .hover(|s| s.text_color(theme.text.primary))
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    window.prevent_default();
+                            Button::new("add-cluster-cancel-btn")
+                                .outline()
+                                .small()
+                                .label("Cancel")
+                                .disabled(state.is_submitting)
+                                .on_click(move |_, window, cx| {
                                     cx.stop_propagation();
                                     on_cancel(window, cx);
-                                })
-                                .child("Cancel"),
+                                }),
                         )
                         .child(
-                            theme
-                                .style_control(div())
-                                .id("add-cluster-submit-btn")
-                                .px_3p5()
-                                .py_1p5()
-                                .bg(if can_submit {
-                                    theme.accent.accent
-                                } else {
-                                    theme.surface.bg_hover
-                                })
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if can_submit {
-                                    rgb_hex(0xffffff)
-                                } else {
-                                    theme.text.disabled
-                                })
-                                .when(can_submit, |el| {
-                                    el.cursor_pointer()
-                                        .hover(|s| s.bg(theme.accent.hover))
-                                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                            window.prevent_default();
-                                            cx.stop_propagation();
-                                            on_submit(window, cx);
-                                        })
-                                })
-                                .child(state.submit_label()),
+                            Button::new("add-cluster-submit-btn")
+                                .primary()
+                                .small()
+                                .label(state.submit_label())
+                                .disabled(!can_submit)
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    on_submit(window, cx);
+                                }),
                         ),
                 ),
         )
@@ -1205,31 +1128,6 @@ fn render_labeled_input(
                 .mask_toggle(mask_toggle),
             theme,
         ))
-        .into_any_element()
-}
-
-fn render_checkbox(checked: bool, theme: &OrbitTheme) -> AnyElement {
-    div()
-        .w(px(14.0))
-        .h(px(14.0))
-        .rounded(px(3.0))
-        .border_1()
-        .border_color(if checked {
-            theme.accent.accent
-        } else {
-            theme.border.strong
-        })
-        .bg(if checked {
-            theme.accent.accent
-        } else {
-            theme.surface.bg_app
-        })
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(checked, |el| {
-            el.child(render_icon(Icon::Check, px(10.0), rgb_hex(0xffffff)))
-        })
         .into_any_element()
 }
 

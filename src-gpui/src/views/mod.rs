@@ -45,6 +45,10 @@ use gpui::component::{
     Disableable as _, IconName, Sizable as _,
     alert::Alert,
     button::{Button, ButtonVariants as _},
+    empty::{
+        Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant,
+        EmptyTitle,
+    },
 };
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, Rgba, SharedString, Window, div,
@@ -392,45 +396,29 @@ pub fn render_resource_error_state(
         .w_full()
         .p_4()
         .child(
-            theme
-                .style_card(div())
-                .w_full()
-                .p_4()
-                .bg(theme.surface.bg_panel)
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(render_icon(
-                            Icon::AlertTriangle,
-                            px(16.0),
-                            theme.semantic.danger.solid,
-                        ))
-                        .child(
-                            apply_text_step(div(), theme.typography.size_sm)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text.primary)
-                                .child(title.into()),
-                        ),
+            Empty::new()
+                .header(
+                    EmptyHeader::new()
+                        .media(
+                            EmptyMedia::new()
+                                .with_variant(EmptyMediaVariant::Icon)
+                                .child(render_icon(
+                                    Icon::AlertTriangle,
+                                    px(18.0),
+                                    theme.semantic.danger.solid,
+                                )),
+                        )
+                        .title(EmptyTitle::new().child(title.into()))
+                        .description(EmptyDescription::new().child(message.into())),
                 )
-                .child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .text_color(theme.text.secondary)
-                        .child(message.into()),
-                )
-                .child(render_action_button(
+                .content(EmptyContent::new().child(render_action_button(
                     retry_btn_id,
                     Icon::RotateCcw,
                     "Retry",
                     is_loading,
                     theme,
                     on_retry,
-                )),
+                ))),
         )
         .into_any_element()
 }
@@ -539,29 +527,17 @@ pub fn render_action_button(
     theme: &OrbitTheme,
     on_click: ActionCallback,
 ) -> AnyElement {
-    let hover_bg = theme.surface.control_hover;
-    div()
-        .id(id)
-        .h(px(28.0))
-        .px_2p5()
-        .rounded(theme.style.radius_control)
-        .border_1()
-        .border_color(theme.border.default)
-        .bg(theme.surface.bg_card)
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .when(disabled, |el| el.opacity(0.6))
-        .when(!disabled, |el| {
-            el.cursor_pointer()
-                .hover(move |style| style.bg(hover_bg))
-                .on_click(move |_, window, cx| on_click(window, cx))
-        })
-        .child(render_icon(icon, px(13.0), theme.text.secondary))
+    Button::new(id)
+        .outline()
+        .small()
+        .disabled(disabled)
+        .on_click(move |_, window, cx| on_click(window, cx))
         .child(
-            apply_text_step(div(), theme.typography.size_xs)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text.primary)
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(render_icon(icon, px(13.0), theme.text.secondary))
                 .child(label),
         )
         .into_any_element()
@@ -1483,6 +1459,75 @@ mod tests {
         assert!(snippet.contains(".icon(IconName::Plus)"));
         assert!(snippet.contains(".label(\"Add\")"));
         assert!(snippet.contains(".disabled(disabled)"));
+    }
+
+    #[test]
+    fn test_render_action_button_uses_gpui_kit_button() {
+        let mod_src = include_str!("mod.rs");
+        let prod_src = mod_src.split("#[cfg(test)]").next().unwrap_or(mod_src);
+        let Some(fn_start) = prod_src.find("pub fn render_action_button(") else {
+            unreachable!("render_action_button must exist");
+        };
+        let Some(fn_end) = prod_src[fn_start..].find("pub fn render_detail_row(") else {
+            unreachable!("render_detail_row follows render_action_button");
+        };
+        let snippet = &prod_src[fn_start..fn_start + fn_end];
+
+        assert!(snippet.contains("Button::new(id)"));
+        assert!(snippet.contains(".outline()"));
+        assert!(snippet.contains(".small()"));
+        assert!(snippet.contains(".disabled(disabled)"));
+
+        let theme = OrbitTheme::from_config(
+            &orbit_core::config::OrbitConfig::default(),
+            gpui::WindowAppearance::Dark,
+        );
+        let _enabled = render_action_button(
+            "test-action-btn-enabled",
+            Icon::RotateCcw,
+            "Retry",
+            false,
+            &theme,
+            Rc::new(|_, _| {}),
+        );
+        let _disabled = render_action_button(
+            "test-action-btn-disabled",
+            Icon::RotateCcw,
+            "Retry",
+            true,
+            &theme,
+            Rc::new(|_, _| {}),
+        );
+    }
+
+    #[test]
+    fn test_render_resource_error_state_uses_gpui_kit_empty() {
+        let mod_src = include_str!("mod.rs");
+        let prod_src = mod_src.split("#[cfg(test)]").next().unwrap_or(mod_src);
+        let Some(fn_start) = prod_src.find("pub fn render_resource_error_state(") else {
+            unreachable!("render_resource_error_state must exist");
+        };
+        let Some(fn_end) = prod_src[fn_start..].find("pub fn numeric_metric_text_color(") else {
+            unreachable!("numeric_metric_text_color follows render_resource_error_state");
+        };
+        let snippet = &prod_src[fn_start..fn_start + fn_end];
+
+        assert!(snippet.contains("Empty::new()"));
+        assert!(snippet.contains("EmptyHeader::new()"));
+        assert!(snippet.contains("EmptyContent::new()"));
+
+        let theme = OrbitTheme::from_config(
+            &orbit_core::config::OrbitConfig::default(),
+            gpui::WindowAppearance::Dark,
+        );
+        let _el = render_resource_error_state(
+            "test-retry-btn",
+            "Failed to load pods",
+            "connection refused",
+            false,
+            &theme,
+            Rc::new(|_, _| {}),
+        );
     }
 
     #[test]

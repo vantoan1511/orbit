@@ -2,8 +2,10 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::component::{
-    Sizable as _,
+    Disableable as _, IconName, Selectable as _, Sizable as _,
     alert::Alert,
+    button::{Button, ButtonGroup, ButtonVariants as _},
+    dialog::{DialogFooter, DialogHeader, DialogTitle},
     input::{Input, InputState},
 };
 use gpui::{
@@ -589,111 +591,68 @@ pub fn render_port_forward_modal(
         .flex_col()
         .overflow_hidden()
         .child(
-            div()
+            DialogHeader::new()
                 .px_5()
                 .py_3p5()
                 .border_b_1()
                 .border_color(theme.border.default)
-                .flex()
-                .items_center()
-                .justify_between()
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
-                        .child(render_icon(Icon::Cable, px(16.0), theme.accent.accent))
+                        .justify_between()
                         .child(
                             div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text.primary)
-                                .child("Port Forward"),
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(render_icon(Icon::Cable, px(16.0), theme.accent.accent))
+                                .child(DialogTitle::new().text_sm().child("Port Forward")),
+                        )
+                        .child(
+                            Button::new("port-forward-modal-close")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Close)
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    on_close_btn(window, cx);
+                                }),
                         ),
-                )
-                .child(
-                    div()
-                        .id("port-forward-modal-close")
-                        .w(px(24.0))
-                        .h(px(24.0))
-                        .rounded(theme.style.radius_control)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme.surface.bg_hover))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            on_close_btn(window, cx);
-                        })
-                        .child(render_icon(Icon::X, px(14.0), theme.text.muted)),
                 ),
         )
         .child(body)
         .child(
-            div()
+            DialogFooter::new()
                 .px_5()
                 .py_3()
                 .border_t_1()
                 .border_color(theme.border.default)
                 .bg(theme.surface.bg_panel)
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap_2()
                 .child(
-                    div()
-                        .id("port-forward-modal-cancel")
-                        .px_3()
-                        .py_1p5()
-                        .rounded(theme.style.radius_control)
-                        .border_1()
-                        .border_color(theme.border.default)
-                        .bg(theme.surface.bg_card)
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text.primary)
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme.surface.bg_hover))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
+                    Button::new("port-forward-modal-cancel")
+                        .outline()
+                        .small()
+                        .label("Cancel")
+                        .disabled(state.submitting)
+                        .on_click(move |_, window, cx| {
                             cx.stop_propagation();
                             on_cancel_btn(window, cx);
-                        })
-                        .child("Cancel"),
+                        }),
                 )
                 .child(
-                    div()
-                        .id("port-forward-modal-submit")
-                        .px_3p5()
-                        .py_1p5()
-                        .rounded(theme.style.radius_control)
-                        .bg(if can_submit {
-                            theme.accent.accent
-                        } else {
-                            theme.surface.bg_hover
-                        })
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if can_submit {
-                            gpui::white().into()
-                        } else {
-                            theme.text.muted
-                        })
-                        .when(can_submit, |el| {
-                            el.cursor_pointer()
-                                .hover(|s| s.bg(theme.accent.hover))
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                    on_submit_btn(window, cx);
-                                })
-                        })
-                        .child(if state.submitting {
+                    Button::new("port-forward-modal-submit")
+                        .primary()
+                        .small()
+                        .label(if state.submitting {
                             "Starting..."
                         } else {
                             "Start Forward"
+                        })
+                        .disabled(!can_submit)
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            on_submit_btn(window, cx);
                         }),
                 ),
         )
@@ -762,44 +721,20 @@ fn render_kind_selector(
                 .child("Resource Kind"),
         )
         .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_1p5()
+            ButtonGroup::new("pf-kind-selector-group")
+                .xsmall()
+                .outline()
                 .children(PORT_FORWARD_KINDS.iter().map(|&kind| {
                     let is_active = active_kind.eq_ignore_ascii_case(kind);
                     let cb = on_select_kind.clone();
                     let kind_owned = kind.to_string();
-                    div()
-                        .id(SharedString::from(format!("pf-kind-{kind}")))
-                        .px_2p5()
-                        .py_1()
-                        .rounded(theme.style.radius_control)
-                        .border_1()
-                        .border_color(if is_active {
-                            theme.accent.accent
-                        } else {
-                            theme.border.default
-                        })
-                        .bg(if is_active {
-                            theme.accent.soft
-                        } else {
-                            theme.surface.bg_panel
-                        })
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if is_active {
-                            theme.accent.accent
-                        } else {
-                            theme.text.secondary
-                        })
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
+                    Button::new(SharedString::from(format!("pf-kind-{kind}")))
+                        .label(kind)
+                        .selected(is_active)
+                        .on_click(move |_, window, cx| {
                             cx.stop_propagation();
                             cb(kind_owned.clone(), window, cx);
                         })
-                        .child(kind)
                 })),
         )
         .into_any_element()
@@ -833,35 +768,15 @@ fn render_namespace_selector(
                     let is_active = ns == active_ns;
                     let cb = on_select_namespace.clone();
                     let ns_owned = ns.clone();
-                    div()
-                        .id(SharedString::from(format!("pf-ns-{ns}")))
-                        .px_2()
-                        .py_0p5()
-                        .rounded(theme.style.radius_control)
-                        .border_1()
-                        .border_color(if is_active {
-                            theme.accent.accent
-                        } else {
-                            theme.border.default
-                        })
-                        .bg(if is_active {
-                            theme.accent.soft
-                        } else {
-                            theme.surface.bg_panel
-                        })
-                        .text_xs()
-                        .text_color(if is_active {
-                            theme.accent.accent
-                        } else {
-                            theme.text.secondary
-                        })
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
+                    Button::new(SharedString::from(format!("pf-ns-{ns}")))
+                        .outline()
+                        .xsmall()
+                        .label(ns.clone())
+                        .selected(is_active)
+                        .on_click(move |_, window, cx| {
                             cx.stop_propagation();
                             cb(ns_owned.clone(), window, cx);
                         })
-                        .child(ns.clone())
                 })),
         )
         .into_any_element()
@@ -932,35 +847,15 @@ fn render_resource_selector(
                         let is_selected = res.name == state.name;
                         let cb = callbacks.on_select_resource.clone();
                         let name_owned = res.name.clone();
-                        div()
-                            .id(SharedString::from(format!("pf-res-{}", res.name)))
-                            .px_2()
-                            .py_0p5()
-                            .rounded(theme.style.radius_control)
-                            .border_1()
-                            .border_color(if is_selected {
-                                theme.accent.accent
-                            } else {
-                                theme.border.default
-                            })
-                            .bg(if is_selected {
-                                theme.accent.soft
-                            } else {
-                                theme.surface.bg_panel
-                            })
-                            .text_xs()
-                            .text_color(if is_selected {
-                                theme.accent.accent
-                            } else {
-                                theme.text.secondary
-                            })
-                            .cursor_pointer()
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                window.prevent_default();
+                        Button::new(SharedString::from(format!("pf-res-{}", res.name)))
+                            .outline()
+                            .xsmall()
+                            .label(res.name.clone())
+                            .selected(is_selected)
+                            .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
                                 cb(name_owned.clone(), window, cx);
                             })
-                            .child(res.name.clone())
                     })),
             )
         })
@@ -985,43 +880,19 @@ fn render_detected_ports_chips(
                 .child("Detected Ports"),
         )
         .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_1p5()
+            ButtonGroup::new("pf-detected-ports-group")
+                .xsmall()
+                .outline()
                 .children(ports.iter().map(|&port| {
                     let is_active = active_remote == Some(port);
                     let cb = on_select_port.clone();
-                    div()
-                        .id(SharedString::from(format!("pf-detected-port-{port}")))
-                        .px_2()
-                        .py_0p5()
-                        .rounded(theme.style.radius_control)
-                        .border_1()
-                        .border_color(if is_active {
-                            theme.accent.accent
-                        } else {
-                            theme.border.default
-                        })
-                        .bg(if is_active {
-                            theme.accent.soft
-                        } else {
-                            theme.surface.bg_panel
-                        })
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if is_active {
-                            theme.accent.accent
-                        } else {
-                            theme.text.primary
-                        })
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
+                    Button::new(SharedString::from(format!("pf-detected-port-{port}")))
+                        .label(format!(":{port}"))
+                        .selected(is_active)
+                        .on_click(move |_, window, cx| {
                             cx.stop_propagation();
                             cb(port, window, cx);
                         })
-                        .child(format!(":{port}"))
                 })),
         )
         .into_any_element()

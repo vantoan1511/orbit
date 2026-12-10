@@ -1,14 +1,20 @@
-use gpui::{
-    AnyElement, FontWeight, InteractiveElement, IntoElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::*, px,
+use gpui::component::{
+    Disableable as _, Selectable as _, Sizable as _,
+    button::{Button, ButtonGroup},
+    pagination::Pagination,
 };
-use lucide_icons::Icon;
+use gpui::{
+    AnyElement, FontWeight, InteractiveElement, IntoElement, SharedString, Styled, div,
+    prelude::*, px,
+};
 use orbit_core::config::ALLOWED_TABLE_PAGE_SIZES;
 
 use super::*;
-use crate::components::tooltip::TextTooltip;
-use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
+
+pub(crate) fn first_offset_for_page(page_1_based: usize, page_size: usize) -> usize {
+    page_1_based.saturating_sub(1) * page_size.max(1)
+}
 
 pub fn render_table_paginator(
     table_id: &str,
@@ -68,38 +74,22 @@ pub(super) fn render_paginator_size_pills(
                 .mr_1()
                 .child("Rows:"),
         )
-        .children(ALLOWED_TABLE_PAGE_SIZES.iter().map(|&sz| {
-            let active = sz == effective_size;
-            let cb = on_page_change.clone();
-            let hover_bg = theme.surface.control_hover;
-            div()
-                .id(SharedString::from(format!("{table_id}-pg-size-{sz}")))
-                .h(px(22.0))
-                .px_1p5()
-                .rounded(theme.style.radius_control)
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .when(active, |el| {
-                    el.bg(theme.accent.soft).text_color(theme.accent.accent)
-                })
-                .when(!active, |el| {
-                    el.text_color(theme.text.secondary)
-                        .hover(move |s| s.bg(hover_bg))
-                })
-                .when_some(cb, |el, cb| {
-                    el.on_click(move |_, window, cx| cb(0, sz, window, cx))
-                })
-                .child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .font(theme.typography.mono_font(if active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        }))
-                        .child(sz.to_string()),
-                )
-        }))
+        .child(
+            ButtonGroup::new(SharedString::from(format!("{table_id}-pg-size-group")))
+                .xsmall()
+                .outline()
+                .children(ALLOWED_TABLE_PAGE_SIZES.iter().map(|&sz| {
+                    let active = sz == effective_size;
+                    let cb = on_page_change.clone();
+                    let mut btn = Button::new(SharedString::from(format!("{table_id}-pg-size-{sz}")))
+                        .label(sz.to_string())
+                        .selected(active);
+                    if let Some(cb) = cb {
+                        btn = btn.on_click(move |_, window, cx| cb(0, sz, window, cx));
+                    }
+                    btn
+                })),
+        )
         .into_any_element()
 }
 
@@ -107,87 +97,35 @@ pub(super) fn render_paginator_nav_controls(
     table_id: &str,
     slice: &PageSlice,
     page_size: usize,
-    theme: &OrbitTheme,
+    _theme: &OrbitTheme,
     on_page_change: Option<PageChangeCallback>,
 ) -> AnyElement {
-    let at_first = slice.page == 0;
-    let at_last = slice.total_records == 0 || slice.page + 1 >= slice.total_pages;
     let effective_size = page_size.max(1);
-    let last_first = slice.total_pages.saturating_sub(1) * effective_size;
+    let mut pagination = Pagination::new(SharedString::from(format!("{table_id}-pg-nav")))
+        .xsmall()
+        .current_page(slice.page + 1)
+        .total_pages(slice.total_pages.max(1))
+        .disabled(slice.total_records == 0);
 
-    let nav_btn = |id_suffix: &str,
-                   icon: Icon,
-                   tooltip_label: &'static str,
-                   disabled: bool,
-                   target_first: usize| {
-        let cb = on_page_change.clone();
-        let hover_bg = theme.surface.control_hover;
-        div()
-            .id(SharedString::from(format!("{table_id}-pg-{id_suffix}")))
-            .w(px(24.0))
-            .h(px(24.0))
-            .rounded(theme.style.radius_control)
-            .flex()
-            .items_center()
-            .justify_center()
-            .tooltip(move |_, cx| cx.new(|_| TextTooltip::new(tooltip_label)).into())
-            .when(!disabled, |el| {
-                el.cursor_pointer().hover(move |s| s.bg(hover_bg))
-            })
-            .when(!disabled, |el| {
-                el.when_some(cb, |el, cb| {
-                    el.on_click(move |_, window, cx| cb(target_first, effective_size, window, cx))
-                })
-            })
-            .child(render_icon(
-                icon,
-                px(13.0),
-                if disabled {
-                    theme.text.disabled
-                } else {
-                    theme.text.secondary
-                },
-            ))
-    };
+    if let Some(cb) = on_page_change {
+        pagination = pagination.on_click(move |&page_1_based, window, cx| {
+            let first = first_offset_for_page(page_1_based, effective_size);
+            cb(first, effective_size, window, cx);
+        });
+    }
 
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(nav_btn(
-            "first",
-            Icon::ChevronsLeft,
-            "First page",
-            at_first,
-            0,
-        ))
-        .child(nav_btn(
-            "prev",
-            Icon::ChevronLeft,
-            "Previous page",
-            at_first,
-            slice.clamped_first.saturating_sub(effective_size),
-        ))
-        .child(
-            apply_text_step(div(), theme.typography.size_xs)
-                .font(theme.typography.mono_font(FontWeight::MEDIUM))
-                .text_color(theme.text.primary)
-                .px_2()
-                .child(format!("{} / {}", slice.page + 1, slice.total_pages)),
-        )
-        .child(nav_btn(
-            "next",
-            Icon::ChevronRight,
-            "Next page",
-            at_last,
-            (slice.clamped_first + effective_size).min(last_first),
-        ))
-        .child(nav_btn(
-            "last",
-            Icon::ChevronsRight,
-            "Last page",
-            at_last,
-            last_first,
-        ))
-        .into_any_element()
+    pagination.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_first_offset_for_page_maps_one_based_to_zero_based() {
+        assert_eq!(first_offset_for_page(1, 25), 0);
+        assert_eq!(first_offset_for_page(3, 25), 50);
+        assert_eq!(first_offset_for_page(0, 25), 0);
+        assert_eq!(first_offset_for_page(2, 0), 1);
+    }
 }
