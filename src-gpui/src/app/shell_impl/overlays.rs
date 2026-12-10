@@ -519,7 +519,6 @@ impl OrbitShell {
 
     pub(crate) fn render_workspace(
         &mut self,
-        window_width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -652,8 +651,6 @@ impl OrbitShell {
                 .child(body)
         };
 
-        let drawer = self.render_active_drawer(window_width, &theme, cx);
-
         div()
             .relative()
             .flex_1()
@@ -662,7 +659,6 @@ impl OrbitShell {
             .flex()
             .overflow_hidden()
             .child(workspace_main)
-            .when_some(drawer, |el, panel| el.child(panel))
             .into_any_element()
     }
 

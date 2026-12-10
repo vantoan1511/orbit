@@ -85,7 +85,8 @@ pub use shell_drawers::{
     ActiveShellDrawer, MAX_NOTIFICATIONS, NotificationCenterState, NotificationDrawerCallbacks,
     NotificationFilterTab, NotificationItem, NotificationSeverity, ProfileDrawerCallbacks,
     SHELL_DRAWER_WIDTH, ShellDrawerVoidCallback, format_relative_time, notifications_tooltip,
-    render_notification_drawer, render_profile_drawer,
+    render_notification_drawer, render_notification_sheet_title, render_profile_drawer,
+    render_profile_sheet_title,
 };
 pub use status_badge::{
     SemanticStatus, StatusBadgeStyle, StatusBadgeVariant, classify_status, render_status_badge,
@@ -119,8 +120,6 @@ pub use workload_action_modal::{
     render_workload_action_modal,
 };
 pub use yaml_viewer::{
-    CachedYamlDocument, CachedYamlLine, YAML_LINE_HEIGHT, YAML_MIN_GUTTER_DIGITS,
-    YamlDocumentCache, YamlHighlightSpan, YamlLoadStatus, YamlToken, YamlTokenKind,
-    YamlViewerProps, render_yaml_viewer, resolve_yaml_copy_text, tokenize_yaml_line,
-    tokenize_yaml_line_spans, yaml_token_color,
+    YamlLoadStatus, YamlViewerProps, new_yaml_viewer_editor, render_yaml_viewer,
+    resolve_yaml_copy_text,
 };

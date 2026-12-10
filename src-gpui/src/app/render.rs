@@ -24,6 +24,7 @@ impl Render for OrbitShell {
             apply_theme(updated, window, cx);
         }
         self.sync_window_dialog(window, cx);
+        self.sync_window_sheet(window, cx);
         self.sync_window_notifications(window, cx);
         self.sync_search_inputs_with_active_context(window, cx);
         self.sync_active_terminal_size(window);
@@ -343,6 +344,7 @@ impl Render for OrbitShell {
                         f32::from(window.viewport_size().width),
                         f32::from(event.position.x),
                     );
+                    window.refresh();
                     cx.notify();
                 }
                 if this.terminal.is_resizing {
@@ -433,11 +435,7 @@ impl Render for OrbitShell {
                                             el.child(tab_bar)
                                         })
                                     })
-                                    .child(self.render_workspace(
-                                        f32::from(viewport.width),
-                                        window,
-                                        cx,
-                                    ))
+                                    .child(self.render_workspace(window, cx))
                                     .when_some(
                                         self.render_terminal_panel_view(
                                             f32::from(viewport.height),
@@ -449,10 +447,6 @@ impl Render for OrbitShell {
                             ),
                     )
                     .child(self.render_footer(cx)),
-            )
-            .when_some(
-                self.render_shell_drawer_overlay(f32::from(viewport.width), cx),
-                |el, overlay| el.child(overlay),
             )
             .when(self.resources.namespaces.dropdown_open, |el| {
                 el.child(self.render_dropdown_backdrop(

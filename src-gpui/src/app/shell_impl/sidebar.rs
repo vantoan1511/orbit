@@ -426,10 +426,7 @@ impl OrbitShell {
                             .icon(IconName::CircleUser)
                             .on_click(move |_, _window, cx| {
                                 profile_entity.update(cx, |shell, cx| {
-                                    shell
-                                        .active_shell_drawer
-                                        .toggle(ActiveShellDrawer::UserProfile);
-                                    cx.notify();
+                                    shell.toggle_shell_drawer(ActiveShellDrawer::UserProfile, cx);
                                 });
                             }),
                     )
@@ -438,10 +435,10 @@ impl OrbitShell {
                             .icon(IconName::Bell)
                             .on_click(move |_, _window, cx| {
                                 notifications_entity.update(cx, |shell, cx| {
-                                    shell
-                                        .active_shell_drawer
-                                        .toggle(ActiveShellDrawer::Notifications);
-                                    cx.notify();
+                                    shell.toggle_shell_drawer(
+                                        ActiveShellDrawer::Notifications,
+                                        cx,
+                                    );
                                 });
                             }),
                     )

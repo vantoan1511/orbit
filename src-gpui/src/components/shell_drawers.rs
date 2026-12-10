@@ -1,12 +1,19 @@
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::component::{Sizable as _, Size, clipboard::Clipboard};
+use gpui::component::{
+    Disableable as _, IconName, Sizable as _, Size,
+    button::{Button, ButtonVariants as _},
+    clipboard::Clipboard,
+    description_list::{DescriptionItem, DescriptionList},
+    empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
+    tab::{Tab, TabBar},
+    tag::Tag,
+};
 use gpui::{AnyElement, App, FontWeight, MouseButton, Styled, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{ClusterInfo, UserProfileInfo};
 
-use crate::components::TextTooltip;
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
 
@@ -198,126 +205,63 @@ fn current_unix_secs() -> u64 {
         .as_secs()
 }
 
-fn effective_shell_drawer_width(window_width: f32) -> f32 {
-    if window_width > 0.0 {
-        SHELL_DRAWER_WIDTH.min((window_width - 80.0).max(280.0))
-    } else {
-        SHELL_DRAWER_WIDTH
-    }
-}
-
-fn render_close_button(
-    id: &'static str,
-    theme: &OrbitTheme,
-    on_close: ShellDrawerVoidCallback,
+pub fn render_notification_sheet_title(
+    state: &NotificationCenterState,
+    on_mark_all_read: ShellDrawerVoidCallback,
+    on_clear_all: ShellDrawerVoidCallback,
 ) -> AnyElement {
+    let unread = state.unread_count();
+    let total = state.items.len();
+
     div()
-        .id(id)
-        .w(px(28.0))
-        .h(px(28.0))
-        .rounded(theme.style.radius_control)
+        .w_full()
         .flex()
         .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(|s| s.bg(theme.surface.bg_hover))
-        .tooltip(|_, cx| cx.new(|_| TextTooltip::new("Close")).into())
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            cx.stop_propagation();
-            on_close(window, cx);
-        })
-        .child(render_icon(Icon::X, px(15.0), theme.text.secondary))
-        .into_any_element()
-}
-
-fn render_shell_drawer_backdrop(
-    backdrop_id: &'static str,
-    panel_id: &'static str,
-    window_width: f32,
-    theme: &OrbitTheme,
-    on_close: ShellDrawerVoidCallback,
-    children: Vec<AnyElement>,
-) -> AnyElement {
-    let drawer_width = effective_shell_drawer_width(window_width);
-
-    let mut panel = div()
-        .id(panel_id)
-        .w(px(drawer_width))
-        .h_full()
-        .bg(theme.surface.bg_card)
-        .border_l_1()
-        .border_color(theme.border.default)
-        .when(!theme.style.overlay_shadows.is_empty(), |el| {
-            el.shadow(theme.style.overlay_shadows.clone())
-        })
-        .flex()
-        .flex_col()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-            cx.stop_propagation();
-        })
-        .on_mouse_down(MouseButton::Right, |_, _, cx| {
-            cx.stop_propagation();
-        });
-
-    for child in children {
-        panel = panel.child(child);
-    }
-
-    div()
-        .id(backdrop_id)
-        .absolute()
-        .inset_0()
-        .flex()
-        .justify_end()
-        .bg(gpui::rgba(0x00000040))
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            cx.stop_propagation();
-            on_close(window, cx);
-        })
-        .child(panel)
-        .into_any_element()
-}
-
-fn render_small_action_button(
-    id: &'static str,
-    label: &'static str,
-    disabled: bool,
-    theme: &OrbitTheme,
-    on_click: ShellDrawerVoidCallback,
-) -> AnyElement {
-    let base = div()
-        .id(id)
-        .px_2()
-        .py_1()
-        .rounded(theme.style.radius_control)
-        .border_1()
-        .border_color(theme.border.default)
-        .bg(theme.surface.control_bg);
-
-    let styled = if disabled {
-        base.opacity(0.45)
-    } else {
-        base.cursor_pointer()
-            .hover(|s| s.bg(theme.surface.bg_hover))
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                cx.stop_propagation();
-                on_click(window, cx);
-            })
-    };
-
-    styled
+        .justify_between()
+        .gap_2()
+        .pr_2()
         .child(
-            apply_text_step(div(), theme.typography.size_2xs)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text.secondary)
-                .child(label),
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child("Notifications")
+                .when(unread > 0, |el| {
+                    el.child(Tag::danger().small().child(format!("{unread}")))
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    Button::new("notifications-mark-all-read-btn")
+                        .ghost()
+                        .small()
+                        .label("Mark read")
+                        .disabled(unread == 0)
+                        .on_click(move |_, window, cx| {
+                            on_mark_all_read(window, cx);
+                        }),
+                )
+                .child(
+                    Button::new("notifications-clear-all-btn")
+                        .ghost()
+                        .small()
+                        .label("Clear")
+                        .disabled(total == 0)
+                        .on_click(move |_, window, cx| {
+                            on_clear_all(window, cx);
+                        }),
+                ),
         )
         .into_any_element()
 }
 
 pub fn render_notification_drawer(
     state: &NotificationCenterState,
-    window_width: f32,
+    _window_width: f32,
     theme: &OrbitTheme,
     callbacks: NotificationDrawerCallbacks,
 ) -> AnyElement {
@@ -325,117 +269,30 @@ pub fn render_notification_drawer(
     let total = state.items.len();
     let now_secs = current_unix_secs();
 
-    let header = div()
-        .w_full()
-        .px_4()
-        .py_3()
-        .border_b_1()
-        .border_color(theme.border.default)
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    apply_text_step(div(), theme.typography.size_lg)
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme.text.primary)
-                        .child("Notifications"),
-                )
-                .when(unread > 0, |el| {
-                    el.child(
-                        apply_text_step(div(), theme.typography.size_3xs)
-                            .px_1p5()
-                            .py(px(1.0))
-                            .rounded_full()
-                            .bg(theme.semantic.danger.soft)
-                            .text_color(theme.semantic.danger.solid)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("{unread}")),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .child(render_small_action_button(
-                    "notifications-mark-all-read-btn",
-                    "Mark read",
-                    unread == 0,
-                    theme,
-                    callbacks.on_mark_all_read.clone(),
-                ))
-                .child(render_small_action_button(
-                    "notifications-clear-all-btn",
-                    "Clear",
-                    total == 0,
-                    theme,
-                    callbacks.on_clear_all.clone(),
-                ))
-                .child(render_close_button(
-                    "notifications-drawer-close-btn",
-                    theme,
-                    callbacks.on_close.clone(),
-                )),
-        )
-        .into_any_element();
-
+    let selected_idx = match state.filter {
+        NotificationFilterTab::All => 0,
+        NotificationFilterTab::Unread => 1,
+    };
+    let on_select_filter = callbacks.on_select_filter.clone();
     let filter_bar = div()
         .w_full()
-        .px_4()
-        .bg(theme.surface.bg_panel)
+        .px_3()
         .border_b_1()
         .border_color(theme.border.default)
-        .flex()
-        .items_center()
-        .gap_2()
-        .children(
-            [
-                (NotificationFilterTab::All, format!("All ({total})")),
-                (NotificationFilterTab::Unread, format!("Unread ({unread})")),
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(idx, (tab, label))| {
-                let is_active = state.filter == tab;
-                let on_select = callbacks.on_select_filter.clone();
-                div()
-                    .id(("notifications-filter-tab", idx))
-                    .px_2p5()
-                    .py_2()
-                    .border_b_2()
-                    .border_color(if is_active {
-                        theme.accent.accent
+        .child(
+            TabBar::new("notifications-filter-tabs")
+                .underline()
+                .selected_index(selected_idx)
+                .on_click(move |ix, window, cx| {
+                    let tab = if *ix == 1 {
+                        NotificationFilterTab::Unread
                     } else {
-                        gpui::rgba(0x00000000)
-                    })
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.surface.bg_hover))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        cx.stop_propagation();
-                        on_select(tab, window, cx);
-                    })
-                    .child(
-                        apply_text_step(div(), theme.typography.size_xs)
-                            .font_weight(if is_active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .text_color(if is_active {
-                                theme.text.primary
-                            } else {
-                                theme.text.secondary
-                            })
-                            .child(label),
-                    )
-            }),
+                        NotificationFilterTab::All
+                    };
+                    on_select_filter(tab, window, cx);
+                })
+                .child(Tab::new().label(format!("All ({total})")))
+                .child(Tab::new().label(format!("Unread ({unread})"))),
         )
         .into_any_element();
 
@@ -459,22 +316,20 @@ pub fn render_notification_drawer(
             .min_h_0()
             .w_full()
             .flex()
-            .flex_col()
             .items_center()
             .justify_center()
-            .gap_2()
             .px_6()
-            .child(render_icon(empty_icon, px(24.0), theme.text.muted))
             .child(
-                apply_text_step(div(), theme.typography.size_sm)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text.primary)
-                    .child(empty_title),
-            )
-            .child(
-                apply_text_step(div(), theme.typography.size_xs)
-                    .text_color(theme.text.muted)
-                    .child(empty_subtitle),
+                Empty::new().header(
+                    EmptyHeader::new()
+                        .media(
+                            EmptyMedia::new()
+                                .with_variant(EmptyMediaVariant::Icon)
+                                .child(render_icon(empty_icon, px(20.0), theme.text.muted)),
+                        )
+                        .title(EmptyTitle::new().child(empty_title))
+                        .description(EmptyDescription::new().child(empty_subtitle)),
+                ),
             )
             .into_any_element()
     } else {
@@ -631,64 +486,50 @@ pub fn render_notification_drawer(
                             )
                             .child(
                                 div()
-                                    .id(("notification-remove-btn", item_id))
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .rounded(theme.style.radius_control)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(theme.surface.control_bg))
-                                    .tooltip(|_, cx| cx.new(|_| TextTooltip::new("Remove")).into())
-                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                         cx.stop_propagation();
-                                        on_remove(item_id, window, cx);
                                     })
-                                    .child(render_icon(Icon::X, px(12.0), theme.text.muted)),
+                                    .child(
+                                        Button::new(("notification-remove-btn", item_id))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::Close)
+                                            .tooltip("Remove")
+                                            .on_click(move |_, window, cx| {
+                                                on_remove(item_id, window, cx);
+                                            }),
+                                    ),
                             ),
                     )
             }))
             .into_any_element()
     };
 
-    render_shell_drawer_backdrop(
-        "notifications-drawer-backdrop",
-        "notifications-drawer-panel",
-        window_width,
-        theme,
-        callbacks.on_close,
-        vec![header, filter_bar, body],
-    )
+    div()
+        .id("notifications-drawer-panel")
+        .size_full()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .child(filter_bar)
+        .child(body)
+        .into_any_element()
 }
 
-fn render_profile_field(
-    label: &'static str,
-    value: String,
-    monospace: bool,
-    theme: &OrbitTheme,
-) -> AnyElement {
+pub fn render_profile_sheet_title(profile: Option<&UserProfileInfo>) -> AnyElement {
+    let k8s_version = profile
+        .and_then(|p| p.k8s_version.as_ref())
+        .filter(|v| !v.trim().is_empty())
+        .cloned();
+
     div()
-        .w_full()
         .flex()
         .items_center()
-        .justify_between()
-        .gap_3()
-        .child(
-            apply_text_step(div(), theme.typography.size_xs)
-                .text_color(theme.text.muted)
-                .flex_shrink_0()
-                .child(label),
-        )
-        .child(
-            apply_text_step(div(), theme.typography.size_xs)
-                .text_color(theme.text.primary)
-                .when(monospace, |el| {
-                    el.font(theme.typography.mono_font(FontWeight::NORMAL))
-                })
-                .truncate()
-                .child(value),
-        )
+        .gap_2()
+        .child("User Profile")
+        .when_some(k8s_version, |el, version| {
+            el.child(Tag::secondary().small().child(version))
+        })
         .into_any_element()
 }
 
@@ -696,68 +537,11 @@ pub fn render_profile_drawer(
     profile: Option<&UserProfileInfo>,
     clusters: &[ClusterInfo],
     active_cluster_id: Option<&str>,
-    window_width: f32,
+    _window_width: f32,
     theme: &OrbitTheme,
     callbacks: ProfileDrawerCallbacks,
 ) -> AnyElement {
-    let k8s_version = profile
-        .and_then(|p| p.k8s_version.as_ref())
-        .filter(|v| !v.trim().is_empty())
-        .cloned();
-
-    let header = div()
-        .w_full()
-        .px_4()
-        .py_3()
-        .border_b_1()
-        .border_color(theme.border.default)
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    apply_text_step(div(), theme.typography.size_lg)
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme.text.primary)
-                        .child("User Profile"),
-                )
-                .when_some(k8s_version, |el, version| {
-                    el.child(
-                        apply_text_step(div(), theme.typography.size_3xs)
-                            .px_1p5()
-                            .py(px(1.0))
-                            .rounded(theme.style.radius_control)
-                            .bg(theme.surface.control_bg)
-                            .text_color(theme.text.secondary)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(version),
-                    )
-                }),
-        )
-        .child(render_close_button(
-            "profile-drawer-close-btn",
-            theme,
-            callbacks.on_close.clone(),
-        ))
-        .into_any_element();
-
     let identity_section = {
-        let card = div()
-            .w_full()
-            .p_3()
-            .rounded(theme.style.radius_control)
-            .bg(theme.surface.bg_panel)
-            .border_1()
-            .border_color(theme.border.default)
-            .flex()
-            .flex_col()
-            .gap_2();
-
         let card_content = if let Some(p) = profile {
             let user_name = p
                 .user_name
@@ -784,48 +568,77 @@ pub fn render_profile_drawer(
                 .unwrap_or("—")
                 .to_string();
 
-            card.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .min_w_0()
-                            .child(render_icon(Icon::User, px(15.0), theme.text.secondary))
-                            .child(
-                                apply_text_step(div(), theme.typography.size_sm)
-                                    .font_weight(FontWeight::SEMIBOLD)
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .min_w_0()
+                                .child(render_icon(Icon::User, px(15.0), theme.text.secondary))
+                                .child(
+                                    apply_text_step(div(), theme.typography.size_sm)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.text.primary)
+                                        .truncate()
+                                        .child(user_name),
+                                ),
+                        )
+                        .child(Tag::primary().small().child(p.auth_type.clone())),
+                )
+                .child(
+                    DescriptionList::horizontal()
+                        .columns(1)
+                        .bordered(true)
+                        .small()
+                        .child(
+                            DescriptionItem::new("Context").value(
+                                apply_text_step(div(), theme.typography.size_xs)
+                                    .font(theme.typography.mono_font(FontWeight::NORMAL))
                                     .text_color(theme.text.primary)
                                     .truncate()
-                                    .child(user_name),
+                                    .child(active_context)
+                                    .into_any_element(),
                             ),
-                    )
-                    .child(
-                        apply_text_step(div(), theme.typography.size_3xs)
-                            .px_1p5()
-                            .py(px(1.0))
-                            .rounded(theme.style.radius_control)
-                            .bg(theme.accent.soft)
-                            .text_color(theme.accent.accent)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(p.auth_type.clone()),
-                    ),
-            )
-            .child(render_profile_field("Context", active_context, true, theme))
-            .child(render_profile_field("Cluster", cluster_name, false, theme))
-            .child(render_profile_field("Server", server_url, true, theme))
+                        )
+                        .child(DescriptionItem::new("Cluster").value(cluster_name))
+                        .child(
+                            DescriptionItem::new("Server").value(
+                                apply_text_step(div(), theme.typography.size_xs)
+                                    .font(theme.typography.mono_font(FontWeight::NORMAL))
+                                    .text_color(theme.text.primary)
+                                    .truncate()
+                                    .child(server_url)
+                                    .into_any_element(),
+                            ),
+                        ),
+                )
+                .into_any_element()
         } else {
-            card.child(
-                apply_text_step(div(), theme.typography.size_xs)
-                    .text_color(theme.text.muted)
-                    .child("Not connected to a cluster. Select a cluster below to load identity details."),
-            )
+            div()
+                .w_full()
+                .p_3()
+                .rounded(theme.style.radius_control)
+                .bg(theme.surface.bg_panel)
+                .border_1()
+                .border_color(theme.border.default)
+                .child(
+                    apply_text_step(div(), theme.typography.size_xs)
+                        .text_color(theme.text.muted)
+                        .child("Not connected to a cluster. Select a cluster below to load identity details."),
+                )
+                .into_any_element()
         };
 
         div()
@@ -890,6 +703,7 @@ pub fn render_profile_drawer(
                 .into_any_element()
         });
 
+    let on_add_cluster = callbacks.on_add_cluster.clone();
     let clusters_section = div()
         .w_full()
         .flex()
@@ -907,13 +721,15 @@ pub fn render_profile_drawer(
                         .text_color(theme.text.muted)
                         .child(format!("AVAILABLE CLUSTERS ({})", clusters.len())),
                 )
-                .child(render_small_action_button(
-                    "profile-add-cluster-btn",
-                    "Add Cluster",
-                    false,
-                    theme,
-                    callbacks.on_add_cluster.clone(),
-                )),
+                .child(
+                    Button::new("profile-add-cluster-btn")
+                        .outline()
+                        .small()
+                        .label("Add Cluster")
+                        .on_click(move |_, window, cx| {
+                            on_add_cluster(window, cx);
+                        }),
+                ),
         )
         .child(if clusters.is_empty() {
             apply_text_step(div(), theme.typography.size_xs)
@@ -992,12 +808,7 @@ pub fn render_profile_drawer(
                                 ),
                         )
                         .when(is_active, |el| {
-                            el.child(
-                                apply_text_step(div(), theme.typography.size_3xs)
-                                    .text_color(theme.accent.accent)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Active"),
-                            )
+                            el.child(Tag::primary().small().child("Active"))
                         })
                 }))
                 .into_any_element()
@@ -1018,6 +829,8 @@ pub fn render_profile_drawer(
         .child(clusters_section)
         .into_any_element();
 
+    let on_refresh = callbacks.on_refresh;
+    let on_open_settings = callbacks.on_open_settings;
     let footer = div()
         .w_full()
         .px_4()
@@ -1029,30 +842,35 @@ pub fn render_profile_drawer(
         .items_center()
         .justify_end()
         .gap_2()
-        .child(render_small_action_button(
-            "profile-refresh-btn",
-            "Refresh",
-            false,
-            theme,
-            callbacks.on_refresh,
-        ))
-        .child(render_small_action_button(
-            "profile-settings-btn",
-            "Settings",
-            false,
-            theme,
-            callbacks.on_open_settings,
-        ))
+        .child(
+            Button::new("profile-refresh-btn")
+                .outline()
+                .small()
+                .label("Refresh")
+                .on_click(move |_, window, cx| {
+                    on_refresh(window, cx);
+                }),
+        )
+        .child(
+            Button::new("profile-settings-btn")
+                .outline()
+                .small()
+                .label("Settings")
+                .on_click(move |_, window, cx| {
+                    on_open_settings(window, cx);
+                }),
+        )
         .into_any_element();
 
-    render_shell_drawer_backdrop(
-        "profile-drawer-backdrop",
-        "profile-drawer-panel",
-        window_width,
-        theme,
-        callbacks.on_close,
-        vec![header, body, footer],
-    )
+    div()
+        .id("profile-drawer-panel")
+        .size_full()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .child(body)
+        .child(footer)
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -1250,5 +1068,143 @@ mod tests {
         });
         assert!(!marked_read.get());
         assert!(!copied.get());
+    }
+
+    #[gpui::test]
+    fn test_notification_drawer_uses_gpui_kit_tabbar_and_empty_state(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::test::TestWindowExt as _;
+
+        struct EmptyNotificationsHarness {
+            state: NotificationCenterState,
+        }
+
+        impl Render for EmptyNotificationsHarness {
+            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let theme = OrbitTheme::get(cx).clone();
+                let title = render_notification_sheet_title(
+                    &self.state,
+                    Rc::new(|_, _| {}),
+                    Rc::new(|_, _| {}),
+                );
+                let body = render_notification_drawer(
+                    &self.state,
+                    1200.0,
+                    &theme,
+                    NotificationDrawerCallbacks {
+                        on_close: Rc::new(|_, _| {}),
+                        on_select_filter: Rc::new(|_, _, _| {}),
+                        on_mark_read: Rc::new(|_, _, _| {}),
+                        on_mark_all_read: Rc::new(|_, _| {}),
+                        on_remove: Rc::new(|_, _, _| {}),
+                        on_clear_all: Rc::new(|_, _| {}),
+                        on_copy: Rc::new(|_, _, _| {}),
+                    },
+                );
+                div().size_full().flex().flex_col().child(title).child(body)
+            }
+        }
+
+        let opened = cx.update(|cx| {
+            gpui::component::init(cx);
+            let theme = OrbitTheme::from_config(
+                &orbit_core::config::OrbitConfig::default(),
+                gpui::WindowAppearance::Dark,
+            );
+            cx.set_global(theme.clone());
+            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+                cx.new(|_| EmptyNotificationsHarness {
+                    state: NotificationCenterState::default(),
+                })
+            })
+        });
+        let Ok((window, view)) = opened else {
+            panic!("failed to open EmptyNotificationsHarness window");
+        };
+
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    window.render_frame(cx);
+                    view.update(cx, |harness, _| {
+                        harness.state.filter = NotificationFilterTab::Unread;
+                    });
+                    window.render_frame(cx);
+                })
+                .expect("render empty notification drawer");
+        });
+    }
+
+    #[gpui::test]
+    fn test_profile_drawer_renders_identity_description_list_and_tags(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::test::TestWindowExt as _;
+
+        struct ProfileDrawerHarness {
+            profile: Option<UserProfileInfo>,
+        }
+
+        impl Render for ProfileDrawerHarness {
+            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let theme = OrbitTheme::get(cx).clone();
+                let title = render_profile_sheet_title(self.profile.as_ref());
+                let body = render_profile_drawer(
+                    self.profile.as_ref(),
+                    &[],
+                    None,
+                    1200.0,
+                    &theme,
+                    ProfileDrawerCallbacks {
+                        on_close: Rc::new(|_, _| {}),
+                        on_switch_cluster: Rc::new(|_, _, _| {}),
+                        on_add_cluster: Rc::new(|_, _| {}),
+                        on_refresh: Rc::new(|_, _| {}),
+                        on_open_settings: Rc::new(|_, _| {}),
+                    },
+                );
+                div().size_full().flex().flex_col().child(title).child(body)
+            }
+        }
+
+        let opened = cx.update(|cx| {
+            gpui::component::init(cx);
+            let theme = OrbitTheme::from_config(
+                &orbit_core::config::OrbitConfig::default(),
+                gpui::WindowAppearance::Dark,
+            );
+            cx.set_global(theme.clone());
+            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+                cx.new(|_| ProfileDrawerHarness {
+                    profile: Some(UserProfileInfo {
+                        user_name: Some("admin".to_string()),
+                        auth_type: "Client Certificate".to_string(),
+                        active_context: Some("prod-us".to_string()),
+                        cluster_name: Some("prod-cluster".to_string()),
+                        server_url: Some("https://10.0.0.1:6443".to_string()),
+                        k8s_version: Some("v1.31.0".to_string()),
+                        kubeconfig_paths: vec!["~/.kube/config".to_string()],
+                    }),
+                })
+            })
+        });
+        let Ok((window, view)) = opened else {
+            panic!("failed to open ProfileDrawerHarness window");
+        };
+
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    window.render_frame(cx);
+                    view.update(cx, |harness, _| {
+                        harness.profile = None;
+                    });
+                    window.render_frame(cx);
+                })
+                .expect("render profile drawer");
+        });
     }
 }

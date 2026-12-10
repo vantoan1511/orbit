@@ -1,17 +1,19 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use gpui::component::{Sizable as _, Size, clipboard::Clipboard};
+use gpui::component::{
+    Sizable as _, Size,
+    clipboard::Clipboard,
+    tab::{Tab, TabBar},
+};
 use gpui::{
     AnyElement, App, CursorStyle, FontWeight, MouseButton, SharedString, Styled,
     UniformListScrollHandle, Window, div, prelude::*, px,
 };
-use lucide_icons::Icon;
 
 use crate::components::resource_kind::render_resource_kind_badge;
 use crate::components::status_badge::{StatusBadgeVariant, render_status_badge_from_str};
-use crate::components::yaml_viewer::{YamlDocumentCache, YamlLoadStatus};
-use crate::icons::render_icon;
+use crate::components::yaml_viewer::YamlLoadStatus;
 use crate::state::ClusterBridgeCommand;
 use crate::theme::{OrbitTheme, apply_text_step};
 
@@ -325,7 +327,6 @@ pub struct ResourceDrawerState {
     pub yaml_generation: u64,
     pub yaml_status: YamlLoadStatus,
     pub yaml_content: Option<String>,
-    pub yaml_document: YamlDocumentCache,
     pub yaml_scroll_handle: UniformListScrollHandle,
     pub yaml_error: Option<String>,
     pub revealed_secret_keys: BTreeSet<String>,
@@ -343,7 +344,6 @@ impl Default for ResourceDrawerState {
             yaml_generation: 0,
             yaml_status: YamlLoadStatus::Idle,
             yaml_content: None,
-            yaml_document: YamlDocumentCache::default(),
             yaml_scroll_handle: UniformListScrollHandle::new(),
             yaml_error: None,
             revealed_secret_keys: BTreeSet::new(),
@@ -353,7 +353,6 @@ impl Default for ResourceDrawerState {
 
 impl ResourceDrawerState {
     fn clear_yaml_cache(&mut self) {
-        self.yaml_document.clear();
         self.yaml_scroll_handle = UniformListScrollHandle::new();
     }
 
@@ -478,7 +477,6 @@ impl ResourceDrawerState {
         if !self.matches_yaml_response(cluster_id, generation, kind, namespace, name) {
             return false;
         }
-        self.yaml_document.get_or_build(generation, &yaml);
         self.yaml_scroll_handle = UniformListScrollHandle::new();
         self.yaml_status = YamlLoadStatus::Loaded;
         self.yaml_content = Some(yaml);
@@ -629,25 +627,6 @@ pub fn render_resource_drawer(
         return None;
     }
     let props = props?;
-    let drawer_width = effective_drawer_width(props.width, props.window_width);
-    let overlay_style = resolve_drawer_overlay_style(theme);
-
-    let on_close = props.on_close;
-    let close_button = div()
-        .id("resource-drawer-close-btn")
-        .w(px(28.0))
-        .h(px(28.0))
-        .rounded(theme.style.radius_control)
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(|s| s.bg(theme.surface.bg_hover))
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            cx.stop_propagation();
-            on_close(window, cx);
-        })
-        .child(render_icon(Icon::X, px(15.0), theme.text.secondary));
 
     let mut meta_parts: Vec<SharedString> = Vec::new();
     if let Some(ns) = props.namespace.as_ref().filter(|s| !s.is_empty()) {
@@ -660,7 +639,7 @@ pub fn render_resource_drawer(
     let header = div()
         .w_full()
         .px_4()
-        .pt_3()
+        .pt_2()
         .pb_3()
         .border_b_1()
         .border_color(theme.border.default)
@@ -688,14 +667,7 @@ pub fn render_resource_drawer(
                             ))
                         }),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .when_some(props.header_action, |el, action| el.child(action))
-                        .child(close_button),
-                ),
+                .when_some(props.header_action, |el, action| el.child(action)),
         )
         .child({
             let copy_title = Clipboard::new("resource-drawer-copy-title")
@@ -735,65 +707,35 @@ pub fn render_resource_drawer(
             )
         });
 
+    let active_idx = props
+        .tabs
+        .iter()
+        .position(|tab| tab.id == props.active_tab)
+        .unwrap_or(0);
+    let tab_ids: Vec<ResourceDrawerTabId> = props.tabs.iter().map(|t| t.id.clone()).collect();
+    let on_select_tab = props.on_select_tab.clone();
+    let mut stock_tabs = TabBar::new("resource-drawer-tabs")
+        .underline()
+        .selected_index(active_idx)
+        .on_click(move |ix, window, cx| {
+            if let Some(tab_id) = tab_ids.get(*ix) {
+                on_select_tab(tab_id.clone(), window, cx);
+            }
+        });
+    for tab in props.tabs {
+        let label = match tab.badge {
+            Some(badge) => SharedString::from(format!("{} ({})", tab.label, badge)),
+            None => tab.label,
+        };
+        stock_tabs = stock_tabs.child(Tab::new().label(label));
+    }
+
     let tab_bar = div()
         .w_full()
-        .px_4()
+        .px_3()
         .border_b_1()
         .border_color(theme.border.default)
-        .bg(theme.surface.bg_panel)
-        .flex()
-        .items_center()
-        .gap_1()
-        .children(props.tabs.into_iter().enumerate().map(|(idx, tab)| {
-            let is_active = tab.id == props.active_tab;
-            let tab_id = tab.id.clone();
-            let on_select_tab = props.on_select_tab.clone();
-            div()
-                .id(("resource-drawer-tab", idx))
-                .px_3()
-                .py_2()
-                .border_b_2()
-                .border_color(if is_active {
-                    theme.accent.accent
-                } else {
-                    gpui::rgba(0x00000000)
-                })
-                .cursor_pointer()
-                .hover(|s| s.bg(theme.surface.bg_hover))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    cx.stop_propagation();
-                    on_select_tab(tab_id.clone(), window, cx);
-                })
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .font_weight(if is_active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
-                        .text_color(if is_active {
-                            theme.text.primary
-                        } else {
-                            theme.text.secondary
-                        })
-                        .child(tab.label),
-                )
-                .when_some(tab.badge, |el, badge| {
-                    el.child(
-                        apply_text_step(div(), theme.typography.size_3xs)
-                            .px_1p5()
-                            .py(px(1.0))
-                            .rounded(theme.style.radius_control)
-                            .bg(theme.surface.control_bg)
-                            .text_color(theme.text.secondary)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(badge),
-                    )
-                })
-        }));
+        .child(stock_tabs);
 
     let on_start_resize = props.on_start_resize;
     let resize_handle = div()
@@ -812,25 +754,11 @@ pub fn render_resource_drawer(
 
     let container = div()
         .id("resource-drawer-shell")
-        .absolute()
-        .top_0()
-        .right_0()
-        .bottom_0()
-        .w(px(drawer_width))
-        .bg(overlay_style.panel_bg)
-        .border_l_1()
-        .border_color(overlay_style.border_color)
-        .when(!overlay_style.shadows.is_empty(), |el| {
-            el.shadow(overlay_style.shadows.clone())
-        })
+        .relative()
+        .size_full()
         .flex()
         .flex_col()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-            cx.stop_propagation();
-        })
-        .on_mouse_down(MouseButton::Right, |_, _, cx| {
-            cx.stop_propagation();
-        })
+        .min_h_0()
         .child(resize_handle)
         .child(header)
         .child(tab_bar)
@@ -1289,121 +1217,6 @@ mod tests {
     }
 
     #[test]
-    fn test_resource_drawer_caches_tokenized_yaml_per_generation_and_clears_on_reset() {
-        let mut state = ResourceDrawerState::default();
-        let dep_a = ResourceDrawerTarget::Deployment {
-            name: "api".to_string(),
-            namespace: "default".to_string(),
-        };
-        let dep_b = ResourceDrawerTarget::Deployment {
-            name: "web".to_string(),
-            namespace: "prod".to_string(),
-        };
-
-        let _ = state.open_or_switch(Some("c1"), dep_a.clone(), ResourceDrawerTabId::Yaml);
-        let g1 = state.yaml_generation;
-        assert!(state.yaml_document.current().is_none());
-
-        assert!(state.apply_yaml_loaded(
-            "c1",
-            g1,
-            "Deployment",
-            Some("default"),
-            "api",
-            "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\n".to_string(),
-        ));
-
-        let doc1 = state
-            .yaml_document
-            .current()
-            .expect("cached YAML document should be populated");
-        assert_eq!(doc1.revision(), g1);
-        assert_eq!(doc1.line_count(), 4);
-
-        let doc1_again = state
-            .yaml_document
-            .current()
-            .expect("cached YAML document should remain available");
-        assert!(Rc::ptr_eq(&doc1, &doc1_again));
-
-        // Stale response with older generation must be ignored and leave cache intact.
-        assert!(!state.apply_yaml_loaded(
-            "c1",
-            g1.saturating_sub(1),
-            "Deployment",
-            Some("default"),
-            "api",
-            "kind: Stale\n".to_string(),
-        ));
-        let doc_after_stale = state
-            .yaml_document
-            .current()
-            .expect("cache should be unchanged after stale response");
-        assert!(Rc::ptr_eq(&doc1, &doc_after_stale));
-
-        // retry_yaml clears cache and advances generation.
-        let _ = state.retry_yaml(Some("c1"));
-        assert!(state.yaml_document.current().is_none());
-        let g2 = state.yaml_generation;
-        assert!(g2 > g1);
-
-        assert!(state.apply_yaml_loaded(
-            "c1",
-            g2,
-            "Deployment",
-            Some("default"),
-            "api",
-            "kind: Deployment\n".to_string(),
-        ));
-        let doc2 = state
-            .yaml_document
-            .current()
-            .expect("cached YAML document should rebuild for g2");
-        assert_eq!(doc2.revision(), g2);
-        assert_eq!(doc2.line_count(), 1);
-
-        // Switching target clears cache.
-        let _ = state.open_or_switch(Some("c1"), dep_b, ResourceDrawerTabId::Yaml);
-        assert!(state.yaml_document.current().is_none());
-        let g3 = state.yaml_generation;
-        assert!(state.apply_yaml_loaded(
-            "c1",
-            g3,
-            "Deployment",
-            Some("prod"),
-            "web",
-            "kind: Deployment\n".to_string(),
-        ));
-        assert!(state.yaml_document.current().is_some());
-
-        // apply_yaml_failed clears cache.
-        assert!(state.apply_yaml_failed(
-            "c1",
-            g3,
-            "Deployment",
-            Some("prod"),
-            "web",
-            "timeout".to_string(),
-        ));
-        assert!(state.yaml_document.current().is_none());
-
-        // Re-populate then verify reset_for_context_change clears cache.
-        let _ = state.retry_yaml(Some("c1"));
-        let g4 = state.yaml_generation;
-        assert!(state.apply_yaml_loaded(
-            "c1",
-            g4,
-            "Deployment",
-            Some("prod"),
-            "web",
-            "kind: Deployment\n".to_string(),
-        ));
-        assert!(state.yaml_document.current().is_some());
-        state.reset_for_context_change();
-        assert!(state.yaml_document.current().is_none());
-    }
-
-    #[test]
     fn test_resource_drawer_pod_security_and_quota_limit_yaml_targets() {
         let mut state = ResourceDrawerState::default();
 
@@ -1689,5 +1502,100 @@ mod tests {
                 window.render_frame(cx);
             });
         });
+    }
+
+    #[gpui::test]
+    fn test_resource_drawer_tabbar_renders_overview_events_yaml_and_switches(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::test::TestWindowExt as _;
+
+        struct TabBarDrawerHarness {
+            active_tab: ResourceDrawerTabId,
+        }
+
+        impl Render for TabBarDrawerHarness {
+            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let theme = OrbitTheme::get(cx).clone();
+                let drawer = render_resource_drawer(
+                    true,
+                    Some(ResourceDrawerProps {
+                        title: "api-server-0".into(),
+                        kind: "Pod".into(),
+                        namespace: Some("default".into()),
+                        age: Some("2d".into()),
+                        status: Some("Running".into()),
+                        tabs: vec![
+                            ResourceDrawerTabDef {
+                                id: ResourceDrawerTabId::Overview,
+                                label: "Overview".into(),
+                                badge: None,
+                            },
+                            ResourceDrawerTabDef {
+                                id: ResourceDrawerTabId::Events,
+                                label: "Events".into(),
+                                badge: Some("4".into()),
+                            },
+                            ResourceDrawerTabDef {
+                                id: ResourceDrawerTabId::Yaml,
+                                label: "YAML".into(),
+                                badge: None,
+                            },
+                        ],
+                        active_tab: self.active_tab.clone(),
+                        width: DEFAULT_DRAWER_WIDTH,
+                        window_width: 1200.0,
+                        on_select_tab: Rc::new(|_, _, _| {}),
+                        on_close: Rc::new(|_, _| {}),
+                        on_start_resize: Rc::new(|_, _| {}),
+                        on_copied_title: None,
+                        header_action: None,
+                        body: div().child("body").into_any_element(),
+                    }),
+                    &theme,
+                );
+                div().size_full().children(drawer)
+            }
+        }
+
+        let opened = cx.update(|cx| {
+            gpui::component::init(cx);
+            let theme = OrbitTheme::from_config(
+                &orbit_core::config::OrbitConfig::default(),
+                gpui::WindowAppearance::Dark,
+            );
+            cx.set_global(theme.clone());
+            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+                cx.new(|_| TabBarDrawerHarness {
+                    active_tab: ResourceDrawerTabId::Overview,
+                })
+            })
+        });
+        let Ok((window, view)) = opened else {
+            panic!("failed to open TabBarDrawerHarness window");
+        };
+
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    window.render_frame(cx);
+                    view.update(cx, |h, _| h.active_tab = ResourceDrawerTabId::Events);
+                    window.render_frame(cx);
+                    view.update(cx, |h, _| h.active_tab = ResourceDrawerTabId::Yaml);
+                    window.render_frame(cx);
+                })
+                .expect("render resource drawer tabs");
+        });
+    }
+
+    #[test]
+    fn test_resource_drawer_resize_bounds_preserved() {
+        assert_eq!(effective_drawer_width(100.0, 1400.0), MIN_DRAWER_WIDTH);
+        assert_eq!(effective_drawer_width(1200.0, 1400.0), MAX_DRAWER_WIDTH);
+        assert_eq!(
+            effective_drawer_width(900.0, 1000.0),
+            1000.0 - DRAWER_MIN_WORKSPACE_MARGIN
+        );
     }
 }

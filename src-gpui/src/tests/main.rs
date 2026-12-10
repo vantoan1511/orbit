@@ -5088,8 +5088,13 @@ fn test_workspace_drawer_overlay_stacking_and_escape_dismissal() {
         "render_workspace must render workspace_main as the flex child"
     );
     assert!(
-        render_workspace_body.contains(".when_some(drawer, |el, panel| el.child(panel))"),
-        "render_workspace must mount drawer as an overlay sibling"
+        !render_workspace_body.contains(".when_some(drawer, |el, panel| el.child(panel))"),
+        "render_workspace must not mount legacy inline drawer overlay (delegated to gpui-kit Sheet)"
+    );
+    let render_rs = include_str!("../app/render.rs");
+    assert!(
+        render_rs.contains("self.sync_window_sheet(window, cx);"),
+        "OrbitShell::render must coordinate drawers via sync_window_sheet"
     );
 
     use crate::components::ResourceDrawerTabId;
@@ -10134,6 +10139,173 @@ fn test_settings_dialog_dismiss_on_escape_and_close_restores_focus(
                     shell.focus_handle.is_focused(window),
                     "Closing Settings dialog should restore focus to OrbitShell::focus_handle"
                 );
+            })
+            .expect("window update");
+    });
+}
+
+#[gpui::test]
+fn test_sync_window_sheet_opens_swaps_and_closes_all_three_drawers(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::shell::sheet::ActiveShellSheet;
+    use gpui::component::WindowExt as _;
+
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    // 1. Open Notifications drawer -> Sheet mounts in window sheet_layer
+    cx.update(|cx| {
+        window
+            .update(cx, |_, _window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.toggle_shell_drawer(ActiveShellDrawer::Notifications, cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_sheet(cx));
+                assert_eq!(
+                    view.read(cx).mounted_sheet,
+                    Some(ActiveShellSheet::Notifications)
+                );
+            })
+            .expect("window update");
+    });
+
+    // 2. Swap to UserProfile drawer -> Sheet swaps cleanly
+    cx.update(|cx| {
+        window
+            .update(cx, |_, _window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.toggle_shell_drawer(ActiveShellDrawer::UserProfile, cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_sheet(cx));
+                assert_eq!(
+                    view.read(cx).mounted_sheet,
+                    Some(ActiveShellSheet::UserProfile)
+                );
+            })
+            .expect("window update");
+    });
+
+    // 3. Swap to ResourceDetail drawer -> closes active_shell_drawer and swaps Sheet
+    cx.update(|cx| {
+        window
+            .update(cx, |_, _window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.open_resource_drawer(
+                        ResourceDrawerTarget::Pod {
+                            name: "api-0".to_string(),
+                            namespace: "default".to_string(),
+                        },
+                        ResourceDrawerTabId::Overview,
+                        cx,
+                    );
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_sheet(cx));
+                let shell = view.read(cx);
+                assert_eq!(shell.mounted_sheet, Some(ActiveShellSheet::ResourceDetail));
+                assert_eq!(shell.active_shell_drawer, ActiveShellDrawer::None);
+                assert!(shell.drawer.is_open);
+            })
+            .expect("window update");
+    });
+
+    // 4. Close ResourceDetail -> Sheet closes cleanly
+    cx.update(|cx| {
+        window
+            .update(cx, |_, _window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.drawer.close();
+                    cx.notify();
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(!window.has_active_sheet(cx));
+                assert_eq!(view.read(cx).mounted_sheet, None);
+            })
+            .expect("window update");
+    });
+}
+
+#[gpui::test]
+fn test_sheet_on_close_clears_orbit_drawer_state_and_stops_resize(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::shell::sheet::ActiveShellSheet;
+    use gpui::component::WindowExt as _;
+
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, _window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.open_resource_drawer(
+                        ResourceDrawerTarget::Pod {
+                            name: "web-0".to_string(),
+                            namespace: "default".to_string(),
+                        },
+                        ResourceDrawerTabId::Overview,
+                        cx,
+                    );
+                    shell.drawer.start_resize();
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_sheet(cx));
+                assert_eq!(
+                    view.read(cx).mounted_sheet,
+                    Some(ActiveShellSheet::ResourceDetail)
+                );
+                assert!(view.read(cx).drawer.is_resizing);
+                window.dispatch_action(Box::new(gpui::base::actions::Cancel), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(!window.has_active_sheet(cx));
+                let shell = view.read(cx);
+                assert!(!shell.drawer.is_open);
+                assert!(!shell.drawer.is_resizing);
+                assert_eq!(shell.mounted_sheet, None);
             })
             .expect("window update");
     });
