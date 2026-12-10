@@ -26,6 +26,7 @@ macro_rules! cluster_list_state {
                 self.data_revision = self.data_revision.wrapping_add(1);
                 self.table.selected_row_key = None;
                 self.table.clear_checked_rows();
+                self.table.clear_all_pending_rows();
             }
             self.table.loading = self.$field.is_empty();
             self.table.refreshing = !self.$field.is_empty();
@@ -70,6 +71,7 @@ macro_rules! cluster_list_state {
             self.error_message = None;
             self.table.selected_row_key = None;
             self.table.clear_checked_rows();
+            self.table.clear_all_pending_rows();
             self.table.loading = false;
             self.table.refreshing = false;
         }

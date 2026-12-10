@@ -5,7 +5,7 @@ use orbit_core::kubernetes::port_forward::stop_all_active_port_forwards;
 use tokio::sync::{RwLock, mpsc};
 
 use super::super::*;
-use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
+use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent, SettingsSaveTarget};
 
 fn close_pod_terminals(
     tracker: &mut BridgeTaskTracker,
@@ -154,10 +154,12 @@ pub(super) async fn handle(
         ClusterBridgeCommand::SaveTableConfig { table_id, config } => {
             let mut guard = manager.write().await;
             guard.config.update_table_config(&table_id, config);
-            if let Err(message) = guard.config.save() {
-                tracing::warn!(table_id = %table_id, error = %message, "Failed to persist table config");
-                let _ = event_tx.send(ClusterBridgeEvent::SettingsSaveFailed { message });
-            }
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::TableConfig,
+                &format!("table config ({table_id})"),
+                event_tx,
+            );
         }
         ClusterBridgeCommand::SaveClusterTableFilters {
             cluster_id,
@@ -168,31 +170,32 @@ pub(super) async fn handle(
             guard
                 .config
                 .update_cluster_table_filters(&cluster_id, &table_id, filters);
-            if let Err(message) = guard.config.save() {
-                tracing::warn!(
-                    cluster_id = %cluster_id,
-                    table_id = %table_id,
-                    error = %message,
-                    "Failed to persist cluster table filters"
-                );
-                let _ = event_tx.send(ClusterBridgeEvent::SettingsSaveFailed { message });
-            }
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::ClusterTableFilters,
+                &format!("cluster table filters ({cluster_id}/{table_id})"),
+                event_tx,
+            );
         }
         ClusterBridgeCommand::SaveThemeMode { mode } => {
             let mut guard = manager.write().await;
             guard.config.update_theme_mode(&mode);
-            if let Err(message) = guard.config.save() {
-                tracing::warn!(error = %message, "Failed to persist theme mode");
-                let _ = event_tx.send(ClusterBridgeEvent::SettingsSaveFailed { message });
-            }
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::ThemeMode,
+                "theme mode",
+                event_tx,
+            );
         }
         ClusterBridgeCommand::SaveEnableExperienceFeatures { enabled } => {
             let mut guard = manager.write().await;
             guard.config.update_enable_experience_features(enabled);
-            if let Err(message) = guard.config.save() {
-                tracing::warn!(error = %message, "Failed to persist experience features toggle");
-                let _ = event_tx.send(ClusterBridgeEvent::SettingsSaveFailed { message });
-            }
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::ExperienceFeatures,
+                "experience features toggle",
+                event_tx,
+            );
         }
         ClusterBridgeCommand::CheckAppUpdate { current_version } => {
             let tx = event_tx.clone();
@@ -233,4 +236,21 @@ pub(super) async fn handle(
         other => return Some(other),
     }
     None
+}
+
+fn persist_settings_target(
+    config: &orbit_core::config::OrbitConfig,
+    target: SettingsSaveTarget,
+    context: &str,
+    event_tx: &mpsc::UnboundedSender<ClusterBridgeEvent>,
+) {
+    match config.save() {
+        Ok(()) => {
+            let _ = event_tx.send(ClusterBridgeEvent::SettingsSaved { target });
+        }
+        Err(message) => {
+            tracing::warn!(context = %context, error = %message, "Failed to persist settings");
+            let _ = event_tx.send(ClusterBridgeEvent::SettingsSaveFailed { target, message });
+        }
+    }
 }

@@ -292,6 +292,7 @@ impl ClusterSwitcherState {
                 self.dropdown_open = false;
             }
             ClusterBridgeEvent::AddClusterFailed { .. }
+            | ClusterBridgeEvent::SettingsSaved { .. }
             | ClusterBridgeEvent::SettingsSaveFailed { .. }
             | ClusterBridgeEvent::PortForwardsLoaded { .. }
             | ClusterBridgeEvent::PortForwardStarted { .. }

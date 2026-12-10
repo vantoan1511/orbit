@@ -652,6 +652,18 @@ async fn test_handle_bridge_command_persists_appearance_and_experience_settings(
     )
     .await;
 
+    assert!(matches!(
+        event_rx.try_recv(),
+        Ok(ClusterBridgeEvent::SettingsSaved {
+            target: crate::state::SettingsSaveTarget::ThemeMode,
+        })
+    ));
+    assert!(matches!(
+        event_rx.try_recv(),
+        Ok(ClusterBridgeEvent::SettingsSaved {
+            target: crate::state::SettingsSaveTarget::ExperienceFeatures,
+        })
+    ));
     assert!(event_rx.try_recv().is_err());
 
     let loaded = OrbitConfig::load();
@@ -669,6 +681,12 @@ async fn test_handle_bridge_command_persists_appearance_and_experience_settings(
     )
     .await;
 
+    assert!(matches!(
+        event_rx.try_recv(),
+        Ok(ClusterBridgeEvent::SettingsSaved {
+            target: crate::state::SettingsSaveTarget::ThemeMode,
+        })
+    ));
     assert!(event_rx.try_recv().is_err());
 
     let after_reset = OrbitConfig::load();
@@ -2220,6 +2238,8 @@ async fn test_bulk_workload_action_result_aggregation_and_summary() {
             cluster_id,
             kind,
             action,
+            targets,
+            failed_targets,
             succeeded,
             failed,
             first_error,
@@ -2227,6 +2247,8 @@ async fn test_bulk_workload_action_result_aggregation_and_summary() {
             assert_eq!(cluster_id, "missing-ctx");
             assert_eq!(kind, "Deployment");
             assert_eq!(action, BulkWorkloadActionKind::Delete);
+            assert_eq!(targets.len(), 2);
+            assert_eq!(failed_targets.len(), 2);
             assert_eq!(succeeded, 0);
             assert_eq!(failed, 2);
             assert!(
@@ -2401,4 +2423,103 @@ async fn test_bridge_shutdown_closes_all_terminal_sessions() {
         !tracker.terminals.has_session("local-shutdown"),
         "Shutdown must terminate all local and pod terminal sessions"
     );
+}
+
+#[tokio::test]
+async fn test_bridge_settings_commands_emit_settings_saved_and_failed_with_target() {
+    use crate::state::SettingsSaveTarget;
+
+    let guard = orbit_core::config::TestConfigDirGuard::new("gpui_settings_save_events");
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::load())));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    handle_bridge_command(
+        ClusterBridgeCommand::SaveThemeMode {
+            mode: "light".to_string(),
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+    assert!(matches!(
+        event_rx.recv().await,
+        Some(ClusterBridgeEvent::SettingsSaved {
+            target: SettingsSaveTarget::ThemeMode,
+        })
+    ));
+
+    handle_bridge_command(
+        ClusterBridgeCommand::SaveEnableExperienceFeatures { enabled: true },
+        &manager,
+        &event_tx,
+    )
+    .await;
+    assert!(matches!(
+        event_rx.recv().await,
+        Some(ClusterBridgeEvent::SettingsSaved {
+            target: SettingsSaveTarget::ExperienceFeatures,
+        })
+    ));
+
+    // Replace config.json with a directory so OrbitConfig::save() fails deterministically.
+    let config_file = guard.temp_dir.join("config.json");
+    let _ = std::fs::remove_file(&config_file);
+    std::fs::create_dir_all(&config_file).expect("create directory at config.json path");
+
+    handle_bridge_command(
+        ClusterBridgeCommand::SaveThemeMode {
+            mode: "dark".to_string(),
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+    match event_rx.recv().await {
+        Some(ClusterBridgeEvent::SettingsSaveFailed { target, message }) => {
+            assert_eq!(target, SettingsSaveTarget::ThemeMode);
+            assert!(!message.trim().is_empty());
+        }
+        other => panic!("Expected SettingsSaveFailed(ThemeMode), got {other:?}"),
+    }
+
+    handle_bridge_command(
+        ClusterBridgeCommand::SaveEnableExperienceFeatures { enabled: false },
+        &manager,
+        &event_tx,
+    )
+    .await;
+    match event_rx.recv().await {
+        Some(ClusterBridgeEvent::SettingsSaveFailed { target, message }) => {
+            assert_eq!(target, SettingsSaveTarget::ExperienceFeatures);
+            assert!(!message.trim().is_empty());
+        }
+        other => panic!("Expected SettingsSaveFailed(ExperienceFeatures), got {other:?}"),
+    }
+}
+
+#[test]
+fn test_bulk_workload_action_aggregation_tracks_failed_targets() {
+    use crate::state::BulkActionTarget;
+
+    let web = BulkActionTarget {
+        kind: None,
+        namespace: Some("default".to_string()),
+        name: "web".to_string(),
+    };
+    let api = BulkActionTarget {
+        kind: None,
+        namespace: Some("default".to_string()),
+        name: "api".to_string(),
+    };
+
+    let (succeeded, failed, first_error, failed_targets) =
+        commands::actions::aggregate_bulk_action_results_with_targets([
+            (Some(web.clone()), Ok(())),
+            (Some(api.clone()), Err("forbidden".to_string())),
+        ]);
+
+    assert_eq!(succeeded, 1);
+    assert_eq!(failed, 1);
+    assert_eq!(first_error.as_deref(), Some("forbidden"));
+    assert_eq!(failed_targets, vec![api]);
 }

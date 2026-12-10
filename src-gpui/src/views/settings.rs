@@ -1,9 +1,10 @@
 use gpui::assets::IconName;
 use gpui::component::{
-    Sizable as _,
+    Sizable as _, Size,
     alert::Alert,
     group_box::GroupBoxVariant,
     setting::{SettingField, SettingGroup, SettingItem, SettingPage, Settings},
+    spinner::Spinner,
 };
 use gpui::{
     AnyElement, App, Entity, FontWeight, SharedString, StyleRefinement, Window, div, prelude::*, px,
@@ -11,6 +12,7 @@ use gpui::{
 use orbit_core::config::OrbitConfig;
 
 use crate::OrbitShell;
+use crate::state::SettingsSaveTarget;
 use crate::theme::{OrbitTheme, ThemeMode, apply_text_step};
 
 pub fn theme_mode_dropdown_label(mode: ThemeMode, resolved_system_is_dark: bool) -> String {
@@ -31,7 +33,7 @@ pub fn render_settings_dialog_content(
     shell: &OrbitShell,
     shell_entity: Entity<OrbitShell>,
     window: &Window,
-    _cx: &App,
+    cx: &App,
 ) -> AnyElement {
     let sidebar_status = if shell.sidebar.is_collapsed {
         "Collapsed".to_string()
@@ -40,6 +42,12 @@ pub fn render_settings_dialog_content(
     };
     let resolved_system_is_dark = shell.resolved_system_is_dark;
     let save_error = shell.settings_error.clone();
+    let is_saving = shell
+        .optimistic_settings
+        .is_pending(SettingsSaveTarget::ThemeMode)
+        || shell
+            .optimistic_settings
+            .is_pending(SettingsSaveTarget::ExperienceFeatures);
     let config_path = OrbitConfig::file_path()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "~/.orbit/config.json".to_string());
@@ -162,6 +170,15 @@ pub fn render_settings_dialog_content(
                     .child(render_save_error_banner(&error_msg)),
             )
         })
+        .when(is_saving, |el| {
+            el.child(
+                div()
+                    .px_4()
+                    .pt_2()
+                    .pr(px(44.0))
+                    .child(render_saving_indicator(cx)),
+            )
+        })
         .child(div().flex_1().min_h(px(0.0)).w_full().child(settings));
 
     #[cfg(test)]
@@ -180,6 +197,33 @@ fn render_save_error_banner(message: &str) -> AnyElement {
     )
     .xsmall()
     .into_any_element()
+}
+
+fn render_saving_indicator(cx: &App) -> AnyElement {
+    let theme = OrbitTheme::get(cx);
+    let indicator = apply_text_step(
+        div()
+            .id("settings-saving-indicator")
+            .flex()
+            .items_center()
+            .gap_1p5(),
+        theme.typography.size_xs,
+    )
+    .text_color(theme.text.secondary)
+    .child(
+        Spinner::new()
+            .with_size(Size::XSmall)
+            .color(theme.accent.accent.into()),
+    )
+    .child("Saving settings...");
+
+    #[cfg(test)]
+    let indicator = {
+        use gpui::test::TestSupportExt as _;
+        indicator.test_support()
+    };
+
+    indicator.into_any_element()
 }
 
 fn render_mono_value(theme: &OrbitTheme, value: String) -> AnyElement {
@@ -364,5 +408,63 @@ mod tests {
         let src = include_str!("settings.rs");
         assert!(src.contains("Alert::error("));
         assert!(src.contains("\"settings-save-error-alert\""));
+    }
+
+    #[gpui::test]
+    fn test_settings_dialog_shows_saving_indicator_while_save_pending(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::test::TestWindowExt as _;
+
+        let theme = OrbitTheme::resolve(
+            ThemeMode::Dark,
+            UiStyle::Flat,
+            AccentColor::Blue,
+            SemanticColorsPreference::default(),
+            WindowAppearance::Dark,
+        );
+
+        let opened = cx.update(|cx| {
+            gpui::init(cx);
+            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            cx.set_global(theme.clone());
+            gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+                let config = OrbitConfig::default();
+                let shell = cx.new(|cx| crate::OrbitShell::new_for_test(&config, window, cx));
+                cx.new(|_| SettingsDialogHarness { shell })
+            })
+        });
+        let Ok((window, view)) = opened else {
+            panic!("failed to open test window");
+        };
+
+        cx.update(|cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find("settings-saving-indicator").is_none());
+
+                view.update(cx, |harness, cx| {
+                    harness.shell.update(cx, |shell, cx| {
+                        shell.toggle_experience_features(true, cx);
+                    });
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert!(window.try_find("settings-saving-indicator").is_some());
+
+                view.update(cx, |harness, cx| {
+                    harness.shell.update(cx, |shell, _| {
+                        shell.apply_settings_bridge_event(
+                            &crate::state::ClusterBridgeEvent::SettingsSaved {
+                                target: SettingsSaveTarget::ExperienceFeatures,
+                            },
+                        );
+                    });
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert!(window.try_find("settings-saving-indicator").is_none());
+            });
+        });
     }
 }

@@ -35,6 +35,7 @@ pub struct WorkspaceResourcesState {
     pub list_views: ClusterListViews,
     pub nodes: NodesState,
     pub events: EventsState,
+    pub optimistic: OptimisticMutationsState,
 }
 
 impl WorkspaceResourcesState {
@@ -46,6 +47,7 @@ impl WorkspaceResourcesState {
     }
 
     pub fn begin_watch_session(&mut self) -> u64 {
+        self.optimistic.clear();
         self.watch_generation = self.watch_generation.wrapping_add(1);
         let wg = self.watch_generation;
         self.last_synced_watch_cluster = None;
@@ -107,6 +109,7 @@ impl WorkspaceResourcesState {
         self.nodes.reset_for_disconnected();
         self.events.reset_for_disconnected();
         self.list_views.reset_for_disconnected();
+        self.optimistic.clear();
     }
 
     pub fn load_command_for_active_view(
@@ -320,5 +323,330 @@ impl WorkspaceResourcesState {
             | WorkspaceView::StorageOverview
             | WorkspaceView::SecurityOverview => None,
         }
+    }
+
+    pub fn row_key_for_resource(kind: &str, namespace: &str, name: &str) -> String {
+        let ns = namespace.trim();
+        match kind {
+            "ResourceQuota" | "LimitRange" => format!("{kind}/{ns}/{name}"),
+            "AdmissionWebhook"
+            | "ValidatingWebhookConfiguration"
+            | "MutatingWebhookConfiguration" => format!("{kind}/{name}"),
+            "PersistentVolume" | "StorageClass" | "Namespace" | "Node" => name.to_string(),
+            _ if ns.is_empty() => name.to_string(),
+            _ => namespaced_key(ns, name),
+        }
+    }
+
+    pub fn resolve_bulk_target_kind_and_ns<'a>(
+        target: &'a BulkActionTarget,
+        default_kind: &'a str,
+    ) -> (&'a str, &'a str) {
+        (
+            target.kind.as_deref().unwrap_or(default_kind),
+            target.namespace.as_deref().unwrap_or_default().trim(),
+        )
+    }
+
+    pub fn table_mut_for_kind(
+        &mut self,
+        kind: &str,
+    ) -> Option<&mut crate::components::data_table::DataTableState> {
+        match kind {
+            "Deployment" => Some(&mut self.deployments.table),
+            "StatefulSet" => Some(&mut self.statefulsets.table),
+            "DaemonSet" => Some(&mut self.daemonsets.table),
+            "ReplicaSet" => Some(&mut self.replicasets.table),
+            "Pod" => Some(&mut self.pods.table),
+            "CronJob" => Some(&mut self.cronjobs.table),
+            "Job" => Some(&mut self.jobs.table),
+            "Service" => Some(&mut self.services.table),
+            "Ingress" => Some(&mut self.ingresses.table),
+            "ConfigMap" => Some(&mut self.configmaps.table),
+            "Secret" => Some(&mut self.secrets.table),
+            "NetworkPolicy" => Some(&mut self.network_policies.table),
+            "PodSecurity" => Some(&mut self.pod_security.table),
+            "ResourceQuota" | "LimitRange" => Some(&mut self.resource_quotas.table),
+            "AdmissionWebhook"
+            | "ValidatingWebhookConfiguration"
+            | "MutatingWebhookConfiguration" => Some(&mut self.list_views.admission_webhooks.table),
+            "HorizontalPodAutoscaler" => Some(&mut self.list_views.hpas.table),
+            "StorageClass" => Some(&mut self.list_views.storage_classes.table),
+            "Namespace" => Some(&mut self.namespaces_view.table),
+            "PersistentVolume" => Some(&mut self.persistent_volumes.table),
+            "PersistentVolumeClaim" => Some(&mut self.persistent_volume_claims.table),
+            "Node" => Some(&mut self.nodes.table),
+            "Event" => Some(&mut self.events.table),
+            _ => None,
+        }
+    }
+
+    pub fn apply_optimistic_scale(
+        &mut self,
+        cluster_id: &str,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        desired: i32,
+    ) {
+        let row_key = Self::row_key_for_resource(kind, namespace, name);
+        let key = OptimisticResourceKey::new(cluster_id, kind, namespace, name);
+        if let Some(previous_desired) = self.set_scale_desired(kind, namespace, name, desired) {
+            self.optimistic.begin_scale(key, previous_desired);
+        } else {
+            self.optimistic
+                .begin_status_action(key, PendingMutationKind::Scale);
+        }
+        if let Some(table) = self.table_mut_for_kind(kind) {
+            table.set_row_pending(row_key, PendingMutationKind::Scale);
+        }
+    }
+
+    pub fn apply_optimistic_image_update(
+        &mut self,
+        cluster_id: &str,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        container_name: &str,
+        new_image: &str,
+    ) {
+        let row_key = Self::row_key_for_resource(kind, namespace, name);
+        let key = OptimisticResourceKey::new(cluster_id, kind, namespace, name);
+        if let Some((previous_images, previous_containers)) =
+            self.set_container_image(kind, namespace, name, container_name, new_image)
+        {
+            self.optimistic
+                .begin_update_image(key, previous_images, previous_containers);
+        } else {
+            self.optimistic
+                .begin_status_action(key, PendingMutationKind::UpdateImage);
+        }
+        if let Some(table) = self.table_mut_for_kind(kind) {
+            table.set_row_pending(row_key, PendingMutationKind::UpdateImage);
+        }
+    }
+
+    pub fn apply_optimistic_status_action(
+        &mut self,
+        cluster_id: &str,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        action: PendingMutationKind,
+    ) {
+        let row_key = Self::row_key_for_resource(kind, namespace, name);
+        let key = OptimisticResourceKey::new(cluster_id, kind, namespace, name);
+        self.optimistic.begin_status_action(key, action);
+        if let Some(table) = self.table_mut_for_kind(kind) {
+            table.set_row_pending(row_key, action);
+        }
+    }
+
+    pub fn confirm_optimistic_mutation(
+        &mut self,
+        cluster_id: &str,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+    ) {
+        let key = OptimisticResourceKey::new(cluster_id, kind, namespace, name);
+        if self.optimistic.confirm(&key).is_some() {
+            let row_key = Self::row_key_for_resource(kind, namespace, name);
+            if let Some(table) = self.table_mut_for_kind(kind) {
+                table.clear_row_pending(&row_key);
+            }
+        }
+    }
+
+    pub fn rollback_optimistic_mutation(
+        &mut self,
+        cluster_id: &str,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+    ) {
+        let key = OptimisticResourceKey::new(cluster_id, kind, namespace, name);
+        let Some(entry) = self.optimistic.rollback(&key) else {
+            return;
+        };
+        let row_key = Self::row_key_for_resource(kind, namespace, name);
+        if let Some(table) = self.table_mut_for_kind(kind) {
+            table.clear_row_pending(&row_key);
+        }
+        match entry.snapshot {
+            OptimisticSnapshot::Scale { previous_desired } => {
+                self.set_scale_desired(kind, namespace, name, previous_desired);
+            }
+            OptimisticSnapshot::UpdateImage {
+                previous_images,
+                previous_containers,
+            } => {
+                self.restore_images_and_containers(
+                    kind,
+                    namespace,
+                    name,
+                    previous_images,
+                    previous_containers,
+                );
+            }
+            OptimisticSnapshot::StatusOnly => {}
+        }
+    }
+
+    fn set_scale_desired(
+        &mut self,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        desired: i32,
+    ) -> Option<i32> {
+        let row_key = namespaced_key(namespace, name);
+        match kind {
+            "Deployment" => Self::update_list_item(
+                &mut self.deployments.deployments,
+                &self.deployments.key_index,
+                &mut self.deployments.data_revision,
+                &self.deployments.row_cache,
+                &row_key,
+                |d| d.namespace == namespace && d.name == name,
+                |item| {
+                    let prev = item.replicas.desired;
+                    item.replicas.desired = desired;
+                    prev
+                },
+            ),
+            "StatefulSet" => Self::update_list_item(
+                &mut self.statefulsets.statefulsets,
+                &self.statefulsets.key_index,
+                &mut self.statefulsets.data_revision,
+                &self.statefulsets.row_cache,
+                &row_key,
+                |s| s.namespace == namespace && s.name == name,
+                |item| {
+                    let prev = item.replicas.desired;
+                    item.replicas.desired = desired;
+                    prev
+                },
+            ),
+            "ReplicaSet" => Self::update_list_item(
+                &mut self.replicasets.replicasets,
+                &self.replicasets.key_index,
+                &mut self.replicasets.data_revision,
+                &self.replicasets.row_cache,
+                &row_key,
+                |r| r.namespace == namespace && r.name == name,
+                |item| {
+                    let prev = item.replicas.desired;
+                    item.replicas.desired = desired;
+                    prev
+                },
+            ),
+            _ => None,
+        }
+    }
+
+    fn set_container_image(
+        &mut self,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        container_name: &str,
+        new_image: &str,
+    ) -> Option<(
+        Vec<String>,
+        Vec<orbit_core::kubernetes::models::ContainerImageInfo>,
+    )> {
+        self.mutate_workload_images(kind, namespace, name, |images, containers| {
+            let prev_images = images.clone();
+            let prev_containers = containers.clone();
+            let target_idx = containers
+                .iter()
+                .position(|c| c.name == container_name)
+                .or_else(|| (container_name.is_empty() && containers.len() == 1).then_some(0));
+            if let Some(idx) = target_idx {
+                containers[idx].image = new_image.to_string();
+                *images = containers.iter().map(|c| c.image.clone()).collect();
+            } else if !images.is_empty() {
+                images[0] = new_image.to_string();
+            }
+            (prev_images, prev_containers)
+        })
+    }
+
+    fn restore_images_and_containers(
+        &mut self,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        previous_images: Vec<String>,
+        previous_containers: Vec<orbit_core::kubernetes::models::ContainerImageInfo>,
+    ) {
+        self.mutate_workload_images(kind, namespace, name, move |images, containers| {
+            *images = previous_images;
+            *containers = previous_containers;
+        });
+    }
+
+    fn mutate_workload_images<R>(
+        &mut self,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        mutate: impl FnOnce(
+            &mut Vec<String>,
+            &mut Vec<orbit_core::kubernetes::models::ContainerImageInfo>,
+        ) -> R,
+    ) -> Option<R> {
+        let row_key = namespaced_key(namespace, name);
+        match kind {
+            "Deployment" => Self::update_list_item(
+                &mut self.deployments.deployments,
+                &self.deployments.key_index,
+                &mut self.deployments.data_revision,
+                &self.deployments.row_cache,
+                &row_key,
+                |d| d.namespace == namespace && d.name == name,
+                |item| mutate(&mut item.images, &mut item.containers),
+            ),
+            "StatefulSet" => Self::update_list_item(
+                &mut self.statefulsets.statefulsets,
+                &self.statefulsets.key_index,
+                &mut self.statefulsets.data_revision,
+                &self.statefulsets.row_cache,
+                &row_key,
+                |s| s.namespace == namespace && s.name == name,
+                |item| mutate(&mut item.images, &mut item.containers),
+            ),
+            "DaemonSet" => Self::update_list_item(
+                &mut self.daemonsets.daemonsets,
+                &self.daemonsets.key_index,
+                &mut self.daemonsets.data_revision,
+                &self.daemonsets.row_cache,
+                &row_key,
+                |d| d.namespace == namespace && d.name == name,
+                |item| mutate(&mut item.images, &mut item.containers),
+            ),
+            _ => None,
+        }
+    }
+
+    fn update_list_item<T, R>(
+        items: &mut [T],
+        key_index: &KeyIndex,
+        data_revision: &mut u64,
+        row_cache: &FilteredRowsCache<T>,
+        row_key: &str,
+        fallback_match: impl Fn(&T) -> bool,
+        update: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
+        let idx = key_index
+            .get(row_key)
+            .or_else(|| items.iter().position(fallback_match))?;
+        let item = items.get_mut(idx)?;
+        let result = update(item);
+        *data_revision = data_revision.wrapping_add(1);
+        row_cache.clear();
+        Some(result)
     }
 }

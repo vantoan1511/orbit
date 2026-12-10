@@ -775,7 +775,11 @@ pub enum ClusterBridgeEvent {
         namespace: Option<String>,
         message: String,
     },
+    SettingsSaved {
+        target: SettingsSaveTarget,
+    },
     SettingsSaveFailed {
+        target: SettingsSaveTarget,
         message: String,
     },
     ClusterAdded {
@@ -807,6 +811,8 @@ pub enum ClusterBridgeEvent {
         cluster_id: String,
         kind: String,
         action: BulkWorkloadActionKind,
+        targets: Vec<BulkActionTarget>,
+        failed_targets: Vec<BulkActionTarget>,
         succeeded: usize,
         failed: usize,
         first_error: Option<String>,

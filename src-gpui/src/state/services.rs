@@ -122,6 +122,7 @@ impl ServicesState {
             self.type_filter = ServiceTypeFilter::All;
             self.table.selected_row_key = None;
             self.table.clear_checked_rows();
+            self.table.clear_all_pending_rows();
         }
         self.table.loading = self.services.is_empty();
         self.table.refreshing = !self.services.is_empty();
@@ -157,6 +158,7 @@ impl ServicesState {
         self.error_message = None;
         self.table.selected_row_key = None;
         self.table.clear_checked_rows();
+        self.table.clear_all_pending_rows();
         self.table.loading = false;
         self.table.refreshing = false;
     }
@@ -175,6 +177,7 @@ impl ServicesState {
         self.error_message = None;
         self.table.selected_row_key = None;
         self.table.clear_checked_rows();
+        self.table.clear_all_pending_rows();
         self.table.loading = false;
         self.table.refreshing = false;
     }

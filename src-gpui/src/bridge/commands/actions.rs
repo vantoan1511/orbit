@@ -18,13 +18,14 @@ use crate::state::{
 
 const MAX_BULK_CONCURRENCY: usize = 8;
 
-pub(crate) fn aggregate_bulk_action_results(
-    results: impl IntoIterator<Item = Result<(), String>>,
-) -> (usize, usize, Option<String>) {
+pub(crate) fn aggregate_bulk_action_results_with_targets(
+    results: impl IntoIterator<Item = (Option<BulkActionTarget>, Result<(), String>)>,
+) -> (usize, usize, Option<String>, Vec<BulkActionTarget>) {
     let mut succeeded = 0usize;
     let mut failed = 0usize;
     let mut first_error = None;
-    for result in results {
+    let mut failed_targets = Vec::new();
+    for (target, result) in results {
         match result {
             Ok(()) => succeeded += 1,
             Err(err) => {
@@ -32,9 +33,21 @@ pub(crate) fn aggregate_bulk_action_results(
                 if first_error.is_none() {
                     first_error = Some(err);
                 }
+                if let Some(target) = target {
+                    failed_targets.push(target);
+                }
             }
         }
     }
+    (succeeded, failed, first_error, failed_targets)
+}
+
+#[cfg(test)]
+pub(crate) fn aggregate_bulk_action_results(
+    results: impl IntoIterator<Item = Result<(), String>>,
+) -> (usize, usize, Option<String>) {
+    let (succeeded, failed, first_error, _) =
+        aggregate_bulk_action_results_with_targets(results.into_iter().map(|res| (None, res)));
     (succeeded, failed, first_error)
 }
 
@@ -419,51 +432,65 @@ pub(super) async fn handle(
             if let Some(client) = client {
                 let tx = event_tx.clone();
                 tracker.spawn(async move {
+                    let all_targets = targets.clone();
                     let mut join_set = tokio::task::JoinSet::new();
-                    let mut results = Vec::with_capacity(targets.len());
+                    let mut results: Vec<(Option<BulkActionTarget>, Result<(), String>)> =
+                        Vec::with_capacity(targets.len());
                     let mut iter = targets.into_iter();
 
                     for target in iter.by_ref().take(MAX_BULK_CONCURRENCY) {
-                        join_set.spawn(execute_single_bulk_target(
-                            client.clone(),
-                            kind.clone(),
-                            action,
-                            target,
-                        ));
+                        let c = client.clone();
+                        let k = kind.clone();
+                        join_set.spawn(async move {
+                            let res = execute_single_bulk_target(c, k, action, target.clone()).await;
+                            (target, res)
+                        });
                     }
 
                     while let Some(joined) = join_set.join_next().await {
                         match joined {
-                            Ok(res) => results.push(res),
-                            Err(err) => results.push(Err(format!("Task failed: {err}"))),
+                            Ok((target, res)) => results.push((Some(target), res)),
+                            Err(err) => results.push((None, Err(format!("Task failed: {err}")))),
                         }
                         if let Some(next_target) = iter.next() {
-                            join_set.spawn(execute_single_bulk_target(
-                                client.clone(),
-                                kind.clone(),
-                                action,
-                                next_target,
-                            ));
+                            let c = client.clone();
+                            let k = kind.clone();
+                            join_set.spawn(async move {
+                                let res = execute_single_bulk_target(
+                                    c,
+                                    k,
+                                    action,
+                                    next_target.clone(),
+                                )
+                                .await;
+                                (next_target, res)
+                            });
                         }
                     }
 
-                    let (succeeded, failed, first_error) = aggregate_bulk_action_results(results);
+                    let (succeeded, failed, first_error, failed_targets) =
+                        aggregate_bulk_action_results_with_targets(results);
                     let _ = tx.send(ClusterBridgeEvent::BulkWorkloadActionCompleted {
                         cluster_id,
                         kind,
                         action,
+                        targets: all_targets,
+                        failed_targets,
                         succeeded,
                         failed,
                         first_error,
                     });
                 });
             } else {
+                let failed = targets.len().max(1);
                 let _ = event_tx.send(ClusterBridgeEvent::BulkWorkloadActionCompleted {
                     cluster_id: cluster_id.clone(),
                     kind,
                     action,
+                    failed_targets: targets.clone(),
+                    targets,
                     succeeded: 0,
-                    failed: targets.len().max(1),
+                    failed,
                     first_error: Some(format!(
                         "No active Kubernetes client for cluster '{cluster_id}'"
                     )),

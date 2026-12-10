@@ -17,8 +17,9 @@ use crate::shell::coordinator::*;
 use crate::shell::dialog::ActiveShellDialog;
 use crate::state::{
     AddClusterModalState, ClusterBridgeCommand, ClusterBridgeEvent, ClusterSwitcherState,
-    KUBECONFIG_ERROR_BANNER_ID, TerminalPanelState, WorkspaceBannerState, WorkspaceResourcesState,
-    WorkspaceTabsState, app_update_banner, kubeconfig_error_banner,
+    KUBECONFIG_ERROR_BANNER_ID, OptimisticSettingsState, SettingsSaveTarget, TerminalPanelState,
+    WorkspaceBannerState, WorkspaceResourcesState, WorkspaceTabsState, app_update_banner,
+    kubeconfig_error_banner,
 };
 use crate::theme::{OrbitTheme, ThemeMode, sync_native_titlebar_appearance};
 
@@ -59,6 +60,8 @@ pub struct OrbitShell {
     pub(crate) resolved_system_is_dark: bool,
     pub(crate) settings_open: bool,
     pub(crate) settings_error: Option<String>,
+    pub(crate) optimistic_settings: OptimisticSettingsState,
+    pub(crate) pending_theme_rollback: Option<ThemeMode>,
     pub(crate) context_menu: ContextMenuState,
     pub(crate) add_cluster: AddClusterModalState,
     pub(crate) add_cluster_inputs: Option<AddClusterInputs>,
@@ -196,10 +199,8 @@ impl OrbitShell {
                             summary.pure_watch_batch = false;
                             summary.should_notify = true;
 
+                            shell.apply_settings_bridge_event(&event);
                             match &event {
-                                ClusterBridgeEvent::SettingsSaveFailed { message } => {
-                                    shell.settings_error = Some(message.clone());
-                                }
                                 ClusterBridgeEvent::AppUpdateAvailable(info) => {
                                     shell.banners.upsert(app_update_banner(info));
                                 }
@@ -731,6 +732,8 @@ impl OrbitShell {
             resolved_system_is_dark,
             settings_open: false,
             settings_error: None,
+            optimistic_settings: OptimisticSettingsState::default(),
+            pending_theme_rollback: None,
             context_menu: ContextMenuState::new(),
             add_cluster: AddClusterModalState::default(),
             add_cluster_inputs: None,
@@ -752,6 +755,39 @@ impl OrbitShell {
         };
         shell.hydrate_exemplar_tables();
         shell
+    }
+
+    pub(crate) fn apply_settings_bridge_event(&mut self, event: &ClusterBridgeEvent) {
+        match event {
+            ClusterBridgeEvent::SettingsSaved { target } => {
+                self.optimistic_settings.confirm(*target);
+                self.settings_error = None;
+            }
+            ClusterBridgeEvent::SettingsSaveFailed { target, message } => {
+                self.settings_error = Some(message.clone());
+                match target {
+                    SettingsSaveTarget::ThemeMode => {
+                        if let Some(prev_mode) = self.optimistic_settings.rollback_theme_mode() {
+                            self.pending_theme_rollback = Some(prev_mode);
+                        }
+                    }
+                    SettingsSaveTarget::ExperienceFeatures => {
+                        if let Some(prev_enabled) =
+                            self.optimistic_settings.rollback_experience_features()
+                        {
+                            self.enable_experience_features = prev_enabled;
+                        }
+                    }
+                    SettingsSaveTarget::TableConfig
+                    | SettingsSaveTarget::ClusterTableFilters => {
+                        self.optimistic_settings.rollback_target(*target);
+                    }
+                }
+                self.action_toast
+                    .show_error("Settings Save Failed", message.clone());
+            }
+            _ => {}
+        }
     }
 
     pub(crate) fn visible_workspace_tabs(

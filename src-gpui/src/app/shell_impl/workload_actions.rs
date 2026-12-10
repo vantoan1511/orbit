@@ -305,6 +305,13 @@ impl OrbitShell {
         let Some(cluster_id) = self.state.active_cluster_id.clone() else {
             return;
         };
+        self.resources.apply_optimistic_status_action(
+            &cluster_id,
+            "CronJob",
+            namespace,
+            name,
+            crate::state::PendingMutationKind::TriggerCronJob,
+        );
         self.dispatch_command(ClusterBridgeCommand::TriggerCronJob {
             cluster_id,
             namespace: namespace.to_string(),
@@ -504,10 +511,8 @@ impl OrbitShell {
         let cmd = match &self.workload_action_modal.dialog {
             WorkloadActionDialogState::Closed => return,
             WorkloadActionDialogState::Scale(scale) => {
-                if !scale.can_submit() {
-                    return;
-                }
-                let Some(replicas) = scale.parsed_replicas() else {
+                let Some(replicas) = scale.can_submit().then(|| scale.parsed_replicas()).flatten()
+                else {
                     return;
                 };
                 if !scale.bulk_targets.is_empty() {
@@ -566,9 +571,116 @@ impl OrbitShell {
                 }
             }
         };
-        self.workload_action_modal.set_submitting(true);
+
+        self.apply_optimistic_for_workload_command(&cmd);
+        self.workload_action_modal.close();
         self.dispatch_command(cmd);
         cx.notify();
+    }
+
+    fn apply_optimistic_for_workload_command(&mut self, cmd: &ClusterBridgeCommand) {
+        use crate::state::{PendingMutationKind, WorkspaceResourcesState};
+
+        match cmd {
+            ClusterBridgeCommand::ScaleWorkload {
+                cluster_id,
+                namespace,
+                kind,
+                name,
+                replicas,
+            } => {
+                self.resources.apply_optimistic_scale(
+                    cluster_id,
+                    kind,
+                    namespace,
+                    name,
+                    *replicas,
+                );
+            }
+            ClusterBridgeCommand::RestartWorkload {
+                cluster_id,
+                namespace,
+                kind,
+                name,
+            } => {
+                self.resources.apply_optimistic_status_action(
+                    cluster_id,
+                    kind,
+                    namespace,
+                    name,
+                    PendingMutationKind::Restart,
+                );
+            }
+            ClusterBridgeCommand::RestartPod {
+                cluster_id,
+                namespace,
+                name,
+            } => {
+                self.resources.apply_optimistic_status_action(
+                    cluster_id,
+                    "Pod",
+                    namespace,
+                    name,
+                    PendingMutationKind::Restart,
+                );
+            }
+            ClusterBridgeCommand::DeleteResource {
+                cluster_id,
+                namespace,
+                kind,
+                name,
+            } => {
+                self.resources.apply_optimistic_status_action(
+                    cluster_id,
+                    kind,
+                    namespace.as_deref().unwrap_or_default(),
+                    name,
+                    PendingMutationKind::Delete,
+                );
+            }
+            ClusterBridgeCommand::ExecuteBulkWorkloadAction {
+                cluster_id,
+                kind,
+                action,
+                targets,
+            } => {
+                for target in targets {
+                    let (eff_kind, ns) =
+                        WorkspaceResourcesState::resolve_bulk_target_kind_and_ns(target, kind);
+                    match action {
+                        BulkWorkloadActionKind::Scale { replicas } => {
+                            self.resources.apply_optimistic_scale(
+                                cluster_id,
+                                eff_kind,
+                                ns,
+                                &target.name,
+                                *replicas,
+                            );
+                        }
+                        BulkWorkloadActionKind::Redeploy
+                        | BulkWorkloadActionKind::RestartPod => {
+                            self.resources.apply_optimistic_status_action(
+                                cluster_id,
+                                eff_kind,
+                                ns,
+                                &target.name,
+                                PendingMutationKind::Restart,
+                            );
+                        }
+                        BulkWorkloadActionKind::Delete => {
+                            self.resources.apply_optimistic_status_action(
+                                cluster_id,
+                                eff_kind,
+                                ns,
+                                &target.name,
+                                PendingMutationKind::Delete,
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     pub(crate) fn sync_window_notifications(
@@ -604,12 +716,7 @@ impl OrbitShell {
                 let e = entity.clone();
                 std::rc::Rc::new(move |_, cx| {
                     e.update(cx, |shell, cx| {
-                        let is_submitting = match &shell.workload_action_modal.dialog {
-                            WorkloadActionDialogState::Scale(s) => s.submitting,
-                            WorkloadActionDialogState::Confirm(c) => c.dialog.submitting,
-                            WorkloadActionDialogState::Closed => false,
-                        };
-                        if !is_submitting {
+                        if !shell.workload_action_modal.is_submitting() {
                             shell.workload_action_modal.close();
                             cx.notify();
                         }

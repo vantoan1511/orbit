@@ -410,6 +410,13 @@ impl OrbitShell {
             Ok(InlineEditCommit::NoChange) => {}
             Ok(InlineEditCommit::Scale { target, replicas }) => {
                 if let Some(cluster_id) = self.state.active_cluster_id.clone() {
+                    self.resources.apply_optimistic_scale(
+                        &cluster_id,
+                        &target.kind,
+                        &target.namespace,
+                        &target.name,
+                        replicas,
+                    );
                     self.dispatch_command(ClusterBridgeCommand::ScaleWorkload {
                         cluster_id,
                         namespace: target.namespace,
@@ -425,6 +432,14 @@ impl OrbitShell {
                 image,
             }) => {
                 if let Some(cluster_id) = self.state.active_cluster_id.clone() {
+                    self.resources.apply_optimistic_image_update(
+                        &cluster_id,
+                        &target.kind,
+                        &target.namespace,
+                        &target.name,
+                        &container_name,
+                        &image,
+                    );
                     self.dispatch_command(ClusterBridgeCommand::UpdateWorkloadImage {
                         cluster_id,
                         namespace: target.namespace,
@@ -525,6 +540,9 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let previous_mode = OrbitTheme::get(cx).mode;
+        self.optimistic_settings.begin_theme_mode(previous_mode);
+        self.pending_theme_rollback = None;
         let updated = OrbitTheme::get(cx).with_mode(mode, window.appearance());
         apply_theme(updated, window, cx);
         self.settings_error = None;
@@ -535,6 +553,8 @@ impl OrbitShell {
     }
 
     pub(crate) fn toggle_experience_features(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let previous = self.enable_experience_features;
+        self.optimistic_settings.begin_experience_features(previous);
         self.enable_experience_features = enabled;
         self.settings_error = None;
         self.dispatch_command(ClusterBridgeCommand::SaveEnableExperienceFeatures { enabled });

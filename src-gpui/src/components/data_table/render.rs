@@ -156,6 +156,25 @@ pub fn render_table_cell(col: &TableColumn, theme: &OrbitTheme, content: impl In
     .child(content)
 }
 
+pub(super) fn render_pending_cell_content(content: AnyElement, theme: &OrbitTheme) -> AnyElement {
+    use gpui::component::{Sizable as _, Size, spinner::Spinner};
+
+    div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .overflow_hidden()
+        .child(div().flex_1().min_w(px(0.0)).overflow_hidden().child(content))
+        .child(
+            Spinner::new()
+                .with_size(Size::XSmall)
+                .color(theme.accent.accent.into()),
+        )
+        .into_any_element()
+}
+
 pub fn render_loading_skeleton(
     table_id: &str,
     columns: &[TableColumn],
