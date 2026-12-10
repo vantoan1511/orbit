@@ -19,10 +19,10 @@ Orbit is a Cargo workspace with a native Rust GPUI desktop frontend (primary act
 - **Legacy Vue / Tauri (`src/` changes only)**:
   - `npm test`, `npm run type-check`, `npm run lint`
 - **Search & Shell Conventions (Windows PowerShell 5.1)**:
-  - `rg` (ripgrep) is **not installed** in this environment. Use `codegraph_explore` for structural discovery and `git grep -n "<pattern>" -- <path>` for fast text search instead of `rg` or `Select-String`.
+  - `rg` (ripgrep) is **not installed** in this environment. Use `codegraph_explore` for structural discovery and `git grep -n "<pattern>" -- <path>` for fast text search instead of `rg` or `Select-String`. Always place context flags (`-A`, `-B`, `-C`) **before** the pattern (e.g., `git grep -n -A 8 "<pattern>" -- <path>`) — placing them after the pattern fails with `fatal: unable to resolve revision: -A`.
   - For all multi-line `gh` write commands (`gh pr create`, `gh issue edit`, `gh issue create`), **always** write Markdown to a file and pass `--body-file <path>` (never inline `--body` or PowerShell here-strings with backticks).
 - **GPUI UI Reference Gate**:
-  - Before implementing or modifying GPUI views/components in `src-gpui/`, inspect the stock `gpui-kit` component API/examples in the local Cargo registry (`$env:USERPROFILE\.cargo\registry\src\*\gpui-kit-*`) and confirm layout expectations (wireframe or screenshot reference) during `/specify`.
+  - Before implementing or modifying GPUI views/components in `src-gpui/`, inspect the stock `gpui-kit` component API/examples in the local Cargo registry (`$env:USERPROFILE\.cargo\registry\src\*\gpui-kit-*`) — list the crate directory first (`Get-ChildItem`) rather than guessing internal paths like `src/component/...` — and confirm layout expectations (wireframe or screenshot reference) during `/specify`.
 
 ---
 
