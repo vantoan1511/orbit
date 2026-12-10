@@ -1,4 +1,8 @@
-use gpui::component::input::InputState;
+use gpui::component::{
+    Disableable as _, Selectable as _, Sizable as _,
+    button::{Button, ButtonGroup, ButtonVariants as _},
+    input::InputState,
+};
 use gpui::{
     AnyElement, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
     SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
@@ -6,6 +10,7 @@ use gpui::{
 use lucide_icons::Icon;
 
 use super::*;
+use crate::components::checkbox::{CheckboxProps, render_checkbox};
 use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::components::tooltip::TextTooltip;
 use crate::icons::render_icon;
@@ -162,27 +167,17 @@ pub fn render_table_toolbar(
 
     if has_active_filters {
         let on_clear_filters = callbacks.on_clear_filters.clone();
-        let hover_bg = theme.surface.control_hover;
         left_group = left_group.child(
-            div()
-                .id(SharedString::from(format!("{table_id}-clear-filters")))
-                .h(px(TOOLBAR_CONTROL_HEIGHT))
-                .px_2p5()
-                .rounded(theme.style.radius_control)
-                .border_1()
-                .border_color(theme.border.default)
-                .bg(theme.surface.bg_panel)
-                .flex()
-                .items_center()
-                .gap_1()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
+            Button::new(SharedString::from(format!("{table_id}-clear-filters")))
+                .outline()
+                .small()
                 .on_click(move |_, window, cx| on_clear_filters(window, cx))
-                .child(render_icon(Icon::FilterX, px(12.0), theme.text.secondary))
                 .child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text.secondary)
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(render_icon(Icon::FilterX, px(12.0), theme.text.secondary))
                         .child("Clear Filters"),
                 ),
         );
@@ -338,7 +333,7 @@ pub(super) fn render_toolbar_filter_group(
     table_id: &str,
     group: &TableFilterChipGroup,
     state: &DataTableState,
-    theme: &OrbitTheme,
+    _theme: &OrbitTheme,
     on_extra_filter: TableExtraFilterCallback,
 ) -> AnyElement {
     let active_val = state
@@ -349,52 +344,26 @@ pub(super) fn render_toolbar_filter_group(
         .unwrap_or(group.default_value);
     let group_key = group.key;
 
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .p_0p5()
-        .rounded(theme.style.radius_control)
-        .border_1()
-        .border_color(theme.border.default)
-        .bg(theme.surface.bg_panel)
-        .children(group.options.iter().map(|opt| {
-            let is_active = active_val.eq_ignore_ascii_case(opt.value);
-            let opt_val = opt.value.to_string();
-            let on_extra = on_extra_filter.clone();
-            let hover_bg = theme.surface.control_hover;
-            div()
-                .id(SharedString::from(format!(
-                    "{table_id}-filter-{group_key}-{}",
-                    opt.value
-                )))
-                .h(px(24.0))
-                .px_2p5()
-                .rounded(theme.style.radius_control)
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .when(is_active, |el| {
-                    el.bg(theme.accent.soft).text_color(theme.accent.accent)
-                })
-                .when(!is_active, |el| {
-                    el.text_color(theme.text.secondary)
-                        .hover(move |style| style.bg(hover_bg))
-                })
-                .on_click(move |_, window, cx| {
-                    on_extra(group_key.to_string(), opt_val.clone(), window, cx);
-                })
-                .child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .font_weight(if is_active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
-                        .child(opt.label),
-                )
-        }))
-        .into_any_element()
+    ButtonGroup::new(SharedString::from(format!(
+        "{table_id}-filter-group-{group_key}"
+    )))
+    .xsmall()
+    .outline()
+    .children(group.options.iter().map(|opt| {
+        let is_active = active_val.eq_ignore_ascii_case(opt.value);
+        let opt_val = opt.value.to_string();
+        let on_extra = on_extra_filter.clone();
+        Button::new(SharedString::from(format!(
+            "{table_id}-filter-{group_key}-{}",
+            opt.value
+        )))
+        .label(opt.label)
+        .selected(is_active)
+        .on_click(move |_, window, cx| {
+            on_extra(group_key.to_string(), opt_val.clone(), window, cx);
+        })
+    }))
+    .into_any_element()
 }
 
 pub(super) fn render_toolbar_columns_button(
@@ -403,50 +372,29 @@ pub(super) fn render_toolbar_columns_button(
     theme: &OrbitTheme,
     on_toggle_cols: TableActionCallback,
 ) -> AnyElement {
-    let cols_hover = theme.surface.control_hover;
-    div()
-        .id(SharedString::from(format!("{table_id}-columns-btn")))
-        .h(px(TOOLBAR_CONTROL_HEIGHT))
-        .px_2p5()
-        .rounded(theme.style.radius_control)
-        .border_1()
-        .border_color(if cols_open {
-            theme.accent.accent
-        } else {
-            theme.border.default
-        })
-        .bg(if cols_open {
-            theme.accent.soft
-        } else {
-            theme.surface.bg_panel
-        })
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .cursor_pointer()
-        .hover(move |s| s.bg(cols_hover))
-        .tooltip(|_, cx| cx.new(|_| TextTooltip::new("Configure columns")).into())
-        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+    Button::new(SharedString::from(format!("{table_id}-columns-btn")))
+        .outline()
+        .small()
+        .selected(cols_open)
+        .tooltip("Configure columns")
+        .on_click(move |_, window, cx| {
             cx.stop_propagation();
+            on_toggle_cols(window, cx);
         })
-        .on_click(move |_, window, cx| on_toggle_cols(window, cx))
-        .child(render_icon(
-            Icon::SlidersHorizontal,
-            px(13.0),
-            if cols_open {
-                theme.accent.accent
-            } else {
-                theme.text.secondary
-            },
-        ))
         .child(
-            apply_text_step(div(), theme.typography.size_xs)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if cols_open {
-                    theme.accent.accent
-                } else {
-                    theme.text.secondary
-                })
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(render_icon(
+                    Icon::SlidersHorizontal,
+                    px(13.0),
+                    if cols_open {
+                        theme.accent.accent
+                    } else {
+                        theme.text.secondary
+                    },
+                ))
                 .child("Columns"),
         )
         .into_any_element()
@@ -509,7 +457,10 @@ pub fn render_column_config_popover(
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(render_checkbox_box(all_unlocked_visible, false, theme))
+                    .child(render_checkbox(
+                        CheckboxProps::new(SharedString::from(format!("{table_id}-col-all-cb")))
+                            .checked(all_unlocked_visible),
+                    ))
                     .child(
                         apply_text_step(div(), theme.typography.size_xs)
                             .font_weight(FontWeight::SEMIBOLD)
@@ -572,7 +523,14 @@ pub fn render_column_config_popover(
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(render_checkbox_box(is_visible, locked, theme))
+                        .child(render_checkbox(
+                            CheckboxProps::new(ElementId::NamedInteger(
+                                SharedString::from(format!("{table_id}-col-opt-cb")),
+                                idx as u64,
+                            ))
+                            .checked(is_visible)
+                            .disabled(locked),
+                        ))
                         .child(
                             apply_text_step(div(), theme.typography.size_xs)
                                 .text_color(if locked {
@@ -591,39 +549,26 @@ pub fn render_column_config_popover(
 
     panel = panel.child(list);
 
-    let reset_hover = theme.surface.control_hover;
     panel = panel.child(
-        div()
-            .id(SharedString::from(format!("{table_id}-col-reset")))
-            .h(px(26.0))
-            .px_2()
-            .rounded(theme.style.radius_control)
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap_1p5()
-            .when(has_custom, |el| {
-                el.cursor_pointer()
-                    .hover(move |s| s.bg(reset_hover))
-                    .on_click(move |_, window, cx| on_reset(window, cx))
-            })
-            .child(render_icon(
-                Icon::RotateCcw,
-                px(12.0),
-                if has_custom {
-                    theme.text.secondary
-                } else {
-                    theme.text.disabled
-                },
-            ))
+        Button::new(SharedString::from(format!("{table_id}-col-reset")))
+            .ghost()
+            .xsmall()
+            .disabled(!has_custom)
+            .on_click(move |_, window, cx| on_reset(window, cx))
             .child(
-                apply_text_step(div(), theme.typography.size_xs)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if has_custom {
-                        theme.text.secondary
-                    } else {
-                        theme.text.disabled
-                    })
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(render_icon(
+                        Icon::RotateCcw,
+                        px(12.0),
+                        if has_custom {
+                            theme.text.secondary
+                        } else {
+                            theme.text.disabled
+                        },
+                    ))
                     .child("Reset to Defaults"),
             ),
     );
@@ -639,45 +584,5 @@ pub fn render_column_config_popover(
             on_close(window, cx);
         })
         .child(panel)
-        .into_any_element()
-}
-
-pub(super) fn render_checkbox_box(checked: bool, disabled: bool, theme: &OrbitTheme) -> AnyElement {
-    let bg = if checked {
-        if disabled {
-            theme.surface.bg_hover
-        } else {
-            theme.accent.accent
-        }
-    } else {
-        theme.surface.input_bg
-    };
-    let border = if checked && !disabled {
-        theme.accent.accent
-    } else {
-        theme.border.default
-    };
-
-    div()
-        .w(px(14.0))
-        .h(px(14.0))
-        .rounded(theme.style.radius_control)
-        .bg(bg)
-        .border_1()
-        .border_color(border)
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(checked, |el| {
-            el.child(render_icon(
-                Icon::Check,
-                px(10.0),
-                if disabled {
-                    theme.text.muted
-                } else {
-                    theme.text.on_accent
-                },
-            ))
-        })
         .into_any_element()
 }

@@ -2,7 +2,11 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::component::table::{Column as KitColumn, DataTable as KitDataTable, TableState};
+use gpui::component::{
+    Sizable as _,
+    button::{Button, ButtonVariants as _},
+    table::{Column as KitColumn, DataTable as KitDataTable, TableState},
+};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, Entity, InteractiveElement, IntoElement, MouseButton,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
@@ -12,7 +16,6 @@ use lucide_icons::Icon;
 
 use super::*;
 use crate::components::checkbox::CheckboxProps;
-use crate::components::tooltip::TextTooltip;
 use crate::icons::render_icon;
 use crate::theme::OrbitTheme;
 
@@ -474,7 +477,6 @@ where
                             if hover_actions.is_visible() {
                                 let pill_bg = theme_snapshot.surface.bg_hover;
                                 let pill_border = theme_snapshot.border.default;
-                                let btn_hover_bg = theme_snapshot.surface.bg_active;
                                 let icon_color = theme_snapshot.text.secondary;
 
                                 let mut pill = div()
@@ -493,40 +495,28 @@ where
                                 if let Some(yaml_cb) = on_row_quick_yaml.clone() {
                                     let row_key_for_yaml = key_shared.clone();
                                     pill = pill.child(
-                                        div()
-                                            .id(ElementId::NamedInteger(
-                                                yaml_btn_prefix.clone(),
-                                                row_idx as u64,
-                                            ))
-                                            .w(px(20.0))
-                                            .h(px(20.0))
-                                            .rounded(theme_snapshot.style.radius_control)
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .hover(move |s| s.bg(btn_hover_bg))
-                                            .tooltip(|_window, cx| {
-                                                cx.new(|_| TextTooltip::new("View YAML")).into()
-                                            })
-                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                cx.stop_propagation();
-                                            })
-                                            .on_click(move |event, window, cx| {
-                                                cx.stop_propagation();
-                                                yaml_cb(
-                                                    row_idx,
-                                                    row_key_for_yaml.clone(),
-                                                    event,
-                                                    window,
-                                                    cx,
-                                                );
-                                            })
-                                            .child(render_icon(
-                                                Icon::FileCode,
-                                                px(13.0),
-                                                icon_color,
-                                            )),
+                                        Button::new(ElementId::NamedInteger(
+                                            yaml_btn_prefix.clone(),
+                                            row_idx as u64,
+                                        ))
+                                        .ghost()
+                                        .xsmall()
+                                        .tooltip("View YAML")
+                                        .on_click(move |event, window, cx| {
+                                            cx.stop_propagation();
+                                            yaml_cb(
+                                                row_idx,
+                                                row_key_for_yaml.clone(),
+                                                event,
+                                                window,
+                                                cx,
+                                            );
+                                        })
+                                        .child(render_icon(
+                                            Icon::FileCode,
+                                            px(13.0),
+                                            icon_color,
+                                        )),
                                     );
                                 }
 
@@ -534,21 +524,6 @@ where
                                     let row_key_for_more = key_shared.clone();
                                     pill = pill.child(
                                         div()
-                                            .id(ElementId::NamedInteger(
-                                                more_btn_prefix.clone(),
-                                                row_idx as u64,
-                                            ))
-                                            .w(px(20.0))
-                                            .h(px(20.0))
-                                            .rounded(theme_snapshot.style.radius_control)
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .hover(move |s| s.bg(btn_hover_bg))
-                                            .tooltip(|_window, cx| {
-                                                cx.new(|_| TextTooltip::new("More actions")).into()
-                                            })
                                             .on_mouse_down(
                                                 MouseButton::Left,
                                                 move |event, window, cx| {
@@ -562,11 +537,20 @@ where
                                                     );
                                                 },
                                             )
-                                            .child(render_icon(
-                                                Icon::Ellipsis,
-                                                px(13.0),
-                                                icon_color,
-                                            )),
+                                            .child(
+                                                Button::new(ElementId::NamedInteger(
+                                                    more_btn_prefix.clone(),
+                                                    row_idx as u64,
+                                                ))
+                                                .ghost()
+                                                .xsmall()
+                                                .tooltip("More actions")
+                                                .child(render_icon(
+                                                    Icon::Ellipsis,
+                                                    px(13.0),
+                                                    icon_color,
+                                                )),
+                                            ),
                                     );
                                 }
 

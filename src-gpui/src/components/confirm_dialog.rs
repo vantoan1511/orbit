@@ -1,15 +1,14 @@
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, Sizable as _,
+    Disableable as _, IconName, Sizable as _,
     alert::Alert,
     button::{Button, ButtonVariants as _},
     dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle},
     input::InputState,
 };
 use gpui::{
-    AnyElement, App, Entity, FontWeight, MouseButton, Rgba, SharedString, Window, div, prelude::*,
-    px,
+    AnyElement, App, Entity, FontWeight, Rgba, SharedString, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 
@@ -298,22 +297,14 @@ pub(crate) fn render_dialog_header(
                 )
                 .when_some(on_close, |el, on_close| {
                     el.child(
-                        div()
-                            .id("workload-action-modal-close-btn")
-                            .w(px(24.0))
-                            .h(px(24.0))
-                            .rounded(theme.style.radius_control)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.surface.bg_hover))
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                window.prevent_default();
+                        Button::new("workload-action-modal-close-btn")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Close)
+                            .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
                                 on_close(window, cx);
-                            })
-                            .child(render_icon(Icon::X, px(14.0), theme.text.muted)),
+                            }),
                     )
                 }),
         )

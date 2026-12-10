@@ -1,5 +1,11 @@
+use gpui::component::{
+    Sizable as _,
+    button::Button,
+    empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant},
+    skeleton::Skeleton,
+};
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement, SharedString,
+    AnyElement, Div, ElementId, InteractiveElement, IntoElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use lucide_icons::Icon;
@@ -224,11 +230,10 @@ pub(super) fn render_loading_skeleton_with_selection(
                     .items_center()
                     .justify_center()
                     .child(
-                        div()
+                        Skeleton::new()
                             .w(px(14.0))
                             .h(px(14.0))
-                            .rounded(theme.style.radius_control)
-                            .bg(theme.surface.bg_hover),
+                            .rounded(theme.style.radius_control),
                     ),
             );
         }
@@ -239,11 +244,10 @@ pub(super) fn render_loading_skeleton_with_selection(
                 ColumnAlign::Center => px(52.0),
                 ColumnAlign::Left => px(96.0),
             };
-            let placeholder = div()
+            let placeholder = Skeleton::new()
                 .h(px(10.0))
                 .w(bar_width)
-                .rounded(theme.style.radius_control)
-                .bg(theme.surface.bg_hover);
+                .rounded(theme.style.radius_control);
             row = row.child(render_table_cell(col, theme, placeholder));
         }
 
@@ -267,51 +271,42 @@ pub fn render_empty_state_with_action(
     action: Option<&EmptyStateAction>,
     theme: &OrbitTheme,
 ) -> AnyElement {
-    let hover_bg = theme.surface.control_hover;
+    let mut empty = Empty::new().min_h(px(160.0)).header(
+        EmptyHeader::new()
+            .media(
+                EmptyMedia::new()
+                    .with_variant(EmptyMediaVariant::Icon)
+                    .child(render_icon(Icon::Info, px(18.0), theme.text.muted)),
+            )
+            .description(EmptyDescription::new().child(empty_message)),
+    );
+
+    if let Some(act) = action {
+        let on_click = act.on_click.clone();
+        empty = empty.content(
+            EmptyContent::new().child(
+                Button::new(SharedString::from(format!("{table_id}-empty-action")))
+                    .outline()
+                    .small()
+                    .on_click(move |_, window, cx| on_click(window, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(render_icon(act.icon, px(13.0), theme.text.secondary))
+                            .child(act.label.clone()),
+                    ),
+            ),
+        );
+    }
+
     div()
         .id(SharedString::from(format!("{table_id}-empty")))
         .flex_1()
         .w_full()
-        .min_h(px(160.0))
         .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap_2p5()
-        .p_6()
-        .child(render_icon(Icon::Info, px(20.0), theme.text.muted))
-        .child(
-            apply_text_step(div(), theme.typography.size_xs)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text.muted)
-                .child(empty_message),
-        )
-        .when_some(action, |el, act| {
-            let on_click = act.on_click.clone();
-            el.child(
-                div()
-                    .id(SharedString::from(format!("{table_id}-empty-action")))
-                    .h(px(28.0))
-                    .px_3()
-                    .rounded(theme.style.radius_control)
-                    .border_1()
-                    .border_color(theme.border.default)
-                    .bg(theme.surface.bg_card)
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .on_click(move |_, window, cx| on_click(window, cx))
-                    .child(render_icon(act.icon, px(13.0), theme.text.secondary))
-                    .child(
-                        apply_text_step(div(), theme.typography.size_xs)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text.primary)
-                            .child(act.label.clone()),
-                    ),
-            )
-        })
+        .child(empty)
         .into_any_element()
 }
 

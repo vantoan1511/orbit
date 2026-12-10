@@ -1,7 +1,11 @@
 use std::rc::Rc;
 
-use gpui::component::{Sizable as _, alert::Alert, input::InputState};
-use gpui::{AnyElement, App, Entity, FontWeight, MouseButton, Window, div, prelude::*, px};
+use gpui::component::{
+    Disableable as _, Sizable as _,
+    alert::Alert,
+    input::{InputState, NumberInput},
+};
+use gpui::{AnyElement, App, Entity, FontWeight, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 
 use crate::components::confirm_dialog::{
@@ -9,8 +13,6 @@ use crate::components::confirm_dialog::{
     render_confirm_dialog, render_dialog_error_box, render_dialog_footer, render_dialog_header,
     render_dialog_target_summary,
 };
-use crate::components::text_input::{TextInputProps, render_text_input};
-use crate::icons::render_icon;
 use crate::state::{BulkActionTarget, BulkWorkloadActionKind, WorkloadActionKind};
 use crate::theme::OrbitTheme;
 
@@ -563,8 +565,6 @@ pub type ModalActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct WorkloadActionModalCallbacks {
     pub on_close: ModalActionCallback,
     pub on_submit: ModalActionCallback,
-    pub on_decrement: ModalActionCallback,
-    pub on_increment: ModalActionCallback,
 }
 
 pub fn render_workload_action_modal(
@@ -603,8 +603,6 @@ fn render_scale_modal_card(
     let on_close_btn = callbacks.on_close.clone();
     let on_cancel_btn = callbacks.on_close.clone();
     let on_submit_btn = callbacks.on_submit.clone();
-    let on_decrement = callbacks.on_decrement.clone();
-    let on_increment = callbacks.on_increment.clone();
     let can_submit = scale.can_submit();
     let is_zero = scale.is_scale_to_zero();
     let is_invalid = scale.parsed_replicas().is_none();
@@ -678,53 +676,12 @@ fn render_scale_modal_card(
                                 ),
                         )
                         .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .child(render_stepper_button(
-                                    "scale-decrement-btn",
-                                    Icon::Minus,
-                                    scale.submitting || scale.parsed_replicas().unwrap_or(0) <= 0,
-                                    theme,
-                                    on_decrement,
-                                ))
-                                .child(
-                                    div()
-                                        .w(px(72.0))
-                                        .h(px(30.0))
-                                        .px_2()
-                                        .rounded(theme.style.radius_control)
-                                        .bg(theme.surface.input_bg)
-                                        .border_1()
-                                        .border_color(if is_invalid {
-                                            theme.semantic.danger.solid
-                                        } else {
-                                            theme.border.input
-                                        })
-                                        .flex()
-                                        .items_center()
-                                        .child(
-                                            div().w_full().min_w_0().child(render_text_input(
-                                                TextInputProps::new(
-                                                    "workload-scale-replicas-input",
-                                                    scale_input,
-                                                )
-                                                .appearance(false)
-                                                .bordered(false)
-                                                .disabled(scale.submitting),
-                                                theme,
-                                            )),
-                                        ),
-                                )
-                                .child(render_stepper_button(
-                                    "scale-increment-btn",
-                                    Icon::Plus,
-                                    scale.submitting
-                                        || scale.parsed_replicas().unwrap_or(0) >= MAX_SCALE_REPLICAS,
-                                    theme,
-                                    on_increment,
-                                )),
+                            div().w(px(140.0)).child(
+                                NumberInput::new(scale_input)
+                                    .small()
+                                    .disabled(scale.submitting)
+                                    .accessibility_label("Desired Replicas"),
+                            ),
                         ),
                 )
                 .when(is_invalid, |el| {
@@ -760,46 +717,6 @@ fn render_scale_modal_card(
             theme,
             on_cancel_btn,
             on_submit_btn,
-        ))
-        .into_any_element()
-}
-
-fn render_stepper_button(
-    id: &'static str,
-    icon: Icon,
-    disabled: bool,
-    theme: &OrbitTheme,
-    on_click: ModalActionCallback,
-) -> AnyElement {
-    div()
-        .id(id)
-        .w(px(30.0))
-        .h(px(30.0))
-        .rounded(theme.style.radius_control)
-        .bg(theme.surface.control_bg)
-        .border_1()
-        .border_color(theme.border.default)
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(!disabled, |el| {
-            el.cursor_pointer()
-                .hover(|s| s.bg(theme.surface.control_hover))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    on_click(window, cx);
-                })
-        })
-        .when(disabled, |el| el.opacity(0.45))
-        .child(render_icon(
-            icon,
-            px(13.0),
-            if disabled {
-                theme.text.disabled
-            } else {
-                theme.text.primary
-            },
         ))
         .into_any_element()
 }
@@ -1037,5 +954,21 @@ mod tests {
 
         cluster_scoped.dialog.submitting = true;
         assert_eq!(cluster_scoped.submit_label(), "Deleting...");
+    }
+
+    #[test]
+    fn test_scale_modal_uses_stock_number_input_and_respects_bounds() {
+        let src = include_str!("workload_action_modal.rs");
+        let prod_src = src.split("#[cfg(test)]").next().unwrap_or(src);
+        assert!(prod_src.contains("NumberInput::new(scale_input)"));
+        assert!(!prod_src.contains("fn render_stepper_button("));
+
+        let mut scale = ScaleModalState::new("prod", "Deployment", "default", "web", 0);
+        scale.decrement();
+        assert_eq!(scale.parsed_replicas(), Some(0));
+
+        scale.set_input_value(MAX_SCALE_REPLICAS.to_string());
+        scale.increment();
+        assert_eq!(scale.parsed_replicas(), Some(MAX_SCALE_REPLICAS));
     }
 }

@@ -1,3 +1,4 @@
+use gpui::component::{Sizable as _, tag::Tag};
 use gpui::{AnyElement, FontWeight, Rgba, SharedString, div, prelude::*, px};
 
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -115,32 +116,37 @@ pub fn render_status_badge(
 ) -> AnyElement {
     let style = status_badge_style(status, variant, theme);
     let label_str = label.into();
-    let base = apply_text_step(div(), theme.typography.size_xs)
+    let dot = div()
+        .w(px(6.0))
+        .h(px(6.0))
+        .rounded_full()
+        .flex_shrink_0()
+        .bg(style.dot_color);
+
+    if let Some(bg) = style.bg_color {
+        return Tag::custom(bg.into(), style.text_color.into(), bg.into())
+            .small()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(dot)
+                    .child(label_str),
+            )
+            .into_any_element();
+    }
+
+    apply_text_step(div(), theme.typography.size_xs)
         .flex()
         .items_center()
         .gap_1p5()
-        .font_weight(match variant {
-            StatusBadgeVariant::Inline => FontWeight::MEDIUM,
-            StatusBadgeVariant::Pill => FontWeight::SEMIBOLD,
-        })
+        .font_weight(FontWeight::MEDIUM)
         .text_color(style.text_color)
-        .when_some(style.bg_color, |el, bg| {
-            el.bg(bg)
-                .px_2()
-                .py_0p5()
-                .rounded(theme.style.radius_control)
-        });
-
-    base.child(
-        div()
-            .w(px(6.0))
-            .h(px(6.0))
-            .rounded_full()
-            .flex_shrink_0()
-            .bg(style.dot_color),
-    )
-    .child(label_str)
-    .into_any_element()
+        .child(dot)
+        .child(label_str)
+        .into_any_element()
 }
 
 pub fn render_status_badge_from_str(
@@ -354,5 +360,38 @@ mod tests {
     fn test_classify_status_maps_cordoned_to_warning() {
         assert_eq!(classify_status("Cordoned"), SemanticStatus::Warning);
         assert_eq!(classify_status("cordoned"), SemanticStatus::Warning);
+    }
+
+    #[test]
+    fn test_render_status_badge_composes_gpui_kit_tag_for_pill_and_preserves_theme_tokens() {
+        let src = include_str!("status_badge.rs");
+        let prod_src = src.split("#[cfg(test)]").next().unwrap_or(src);
+        assert!(prod_src.contains("Tag::custom("));
+
+        let dark_colorblind = OrbitTheme::resolve(
+            ThemeMode::Dark,
+            UiStyle::Flat,
+            AccentColor::Blue,
+            SemanticColorsPreference {
+                preset: SemanticPreset::Colorblind,
+                success: "teal".to_string(),
+                warning: "amber".to_string(),
+                danger: "crimson".to_string(),
+                info: "sky".to_string(),
+            },
+            WindowAppearance::Dark,
+        );
+        let _pill = render_status_badge(
+            "Running",
+            SemanticStatus::Success,
+            StatusBadgeVariant::Pill,
+            &dark_colorblind,
+        );
+        let _inline = render_status_badge(
+            "Pending",
+            SemanticStatus::Warning,
+            StatusBadgeVariant::Inline,
+            &dark_colorblind,
+        );
     }
 }

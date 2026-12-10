@@ -535,6 +535,42 @@ impl OrbitShell {
                 },
             )
         };
+        let scale_modal_number_sub = {
+            use gpui::component::input::{NumberInputEvent, StepAction};
+            cx.subscribe_in(
+                &scale_modal_input,
+                window,
+                move |shell, input, event: &NumberInputEvent, window, cx| match event {
+                    NumberInputEvent::Step(action) => {
+                        let next_value = if let WorkloadActionDialogState::Scale(scale) =
+                            &mut shell.workload_action_modal.dialog
+                        {
+                            if scale.submitting {
+                                None
+                            } else {
+                                match action {
+                                    StepAction::Increment => scale.increment(),
+                                    StepAction::Decrement => scale.decrement(),
+                                }
+                                Some(scale.input_value.clone())
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some(value) = next_value {
+                            crate::components::text_input::set_text_input_value(
+                                input,
+                                value,
+                                Some(&shell.suppress_input_sync),
+                                window,
+                                cx,
+                            );
+                            cx.notify();
+                        }
+                    }
+                },
+            )
+        };
 
         let table_search_input = create_text_input_state("Filter...", window, cx);
         let table_search_sub = {
@@ -719,6 +755,7 @@ impl OrbitShell {
                 inline_edit_sub,
                 confirm_dialog_sub,
                 scale_modal_sub,
+                scale_modal_number_sub,
                 table_search_sub,
                 log_search_sub,
                 port_forward_search_sub,
