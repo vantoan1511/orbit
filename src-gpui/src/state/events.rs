@@ -92,6 +92,7 @@ impl EventsState {
             self.type_filter = EventTypeFilter::All;
             self.table.selected_row_key = None;
             self.table.clear_checked_rows();
+            self.table.clear_all_pending_rows();
         }
         self.table.loading = self.events.is_empty();
         self.table.refreshing = !self.events.is_empty();
@@ -126,6 +127,7 @@ impl EventsState {
         self.error_message = None;
         self.table.selected_row_key = None;
         self.table.clear_checked_rows();
+        self.table.clear_all_pending_rows();
         self.table.loading = false;
         self.table.refreshing = false;
     }
@@ -143,6 +145,7 @@ impl EventsState {
         self.error_message = None;
         self.table.selected_row_key = None;
         self.table.clear_checked_rows();
+        self.table.clear_all_pending_rows();
         self.table.loading = false;
         self.table.refreshing = false;
     }

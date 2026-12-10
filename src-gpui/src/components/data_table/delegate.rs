@@ -1,10 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::component::table::{Column as KitColumn, ColumnSort, TableDelegate, TableState};
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, Pixels, SharedString, Styled, Window, div, prelude::*,
-    px,
+    AnyElement, App, ElementId, IntoElement, Pixels, SharedString, Stateful, Styled, Window, div,
+    prelude::*, px,
 };
 
 use super::*;
@@ -25,6 +25,7 @@ pub struct OrbitTableDelegate {
     pub selected_row_key: Option<String>,
     pub selection_enabled: bool,
     pub checked_row_keys: HashSet<String>,
+    pub pending_rows: HashMap<String, crate::state::PendingMutationKind>,
     pub sort: Option<SortState>,
     pub theme: OrbitTheme,
     pub on_sort: Option<KitSortCallback>,
@@ -58,6 +59,7 @@ impl OrbitTableDelegate {
             selected_row_key: state.selected_row_key.clone(),
             selection_enabled: state.selection_enabled,
             checked_row_keys: state.checked_row_keys.clone(),
+            pending_rows: state.pending_rows.clone(),
             sort: state.sort.clone(),
             theme,
             on_sort: None,
@@ -172,6 +174,14 @@ impl OrbitTableDelegate {
         let abs_row_ix = self.row_offset + local_row_ix;
         Some((abs_row_ix, SharedString::from((self.row_key)(abs_row_ix))))
     }
+
+    pub fn pending_action_at(
+        &self,
+        local_row_ix: usize,
+    ) -> Option<crate::state::PendingMutationKind> {
+        let (_, row_key) = self.row_key_at(local_row_ix)?;
+        self.pending_rows.get(row_key.as_ref()).copied()
+    }
 }
 
 impl TableDelegate for OrbitTableDelegate {
@@ -238,6 +248,22 @@ impl TableDelegate for OrbitTableDelegate {
             .into_any_element()
     }
 
+    fn render_tr(
+        &mut self,
+        row_ix: usize,
+        _window: &mut Window,
+        _cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<gpui::Div> {
+        let mut tr = div().id(("row", row_ix));
+        if self
+            .pending_action_at(row_ix)
+            .is_some_and(|kind| kind.dims_row())
+        {
+            tr = tr.opacity(0.55);
+        }
+        tr
+    }
+
     fn render_td(
         &mut self,
         row_ix: usize,
@@ -278,14 +304,17 @@ impl TableDelegate for OrbitTableDelegate {
             );
         }
 
-        let Some(col) = self
-            .data_col_index(col_ix)
-            .and_then(|idx| self.columns.get(idx))
-        else {
+        let data_col_ix = self.data_col_index(col_ix);
+        let Some(col) = data_col_ix.and_then(|idx| self.columns.get(idx)) else {
             return div().into_any_element();
         };
         let abs_row_ix = self.row_offset + row_ix;
-        let content = (self.render_cell)(abs_row_ix, col, &self.theme);
+        let raw_content = (self.render_cell)(abs_row_ix, col, &self.theme);
+        let content = if data_col_ix == Some(0) && self.pending_action_at(row_ix).is_some() {
+            render_pending_cell_content(raw_content, &self.theme)
+        } else {
+            raw_content
+        };
         let cell_font = resolve_table_cell_font(col, &self.theme);
         apply_column_alignment(div().w_full().min_w(px(0.0)), col.align)
             .h_full()

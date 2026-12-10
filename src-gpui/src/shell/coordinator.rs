@@ -951,6 +951,7 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::ResourceCreated { .. }
         | ClusterBridgeEvent::ResourceCreateFailed { .. }
         | ClusterBridgeEvent::AddClusterFailed { .. }
+        | ClusterBridgeEvent::SettingsSaved { .. }
         | ClusterBridgeEvent::SettingsSaveFailed { .. }
         | ClusterBridgeEvent::WorkloadActionSucceeded { .. }
         | ClusterBridgeEvent::WorkloadActionFailed { .. }
@@ -1823,7 +1824,10 @@ pub fn apply_workload_action_event(
             if active_cluster_id != Some(cluster_id.as_str()) {
                 return None;
             }
-            modal.close();
+            if modal.is_submitting() && modal.matches_single_target(kind, namespace, name) {
+                modal.close();
+            }
+            resources.confirm_optimistic_mutation(cluster_id, kind, namespace, name);
             if *action == WorkloadActionKind::Delete {
                 drawer.close_if_deleted(kind, namespace, name);
             }
@@ -1843,6 +1847,8 @@ pub fn apply_workload_action_event(
             cluster_id,
             kind,
             action,
+            targets,
+            failed_targets,
             succeeded,
             failed,
             first_error,
@@ -1850,7 +1856,26 @@ pub fn apply_workload_action_event(
             if active_cluster_id != Some(cluster_id.as_str()) {
                 return None;
             }
-            modal.close();
+            if modal.is_bulk_for(kind, *action) {
+                modal.close();
+            }
+            for target in targets {
+                let (eff_kind, ns) =
+                    WorkspaceResourcesState::resolve_bulk_target_kind_and_ns(target, kind);
+                let is_failed = failed_targets.iter().any(|failed_target| {
+                    let (failed_kind, failed_ns) =
+                        WorkspaceResourcesState::resolve_bulk_target_kind_and_ns(
+                            failed_target,
+                            kind,
+                        );
+                    failed_kind == eff_kind && failed_ns == ns && failed_target.name == target.name
+                });
+                if is_failed {
+                    resources.rollback_optimistic_mutation(cluster_id, eff_kind, ns, &target.name);
+                } else {
+                    resources.confirm_optimistic_mutation(cluster_id, eff_kind, ns, &target.name);
+                }
+            }
             clear_checked_rows_for_kind(resources, kind);
             let (title, message) = crate::state::format_bulk_action_summary(
                 *action,
@@ -1877,13 +1902,15 @@ pub fn apply_workload_action_event(
             cluster_id,
             action,
             kind,
+            namespace,
+            name,
             message,
-            ..
         } => {
             if active_cluster_id != Some(cluster_id.as_str()) {
                 return None;
             }
-            if modal.is_open() {
+            resources.rollback_optimistic_mutation(cluster_id, kind, namespace, name);
+            if modal.is_submitting() && modal.matches_single_target(kind, namespace, name) {
                 modal.set_error(message.clone());
             }
             let title = match action {
@@ -2028,43 +2055,8 @@ fn refresh_commands_for_kind(
 }
 
 fn clear_checked_rows_for_kind(resources: &mut WorkspaceResourcesState, kind: &str) {
-    match kind {
-        "Deployment" => resources.deployments.table.clear_checked_rows(),
-        "StatefulSet" => resources.statefulsets.table.clear_checked_rows(),
-        "DaemonSet" => resources.daemonsets.table.clear_checked_rows(),
-        "ReplicaSet" => resources.replicasets.table.clear_checked_rows(),
-        "Pod" => resources.pods.table.clear_checked_rows(),
-        "CronJob" => resources.cronjobs.table.clear_checked_rows(),
-        "Job" => resources.jobs.table.clear_checked_rows(),
-        "Service" => resources.services.table.clear_checked_rows(),
-        "Ingress" => resources.ingresses.table.clear_checked_rows(),
-        "ConfigMap" => resources.configmaps.table.clear_checked_rows(),
-        "Secret" => resources.secrets.table.clear_checked_rows(),
-        "NetworkPolicy" => resources.network_policies.table.clear_checked_rows(),
-        "PodSecurity" => resources.pod_security.table.clear_checked_rows(),
-        "ResourceQuota" | "LimitRange" => resources.resource_quotas.table.clear_checked_rows(),
-        "AdmissionWebhook" | "ValidatingWebhookConfiguration" | "MutatingWebhookConfiguration" => {
-            resources
-                .list_views
-                .admission_webhooks
-                .table
-                .clear_checked_rows()
-        }
-        "HorizontalPodAutoscaler" => resources.list_views.hpas.table.clear_checked_rows(),
-        "StorageClass" => resources
-            .list_views
-            .storage_classes
-            .table
-            .clear_checked_rows(),
-        "Namespace" => resources.namespaces_view.table.clear_checked_rows(),
-        "PersistentVolume" => resources.persistent_volumes.table.clear_checked_rows(),
-        "PersistentVolumeClaim" => resources
-            .persistent_volume_claims
-            .table
-            .clear_checked_rows(),
-        "Node" => resources.nodes.table.clear_checked_rows(),
-        "Event" => resources.events.table.clear_checked_rows(),
-        _ => {}
+    if let Some(table) = resources.table_mut_for_kind(kind) {
+        table.clear_checked_rows();
     }
 }
 
@@ -2209,7 +2201,7 @@ pub fn notification_from_bridge_event(
             "Port Forward Failed".to_string(),
             message.clone(),
         )),
-        ClusterBridgeEvent::SettingsSaveFailed { message } => Some((
+        ClusterBridgeEvent::SettingsSaveFailed { message, .. } => Some((
             NotificationSeverity::Error,
             "Settings Save Failed".to_string(),
             message.clone(),

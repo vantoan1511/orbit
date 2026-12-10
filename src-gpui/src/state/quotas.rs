@@ -67,6 +67,7 @@ impl ResourceQuotasState {
             self.kind_filter = ResourceQuotaKindFilter::All;
             self.table.selected_row_key = None;
             self.table.clear_checked_rows();
+            self.table.clear_all_pending_rows();
         }
         self.table.loading = self.policies.is_empty();
         self.table.refreshing = !self.policies.is_empty();
@@ -101,6 +102,7 @@ impl ResourceQuotasState {
         self.error_message = None;
         self.table.selected_row_key = None;
         self.table.clear_checked_rows();
+        self.table.clear_all_pending_rows();
         self.table.loading = false;
         self.table.refreshing = false;
     }
@@ -118,6 +120,7 @@ impl ResourceQuotasState {
         self.error_message = None;
         self.table.selected_row_key = None;
         self.table.clear_checked_rows();
+        self.table.clear_all_pending_rows();
         self.table.loading = false;
         self.table.refreshing = false;
     }

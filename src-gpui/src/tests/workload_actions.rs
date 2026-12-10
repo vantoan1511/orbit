@@ -217,6 +217,8 @@ fn test_bulk_workload_action_modal_and_completion_clears_selection_and_toasts() 
             cluster_id: "ctx-1".to_string(),
             kind: "Deployment".to_string(),
             action: BulkWorkloadActionKind::Delete,
+            targets: vec![],
+            failed_targets: vec![],
             succeeded: 1,
             failed: 1,
             first_error: Some("forbidden".to_string()),

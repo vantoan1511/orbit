@@ -180,7 +180,7 @@ pub trait IndexedResourceKey {
     fn indexed_key(&self) -> String;
 }
 
-fn namespaced_key(namespace: &str, name: &str) -> String {
+pub(crate) fn namespaced_key(namespace: &str, name: &str) -> String {
     if namespace.is_empty() {
         name.to_string()
     } else {

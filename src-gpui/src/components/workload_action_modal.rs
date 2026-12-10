@@ -397,6 +397,48 @@ impl WorkloadActionModalState {
         !matches!(self.dialog, WorkloadActionDialogState::Closed)
     }
 
+    pub fn is_submitting(&self) -> bool {
+        match &self.dialog {
+            WorkloadActionDialogState::Closed => false,
+            WorkloadActionDialogState::Scale(scale) => scale.submitting,
+            WorkloadActionDialogState::Confirm(confirm) => confirm.dialog.submitting,
+        }
+    }
+
+    pub fn matches_single_target(&self, kind: &str, namespace: &str, name: &str) -> bool {
+        match &self.dialog {
+            WorkloadActionDialogState::Closed => false,
+            WorkloadActionDialogState::Scale(scale) => {
+                scale.bulk_targets.is_empty()
+                    && scale.kind == kind
+                    && scale.namespace == namespace
+                    && scale.name == name
+            }
+            WorkloadActionDialogState::Confirm(confirm) => {
+                confirm.bulk_targets.is_empty()
+                    && confirm.dialog.spec.kind == kind
+                    && confirm.dialog.spec.namespace == namespace
+                    && confirm.dialog.spec.name == name
+            }
+        }
+    }
+
+    pub fn is_bulk_for(&self, kind: &str, action: BulkWorkloadActionKind) -> bool {
+        match &self.dialog {
+            WorkloadActionDialogState::Closed => false,
+            WorkloadActionDialogState::Scale(scale) => {
+                !scale.bulk_targets.is_empty()
+                    && scale.kind == kind
+                    && matches!(action, BulkWorkloadActionKind::Scale { .. })
+            }
+            WorkloadActionDialogState::Confirm(confirm) => {
+                !confirm.bulk_targets.is_empty()
+                    && confirm.dialog.spec.kind == kind
+                    && confirm.bulk_action == Some(action)
+            }
+        }
+    }
+
     pub fn open_scale(
         &mut self,
         cluster_name: impl Into<String>,

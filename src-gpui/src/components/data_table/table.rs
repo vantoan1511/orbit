@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -105,6 +105,7 @@ struct KitDataTableSync {
     selected_row_key: Option<String>,
     selection_enabled: bool,
     checked_row_keys: HashSet<String>,
+    pending_rows: HashMap<String, crate::state::PendingMutationKind>,
     sort: Option<SortState>,
     theme: OrbitTheme,
     on_sort: Option<SortCallback>,
@@ -169,6 +170,7 @@ impl RenderOnce for KitDataTableSync {
                 self.on_toggle_row_select,
                 self.on_toggle_select_all,
             );
+            delegate.pending_rows = self.pending_rows;
             delegate.on_sort = bridged_sort;
             delegate.on_row_click = self.on_row_click;
             delegate.on_row_context_menu = self.on_row_context_menu;
@@ -307,6 +309,7 @@ where
                     selected_row_key: state.selected_row_key.clone(),
                     selection_enabled: state.selection_enabled,
                     checked_row_keys: state.checked_row_keys.clone(),
+                    pending_rows: state.pending_rows.clone(),
                     sort: state.sort.clone(),
                     theme: theme.clone(),
                     on_sort: callbacks.on_sort.clone(),
@@ -326,6 +329,7 @@ where
                 let on_toggle_row_select = callbacks.on_toggle_row_select.clone();
                 let selection_enabled = state.selection_enabled;
                 let checked_row_keys = state.checked_row_keys.clone();
+                let pending_rows = state.pending_rows.clone();
                 let hover_actions = resolve_row_hover_actions(
                     on_row_quick_yaml.is_some(),
                     on_row_context_menu.is_some(),
@@ -355,6 +359,8 @@ where
                         for local_idx in range {
                             let row_idx = row_offset + local_idx;
                             let key = (row_key_fn)(row_idx);
+                            let pending_action = pending_rows.get(&key).copied();
+                            let dims_row = pending_action.is_some_and(|kind| kind.dims_row());
                             let is_selected = selected_key.as_deref() == Some(key.as_str());
                             let key_shared = SharedString::from(key);
                             let row_group =
@@ -371,6 +377,7 @@ where
                                 .border_b_1()
                                 .border_color(border_subtle)
                                 .cursor_pointer()
+                                .when(dims_row, |el| el.opacity(0.55))
                                 .when(is_selected, |el| el.bg(selected_bg))
                                 .hover(move |style| {
                                     style.bg(if is_selected { selected_bg } else { hover_bg })
@@ -450,8 +457,13 @@ where
                                 );
                             }
 
-                            for col in cols.iter() {
-                                let cell_content = (render_cell_fn)(row_idx, col, &theme_snapshot);
+                            for (col_idx, col) in cols.iter().enumerate() {
+                                let raw_content = (render_cell_fn)(row_idx, col, &theme_snapshot);
+                                let cell_content = if col_idx == 0 && pending_action.is_some() {
+                                    render_pending_cell_content(raw_content, &theme_snapshot)
+                                } else {
+                                    raw_content
+                                };
                                 row_el = row_el.child(render_table_cell(
                                     col,
                                     &theme_snapshot,

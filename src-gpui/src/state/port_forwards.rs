@@ -141,6 +141,7 @@ impl PortForwardsState {
         self.search_focused = false;
         self.error_message = None;
         self.table.selected_row_key = None;
+        self.table.clear_all_pending_rows();
         self.table.loading = false;
         self.table.refreshing = false;
     }
@@ -160,6 +161,7 @@ impl PortForwardsState {
         self.search_focused = false;
         self.error_message = None;
         self.table.selected_row_key = None;
+        self.table.clear_all_pending_rows();
         self.table.loading = false;
         self.table.refreshing = false;
     }

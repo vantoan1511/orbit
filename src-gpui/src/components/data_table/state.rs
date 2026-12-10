@@ -111,6 +111,7 @@ pub struct DataTableState {
     pub selected_row_key: Option<String>,
     pub selection_enabled: bool,
     pub checked_row_keys: HashSet<String>,
+    pub pending_rows: HashMap<String, crate::state::PendingMutationKind>,
     pub scroll_handle: UniformListScrollHandle,
     pub loading: bool,
     pub refreshing: bool,
@@ -136,6 +137,7 @@ impl DataTableState {
             selected_row_key: None,
             selection_enabled: true,
             checked_row_keys: HashSet::new(),
+            pending_rows: HashMap::new(),
             scroll_handle: UniformListScrollHandle::new(),
             loading: false,
             refreshing: false,
@@ -195,6 +197,26 @@ impl DataTableState {
 
     pub fn clear_checked_rows(&mut self) {
         self.checked_row_keys.clear();
+    }
+
+    pub fn set_row_pending(
+        &mut self,
+        row_key: impl Into<String>,
+        kind: crate::state::PendingMutationKind,
+    ) {
+        self.pending_rows.insert(row_key.into(), kind);
+    }
+
+    pub fn clear_row_pending(&mut self, row_key: &str) {
+        self.pending_rows.remove(row_key);
+    }
+
+    pub fn clear_all_pending_rows(&mut self) {
+        self.pending_rows.clear();
+    }
+
+    pub fn pending_row_action(&self, row_key: &str) -> Option<crate::state::PendingMutationKind> {
+        self.pending_rows.get(row_key).copied()
     }
 
     /// Retains only checked keys that exist in `valid_row_keys`.

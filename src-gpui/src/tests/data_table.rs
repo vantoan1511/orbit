@@ -1236,3 +1236,65 @@ fn test_should_show_bulk_actions_toolbar_predicate() {
     state.selection_enabled = false;
     assert!(!should_show_bulk_actions_toolbar(&state, true));
 }
+
+#[test]
+fn test_data_table_pending_rows_lifecycle_and_delegate_sync() {
+    use crate::state::PendingMutationKind;
+
+    assert!(PendingMutationKind::Delete.dims_row());
+    assert!(!PendingMutationKind::Scale.dims_row());
+    assert!(!PendingMutationKind::UpdateImage.dims_row());
+    assert!(!PendingMutationKind::Restart.dims_row());
+    assert!(!PendingMutationKind::TriggerCronJob.dims_row());
+
+    let mut state = DataTableState::new();
+    assert_eq!(state.pending_row_action("default/web"), None);
+
+    state.set_row_pending("default/web", PendingMutationKind::Scale);
+    state.set_row_pending("default/api", PendingMutationKind::Delete);
+    assert_eq!(
+        state.pending_row_action("default/web"),
+        Some(PendingMutationKind::Scale)
+    );
+    assert_eq!(
+        state.pending_row_action("default/api"),
+        Some(PendingMutationKind::Delete)
+    );
+
+    let cols = vec![TableColumn::new("name", "Name").fixed_width(px(160.0))];
+    let theme = OrbitTheme::resolve(
+        crate::theme::ThemeMode::Dark,
+        crate::theme::UiStyle::Flat,
+        crate::theme::AccentColor::Blue,
+        crate::theme::SemanticColorsPreference::default(),
+        gpui::WindowAppearance::Dark,
+    );
+    let delegate = OrbitTableDelegate::new(
+        cols,
+        2,
+        0,
+        Rc::new(|i| if i == 0 { "default/web" } else { "default/api" }.to_string()),
+        Rc::new(|_, _, _| div().into_any_element()),
+        &state,
+        theme,
+    );
+    assert_eq!(
+        delegate.pending_action_at(0),
+        Some(PendingMutationKind::Scale)
+    );
+    assert_eq!(
+        delegate.pending_action_at(1),
+        Some(PendingMutationKind::Delete)
+    );
+    assert_eq!(delegate.pending_action_at(2), None);
+
+    state.clear_row_pending("default/web");
+    assert_eq!(state.pending_row_action("default/web"), None);
+    assert_eq!(
+        state.pending_row_action("default/api"),
+        Some(PendingMutationKind::Delete)
+    );
+
+    state.clear_all_pending_rows();
+    assert_eq!(state.pending_row_action("default/api"), None);
+}

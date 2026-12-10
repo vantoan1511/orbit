@@ -227,6 +227,8 @@ impl OrbitShell {
         self.table_preferences
             .tables
             .insert(table_id.to_string(), config.clone());
+        self.optimistic_settings
+            .begin_target(crate::state::SettingsSaveTarget::TableConfig);
         self.dispatch_command(ClusterBridgeCommand::SaveTableConfig {
             table_id: table_id.to_string(),
             config,
@@ -246,6 +248,8 @@ impl OrbitShell {
             .entry(cluster_id.clone())
             .or_default()
             .insert(table_id.to_string(), filters.clone());
+        self.optimistic_settings
+            .begin_target(crate::state::SettingsSaveTarget::ClusterTableFilters);
         self.dispatch_command(ClusterBridgeCommand::SaveClusterTableFilters {
             cluster_id,
             table_id: table_id.to_string(),
