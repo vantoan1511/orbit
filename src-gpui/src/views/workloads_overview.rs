@@ -6,7 +6,10 @@ use orbit_core::kubernetes::workloads_overview::{
     WorkloadControllerKind, WorkloadHealthCounts, WorkloadsOverviewSnapshot,
 };
 
-use crate::components::{SemanticStatus, StatusBadgeVariant, render_status_badge};
+use crate::components::{
+    ChartBarDatum, ChartSliceDatum, SemanticStatus, StatusBadgeVariant, render_bar_chart_card,
+    render_donut_chart_card, render_status_badge,
+};
 use crate::icons::render_icon;
 use crate::navigation::WorkspaceView;
 use crate::state::{NamespaceFilterState, WorkloadsOverviewLoadStatus, WorkloadsOverviewState};
@@ -552,6 +555,46 @@ fn render_workload_card(
     card_el.into_any_element()
 }
 
+pub fn workloads_health_chart_slices(
+    counts: WorkloadHealthCounts,
+    theme: &OrbitTheme,
+) -> Vec<ChartSliceDatum> {
+    vec![
+        ChartSliceDatum::new(
+            "Healthy",
+            counts.healthy as f32,
+            counts.healthy.to_string(),
+            theme.semantic.success.solid,
+        ),
+        ChartSliceDatum::new(
+            "Degraded",
+            counts.degraded as f32,
+            counts.degraded.to_string(),
+            theme.semantic.warning.solid,
+        ),
+        ChartSliceDatum::new(
+            "Failed",
+            counts.failed as f32,
+            counts.failed.to_string(),
+            theme.semantic.danger.solid,
+        ),
+    ]
+}
+
+pub fn workloads_controller_bar_data(cards: &[WorkloadSummaryCard]) -> Vec<ChartBarDatum> {
+    cards
+        .iter()
+        .map(|card| {
+            ChartBarDatum::new(
+                card.title,
+                card.counts.total as f64,
+                card.counts.total.to_string(),
+                card.kind_color,
+            )
+        })
+        .collect()
+}
+
 fn render_summary_grid(
     snapshot: &WorkloadsOverviewSnapshot,
     namespaces: &NamespaceFilterState,
@@ -559,9 +602,42 @@ fn render_summary_grid(
     on_navigate: NavigateCallback,
 ) -> AnyElement {
     let hover_bg = theme.surface.bg_hover;
-    let mut grid = div().flex().flex_wrap().gap_3();
+    let cards = workload_summary_cards(snapshot, namespaces, theme);
+    let aggregate = snapshot.aggregate_counts(
+        namespaces
+            .view_filter(WorkspaceView::WorkloadsOverview)
+            .active_selection(),
+    );
 
-    for card in workload_summary_cards(snapshot, namespaces, theme) {
+    let health_slices = workloads_health_chart_slices(aggregate, theme);
+    let controller_bars = workloads_controller_bar_data(&cards);
+    let total_subtitle = format!("{} total", aggregate.total);
+
+    let charts_row = div()
+        .flex()
+        .flex_wrap()
+        .gap_3()
+        .child(render_donut_chart_card(
+            "workloads-health-pie",
+            "Workload Health Distribution",
+            Some(total_subtitle.as_str()),
+            &health_slices,
+            None,
+            "No workload health data",
+            theme,
+        ))
+        .child(render_bar_chart_card(
+            "workloads-controller-bar",
+            "Workloads by Controller",
+            Some("Controller counts"),
+            &controller_bars,
+            false,
+            "No workloads found",
+            theme,
+        ));
+
+    let mut grid = div().flex().flex_wrap().gap_3();
+    for card in cards {
         grid = grid.child(render_workload_card(
             card,
             hover_bg,
@@ -570,7 +646,13 @@ fn render_summary_grid(
         ));
     }
 
-    grid.into_any_element()
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(charts_row)
+        .child(grid)
+        .into_any_element()
 }
 
 #[cfg(test)]

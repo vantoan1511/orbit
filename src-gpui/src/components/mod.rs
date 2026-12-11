@@ -6,6 +6,7 @@ pub mod confirm_dialog;
 pub mod context_menu;
 pub mod data_table;
 pub mod inline_edit;
+pub mod overview_charts;
 pub mod port_forward_modal;
 pub mod resource_drawer;
 pub mod resource_kind;
@@ -63,6 +64,10 @@ pub use inline_edit::{
     InlineEditCommit, InlineEditField, InlineEditState, InlineEditTarget, InlineEditViewProps,
     render_editable_images_cell, render_editable_replicas_cell, validate_inline_image,
     validate_inline_replicas,
+};
+pub use overview_charts::{
+    ChartBarDatum, ChartSliceDatum, filter_positive_slices, has_plottable_bar_values,
+    render_bar_chart_card, render_donut_chart_card, sanitize_bar_data,
 };
 pub use port_forward_modal::{
     PORT_FORWARD_KINDS, PortForwardInputs, PortForwardModalCallbacks, PortForwardModalField,

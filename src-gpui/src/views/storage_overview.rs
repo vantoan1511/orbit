@@ -3,10 +3,13 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, FontWeight, Rgba, SharedString, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::storage_overview::{
-    StorageOverviewSnapshot, format_storage_gib,
+    StorageCapacitySummary, StorageClassCapacityEntry, StorageOverviewSnapshot, format_storage_gib,
 };
 
-use crate::components::{SemanticStatus, StatusBadgeVariant, render_status_badge};
+use crate::components::{
+    ChartBarDatum, ChartSliceDatum, SemanticStatus, StatusBadgeVariant, render_bar_chart_card,
+    render_donut_chart_card, render_status_badge,
+};
 use crate::icons::render_icon;
 use crate::navigation::WorkspaceView;
 use crate::state::{NamespaceFilterState, StorageOverviewLoadStatus, StorageOverviewState};
@@ -398,6 +401,55 @@ fn render_summary_toolbar(
         .into_any_element()
 }
 
+pub fn storage_capacity_chart_slices(
+    cap: &StorageCapacitySummary,
+    theme: &OrbitTheme,
+) -> Vec<ChartSliceDatum> {
+    vec![
+        ChartSliceDatum::new(
+            "Bound",
+            cap.bound_gib as f32,
+            format_storage_gib(cap.bound_gib),
+            theme.semantic.success.solid,
+        ),
+        ChartSliceDatum::new(
+            "Available",
+            cap.available_gib as f32,
+            format_storage_gib(cap.available_gib),
+            theme.semantic.info.solid,
+        ),
+        ChartSliceDatum::new(
+            "Released",
+            cap.released_gib as f32,
+            format_storage_gib(cap.released_gib),
+            theme.semantic.warning.solid,
+        ),
+        ChartSliceDatum::new(
+            "Failed",
+            cap.failed_gib as f32,
+            format_storage_gib(cap.failed_gib),
+            theme.semantic.danger.solid,
+        ),
+    ]
+}
+
+pub fn storage_class_bar_data(
+    entries: &[StorageClassCapacityEntry],
+    theme: &OrbitTheme,
+) -> Vec<ChartBarDatum> {
+    entries
+        .iter()
+        .map(|entry| {
+            ChartBarDatum::new(
+                entry.name.clone(),
+                entry.total_gib,
+                format_storage_gib(entry.total_gib),
+                theme.accent.accent,
+            )
+        })
+        .collect()
+}
+
 fn render_summary_body(
     snapshot: &StorageOverviewSnapshot,
     namespaces: &NamespaceFilterState,
@@ -406,6 +458,7 @@ fn render_summary_body(
 ) -> AnyElement {
     let cards = storage_resource_cards(snapshot, namespaces);
     let breakdown = snapshot.storage_class_capacity_breakdown();
+    let capacity = snapshot.capacity_summary();
 
     let resource_cards_grid = div()
         .w_full()
@@ -416,6 +469,34 @@ fn render_summary_body(
             render_storage_resource_card(idx, &card, theme, on_navigate.clone())
         }));
 
+    let capacity_slices = storage_capacity_chart_slices(&capacity, theme);
+    let class_bars = storage_class_bar_data(&breakdown, theme);
+    let total_cap_label = format!("{} total", format_storage_gib(capacity.total_gib));
+
+    let charts_row = div()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .gap_4()
+        .child(render_donut_chart_card(
+            "storage-capacity-pie",
+            "PV Capacity Allocation",
+            Some(total_cap_label.as_str()),
+            &capacity_slices,
+            None,
+            "No PV capacity allocated",
+            theme,
+        ))
+        .child(render_bar_chart_card(
+            "storage-class-capacity-bar",
+            "StorageClass Capacity (GiB)",
+            Some("Provisioned capacity"),
+            &class_bars,
+            true,
+            "No StorageClass capacity data",
+            theme,
+        ));
+
     let breakdown_panel = render_storage_class_breakdown(&breakdown, theme);
 
     div()
@@ -424,6 +505,7 @@ fn render_summary_body(
         .flex_col()
         .gap_4()
         .child(resource_cards_grid)
+        .child(charts_row)
         .child(breakdown_panel)
         .into_any_element()
 }
