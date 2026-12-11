@@ -1,0 +1,314 @@
+use std::time::Duration;
+
+use crate::releases::{
+    ORBIT_GITHUB_REPO, UpdateBridgeDecision, evaluate_bridge_policy, prepend_bridge_notice,
+};
+
+use super::types::{
+    GithubReleaseAsset, GithubReleaseItem, Platform, UpdateArtifactKind, UpdateCandidate,
+    UpdaterError,
+};
+
+const GITHUB_API_BASE_URL: &str = "https://api.github.com";
+const RELEASE_CHECK_TIMEOUT_SECS: u64 = 5;
+const USER_AGENT: &str = "orbit-engine";
+
+fn is_ignored_auxiliary_asset(name: &str) -> bool {
+    name.ends_with(".sha256")
+        || name.ends_with(".sig")
+        || name.ends_with(".zip")
+        || name.ends_with(".msi")
+}
+
+fn find_legacy_windows_installer(assets: &[GithubReleaseAsset]) -> Option<&GithubReleaseAsset> {
+    assets.iter().find(|asset| {
+        let name = asset.name.as_str();
+        (name.ends_with("_setup.exe") || (name.starts_with("Orbit_") && name.ends_with(".exe")))
+            && !is_ignored_auxiliary_asset(name)
+    })
+}
+
+/// Selects the best release asset for `platform` and `target_version`.
+pub fn select_platform_asset<'a>(
+    assets: &'a [GithubReleaseAsset],
+    platform: Platform,
+    target_version: &semver::Version,
+) -> Option<(&'a GithubReleaseAsset, UpdateArtifactKind)> {
+    match platform {
+        Platform::WindowsX64 => {
+            if target_version.major >= 1 {
+                if let Some(native_installer) = assets.iter().find(|asset| {
+                    asset.name.starts_with("orbit-native-")
+                        && asset.name.ends_with(".exe")
+                        && !is_ignored_auxiliary_asset(&asset.name)
+                }) {
+                    return Some((native_installer, UpdateArtifactKind::Installer));
+                }
+                if let Some(standalone_bin) = assets.iter().find(|asset| {
+                    asset.name.starts_with("orbit-")
+                        && asset.name.ends_with("-windows-x64.exe")
+                        && !asset.name.contains("setup")
+                        && !is_ignored_auxiliary_asset(&asset.name)
+                }) {
+                    return Some((standalone_bin, UpdateArtifactKind::Binary));
+                }
+            }
+            find_legacy_windows_installer(assets)
+                .map(|asset| (asset, UpdateArtifactKind::Installer))
+        }
+        Platform::MacosArm64 => assets
+            .iter()
+            .find(|asset| {
+                asset.name.starts_with("orbit-")
+                    && asset.name.ends_with("-macos-arm64")
+                    && !is_ignored_auxiliary_asset(&asset.name)
+            })
+            .map(|asset| (asset, UpdateArtifactKind::Binary)),
+        Platform::MacosX64 => assets
+            .iter()
+            .find(|asset| {
+                asset.name.starts_with("orbit-")
+                    && asset.name.ends_with("-macos-x64")
+                    && !is_ignored_auxiliary_asset(&asset.name)
+            })
+            .map(|asset| (asset, UpdateArtifactKind::Binary)),
+        Platform::LinuxX64 => assets
+            .iter()
+            .find(|asset| {
+                asset.name.starts_with("orbit-")
+                    && asset.name.ends_with("-linux-x64")
+                    && !is_ignored_auxiliary_asset(&asset.name)
+            })
+            .map(|asset| (asset, UpdateArtifactKind::Binary)),
+    }
+}
+
+/// Finds a checksum asset for `asset_name`, preferring `<asset_name>.sha256` over
+/// `SHA256SUMS.txt` or `checksums.txt`.
+pub fn find_checksum_asset<'a>(
+    assets: &'a [GithubReleaseAsset],
+    asset_name: &str,
+) -> Option<&'a GithubReleaseAsset> {
+    let per_asset = format!("{asset_name}.sha256");
+    if let Some(exact) = assets.iter().find(|asset| asset.name == per_asset) {
+        return Some(exact);
+    }
+    assets
+        .iter()
+        .find(|asset| asset.name == "SHA256SUMS.txt" || asset.name == "checksums.txt")
+}
+
+/// Evaluates a single GitHub release against `current_version` and `platform`.
+/// Returns `(UpdateCandidate, has_update)` or `None` if draft/prerelease, invalid semver,
+/// blocked by the mandatory `v0.20.9` bridge policy, or missing a matching platform asset.
+pub fn evaluate_github_release(
+    release: &GithubReleaseItem,
+    current_version: &str,
+    platform: Platform,
+) -> Option<(UpdateCandidate, bool)> {
+    if release.draft || release.prerelease {
+        return None;
+    }
+
+    let tag = release.tag_name.as_deref()?.trim();
+    let target_sem = semver::Version::parse(tag.trim_start_matches('v')).ok()?;
+    let current_sem = semver::Version::parse(current_version.trim_start_matches('v')).ok()?;
+
+    if matches!(
+        evaluate_bridge_policy(current_version, tag),
+        Some(UpdateBridgeDecision::RequireBridge { .. })
+    ) {
+        return None;
+    }
+
+    let (asset, artifact_kind) = select_platform_asset(&release.assets, platform, &target_sem)?;
+    let checksum_url = find_checksum_asset(&release.assets, &asset.name)
+        .map(|checksum| checksum.browser_download_url.clone());
+
+    let has_update = target_sem > current_sem;
+    let candidate = UpdateCandidate {
+        version: target_sem.to_string(),
+        tag_name: tag.to_string(),
+        asset_name: asset.name.clone(),
+        download_url: asset.browser_download_url.clone(),
+        checksum_url,
+        expected_size: asset.size,
+        artifact_kind,
+        release_notes: release.body.clone(),
+    };
+
+    Some((candidate, has_update))
+}
+
+/// Aggregates release notes for all versions strictly greater than `current_version`
+/// and up to `target_version`, sorted in descending semver order.
+pub fn aggregate_release_notes(
+    releases: &[GithubReleaseItem],
+    target_version: &str,
+    current_version: &str,
+) -> Option<String> {
+    let target_sem = semver::Version::parse(target_version.trim_start_matches('v')).ok()?;
+    let current_sem = semver::Version::parse(current_version.trim_start_matches('v')).ok()?;
+
+    let mut matching_releases: Vec<(semver::Version, &str, &Option<String>)> = releases
+        .iter()
+        .filter_map(|release| {
+            let tag = release.tag_name.as_deref()?;
+            let release_sem = semver::Version::parse(tag.trim_start_matches('v')).ok()?;
+            if release_sem > current_sem && release_sem <= target_sem {
+                Some((release_sem, tag, &release.body))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    if matching_releases.is_empty() {
+        return None;
+    }
+
+    matching_releases.sort_by(|a, b| b.0.cmp(&a.0));
+
+    let mut combined_notes = String::new();
+    for (_, tag, body) in matching_releases {
+        let body_text = body
+            .as_deref()
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+            .unwrap_or("_No release notes provided._");
+
+        if !combined_notes.is_empty() {
+            combined_notes.push_str("\n\n");
+        }
+        combined_notes.push_str(&format!("## Release {tag}\n\n{body_text}"));
+    }
+
+    Some(combined_notes)
+}
+
+async fn fetch_release_item_by_url(
+    client: &reqwest::Client,
+    url: &str,
+) -> Option<GithubReleaseItem> {
+    let resp = match client
+        .get(url)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(err) => {
+            tracing::warn!(error = %err, url = %url, "Failed to connect to GitHub releases API");
+            return None;
+        }
+    };
+
+    let status = resp.status();
+    if status == reqwest::StatusCode::FORBIDDEN
+        || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+    {
+        tracing::warn!(status = %status, url = %url, "GitHub releases API rate limited; skipping update check");
+        return None;
+    }
+    if !status.is_success() {
+        tracing::warn!(status = %status, url = %url, "GitHub releases API returned non-success status");
+        return None;
+    }
+
+    match resp.json::<GithubReleaseItem>().await {
+        Ok(item) => Some(item),
+        Err(err) => {
+            tracing::warn!(error = %err, url = %url, "Failed to parse GitHub release JSON");
+            None
+        }
+    }
+}
+
+async fn fetch_aggregated_release_notes(
+    client: &reqwest::Client,
+    api_base_url: &str,
+    target_version: &str,
+    current_version: &str,
+) -> Option<String> {
+    let list_url = format!(
+        "{}/repos/{}/releases?per_page=100",
+        api_base_url.trim_end_matches('/'),
+        ORBIT_GITHUB_REPO
+    );
+    let resp = client
+        .get(&list_url)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let releases = resp.json::<Vec<GithubReleaseItem>>().await.ok()?;
+    aggregate_release_notes(&releases, target_version, current_version)
+}
+
+/// Checks for an update against `api_base_url` (injectable for tests), enforcing the
+/// mandatory `v0.20.9` bridge policy and gracefully returning `Ok(None)` on rate limits or network errors.
+pub async fn check_for_update_with_base_url(
+    current_version: &str,
+    platform: Platform,
+    api_base_url: &str,
+) -> Result<Option<(UpdateCandidate, bool)>, UpdaterError> {
+    let client = reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(Duration::from_secs(RELEASE_CHECK_TIMEOUT_SECS))
+        .build()
+        .map_err(|err| UpdaterError::Http(err.to_string()))?;
+
+    let base = api_base_url.trim_end_matches('/');
+    let latest_url = format!("{base}/repos/{ORBIT_GITHUB_REPO}/releases/latest");
+    let Some(latest_release) = fetch_release_item_by_url(&client, &latest_url).await else {
+        return Ok(None);
+    };
+
+    let decision = latest_release
+        .tag_name
+        .as_deref()
+        .and_then(|tag| evaluate_bridge_policy(current_version, tag));
+
+    let (release, is_bridge_redirect) = match decision {
+        Some(UpdateBridgeDecision::RequireBridge { bridge_tag }) => {
+            let bridge_url = format!("{base}/repos/{ORBIT_GITHUB_REPO}/releases/tags/{bridge_tag}");
+            let Some(bridge_release) = fetch_release_item_by_url(&client, &bridge_url).await else {
+                return Ok(None);
+            };
+            (bridge_release, true)
+        }
+        _ => (latest_release, false),
+    };
+
+    let Some((mut candidate, has_update)) =
+        evaluate_github_release(&release, current_version, platform)
+    else {
+        return Ok(None);
+    };
+
+    if has_update
+        && let Some(notes) =
+            fetch_aggregated_release_notes(&client, base, &candidate.version, current_version).await
+    {
+        candidate.release_notes = Some(notes);
+    }
+
+    if is_bridge_redirect && has_update {
+        candidate.release_notes = Some(prepend_bridge_notice(candidate.release_notes.take()));
+    }
+
+    Ok(Some((candidate, has_update)))
+}
+
+/// Checks GitHub Releases API for an Orbit update matching the current OS/architecture.
+pub async fn check_for_update(
+    current_version: &str,
+) -> Result<Option<(UpdateCandidate, bool)>, UpdaterError> {
+    let Some(platform) = Platform::current() else {
+        return Ok(None);
+    };
+    check_for_update_with_base_url(current_version, platform, GITHUB_API_BASE_URL).await
+}

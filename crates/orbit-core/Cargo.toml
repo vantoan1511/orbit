@@ -18,12 +18,17 @@ k8s-openapi.workspace = true
 kube = { workspace = true, default-features = true, features = ["runtime", "derive", "client", "ws"] }
 portable-pty.workspace = true
 reqwest = { version = "0.13.4", default-features = false, features = ["native-tls", "json"] }
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
-tokio = { workspace = true, features = ["rt", "process", "io-util"] }
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt", "process", "io-util", "fs"] }
 tracing.workspace = true
 uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["net", "io-util", "macros", "rt-multi-thread", "time"] }

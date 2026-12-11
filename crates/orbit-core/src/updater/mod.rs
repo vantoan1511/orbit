@@ -1,0 +1,28 @@
+pub mod apply;
+pub mod checksum;
+pub mod discovery;
+pub mod download;
+pub mod launcher;
+pub mod types;
+
+pub use apply::{apply_binary_update, apply_update, cleanup_stale_update_artifacts};
+pub use checksum::{compute_file_sha256, parse_sha256_for_asset};
+pub use discovery::{
+    aggregate_release_notes, check_for_update, check_for_update_with_base_url,
+    evaluate_github_release, find_checksum_asset, select_platform_asset,
+};
+pub use download::{download_and_verify, resolve_staging_paths};
+pub use launcher::{
+    ELEVATION_DENIED_CODES, ERROR_ACCESS_DENIED, ERROR_CANCELLED, InstallerLauncher,
+    ShellInstallerLauncher, UNKNOWN_SHELL_FAILURE_DETAIL, classify_launch_error,
+};
+pub use types::{
+    ApplyOutcome, DownloadProgress, GithubReleaseAsset, GithubReleaseItem, InstallerLaunchError,
+    Platform, StagedUpdate, TRUSTED_DOWNLOAD_PREFIX, UpdateArtifactKind, UpdateCandidate,
+    UpdaterError, VerificationMode, extract_release_tag_from_url, is_trusted_update_url,
+    validate_update_request, validate_update_target,
+};
+
+#[cfg(test)]
+#[path = "../tests/updater.rs"]
+mod tests;

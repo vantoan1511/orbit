@@ -34,8 +34,8 @@ When migrating from one desktop app runtime (e.g. Neutralino → Tauri) while ma
    - Validates stream completion, flushes, and renames to `.exe`.
    - Spawns the installer via `ShellInstallerLauncher` using Win32 `ShellExecuteExW` (`open` verb).
    - **Critical Safety Guard**: `OrbitEvent::UpdateReady` is emitted strictly after the launcher returns `Ok(())`, and Orbit **only exits** (`std::process::exit(0)`) after a successful launch. If the user declines the Windows UAC elevation prompt or launch fails, Orbit stays running, emits `OrbitEvent::UpdateInstallFailed`, and resets the download state.
-3. **Zero Zip Maintenance for Future Releases**:
-   - `update-manifest.json` remains permanently pinned at `0.14.8`.
+3. **Zero Zip Maintenance & Manifest Retirement (Issue #379)**:
+   - `update-manifest.json` has been **retired and deleted** in #379, replaced by the native Rust updater engine in `crates/orbit-core/src/updater/` (supporting both binary self-update with transactional rollback and installer launch, plus SHA-256 checksum verification).
    - The legacy `Package Update Zip` and `Update Manifest` steps have been retired from `.github/workflows/release.yml`, and `dist/*.zip` has been removed from release uploads.
    - Future releases (including `v1.0.0+`) do not package or upload `orbit-update.zip`.
 
