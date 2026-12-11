@@ -875,7 +875,6 @@ pub enum ClusterBridgeEvent {
         generation: u64,
         payload: ResourceWatchPayload,
     },
-    AppUpdateAvailable(orbit_core::releases::ReleaseUpdateInfo),
     AppUpdateReady(orbit_core::updater::StagedUpdate),
     AppUpdateApplied,
     AppUpdateApplyFailed {

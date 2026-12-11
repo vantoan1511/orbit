@@ -205,12 +205,7 @@ impl OrbitShell {
 
                             shell.apply_settings_bridge_event(&event);
                             match &event {
-                                ClusterBridgeEvent::AppUpdateAvailable(info) => {
-                                    shell.app_update.set_available(info.clone());
-                                    shell.banners.apply_update_available(info);
-                                }
                                 ClusterBridgeEvent::AppUpdateReady(staged) => {
-                                    shell.banners.apply_update_ready(staged);
                                     shell.app_update.set_staged(staged.clone());
                                 }
                                 ClusterBridgeEvent::AppUpdateApplied => cx.quit(),
@@ -218,8 +213,7 @@ impl OrbitShell {
                                     binary_replaced,
                                     ..
                                 } => {
-                                    let restore = shell.app_update.apply_failed(*binary_replaced);
-                                    shell.banners.apply_update_failed(restore.as_ref());
+                                    shell.app_update.apply_failed(*binary_replaced);
                                 }
                                 ClusterBridgeEvent::ContextsLoaded {
                                     kubeconfig_error: Some(err),

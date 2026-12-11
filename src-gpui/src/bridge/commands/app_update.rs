@@ -1,4 +1,3 @@
-use orbit_core::releases::{ORBIT_GITHUB_REPO, ReleaseUpdateInfo};
 use orbit_core::updater::{
     ApplyOutcome, ShellInstallerLauncher, StagedUpdate, UpdateCandidate, UpdaterError,
     apply_update, check_for_update, default_staging_dir, download_and_verify, relaunch,
@@ -6,18 +5,6 @@ use orbit_core::updater::{
 use tokio::sync::mpsc;
 
 use crate::state::ClusterBridgeEvent;
-
-fn release_info_from_candidate(candidate: &UpdateCandidate) -> ReleaseUpdateInfo {
-    ReleaseUpdateInfo {
-        version: candidate.version.clone(),
-        tag_name: candidate.tag_name.clone(),
-        html_url: format!(
-            "https://github.com/{ORBIT_GITHUB_REPO}/releases/tag/{}",
-            candidate.tag_name
-        ),
-        title: None,
-    }
-}
 
 async fn download_candidate(candidate: &UpdateCandidate) -> Result<StagedUpdate, UpdaterError> {
     let staging_dir = default_staging_dir()?;
@@ -42,8 +29,8 @@ fn apply_and_relaunch(staged: &StagedUpdate) -> Result<(), (UpdaterError, bool)>
     }
 }
 
-/// Checks for a newer release once, notifies the UI, and silently stages the artifact in the
-/// background. Download failures are logged and the "Update available" banner stays.
+/// Silently checks for a newer release and stages the artifact in the background; only notifies
+/// the UI once the update is verified and ready to apply.
 pub(super) fn spawn_check_and_download(
     current_version: String,
     event_tx: mpsc::UnboundedSender<ClusterBridgeEvent>,
@@ -57,10 +44,6 @@ pub(super) fn spawn_check_and_download(
                 return;
             }
         };
-
-        let _ = event_tx.send(ClusterBridgeEvent::AppUpdateAvailable(
-            release_info_from_candidate(&candidate),
-        ));
 
         match download_candidate(&candidate).await {
             Ok(staged) => {

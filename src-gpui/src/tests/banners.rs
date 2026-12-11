@@ -1,5 +1,4 @@
 use gpui::component::alert::AlertVariant;
-use orbit_core::releases::ReleaseUpdateInfo;
 use orbit_core::updater::{StagedUpdate, UpdateArtifactKind, VerificationMode};
 
 use super::*;
@@ -36,16 +35,20 @@ fn test_session_dismissal_hides_banner_without_returning_persist_id() {
     assert!(state.visible_banners().is_empty());
 }
 
+fn persisted_banner(id: &str) -> WorkspaceBanner {
+    WorkspaceBanner {
+        id: id.to_string(),
+        variant: WorkspaceBannerVariant::Info,
+        message: "Notice".to_string(),
+        closable: true,
+        persistence: BannerPersistence::Persisted,
+    }
+}
+
 #[test]
 fn test_persisted_dismissal_hides_banner_and_returns_id_for_storage() {
     let mut state = WorkspaceBannerState::default();
-    let release = ReleaseUpdateInfo {
-        version: "0.21.0".to_string(),
-        tag_name: "v0.21.0".to_string(),
-        html_url: "https://github.com/vantoan1511/orbit/releases/tag/v0.21.0".to_string(),
-        title: Some("Orbit v0.21.0".to_string()),
-    };
-    let banner = app_update_banner(&release);
+    let banner = persisted_banner("notice-v0.21.0");
     let banner_id = banner.id.clone();
     state.upsert(banner);
     assert_eq!(state.visible_banners().len(), 1);
@@ -57,17 +60,11 @@ fn test_persisted_dismissal_hides_banner_and_returns_id_for_storage() {
 }
 
 #[test]
-fn test_hydrated_persisted_dismissals_suppress_reupserted_update_banner() {
-    let mut state = WorkspaceBannerState::from_persisted(["app-update-v0.21.0".to_string()]);
-    let release = ReleaseUpdateInfo {
-        version: "0.21.0".to_string(),
-        tag_name: "v0.21.0".to_string(),
-        html_url: "https://github.com/vantoan1511/orbit/releases/tag/v0.21.0".to_string(),
-        title: None,
-    };
-    state.upsert(app_update_banner(&release));
+fn test_hydrated_persisted_dismissals_suppress_reupserted_banner() {
+    let mut state = WorkspaceBannerState::from_persisted(["notice-v0.21.0".to_string()]);
+    state.upsert(persisted_banner("notice-v0.21.0"));
 
-    assert!(state.is_dismissed("app-update-v0.21.0"));
+    assert!(state.is_dismissed("notice-v0.21.0"));
     assert!(state.visible_banners().is_empty());
 }
 
@@ -101,7 +98,6 @@ fn test_build_workspace_banner_alert_uses_gpui_kit_alert_with_banner_and_close()
             message: format!("Banner message for {variant:?}"),
             closable: true,
             persistence: BannerPersistence::SessionOnly,
-            action: None,
         };
         let _alert = crate::OrbitShell::build_workspace_banner_alert(
             &banner,
@@ -115,7 +111,6 @@ fn test_build_workspace_banner_alert_uses_gpui_kit_alert_with_banner_and_close()
         message: "Sticky notice".to_string(),
         closable: false,
         persistence: BannerPersistence::SessionOnly,
-        action: None,
     };
     let _alert = crate::OrbitShell::build_workspace_banner_alert(&non_closable, None);
 }
@@ -132,96 +127,27 @@ fn staged_update(version: &str) -> StagedUpdate {
 }
 
 #[test]
-fn app_update_ready_banner_has_restart_action() {
-    let banner = app_update_ready_banner(&staged_update("0.21.0"));
-    assert_eq!(banner.id, "app-update-ready-v0.21.0");
-    assert!(banner.message.contains("0.21.0"));
-    assert_eq!(banner.action, Some(WorkspaceBannerAction::RestartToUpdate));
-    assert_eq!(banner.persistence, BannerPersistence::SessionOnly);
-    assert!(banner.closable);
-}
-
-#[test]
-fn ready_banner_replaces_available_banner() {
-    let mut state = WorkspaceBannerState::default();
-    let release = ReleaseUpdateInfo {
-        version: "0.21.0".to_string(),
-        tag_name: "v0.21.0".to_string(),
-        html_url: "https://github.com/vantoan1511/orbit/releases/tag/v0.21.0".to_string(),
-        title: None,
-    };
-    state.upsert(app_update_banner(&release));
-    state.apply_update_ready(&staged_update("0.21.0"));
-
-    let visible = state.visible_banners();
-    assert_eq!(visible.len(), 1);
-    assert_eq!(visible[0].id, "app-update-ready-v0.21.0");
-}
-
-#[test]
 fn restart_action_ignored_while_applying_or_when_nothing_staged() {
     let mut update = AppUpdateState::default();
+    assert!(update.staged_version().is_none());
     assert!(update.begin_apply().is_none());
 
-    let release = ReleaseUpdateInfo {
-        version: "0.21.0".to_string(),
-        tag_name: "v0.21.0".to_string(),
-        html_url: "https://github.com/vantoan1511/orbit/releases/tag/v0.21.0".to_string(),
-        title: None,
-    };
-    update.set_available(release.clone());
     update.set_staged(staged_update("0.21.0"));
+    assert_eq!(update.staged_version(), Some("0.21.0"));
     assert!(!update.is_applying());
     assert!(update.begin_apply().is_some());
     assert!(update.is_applying());
     assert!(update.begin_apply().is_none());
 
-    assert_eq!(update.apply_failed(false), Some(release));
+    update.apply_failed(false);
     assert!(!update.is_applying());
     assert!(update.begin_apply().is_some());
 
     // Post-swap relaunch failure consumes staged artifact so retry cannot run on a moved file.
-    assert_eq!(update.apply_failed(true), None);
+    update.apply_failed(true);
+    assert!(update.staged_version().is_none());
     assert!(!update.is_applying());
     assert!(update.begin_apply().is_none());
-}
-
-#[test]
-fn available_banner_ignored_once_ready_banner_is_present() {
-    let mut state = WorkspaceBannerState::default();
-    let release = ReleaseUpdateInfo {
-        version: "0.21.0".to_string(),
-        tag_name: "v0.21.0".to_string(),
-        html_url: "https://github.com/vantoan1511/orbit/releases/tag/v0.21.0".to_string(),
-        title: None,
-    };
-    state.apply_update_ready(&staged_update("0.21.0"));
-    state.apply_update_available(&release);
-
-    let visible = state.visible_banners();
-    assert_eq!(visible.len(), 1);
-    assert_eq!(visible[0].id, "app-update-ready-v0.21.0");
-}
-
-#[test]
-fn apply_update_failed_restores_available_or_clears_ready_banner() {
-    let mut state = WorkspaceBannerState::default();
-    let release = ReleaseUpdateInfo {
-        version: "0.21.0".to_string(),
-        tag_name: "v0.21.0".to_string(),
-        html_url: "https://github.com/vantoan1511/orbit/releases/tag/v0.21.0".to_string(),
-        title: None,
-    };
-    state.apply_update_ready(&staged_update("0.21.0"));
-    state.apply_update_failed(Some(&release));
-
-    let visible = state.visible_banners();
-    assert_eq!(visible.len(), 1);
-    assert_eq!(visible[0].id, "app-update-v0.21.0");
-
-    state.apply_update_ready(&staged_update("0.21.0"));
-    state.apply_update_failed(None);
-    assert!(state.visible_banners().is_empty());
 }
 
 #[test]
