@@ -967,6 +967,9 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::PortForwardsCleared { .. }
         | ClusterBridgeEvent::PortForwardFailed { .. }
         | ClusterBridgeEvent::AppUpdateAvailable(_)
+        | ClusterBridgeEvent::AppUpdateReady(_)
+        | ClusterBridgeEvent::AppUpdateApplied
+        | ClusterBridgeEvent::AppUpdateApplyFailed { .. }
         | ClusterBridgeEvent::TerminalStarted { .. }
         | ClusterBridgeEvent::TerminalOutput { .. }
         | ClusterBridgeEvent::TerminalClosed { .. }

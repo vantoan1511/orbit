@@ -307,6 +307,9 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::ResourceCreateFailed { .. }
             | ClusterBridgeEvent::ResourceWatchUpdated { .. }
             | ClusterBridgeEvent::AppUpdateAvailable(_)
+            | ClusterBridgeEvent::AppUpdateReady(_)
+            | ClusterBridgeEvent::AppUpdateApplied
+            | ClusterBridgeEvent::AppUpdateApplyFailed { .. }
             | ClusterBridgeEvent::TerminalStarted { .. }
             | ClusterBridgeEvent::TerminalOutput { .. }
             | ClusterBridgeEvent::TerminalClosed { .. }

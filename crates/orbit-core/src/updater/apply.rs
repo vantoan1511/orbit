@@ -1,6 +1,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use crate::config::OrbitConfig;
+
 use super::launcher::InstallerLauncher;
 use super::types::{ApplyOutcome, StagedUpdate, UpdateArtifactKind, UpdaterError};
 
@@ -133,6 +135,21 @@ pub fn apply_update(
             })
         }
     }
+}
+
+/// `<orbit config dir>/updates` — staging directory for downloaded update artifacts.
+pub fn default_staging_dir() -> Result<PathBuf, UpdaterError> {
+    OrbitConfig::config_dir()
+        .map(|dir| dir.join("updates"))
+        .ok_or_else(|| UpdaterError::Io("Orbit config directory is unavailable".to_string()))
+}
+
+/// Spawns `exe` detached with no arguments so Orbit can relaunch after a binary swap.
+pub fn relaunch(exe: &Path) -> Result<(), UpdaterError> {
+    std::process::Command::new(exe)
+        .spawn()
+        .map(drop)
+        .map_err(|err| UpdaterError::Io(format!("Failed to relaunch '{}': {err}", exe.display())))
 }
 
 /// Best-effort cleanup of `<target_exe>.old` and `<target_exe>.bak` left behind after

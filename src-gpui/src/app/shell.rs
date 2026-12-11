@@ -18,7 +18,7 @@ use crate::shell::dialog::ActiveShellDialog;
 use crate::state::{
     AddClusterModalState, ClusterBridgeCommand, ClusterBridgeEvent, ClusterSwitcherState,
     KUBECONFIG_ERROR_BANNER_ID, OptimisticSettingsState, SettingsSaveTarget, TerminalPanelState,
-    WorkspaceBannerState, WorkspaceResourcesState, WorkspaceTabsState, app_update_banner,
+    AppUpdateState, WorkspaceBannerState, WorkspaceResourcesState, WorkspaceTabsState, app_update_banner,
     kubeconfig_error_banner,
 };
 use crate::theme::{OrbitTheme, ThemeMode, sync_native_titlebar_appearance};
@@ -28,6 +28,7 @@ pub struct OrbitShell {
     pub(crate) sidebar: SidebarLayoutState,
     pub(crate) resources: WorkspaceResourcesState,
     pub(crate) banners: WorkspaceBannerState,
+    pub(crate) app_update: AppUpdateState,
     pub(crate) drawer: ResourceDrawerState,
     pub(crate) tabs: WorkspaceTabsState,
     pub(crate) docks: HashMap<String, crate::shell::dock::ClusterDockWorkspace>,
@@ -206,6 +207,14 @@ impl OrbitShell {
                             match &event {
                                 ClusterBridgeEvent::AppUpdateAvailable(info) => {
                                     shell.banners.upsert(app_update_banner(info));
+                                }
+                                ClusterBridgeEvent::AppUpdateReady(staged) => {
+                                    shell.banners.apply_update_ready(staged);
+                                    shell.app_update.set_staged(staged.clone());
+                                }
+                                ClusterBridgeEvent::AppUpdateApplied => cx.quit(),
+                                ClusterBridgeEvent::AppUpdateApplyFailed { .. } => {
+                                    shell.app_update.apply_failed();
                                 }
                                 ClusterBridgeEvent::ContextsLoaded {
                                     kubeconfig_error: Some(err),
@@ -730,6 +739,7 @@ impl OrbitShell {
             sidebar: SidebarLayoutState::new(),
             resources: WorkspaceResourcesState::from_config(config),
             banners: WorkspaceBannerState::from_persisted(config.dismissed_banners()),
+            app_update: AppUpdateState::default(),
             drawer: ResourceDrawerState::default(),
             tabs: WorkspaceTabsState::from_config(config),
             docks: HashMap::new(),

@@ -1,5 +1,6 @@
 use gpui::component::alert::AlertVariant;
 use orbit_core::releases::ReleaseUpdateInfo;
+use orbit_core::updater::{StagedUpdate, UpdateArtifactKind, VerificationMode};
 
 use super::*;
 
@@ -100,6 +101,7 @@ fn test_build_workspace_banner_alert_uses_gpui_kit_alert_with_banner_and_close()
             message: format!("Banner message for {variant:?}"),
             closable: true,
             persistence: BannerPersistence::SessionOnly,
+            action: None,
         };
         let _alert = crate::OrbitShell::build_workspace_banner_alert(
             &banner,
@@ -113,6 +115,61 @@ fn test_build_workspace_banner_alert_uses_gpui_kit_alert_with_banner_and_close()
         message: "Sticky notice".to_string(),
         closable: false,
         persistence: BannerPersistence::SessionOnly,
+        action: None,
     };
     let _alert = crate::OrbitShell::build_workspace_banner_alert(&non_closable, None);
+}
+
+fn staged_update(version: &str) -> StagedUpdate {
+    StagedUpdate {
+        version: version.to_string(),
+        asset_name: format!("orbit-{version}-windows-x64.exe"),
+        artifact_kind: UpdateArtifactKind::Binary,
+        staged_path: std::path::PathBuf::from("orbit.exe"),
+        sha256: "abc".to_string(),
+        verification_mode: VerificationMode::Sha256,
+    }
+}
+
+#[test]
+fn app_update_ready_banner_has_restart_action() {
+    let banner = app_update_ready_banner(&staged_update("0.21.0"));
+    assert_eq!(banner.id, "app-update-ready-v0.21.0");
+    assert!(banner.message.contains("0.21.0"));
+    assert_eq!(banner.action, Some(WorkspaceBannerAction::RestartToUpdate));
+    assert_eq!(banner.persistence, BannerPersistence::SessionOnly);
+    assert!(banner.closable);
+}
+
+#[test]
+fn ready_banner_replaces_available_banner() {
+    let mut state = WorkspaceBannerState::default();
+    let release = ReleaseUpdateInfo {
+        version: "0.21.0".to_string(),
+        tag_name: "v0.21.0".to_string(),
+        html_url: "https://github.com/vantoan1511/orbit/releases/tag/v0.21.0".to_string(),
+        title: None,
+    };
+    state.upsert(app_update_banner(&release));
+    state.apply_update_ready(&staged_update("0.21.0"));
+
+    let visible = state.visible_banners();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id, "app-update-ready-v0.21.0");
+}
+
+#[test]
+fn restart_action_ignored_while_applying_or_when_nothing_staged() {
+    let mut update = AppUpdateState::default();
+    assert!(update.begin_apply().is_none());
+
+    update.set_staged(staged_update("0.21.0"));
+    assert!(!update.is_applying());
+    assert!(update.begin_apply().is_some());
+    assert!(update.is_applying());
+    assert!(update.begin_apply().is_none());
+
+    update.apply_failed();
+    assert!(!update.is_applying());
+    assert!(update.begin_apply().is_some());
 }

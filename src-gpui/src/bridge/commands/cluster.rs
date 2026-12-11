@@ -5,6 +5,7 @@ use orbit_core::kubernetes::port_forward::stop_all_active_port_forwards;
 use tokio::sync::{RwLock, mpsc};
 
 use super::super::*;
+use super::app_update;
 use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent, SettingsSaveTarget};
 
 fn close_pod_terminals(
@@ -199,6 +200,7 @@ pub(super) async fn handle(
         }
         ClusterBridgeCommand::CheckAppUpdate { current_version } => {
             let tx = event_tx.clone();
+            let download_version = current_version.clone();
             tokio::spawn(async move {
                 if let Ok(Some(info)) =
                     orbit_core::releases::check_latest_release(&current_version).await
@@ -206,6 +208,10 @@ pub(super) async fn handle(
                     let _ = tx.send(ClusterBridgeEvent::AppUpdateAvailable(info));
                 }
             });
+            app_update::spawn_background_download(download_version, event_tx.clone());
+        }
+        ClusterBridgeCommand::ApplyStagedUpdate { staged } => {
+            app_update::spawn_apply(staged, event_tx.clone());
         }
         ClusterBridgeCommand::DismissBanner { banner_id } => {
             let mut guard = manager.write().await;

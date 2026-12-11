@@ -209,6 +209,9 @@ pub enum ClusterBridgeCommand {
     CheckAppUpdate {
         current_version: String,
     },
+    ApplyStagedUpdate {
+        staged: orbit_core::updater::StagedUpdate,
+    },
     DismissBanner {
         banner_id: String,
     },
@@ -873,6 +876,11 @@ pub enum ClusterBridgeEvent {
         payload: ResourceWatchPayload,
     },
     AppUpdateAvailable(orbit_core::releases::ReleaseUpdateInfo),
+    AppUpdateReady(orbit_core::updater::StagedUpdate),
+    AppUpdateApplied,
+    AppUpdateApplyFailed {
+        message: String,
+    },
     TerminalStarted {
         session_id: String,
         shell: String,
