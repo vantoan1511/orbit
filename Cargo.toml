@@ -1,7 +1,6 @@
 [workspace]
 members = [
     "crates/orbit-core",
-    "crates/orbit-ui",
     "src-tauri",
     "src-gpui"
 ]
@@ -15,7 +14,6 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 orbit-core = { path = "crates/orbit-core" }
-orbit-ui = { path = "crates/orbit-ui" }
 base64 = "0.22.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures-util = "0.3"
