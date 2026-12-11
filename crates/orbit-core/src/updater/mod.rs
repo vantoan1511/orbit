@@ -5,7 +5,10 @@ pub mod download;
 pub mod launcher;
 pub mod types;
 
-pub use apply::{apply_binary_update, apply_update, cleanup_stale_update_artifacts};
+pub use apply::{
+    apply_binary_update, apply_update, cleanup_stale_update_artifacts, default_staging_dir,
+    relaunch,
+};
 pub use checksum::{compute_file_sha256, parse_sha256_for_asset};
 pub use discovery::{
     aggregate_release_notes, check_for_update, check_for_update_with_base_url,

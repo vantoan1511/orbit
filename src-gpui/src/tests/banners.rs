@@ -1,5 +1,5 @@
 use gpui::component::alert::AlertVariant;
-use orbit_core::releases::ReleaseUpdateInfo;
+use orbit_core::updater::{StagedUpdate, UpdateArtifactKind, VerificationMode};
 
 use super::*;
 
@@ -35,16 +35,20 @@ fn test_session_dismissal_hides_banner_without_returning_persist_id() {
     assert!(state.visible_banners().is_empty());
 }
 
+fn persisted_banner(id: &str) -> WorkspaceBanner {
+    WorkspaceBanner {
+        id: id.to_string(),
+        variant: WorkspaceBannerVariant::Info,
+        message: "Notice".to_string(),
+        closable: true,
+        persistence: BannerPersistence::Persisted,
+    }
+}
+
 #[test]
 fn test_persisted_dismissal_hides_banner_and_returns_id_for_storage() {
     let mut state = WorkspaceBannerState::default();
-    let release = ReleaseUpdateInfo {
-        version: "0.21.0".to_string(),
-        tag_name: "v0.21.0".to_string(),
-        html_url: "https://github.com/vantoan1511/orbit/releases/tag/v0.21.0".to_string(),
-        title: Some("Orbit v0.21.0".to_string()),
-    };
-    let banner = app_update_banner(&release);
+    let banner = persisted_banner("notice-v0.21.0");
     let banner_id = banner.id.clone();
     state.upsert(banner);
     assert_eq!(state.visible_banners().len(), 1);
@@ -56,17 +60,11 @@ fn test_persisted_dismissal_hides_banner_and_returns_id_for_storage() {
 }
 
 #[test]
-fn test_hydrated_persisted_dismissals_suppress_reupserted_update_banner() {
-    let mut state = WorkspaceBannerState::from_persisted(["app-update-v0.21.0".to_string()]);
-    let release = ReleaseUpdateInfo {
-        version: "0.21.0".to_string(),
-        tag_name: "v0.21.0".to_string(),
-        html_url: "https://github.com/vantoan1511/orbit/releases/tag/v0.21.0".to_string(),
-        title: None,
-    };
-    state.upsert(app_update_banner(&release));
+fn test_hydrated_persisted_dismissals_suppress_reupserted_banner() {
+    let mut state = WorkspaceBannerState::from_persisted(["notice-v0.21.0".to_string()]);
+    state.upsert(persisted_banner("notice-v0.21.0"));
 
-    assert!(state.is_dismissed("app-update-v0.21.0"));
+    assert!(state.is_dismissed("notice-v0.21.0"));
     assert!(state.visible_banners().is_empty());
 }
 
@@ -115,4 +113,64 @@ fn test_build_workspace_banner_alert_uses_gpui_kit_alert_with_banner_and_close()
         persistence: BannerPersistence::SessionOnly,
     };
     let _alert = crate::OrbitShell::build_workspace_banner_alert(&non_closable, None);
+}
+
+fn staged_update(version: &str) -> StagedUpdate {
+    StagedUpdate {
+        version: version.to_string(),
+        asset_name: format!("orbit-{version}-windows-x64.exe"),
+        artifact_kind: UpdateArtifactKind::Binary,
+        staged_path: std::path::PathBuf::from("orbit.exe"),
+        sha256: "abc".to_string(),
+        verification_mode: VerificationMode::Sha256,
+    }
+}
+
+#[test]
+fn restart_action_ignored_while_applying_or_when_nothing_staged() {
+    let mut update = AppUpdateState::default();
+    assert!(update.staged_version().is_none());
+    assert!(update.begin_apply().is_none());
+
+    update.set_staged(staged_update("0.21.0"));
+    assert_eq!(update.staged_version(), Some("0.21.0"));
+    assert!(!update.is_applying());
+    assert!(update.begin_apply().is_some());
+    assert!(update.is_applying());
+    assert!(update.begin_apply().is_none());
+
+    update.apply_failed(false);
+    assert!(!update.is_applying());
+    assert!(update.begin_apply().is_some());
+
+    // Post-swap relaunch failure consumes staged artifact so retry cannot run on a moved file.
+    update.apply_failed(true);
+    assert!(update.staged_version().is_none());
+    assert!(!update.is_applying());
+    assert!(update.begin_apply().is_none());
+}
+
+#[test]
+fn app_update_apply_failed_event_maps_to_notification() {
+    let pre_swap = crate::state::ClusterBridgeEvent::AppUpdateApplyFailed {
+        message: "access denied".to_string(),
+        binary_replaced: false,
+    };
+    let (severity, title, msg) = crate::shell::coordinator::notification_from_bridge_event(&pre_swap)
+        .expect("pre-swap failure produces notification");
+    assert_eq!(severity, crate::components::NotificationSeverity::Error);
+    assert_eq!(title, "Update Failed");
+    assert_eq!(msg, "access denied");
+
+    let post_swap = crate::state::ClusterBridgeEvent::AppUpdateApplyFailed {
+        message: "spawn failed".to_string(),
+        binary_replaced: true,
+    };
+    let (severity, title, msg) =
+        crate::shell::coordinator::notification_from_bridge_event(&post_swap)
+            .expect("post-swap relaunch failure produces notification");
+    assert_eq!(severity, crate::components::NotificationSeverity::Warning);
+    assert_eq!(title, "Restart Required");
+    assert!(msg.contains("spawn failed"));
+    assert!(msg.contains("restart Orbit manually"));
 }

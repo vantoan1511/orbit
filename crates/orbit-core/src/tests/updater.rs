@@ -575,3 +575,19 @@ fn classify_launch_error_maps_uac_and_os_codes() {
         }
     );
 }
+
+#[test]
+fn default_staging_dir_is_under_orbit_config_dir() {
+    let staging = default_staging_dir().expect("config dir resolves");
+    assert!(staging.ends_with("updates"));
+    assert_eq!(
+        staging.parent().map(std::path::Path::to_path_buf),
+        crate::config::OrbitConfig::config_dir()
+    );
+}
+
+#[test]
+fn relaunch_missing_executable_returns_io_error() {
+    let missing = std::env::temp_dir().join("orbit-relaunch-missing-binary");
+    assert!(matches!(relaunch(&missing), Err(UpdaterError::Io(_))));
+}

@@ -7,6 +7,7 @@ use super::*;
 use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
 
 pub(crate) mod actions;
+mod app_update;
 mod cluster;
 mod editing;
 mod loaders_resources;
@@ -42,6 +43,7 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::SaveThemeMode { .. }
         | ClusterBridgeCommand::SaveEnableExperienceFeatures { .. }
         | ClusterBridgeCommand::CheckAppUpdate { .. }
+        | ClusterBridgeCommand::ApplyStagedUpdate { .. }
         | ClusterBridgeCommand::DismissBanner { .. }
         | ClusterBridgeCommand::AddCluster(_)) => {
             let _ = cluster::handle(cmd, manager, event_tx, tracker).await;

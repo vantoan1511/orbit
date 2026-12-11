@@ -394,7 +394,7 @@ impl Render for OrbitShell {
                 TitlebarSlots {
                     left_controls: None,
                     center_controls: Some(self.render_titlebar_center_controls(cx)),
-                    right_controls: None,
+                    right_controls: self.render_titlebar_update_control(cx),
                 },
                 is_window_active,
                 is_maximized,

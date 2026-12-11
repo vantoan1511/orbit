@@ -966,7 +966,9 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::PortForwardStopped { .. }
         | ClusterBridgeEvent::PortForwardsCleared { .. }
         | ClusterBridgeEvent::PortForwardFailed { .. }
-        | ClusterBridgeEvent::AppUpdateAvailable(_)
+        | ClusterBridgeEvent::AppUpdateReady(_)
+        | ClusterBridgeEvent::AppUpdateApplied
+        | ClusterBridgeEvent::AppUpdateApplyFailed { .. }
         | ClusterBridgeEvent::TerminalStarted { .. }
         | ClusterBridgeEvent::TerminalOutput { .. }
         | ClusterBridgeEvent::TerminalClosed { .. }
@@ -2206,6 +2208,26 @@ pub fn notification_from_bridge_event(
             "Settings Save Failed".to_string(),
             message.clone(),
         )),
+        ClusterBridgeEvent::AppUpdateApplyFailed {
+            message,
+            binary_replaced,
+        } => {
+            if *binary_replaced {
+                Some((
+                    NotificationSeverity::Warning,
+                    "Restart Required".to_string(),
+                    format!(
+                        "Update installed, but automatic relaunch failed: {message}. Please restart Orbit manually."
+                    ),
+                ))
+            } else {
+                Some((
+                    NotificationSeverity::Error,
+                    "Update Failed".to_string(),
+                    message.clone(),
+                ))
+            }
+        }
         ClusterBridgeEvent::ConnectionError {
             cluster_id,
             message,

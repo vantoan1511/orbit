@@ -201,6 +201,63 @@ impl OrbitShell {
         command_palette_btn.into_any_element()
     }
 
+    pub(crate) fn render_titlebar_update_control(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let version = self.app_update.staged_version()?.to_string();
+        let applying = self.app_update.is_applying();
+        let theme = OrbitTheme::get(cx).clone();
+        let hover_bg = theme.accent.selection;
+
+        let mut btn = div()
+            .id("app-update-restart-btn")
+            .h(px(TITLEBAR_CONTROL_HEIGHT))
+            .px(theme.typography.control_padding_x_sm)
+            .rounded(theme.style.radius_control)
+            .bg(theme.accent.soft)
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .occlude()
+            .tooltip(move |_window, cx| {
+                let text = if applying {
+                    format!("Applying update v{version}…")
+                } else {
+                    format!("Update v{version} ready — click to restart Orbit")
+                };
+                cx.new(|_| TextTooltip::new(text)).into()
+            })
+            .on_mouse_down(MouseButton::Left, |_event, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .child(render_icon(Icon::RefreshCw, px(12.0), theme.accent.accent))
+            .child(
+                apply_text_step(div(), theme.typography.size_xs)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.accent.accent)
+                    .child(if applying {
+                        "Updating…"
+                    } else {
+                        "Restart to update"
+                    }),
+            );
+
+        if applying {
+            btn = btn.opacity(0.6);
+        } else {
+            btn = btn
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover_bg))
+                .on_click(cx.listener(|this, _event, _window, cx| {
+                    this.restart_to_update(cx);
+                }));
+        }
+
+        Some(btn.into_any_element())
+    }
+
     pub(crate) fn dismiss_workspace_banner(&mut self, banner_id: &str, cx: &mut Context<Self>) {
         if banner_id == KUBECONFIG_ERROR_BANNER_ID {
             self.state.dismiss_error_banner();
@@ -258,5 +315,12 @@ impl OrbitShell {
         }
 
         Some(stack.into_any_element())
+    }
+
+    fn restart_to_update(&mut self, cx: &mut Context<Self>) {
+        if let Some(staged) = self.app_update.begin_apply() {
+            self.dispatch_command(ClusterBridgeCommand::ApplyStagedUpdate { staged });
+            cx.notify();
+        }
     }
 }
