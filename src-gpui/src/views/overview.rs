@@ -5,7 +5,10 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{ClusterInfo, UserProfileInfo};
 use orbit_core::kubernetes::overview::{ClusterOverallHealth, ClusterOverviewSummary};
 
-use crate::components::{SemanticStatus, StatusBadgeVariant, render_status_badge};
+use crate::components::{
+    ChartBarDatum, ChartSliceDatum, SemanticStatus, StatusBadgeVariant, render_bar_chart_card,
+    render_donut_chart_card, render_status_badge,
+};
 use crate::navigation::WorkspaceView;
 use crate::state::{ClusterOverviewState, OverviewLoadStatus};
 use crate::theme::{K8sResourceKind, OrbitTheme, apply_text_step};
@@ -198,6 +201,43 @@ pub fn health_breakdown_sections(
             error: summary.pods.error.clone(),
         },
     ]
+}
+
+pub fn cluster_health_chart_slices(section: &HealthBreakdownSection) -> Vec<ChartSliceDatum> {
+    section
+        .segments
+        .iter()
+        .filter(|seg| seg.include_in_bar)
+        .map(|seg| {
+            ChartSliceDatum::new(
+                seg.label,
+                seg.count as f32,
+                seg.count.to_string(),
+                seg.color,
+            )
+        })
+        .collect()
+}
+
+pub fn cluster_resource_bar_data(
+    summary: &ClusterOverviewSummary,
+    theme: &OrbitTheme,
+) -> Vec<ChartBarDatum> {
+    [
+        ("Nodes", summary.nodes.total, K8sResourceKind::Node),
+        ("Pods", summary.pods.total, K8sResourceKind::Pod),
+        (
+            "Deployments",
+            summary.deployments.total,
+            K8sResourceKind::Deployment,
+        ),
+        ("Services", summary.services.total, K8sResourceKind::Service),
+    ]
+    .into_iter()
+    .map(|(label, count, kind)| {
+        ChartBarDatum::new(label, count as f64, count.to_string(), theme.k8s_color(kind))
+    })
+    .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -448,89 +488,54 @@ fn render_health_breakdowns(
     summary: &ClusterOverviewSummary,
     theme: &OrbitTheme,
 ) -> AnyElement {
-    let mut row = div().flex().flex_wrap().gap_3();
+    let [node_section, pod_section] = health_breakdown_sections(summary, theme);
+    let node_slices = cluster_health_chart_slices(&node_section);
+    let pod_slices = cluster_health_chart_slices(&pod_section);
+    let resource_bars = cluster_resource_bar_data(summary, theme);
 
-    for section in health_breakdown_sections(summary, theme) {
-        let mut seg_bar = div()
-            .w_full()
-            .h(px(6.0))
-            .rounded_full()
-            .overflow_hidden()
-            .bg(theme.surface.control_bg)
-            .flex();
+    let node_subtitle = format!("{} total", node_section.total);
+    let pod_subtitle = format!("{} total", pod_section.total);
 
-        if section.total > 0 {
-            for seg in &section.segments {
-                if seg.include_in_bar && seg.count > 0 {
-                    let pct = (seg.count as f32 / section.total as f32).max(0.02);
-                    seg_bar = seg_bar.child(
-                        div()
-                            .h_full()
-                            .flex_basis(px(pct * 100.0))
-                            .flex_grow(1.0)
-                            .bg(seg.color),
-                    );
-                }
-            }
-        }
+    let pie_row = div()
+        .flex()
+        .flex_wrap()
+        .gap_3()
+        .child(render_donut_chart_card(
+            "overview-node-health-pie",
+            node_section.title,
+            Some(node_subtitle.as_str()),
+            &node_slices,
+            node_section.error.as_deref(),
+            "No node data available",
+            theme,
+        ))
+        .child(render_donut_chart_card(
+            "overview-pod-health-pie",
+            pod_section.title,
+            Some(pod_subtitle.as_str()),
+            &pod_slices,
+            pod_section.error.as_deref(),
+            "No pod data available",
+            theme,
+        ));
 
-        let mut legend = div().flex().flex_wrap().gap_3();
-        for seg in &section.segments {
-            let pct = health_percentage(seg.count, section.total);
-            legend = legend.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(seg.color))
-                    .child(
-                        apply_text_step(div(), theme.typography.size_xs)
-                            .text_color(theme.text.secondary)
-                            .child(format!("{}: {} ({pct}%)", seg.label, seg.count)),
-                    ),
-            );
-        }
+    let resource_bar_card = render_bar_chart_card(
+        "overview-resource-dist-bar",
+        "Resource Distribution",
+        Some("Cluster resource counts"),
+        &resource_bars,
+        false,
+        "No cluster resources found",
+        theme,
+    );
 
-        let mut section_el = theme
-            .style_card(div())
-            .flex_1()
-            .min_w(px(280.0))
-            .p_4()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        apply_text_step(div(), theme.typography.size_sm)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text.primary)
-                            .child(section.title),
-                    )
-                    .child(
-                        apply_text_step(div(), theme.typography.size_xs)
-                            .text_color(theme.text.muted)
-                            .child(format!("{} total", section.total)),
-                    ),
-            )
-            .child(seg_bar)
-            .child(legend);
-
-        if let Some(err) = section.error {
-            section_el = section_el.child(
-                apply_text_step(div(), theme.typography.size_xs)
-                    .text_color(theme.semantic.warning.solid)
-                    .child(err),
-            );
-        }
-
-        row = row.child(section_el);
-    }
-
-    row.into_any_element()
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(pie_row)
+        .child(resource_bar_card)
+        .into_any_element()
 }
 
 fn render_cluster_profile(

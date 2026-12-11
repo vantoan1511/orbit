@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::{
@@ -12,7 +13,9 @@ use crate::components::data_table::{
     DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
 };
 use crate::components::{
-    ContextMenuEntry, ContextMenuItem, StatusBadgeVariant, render_status_badge_from_str,
+    ChartBarDatum, ChartSliceDatum, ContextMenuEntry, ContextMenuItem, SemanticStatus,
+    StatusBadgeVariant, classify_status, render_bar_chart_card, render_donut_chart_card,
+    render_status_badge_from_str,
 };
 use crate::state::{NamespaceFilterState, SecurityOverviewLoadStatus, SecurityOverviewState};
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -271,6 +274,86 @@ pub fn build_security_policy_context_menu_entries(
     entries
 }
 
+pub fn security_status_chart_slices(
+    policies: &[PolicyInfo],
+    theme: &OrbitTheme,
+) -> Vec<ChartSliceDatum> {
+    let mut compliant = 0usize;
+    let mut warning = 0usize;
+    let mut violated = 0usize;
+    let mut other = 0usize;
+
+    for policy in policies {
+        let status = classify_status(&policy.status);
+        if policy.violations > 0 || status == SemanticStatus::Danger {
+            violated += 1;
+        } else if status == SemanticStatus::Warning || status == SemanticStatus::Info {
+            warning += 1;
+        } else if status == SemanticStatus::Success {
+            compliant += 1;
+        } else {
+            other += 1;
+        }
+    }
+
+    vec![
+        ChartSliceDatum::new(
+            "Active / Compliant",
+            compliant as f32,
+            compliant.to_string(),
+            theme.semantic.success.solid,
+        ),
+        ChartSliceDatum::new(
+            "Warning / Audit",
+            warning as f32,
+            warning.to_string(),
+            theme.semantic.warning.solid,
+        ),
+        ChartSliceDatum::new(
+            "Violated / Failed",
+            violated as f32,
+            violated.to_string(),
+            theme.semantic.danger.solid,
+        ),
+        ChartSliceDatum::new("Other", other as f32, other.to_string(), theme.text.muted),
+    ]
+}
+
+pub fn security_type_bar_data(
+    policies: &[PolicyInfo],
+    theme: &OrbitTheme,
+) -> Vec<ChartBarDatum> {
+    let mut counts: BTreeMap<&str, (usize, u32)> = BTreeMap::new();
+    for policy in policies {
+        let entry = counts.entry(policy.kind.as_str()).or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 = entry.1.saturating_add(policy.violations.max(0) as u32);
+    }
+
+    let mut entries: Vec<(&str, usize, u32)> = counts
+        .into_iter()
+        .map(|(kind, (count, violations))| (kind, count, violations))
+        .collect();
+    entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+
+    entries
+        .into_iter()
+        .map(|(kind, count, violations)| {
+            let display = if violations > 0 {
+                format!("{count} ({violations} violations)")
+            } else {
+                count.to_string()
+            };
+            let color = if violations > 0 {
+                theme.semantic.danger.solid
+            } else {
+                theme.accent.accent
+            };
+            ChartBarDatum::new(kind.to_string(), count as f64, display, color)
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_security_overview_view(
     state: &SecurityOverviewState,
@@ -375,14 +458,57 @@ pub fn render_security_overview_view(
                 }
             });
 
-            render_data_table(
+            let table_el = render_data_table(
                 "security-overview-table",
                 &columns,
                 visible_count,
                 &table_state,
                 theme,
                 callbacks,
-            )
+            );
+
+            if filtered_rows.is_empty() {
+                table_el
+            } else {
+                let status_slices = security_status_chart_slices(&filtered_rows, theme);
+                let type_bars = security_type_bar_data(&filtered_rows, theme);
+                let total_subtitle = format!("{} policies", filtered_rows.len());
+
+                let charts_row = div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .gap_3()
+                    .flex_shrink_0()
+                    .child(render_donut_chart_card(
+                        "security-status-pie",
+                        "Policy Status",
+                        Some(total_subtitle.as_str()),
+                        &status_slices,
+                        None,
+                        "No policy status data",
+                        theme,
+                    ))
+                    .child(render_bar_chart_card(
+                        "security-type-bar",
+                        "Policies by Type",
+                        Some("Active policy distribution"),
+                        &type_bars,
+                        false,
+                        "No policies found",
+                        theme,
+                    ));
+
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_3()
+                    .child(charts_row)
+                    .child(div().flex().flex_col().flex_1().min_h_0().child(table_el))
+                    .into_any_element()
+            }
         }
     };
 
