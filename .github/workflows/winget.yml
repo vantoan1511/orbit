@@ -104,15 +104,15 @@ jobs:
               exit 1
             }
             try {
-              $pkgContent = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY_NAME/contents/package.json?ref=$HeadSha" -Headers $headers
-              $decodedJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String(($pkgContent.content -replace '\s', '')))
-              $pkg = $decodedJson | ConvertFrom-Json
-              if ([string]::IsNullOrWhiteSpace($pkg.version)) {
-                throw "package.json at $HeadSha has no version field."
+              $cargoContent = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY_NAME/contents/Cargo.toml?ref=$HeadSha" -Headers $headers
+              $decodedToml = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String(($cargoContent.content -replace '\s', '')))
+              $versionMatch = [regex]::Match($decodedToml, '(?ms)\[workspace\.package\].*?^\s*version\s*=\s*"([^"]+)"')
+              if (-not $versionMatch.Success) {
+                throw "Cargo.toml at $HeadSha has no [workspace.package] version field."
               }
-              $Tag = "v$($pkg.version.Trim())"
+              $Tag = "v$($versionMatch.Groups[1].Value.Trim())"
             } catch {
-              Write-Error "Failed to resolve package.json version from workflow_run head_sha ($HeadSha): $_"
+              Write-Error "Failed to resolve Cargo.toml version from workflow_run head_sha ($HeadSha): $_"
               exit 1
             }
           } elseif (-not $ExplicitTagOverride) {
@@ -221,6 +221,6 @@ jobs:
         with:
           identifier: ${{ env.PACKAGE_IDENTIFIER }}
           release-tag: ${{ steps.resolve-tag.outputs.tag }}
-          installers-regex: 'Orbit_.*-setup\.exe$'
+          installers-regex: '^orbit-native-.*-windows-x64\.exe$'
           token: ${{ secrets.WINGET_TOKEN }}
           fork-user: ${{ github.repository_owner }}

@@ -519,11 +519,8 @@ def main():
     parser.add_argument("--staged", action="store_true", help="Scan git staged files only")
     parser.add_argument("--all", action="store_true", help="Scan all source files in repository")
     parser.add_argument("--files", nargs="*", help="Scan explicit list of files")
-    parser.add_argument("--type-check", action="store_true", help="Run vue-tsc type checking")
-    parser.add_argument("--lint", action="store_true", help="Run eslint")
-    parser.add_argument("--test", action="store_true", help="Run frontend unit tests")
-    parser.add_argument("--cargo-test", action="store_true", help="Run rust cargo test")
-    parser.add_argument("--all-checks", action="store_true", help="Run pattern scanner + lint + type-check + tests")
+    parser.add_argument("--cargo-test", action="store_true", help="Run rust cargo test --workspace")
+    parser.add_argument("--all-checks", action="store_true", help="Run pattern scanner + rust workspace tests")
 
     args = parser.parse_args()
     root = get_repo_root()
@@ -553,9 +550,9 @@ def main():
     if args.files:
         target_files = [Path(f).resolve() for f in args.files if Path(f).exists()]
     elif args.all or (ci_mode and not args.staged):
-        for ext in ("*.vue", "*.ts", "*.js", "*.css", "*.rs"):
-            target_files.extend(root.glob(f"src/**/{ext}"))
-            target_files.extend(root.glob(f"src-tauri/src/**/{ext}"))
+        target_files.extend(root.glob("crates/**/*.rs"))
+        target_files.extend(root.glob("src-gpui/src/**/*.rs"))
+        target_files.extend(root.glob("scripts/**/*.py"))
     elif args.staged:
         target_files = get_changed_files(root, staged_only=True)
     else: # changed
@@ -590,18 +587,8 @@ def main():
 
     # 4. Optional Tool Commands
     commands_passed = True
-    if args.lint or args.all_checks:
-        commands_passed = run_command_check("ESLint", ["npm", "run", "lint"], root) and commands_passed
-
-    if args.type_check or args.all_checks:
-        commands_passed = run_command_check("Type Check", ["npm", "run", "type-check"], root) and commands_passed
-
-    if args.test or args.all_checks:
-        commands_passed = run_command_check("Frontend Tests", ["npm", "test"], root) and commands_passed
-
     if args.cargo_test or args.all_checks:
-        cargo_path = "src-tauri/Cargo.toml"
-        commands_passed = run_command_check("Rust Tests", ["cargo", "test", "--manifest-path", cargo_path], root) and commands_passed
+        commands_passed = run_command_check("Rust Workspace Tests", ["cargo", "test", "--workspace"], root) and commands_passed
 
     if not commands_passed:
         print_error("\nOne or more validation commands failed.")

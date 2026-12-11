@@ -64,3 +64,6 @@ target/
 /.agents/scripts/__pycache__
 
 /graphify-out
+# Python
+__pycache__/
+*.py[cod]

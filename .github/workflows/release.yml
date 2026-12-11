@@ -20,284 +20,190 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
-  release:
+  prepare:
+    name: Prepare Release Metadata
     if: "contains(github.event.head_commit.message, 'chore: release v') || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')"
-    runs-on: windows-latest
-    permissions:
-      contents: write
-    env:
-      RUSTC_WRAPPER: sccache
-      SCCACHE_GHA_ENABLED: "true"
-      CARGO_INCREMENTAL: 0
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+      make_latest: ${{ steps.meta.outputs.make_latest }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Install Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
       - name: Determine Release Metadata & Eligibility
         id: meta
-        shell: pwsh
         env:
           GIT_REF: ${{ github.ref }}
           GIT_REF_NAME: ${{ github.ref_name }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           INPUT_MAKE_LATEST: ${{ inputs.make_latest }}
         run: |
-          $version = node -p "require('./package.json').version"
-          $expectedTag = "v$version"
-          "VERSION=$version" >> $env:GITHUB_ENV
-          "version=$version" >> $env:GITHUB_OUTPUT
+          VERSION=$(python3 scripts/lib/release_helpers.py version Cargo.toml)
+          EXPECTED_TAG="v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${EXPECTED_TAG}" >> "$GITHUB_OUTPUT"
 
-          $gitRef = $env:GIT_REF
-          $refName = $env:GIT_REF_NAME
-          $eventName = $env:GITHUB_EVENT_NAME
-
-          if ($gitRef.StartsWith("refs/tags/v")) {
-            if ($refName -ne $expectedTag) {
-              Write-Error "Pushed tag '$refName' does not match package.json version '$expectedTag'."
-              exit 1
-            }
-          } elseif ($eventName -eq "push" -and $gitRef.StartsWith("refs/heads/")) {
-            $remoteTag = git ls-remote --tags origin "refs/tags/$expectedTag"
-            if (-not [string]::IsNullOrWhiteSpace($remoteTag)) {
-              Write-Output "Tag $expectedTag already exists on origin. Skipping duplicate release build for branch push $gitRef."
-              "should_release=false" >> $env:GITHUB_OUTPUT
-              exit 0
-            }
-          }
-
-          $override = if ([string]::IsNullOrWhiteSpace($env:INPUT_MAKE_LATEST)) { "auto" } else { $env:INPUT_MAKE_LATEST.Trim() }
-          $env:ORBIT_TARGET_VERSION = $version
-          $env:ORBIT_MAKE_LATEST_OVERRIDE = $override
-
-          $metaScript = @'
-          import { execFileSync } from 'node:child_process';
-          import { computeMakeLatest } from './scripts/lib/releaseHelpers.mjs';
-          const tags = execFileSync('git', ['tag', '-l', 'v*'], { encoding: 'utf8' })
-            .split(/\r?\n/)
-            .map((t) => t.trim())
-            .filter(Boolean);
-          const result = computeMakeLatest(process.env.ORBIT_TARGET_VERSION, tags, process.env.ORBIT_MAKE_LATEST_OVERRIDE);
-          console.log(JSON.stringify(result));
-          '@
-          $metaJson = node --input-type=module -e $metaScript
-          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($metaJson)) {
-            Write-Error "Failed to compute release metadata."
+          if [[ "$GIT_REF" == refs/tags/v* && "$GIT_REF_NAME" != "$EXPECTED_TAG" ]]; then
+            echo "Pushed tag '$GIT_REF_NAME' does not match Cargo.toml version '$EXPECTED_TAG'." >&2
             exit 1
-          }
-          $meta = $metaJson | ConvertFrom-Json
+          fi
 
-          Write-Output "Release metadata for $expectedTag`: should_release=true, make_latest=$($meta.makeLatest), is_prerelease=$($meta.isPrerelease)"
-          "should_release=true" >> $env:GITHUB_OUTPUT
-          "make_latest=$($meta.makeLatest)" >> $env:GITHUB_OUTPUT
-          "is_prerelease=$($meta.isPrerelease.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GIT_REF" == refs/heads/* ]]; then
+            if git ls-remote --tags origin "refs/tags/${EXPECTED_TAG}" | grep -q .; then
+              echo "Tag ${EXPECTED_TAG} already exists on origin. Skipping duplicate release."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
 
-      - name: Install Rust
-        if: steps.meta.outputs.should_release == 'true'
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache Cargo Dependencies
-        id: cache-cargo-deps
-        if: steps.meta.outputs.should_release == 'true'
-        uses: actions/cache@v4
+          OVERRIDE="${INPUT_MAKE_LATEST:-auto}"
+          META_JSON=$(python3 scripts/lib/release_helpers.py meta "$VERSION" "$OVERRIDE")
+          MAKE_LATEST=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["make_latest"])' "$META_JSON")
+          IS_PRE=$(python3 -c 'import json,sys; print(str(json.loads(sys.argv[1])["is_prerelease"]).lower())' "$META_JSON")
+
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          echo "make_latest=${MAKE_LATEST}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.target_name }})
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target_name: windows-x64
+            os: windows-latest
+            rust_target: ''
+          - target_name: macos-arm64
+            os: macos-14
+            rust_target: aarch64-apple-darwin
+          - target_name: macos-x64
+            os: macos-14
+            rust_target: x86_64-apple-darwin
+          - target_name: linux-x64
+            os: ubuntu-latest
+            rust_target: ''
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux GPUI System Dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libvulkan-dev \
+            libfontconfig1-dev \
+            libssl-dev \
+            libasound2-dev
+      - name: Setup Rust Environment
+        uses: ./.github/actions/setup-rust-env
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: cargo-deps-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            cargo-deps-${{ runner.os }}-
-      - name: Setup sccache
-        if: steps.meta.outputs.should_release == 'true'
-        uses: mozilla-actions/sccache-action@v0.0.9
-      - name: Rust Cache
-        if: steps.meta.outputs.should_release == 'true'
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            . -> target
-          shared-key: rust-release
-          cache-on-failure: true
-      - name: Configure lld-link (if available)
-        if: steps.meta.outputs.should_release == 'true'
-        shell: pwsh
-        run: |
-          $llvmBin = "C:\Program Files\LLVM\bin"
-          if (Test-Path (Join-Path $llvmBin "lld-link.exe")) {
-            $llvmBin >> $env:GITHUB_PATH
-            $env:PATH = "$llvmBin;$env:PATH"
-          }
-          $lld = Get-Command lld-link.exe -ErrorAction SilentlyContinue
-          if ($lld) {
-            Write-Output "Using lld-link.exe at $($lld.Source)"
-            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link.exe" >> $env:GITHUB_ENV
-          } else {
-            Write-Output "lld-link.exe not found; falling back to default MSVC link.exe"
-          }
-      - name: Cache Node Modules
-        id: cache-node-modules
-        if: steps.meta.outputs.should_release == 'true'
-        uses: actions/cache@v4
-        with:
-          path: node_modules
-          key: node-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
-      - name: Install Dependencies
-        if: steps.meta.outputs.should_release == 'true' && steps.cache-node-modules.outputs.cache-hit != 'true'
-        run: npm ci
-      - name: Build Tauri Desktop Application
-        if: steps.meta.outputs.should_release == 'true'
-        run: npm run tauri:build
-      - name: Show sccache stats
-        if: always() && steps.meta.outputs.should_release == 'true'
-        continue-on-error: true
-        run: sccache --show-stats
-      - name: Find NSIS Installer
-        if: steps.meta.outputs.should_release == 'true'
-        run: |
-          $nsis = Get-ChildItem -Path @("target/release/bundle/nsis/*setup.exe", "src-tauri/target/release/bundle/nsis/*setup.exe") -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $nsis) {
-            $nsis = Get-ChildItem target/release/bundle/nsis/*setup.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-          }
-          if (-not $nsis) { throw "NSIS installer not found" }
-          echo "NSIS_INSTALLER_PATH=$($nsis.FullName)" >> $env:GITHUB_ENV
-      - name: Find MSI Installer
-        if: steps.meta.outputs.should_release == 'true'
-        run: |
-          $msi = Get-ChildItem -Path @("target/release/bundle/msi/*.msi", "src-tauri/target/release/bundle/msi/*.msi") -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $msi) {
-            $msi = Get-ChildItem target/release/bundle/msi/*.msi -ErrorAction SilentlyContinue | Select-Object -First 1
-          }
-          if (-not $msi) { throw "MSI installer not found" }
-          echo "MSI_INSTALLER_PATH=$($msi.FullName)" >> $env:GITHUB_ENV
-      - name: Verify Installer Elevation (Legacy Client Backward-Compatibility)
-        if: steps.meta.outputs.should_release == 'true'
-        run: node --experimental-strip-types scripts/verify-installer-elevation.ts $env:NSIS_INSTALLER_PATH
-      - name: Verify GPUI Binary Bundled in Installers
-        if: steps.meta.outputs.should_release == 'true'
-        run: node --experimental-strip-types scripts/verify-gpui-bundle.ts --profile release --nsis "$env:NSIS_INSTALLER_PATH" --msi "$env:MSI_INSTALLER_PATH"
-      - name: Create and Push Tag
-        if: steps.meta.outputs.should_release == 'true'
-        shell: pwsh
-        run: |
-          $tagName = "v${{ env.VERSION }}"
-          $remoteTag = git ls-remote --tags origin "refs/tags/$tagName"
-          if (-not [string]::IsNullOrWhiteSpace($remoteTag)) {
-            Write-Output "Tag $tagName already exists on origin. Skipping tag push."
-            exit 0
-          }
-          git rev-parse -q --verify "refs/tags/$tagName" | Out-Null
-          if ($LASTEXITCODE -ne 0) {
-            git tag $tagName
-          }
-          git push origin $tagName
-      - name: Generate Release Notes
-        id: notes
-        if: steps.meta.outputs.should_release == 'true'
+          targets: ${{ matrix.rust_target }}
+          shared-key: release-${{ matrix.target_name }}
+      - name: Build Native GPUI Binary (Windows)
+        if: matrix.target_name == 'windows-x64'
         shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TARGET_VERSION: ${{ env.VERSION }}
-          TARGET_TAG: v${{ env.VERSION }}
-          TARGET_COMMITISH: ${{ github.sha }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          cargo build --release -p orbit-gpui --bin orbit
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/orbit.exe "dist/orbit-$env:VERSION-windows-x64.exe"
+          $viVersion = ($env:VERSION -replace '-.*$', '') + '.0'
+          makensis `
+            /DVERSION=$env:VERSION `
+            /DVI_VERSION=$viVersion `
+            /DOUTFILE="$PWD/dist/orbit-native-$env:VERSION-windows-x64.exe" `
+            /DBINARY_PATH="$PWD/target/release/orbit.exe" `
+            /DLICENSE_PATH="$PWD/LICENSE" `
+            /DICON_PATH="$PWD/assets/icons/icon.ico" `
+            /DHEADER_IMAGE="$PWD/packaging/windows/nsis/header.bmp" `
+            /DSIDEBAR_IMAGE="$PWD/packaging/windows/nsis/sidebar.bmp" `
+            packaging/windows/nsis/installer.nsi
+          python scripts/verify_installer_elevation.py "dist/orbit-native-$env:VERSION-windows-x64.exe"
+      - name: Build Native GPUI Binary (macOS)
+        if: startsWith(matrix.target_name, 'macos-')
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          cargo build --release -p orbit-gpui --bin orbit --target "${{ matrix.rust_target }}"
+          mkdir -p dist
+          cp "target/${{ matrix.rust_target }}/release/orbit" "dist/orbit-${VERSION}-${{ matrix.target_name }}"
+      - name: Build Native GPUI Binary (Linux)
+        if: matrix.target_name == 'linux-x64'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          cargo build --release -p orbit-gpui --bin orbit
+          mkdir -p dist
+          cp target/release/orbit "dist/orbit-${VERSION}-linux-x64"
+      - name: Show sccache stats
+        if: always()
+        continue-on-error: true
+        run: sccache --show-stats
+      - name: Upload Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target_name }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [prepare, build]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download All Release Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-artifacts
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create and Push Tag
+        env:
+          TAG_NAME: ${{ needs.prepare.outputs.tag }}
+        run: |
+          if git ls-remote --tags origin "refs/tags/${TAG_NAME}" | grep -q .; then
+            echo "Tag ${TAG_NAME} already exists on origin. Skipping tag push."
+            exit 0
+          fi
+          git tag "$TAG_NAME"
+          git push origin "$TAG_NAME"
+      - name: Generate Release Notes
+        env:
+          TARGET_TAG: ${{ needs.prepare.outputs.tag }}
           GITHUB_REPOSITORY_NAME: ${{ github.repository }}
         run: |
-          $notesScript = @'
-          import { execFileSync } from 'node:child_process';
-          import fs from 'node:fs';
-          import os from 'node:os';
-          import path from 'node:path';
-          import {
-            resolvePreviousTag,
-            parseGitLogLines,
-            buildFallbackReleaseNotes,
-            selectReleaseNotes
-          } from './scripts/lib/releaseHelpers.mjs';
-
-          const targetVersion = process.env.TARGET_VERSION;
-          const targetTag = process.env.TARGET_TAG;
-          const targetCommitish = process.env.TARGET_COMMITISH;
-          const repository = process.env.GITHUB_REPOSITORY_NAME;
-          const token = process.env.GITHUB_TOKEN;
-
-          const readTags = (args) =>
-            execFileSync('git', args, { encoding: 'utf8' })
-              .split(/\r?\n/)
-              .map((t) => t.trim())
-              .filter(Boolean);
-
-          const mergedTags = readTags(['tag', '--merged', 'HEAD', '--list', 'v*']);
-          const allTags = readTags(['tag', '-l', 'v*']);
-          const previousTag = resolvePreviousTag(targetVersion, mergedTags, allTags);
-
-          let generatedNotes = null;
-          if (token && repository) {
-            try {
-              const payload = {
-                tag_name: targetTag,
-                target_commitish: targetCommitish,
-                ...(previousTag ? { previous_tag_name: previousTag } : {})
-              };
-              const res = await fetch(`https://api.github.com/repos/${repository}/releases/generate-notes`, {
-                method: 'POST',
-                headers: {
-                  Authorization: `Bearer ${token}`,
-                  Accept: 'application/vnd.github+json',
-                  'X-GitHub-Api-Version': '2022-11-28',
-                  'Content-Type': 'application/json'
-                },
-                body: JSON.stringify(payload)
-              });
-              if (res.ok) {
-                const data = await res.json();
-                generatedNotes = typeof data.body === 'string' ? data.body : null;
-              } else {
-                console.error(`GitHub generate-notes returned HTTP ${res.status}; using fallback if needed.`);
-              }
-            } catch (err) {
-              console.error(`Failed to query GitHub generate-notes: ${err?.message || err}`);
-            }
-          }
-
-          const rangeSpec = previousTag ? `${previousTag}..HEAD` : 'HEAD';
-          const logOutput = execFileSync(
-            'git',
-            ['log', rangeSpec, '--no-merges', '--format=%H%x09%an%x09%s'],
-            { encoding: 'utf8' }
-          );
-          const commits = parseGitLogLines(logOutput);
-          const fallbackNotes = buildFallbackReleaseNotes({
-            targetTag,
-            previousTag,
-            repository,
-            commits
-          });
-
-          const selected = selectReleaseNotes({ generatedNotes, fallbackNotes });
-          const notesPath = path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'release-notes.md');
-          fs.writeFileSync(notesPath, selected.body, 'utf8');
-          console.error(`Release notes source: ${selected.source} (previousTag=${previousTag ?? 'none'}, commits=${commits.length})`);
-          console.log(notesPath);
-          '@
-          $notesPath = (node --input-type=module -e $notesScript).Trim()
-          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($notesPath)) {
-            Write-Error "Failed to generate release notes."
-            exit 1
-          }
-          "release_notes_path=$notesPath" >> $env:GITHUB_OUTPUT
-      - name: Create Release
-        if: steps.meta.outputs.should_release == 'true'
+          python3 scripts/lib/release_helpers.py notes "$TARGET_TAG" "$GITHUB_REPOSITORY_NAME" "${RUNNER_TEMP}/release-notes.md"
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ env.VERSION }}
-          body_path: ${{ steps.notes.outputs.release_notes_path }}
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          body_path: ${{ runner.temp }}/release-notes.md
           generate_release_notes: false
-          prerelease: ${{ steps.meta.outputs.is_prerelease }}
-          make_latest: ${{ steps.meta.outputs.make_latest }}
-          files: |
-            target/release/bundle/nsis/*setup.exe
-            target/release/bundle/msi/*.msi
+          prerelease: ${{ needs.prepare.outputs.is_prerelease }}
+          make_latest: ${{ needs.prepare.outputs.make_latest }}
+          files: release-artifacts/*
