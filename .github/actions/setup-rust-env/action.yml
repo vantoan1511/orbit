@@ -1,32 +1,27 @@
 name: Setup Rust & Build Cache Environment
-description: Configure Rust toolchain, cargo registry cache, sccache, rust-cache, and conditional lld-link
+description: Configure Rust toolchain, cargo registry cache, sccache, rust-cache, and conditional Windows lld-link
 
 inputs:
   components:
     description: Optional comma-separated rustup components (e.g. clippy)
     required: false
     default: ''
+  targets:
+    description: Optional comma-separated rustup targets (e.g. x86_64-apple-darwin)
+    required: false
+    default: ''
   shared-key:
     description: Job-scoped shared-key for swatinem/rust-cache
     required: true
-  setup-node:
-    description: Install Node 22 when set to 'true'
-    required: false
-    default: 'false'
 
 runs:
   using: composite
   steps:
-    - name: Install Node
-      if: inputs.setup-node == 'true'
-      uses: actions/setup-node@v4
-      with:
-        node-version: '22'
-
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
       with:
         components: ${{ inputs.components }}
+        targets: ${{ inputs.targets }}
 
     - name: Restore Cargo Dependencies
       uses: actions/cache/restore@v4
@@ -42,7 +37,18 @@ runs:
     - name: Setup sccache
       uses: mozilla-actions/sccache-action@v0.0.9
 
-    - name: Configure sccache & lld-link (if available)
+    - name: Configure sccache (Unix)
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+        echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+        echo "SCCACHE_IDLE_TIMEOUT=0" >> "$GITHUB_ENV"
+        echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+        sccache --start-server
+
+    - name: Configure sccache & lld-link (Windows)
+      if: runner.os == 'Windows'
       shell: pwsh
       run: |
         "RUSTC_WRAPPER=sccache" >> $env:GITHUB_ENV
@@ -62,10 +68,7 @@ runs:
         } else {
           Write-Output "lld-link.exe not found; falling back to default MSVC link.exe"
         }
-
-    - name: Start sccache server
-      shell: pwsh
-      run: sccache --start-server
+        sccache --start-server
 
     - name: Rust Cache
       uses: swatinem/rust-cache@v2

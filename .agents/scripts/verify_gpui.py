@@ -9,7 +9,6 @@ agent tool-call round-trips.
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -42,8 +41,6 @@ def detect_changed_crates() -> list[str]:
         path = line[3:].strip().replace("\\", "/")
         if path.startswith("crates/orbit-core/") and "orbit-core" not in crates:
             crates.append("orbit-core")
-        elif path.startswith("crates/orbit-ui/") and "orbit-ui" not in crates:
-            crates.append("orbit-ui")
         elif path.startswith("src-gpui/") and "orbit-gpui" not in crates:
             crates.append("orbit-gpui")
     return crates or ["orbit-gpui"]
@@ -75,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run Orbit GPUI/Rust micro-validation.")
     parser.add_argument(
         "--crate",
-        choices=["auto", "orbit-gpui", "orbit-core", "orbit-ui", "all"],
+        choices=["auto", "orbit-gpui", "orbit-core", "all"],
         default="auto",
         help="Target crate(s) to test (default: auto from git status).",
     )
@@ -120,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.crate == "auto":
         crates = detect_changed_crates()
     elif args.crate == "all":
-        crates = ["orbit-core", "orbit-ui", "orbit-gpui"]
+        crates = ["orbit-core", "orbit-gpui"]
     else:
         crates = [args.crate]
 

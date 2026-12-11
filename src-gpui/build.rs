@@ -2,7 +2,7 @@
 fn embed_windows_resources() -> Result<(), Box<dyn std::error::Error>> {
     use std::path::Path;
 
-    let icon_path = "../src-tauri/icons/icon.ico";
+    let icon_path = "../assets/icons/icon.ico";
     if !Path::new(icon_path).is_file() {
         return Err(format!("Windows icon resource not found at {icon_path}").into());
     }
@@ -19,7 +19,7 @@ fn embed_windows_resources() -> Result<(), Box<dyn std::error::Error>> {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=../src-tauri/icons/icon.ico");
+    println!("cargo:rerun-if-changed=../assets/icons/icon.ico");
 
     #[cfg(windows)]
     {

@@ -411,7 +411,7 @@ fn test_windows_pe_metadata_and_icon_resource_config() {
     let build_rs = std::fs::read_to_string(manifest_dir.join("build.rs"))
         .expect("src-gpui/build.rs must exist and be readable");
     assert!(
-        build_rs.contains("../src-tauri/icons/icon.ico")
+        build_rs.contains("../assets/icons/icon.ico")
             && build_rs.contains("set_icon_with_id(")
             && build_rs.contains("\"1\""),
         "build.rs must embed icon.ico with resource ID \"1\""
