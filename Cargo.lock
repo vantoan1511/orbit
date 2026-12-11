@@ -6580,12 +6580,15 @@ dependencies = [
  "kube",
  "portable-pty",
  "reqwest",
+ "semver",
  "serde",
  "serde_json",
  "serde_yaml_ng",
+ "sha2 0.10.9",
  "tokio",
  "tracing",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

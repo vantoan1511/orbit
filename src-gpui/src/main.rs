@@ -23,6 +23,9 @@ use gpui::{App, WindowAppearance, prelude::*};
 use crate::theme::OrbitTheme;
 
 fn main() -> std::process::ExitCode {
+    if let Ok(current_exe) = std::env::current_exe() {
+        orbit_core::updater::cleanup_stale_update_artifacts(&current_exe);
+    }
     let mut startup_timer = StartupTimer::start();
     let config = load_startup_config();
     startup_timer.mark(StartupPhase::LoadStartupConfig);

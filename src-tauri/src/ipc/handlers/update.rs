@@ -3,7 +3,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 use crate::ipc::bridge::{Bridge, WsWriter};
 use crate::ipc::events::{OrbitEvent, UpdateInstallFailureCode};
-use crate::updater::installer_launcher::{InstallerLaunchError, InstallerLauncher, ShellInstallerLauncher};
+use crate::updater::{InstallerLaunchError, InstallerLauncher, ShellInstallerLauncher};
 use super::utils::get_string;
 
 #[derive(Debug)]
@@ -37,14 +37,8 @@ pub fn validate_update_target(
     current_version: &str,
     target_version: &str,
 ) -> Result<(), String> {
-    if let Some(orbit_core::releases::UpdateBridgeDecision::RequireBridge { bridge_tag }) =
-        orbit_core::releases::evaluate_bridge_policy(current_version, target_version)
-    {
-        return Err(format!(
-            "Direct upgrade from {current_version} to {target_version} is blocked. Please install the required bridge release {bridge_tag} first."
-        ));
-    }
-    Ok(())
+    orbit_core::updater::validate_update_target(current_version, target_version)
+        .map_err(|err| err.to_string())
 }
 
 pub fn validate_update_request(
@@ -52,57 +46,21 @@ pub fn validate_update_request(
     target_version: &str,
     download_url: &str,
 ) -> Result<(), String> {
-    validate_update_target(current_version, target_version)?;
-    if let Some(url_tag) = crate::updater::extract_release_tag_from_url(download_url) {
-        validate_update_target(current_version, url_tag)?;
-    }
-    Ok(())
-}
-
-fn evaluate_manifest_update(
-    manifest: crate::updater::UpdateManifest,
-    current_version: &str,
-) -> Option<(crate::updater::UpdateManifest, bool)> {
-    let has_update = manifest.has_update(current_version).unwrap_or(false)
-        && validate_update_target(current_version, &manifest.version).is_ok();
-    Some((manifest, has_update))
+    orbit_core::updater::validate_update_request(current_version, target_version, download_url)
+        .map_err(|err| err.to_string())
 }
 
 pub fn check_for_updates(
-    data: Option<Value>,
+    _data: Option<Value>,
     writer: Arc<Mutex<WsWriter>>,
     token: String,
 ) {
     tokio::spawn(async move {
         let current_engine = env!("CARGO_PKG_VERSION");
-        let explicit_manifest_url = get_string(&data, "manifestUrl");
 
-        tracing::info!(current_version = %current_engine, manifest_url = ?explicit_manifest_url, "Checking for updates");
+        tracing::info!(current_version = %current_engine, "Checking for updates via native updater engine");
 
-        let check_res = if let Some(url) = explicit_manifest_url {
-            crate::updater::UpdateManifest::fetch(&url, current_engine)
-                .await
-                .map(|manifest| evaluate_manifest_update(manifest, current_engine))
-        } else {
-            // First check GitHub Releases API directly (new zip-free updater mechanism)
-            match crate::updater::UpdateManifest::fetch_from_github(current_engine).await {
-                Ok(Some(result)) => Ok(Some(result)),
-                Ok(None) => {
-                    // Fallback to legacy manifest URL if GitHub API had no newer release or was rate-limited
-                    let fallback_url = "https://raw.githubusercontent.com/vantoan1511/orbit/main/update-manifest.json";
-                    crate::updater::UpdateManifest::fetch(fallback_url, current_engine)
-                        .await
-                        .map(|manifest| evaluate_manifest_update(manifest, current_engine))
-                }
-                Err(e) => {
-                    tracing::warn!(error = ?e, "GitHub direct check failed; trying fallback manifest");
-                    let fallback_url = "https://raw.githubusercontent.com/vantoan1511/orbit/main/update-manifest.json";
-                    crate::updater::UpdateManifest::fetch(fallback_url, current_engine)
-                        .await
-                        .map(|manifest| evaluate_manifest_update(manifest, current_engine))
-                }
-            }
-        };
+        let check_res = crate::updater::UpdateManifest::fetch_from_github(current_engine).await;
 
         match check_res {
             Ok(Some((manifest, has_update))) => {

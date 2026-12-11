@@ -4,21 +4,20 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 describe('Update Manifest and Release Packaging Contracts', () => {
-  it('pins update-manifest.json permanently to bridge version 0.14.8', () => {
+  it('retires update-manifest.json completely in favor of the native Rust updater engine', () => {
     const manifestPath = path.resolve('update-manifest.json')
-    assert.ok(fs.existsSync(manifestPath), 'update-manifest.json must exist')
+    assert.ok(
+      !fs.existsSync(manifestPath),
+      'update-manifest.json must be removed from the repository root'
+    )
 
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-    assert.equal(
-      manifest.version,
-      '0.14.8',
-      'update-manifest.json must be permanently pinned to bridge version 0.14.8'
-    )
-    assert.equal(
-      manifest.url,
-      'https://github.com/vantoan1511/orbit/releases/download/v0.14.8/orbit-update.zip',
-      'manifest url must point to v0.14.8/orbit-update.zip'
-    )
+    for (const relPath of ['src-tauri/src/updater.rs', 'src-tauri/src/ipc/handlers/update.rs']) {
+      const content = fs.readFileSync(path.resolve(relPath), 'utf8')
+      assert.ok(
+        !content.includes('update-manifest.json'),
+        `${relPath} must not reference retired update-manifest.json`
+      )
+    }
   })
 
   it('release.yml and scripts do not contain dead <= 0.14.8 zip or update-manifest generation steps', () => {
