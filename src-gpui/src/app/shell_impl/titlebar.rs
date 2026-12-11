@@ -264,7 +264,7 @@ impl OrbitShell {
             let alert = Self::build_workspace_banner_alert(banner, on_close);
             stack = match banner.action {
                 Some(WorkspaceBannerAction::RestartToUpdate) => {
-                    stack.child(self.render_restart_to_update_row(alert, cx))
+                    stack.child(self.render_restart_to_update_row(&banner.id, alert, cx))
                 }
                 None => stack.child(alert),
             };
@@ -273,15 +273,21 @@ impl OrbitShell {
         Some(stack.into_any_element())
     }
 
-    fn render_restart_to_update_row(&self, alert: Alert, cx: &mut Context<Self>) -> AnyElement {
+    fn render_restart_to_update_row(
+        &self,
+        banner_id: &str,
+        alert: Alert,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let shell_entity = cx.entity().clone();
         h_flex()
             .w_full()
             .items_center()
             .gap_2()
-            .child(div().flex_1().child(alert))
+            .pr_2()
+            .child(div().flex_1().min_w_0().child(alert))
             .child(
-                Button::new("app-update-restart-btn")
+                Button::new(SharedString::from(format!("banner-action-{banner_id}")))
                     .small()
                     .label("Restart to update")
                     .disabled(self.app_update.is_applying())

@@ -144,9 +144,12 @@ pub fn default_staging_dir() -> Result<PathBuf, UpdaterError> {
         .ok_or_else(|| UpdaterError::Io("Orbit config directory is unavailable".to_string()))
 }
 
-/// Spawns `exe` detached with no arguments so Orbit can relaunch after a binary swap.
+/// Spawns `exe` with null stdio and no arguments so Orbit can relaunch after a binary swap.
 pub fn relaunch(exe: &Path) -> Result<(), UpdaterError> {
     std::process::Command::new(exe)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .map(drop)
         .map_err(|err| UpdaterError::Io(format!("Failed to relaunch '{}': {err}", exe.display())))

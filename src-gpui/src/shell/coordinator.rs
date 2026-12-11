@@ -2209,6 +2209,26 @@ pub fn notification_from_bridge_event(
             "Settings Save Failed".to_string(),
             message.clone(),
         )),
+        ClusterBridgeEvent::AppUpdateApplyFailed {
+            message,
+            binary_replaced,
+        } => {
+            if *binary_replaced {
+                Some((
+                    NotificationSeverity::Warning,
+                    "Restart Required".to_string(),
+                    format!(
+                        "Update installed, but automatic relaunch failed: {message}. Please restart Orbit manually."
+                    ),
+                ))
+            } else {
+                Some((
+                    NotificationSeverity::Error,
+                    "Update Failed".to_string(),
+                    message.clone(),
+                ))
+            }
+        }
         ClusterBridgeEvent::ConnectionError {
             cluster_id,
             message,

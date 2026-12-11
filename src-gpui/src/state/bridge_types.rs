@@ -880,6 +880,7 @@ pub enum ClusterBridgeEvent {
     AppUpdateApplied,
     AppUpdateApplyFailed {
         message: String,
+        binary_replaced: bool,
     },
     TerminalStarted {
         session_id: String,

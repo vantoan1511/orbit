@@ -199,16 +199,7 @@ pub(super) async fn handle(
             );
         }
         ClusterBridgeCommand::CheckAppUpdate { current_version } => {
-            let tx = event_tx.clone();
-            let download_version = current_version.clone();
-            tokio::spawn(async move {
-                if let Ok(Some(info)) =
-                    orbit_core::releases::check_latest_release(&current_version).await
-                {
-                    let _ = tx.send(ClusterBridgeEvent::AppUpdateAvailable(info));
-                }
-            });
-            app_update::spawn_background_download(download_version, event_tx.clone());
+            app_update::spawn_check_and_download(current_version, event_tx.clone());
         }
         ClusterBridgeCommand::ApplyStagedUpdate { staged } => {
             app_update::spawn_apply(staged, event_tx.clone());

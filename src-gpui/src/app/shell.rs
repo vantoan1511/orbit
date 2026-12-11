@@ -16,9 +16,9 @@ use crate::navigation::{EditTabTarget, LogsTabTarget, SidebarLayoutState};
 use crate::shell::coordinator::*;
 use crate::shell::dialog::ActiveShellDialog;
 use crate::state::{
-    AddClusterModalState, ClusterBridgeCommand, ClusterBridgeEvent, ClusterSwitcherState,
-    KUBECONFIG_ERROR_BANNER_ID, OptimisticSettingsState, SettingsSaveTarget, TerminalPanelState,
-    AppUpdateState, WorkspaceBannerState, WorkspaceResourcesState, WorkspaceTabsState, app_update_banner,
+    AddClusterModalState, AppUpdateState, ClusterBridgeCommand, ClusterBridgeEvent,
+    ClusterSwitcherState, KUBECONFIG_ERROR_BANNER_ID, OptimisticSettingsState, SettingsSaveTarget,
+    TerminalPanelState, WorkspaceBannerState, WorkspaceResourcesState, WorkspaceTabsState,
     kubeconfig_error_banner,
 };
 use crate::theme::{OrbitTheme, ThemeMode, sync_native_titlebar_appearance};
@@ -206,15 +206,20 @@ impl OrbitShell {
                             shell.apply_settings_bridge_event(&event);
                             match &event {
                                 ClusterBridgeEvent::AppUpdateAvailable(info) => {
-                                    shell.banners.upsert(app_update_banner(info));
+                                    shell.app_update.set_available(info.clone());
+                                    shell.banners.apply_update_available(info);
                                 }
                                 ClusterBridgeEvent::AppUpdateReady(staged) => {
                                     shell.banners.apply_update_ready(staged);
                                     shell.app_update.set_staged(staged.clone());
                                 }
                                 ClusterBridgeEvent::AppUpdateApplied => cx.quit(),
-                                ClusterBridgeEvent::AppUpdateApplyFailed { .. } => {
-                                    shell.app_update.apply_failed();
+                                ClusterBridgeEvent::AppUpdateApplyFailed {
+                                    binary_replaced,
+                                    ..
+                                } => {
+                                    let restore = shell.app_update.apply_failed(*binary_replaced);
+                                    shell.banners.apply_update_failed(restore.as_ref());
                                 }
                                 ClusterBridgeEvent::ContextsLoaded {
                                     kubeconfig_error: Some(err),

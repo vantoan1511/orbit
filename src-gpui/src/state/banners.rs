@@ -6,6 +6,7 @@ use orbit_core::updater::StagedUpdate;
 
 pub const KUBECONFIG_ERROR_BANNER_ID: &str = "kubeconfig-error";
 const APP_UPDATE_BANNER_PREFIX: &str = "app-update-";
+const APP_UPDATE_READY_BANNER_PREFIX: &str = "app-update-ready-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -48,14 +49,19 @@ pub struct WorkspaceBanner {
     pub action: Option<WorkspaceBannerAction>,
 }
 
-/// Tracks the verified, staged app update and whether it is currently being applied.
+/// Tracks the discovered and staged app update and whether it is currently being applied.
 #[derive(Debug, Clone, Default)]
 pub struct AppUpdateState {
+    available: Option<ReleaseUpdateInfo>,
     staged: Option<StagedUpdate>,
     applying: bool,
 }
 
 impl AppUpdateState {
+    pub fn set_available(&mut self, info: ReleaseUpdateInfo) {
+        self.available = Some(info);
+    }
+
     pub fn set_staged(&mut self, staged: StagedUpdate) {
         self.staged = Some(staged);
     }
@@ -74,8 +80,18 @@ impl AppUpdateState {
         Some(staged)
     }
 
-    pub fn apply_failed(&mut self) {
+    /// Resets in-flight state after an apply failure.
+    /// When `binary_replaced` is true, the staged artifact was already moved onto the executable,
+    /// so `staged` is cleared and `None` is returned. Otherwise returns the available release info
+    /// so the UI can restore the "Update available" banner.
+    pub fn apply_failed(&mut self, binary_replaced: bool) -> Option<ReleaseUpdateInfo> {
         self.applying = false;
+        if binary_replaced {
+            self.staged = None;
+            None
+        } else {
+            self.available.clone()
+        }
     }
 }
 
@@ -112,11 +128,33 @@ impl WorkspaceBannerState {
         self.banners.retain(|b| b.id != id);
     }
 
+    /// Upserts the "update available" banner unless an "update ready" banner is already active.
+    pub fn apply_update_available(&mut self, info: &ReleaseUpdateInfo) {
+        if self
+            .banners
+            .iter()
+            .any(|b| b.id.starts_with(APP_UPDATE_READY_BANNER_PREFIX))
+        {
+            return;
+        }
+        self.upsert(app_update_banner(info));
+    }
+
     /// Replaces any "update available" banner with the "update ready" banner for `staged`.
     pub fn apply_update_ready(&mut self, staged: &StagedUpdate) {
         self.banners
             .retain(|b| !b.id.starts_with(APP_UPDATE_BANNER_PREFIX));
         self.upsert(app_update_ready_banner(staged));
+    }
+
+    /// Clears the "update ready" banner after an apply failure and restores the "update available"
+    /// banner when `available` is present.
+    pub fn apply_update_failed(&mut self, available: Option<&ReleaseUpdateInfo>) {
+        self.banners
+            .retain(|b| !b.id.starts_with(APP_UPDATE_BANNER_PREFIX));
+        if let Some(info) = available {
+            self.upsert(app_update_banner(info));
+        }
     }
 
     pub fn reset_session_dismissal(&mut self, id: &str) {
@@ -174,7 +212,7 @@ pub fn app_update_banner(info: &ReleaseUpdateInfo) -> WorkspaceBanner {
         .filter(|t| !t.trim().is_empty())
         .unwrap_or(&info.tag_name);
     WorkspaceBanner {
-        id: format!("app-update-{}", info.tag_name),
+        id: format!("{APP_UPDATE_BANNER_PREFIX}{}", info.tag_name),
         variant: WorkspaceBannerVariant::Info,
         message: format!("Update available: {label} ({})", info.html_url),
         closable: true,
@@ -185,7 +223,7 @@ pub fn app_update_banner(info: &ReleaseUpdateInfo) -> WorkspaceBanner {
 
 pub fn app_update_ready_banner(staged: &StagedUpdate) -> WorkspaceBanner {
     WorkspaceBanner {
-        id: format!("{APP_UPDATE_BANNER_PREFIX}ready-v{}", staged.version),
+        id: format!("{APP_UPDATE_READY_BANNER_PREFIX}v{}", staged.version),
         variant: WorkspaceBannerVariant::Info,
         message: format!("Update ready: v{}", staged.version),
         closable: true,

@@ -163,13 +163,88 @@ fn restart_action_ignored_while_applying_or_when_nothing_staged() {
     let mut update = AppUpdateState::default();
     assert!(update.begin_apply().is_none());
 
+    let release = ReleaseUpdateInfo {
+        version: "0.21.0".to_string(),
+        tag_name: "v0.21.0".to_string(),
+        html_url: "https://github.com/vantoan1511/orbit/releases/tag/v0.21.0".to_string(),
+        title: None,
+    };
+    update.set_available(release.clone());
     update.set_staged(staged_update("0.21.0"));
     assert!(!update.is_applying());
     assert!(update.begin_apply().is_some());
     assert!(update.is_applying());
     assert!(update.begin_apply().is_none());
 
-    update.apply_failed();
+    assert_eq!(update.apply_failed(false), Some(release));
     assert!(!update.is_applying());
     assert!(update.begin_apply().is_some());
+
+    // Post-swap relaunch failure consumes staged artifact so retry cannot run on a moved file.
+    assert_eq!(update.apply_failed(true), None);
+    assert!(!update.is_applying());
+    assert!(update.begin_apply().is_none());
+}
+
+#[test]
+fn available_banner_ignored_once_ready_banner_is_present() {
+    let mut state = WorkspaceBannerState::default();
+    let release = ReleaseUpdateInfo {
+        version: "0.21.0".to_string(),
+        tag_name: "v0.21.0".to_string(),
+        html_url: "https://github.com/vantoan1511/orbit/releases/tag/v0.21.0".to_string(),
+        title: None,
+    };
+    state.apply_update_ready(&staged_update("0.21.0"));
+    state.apply_update_available(&release);
+
+    let visible = state.visible_banners();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id, "app-update-ready-v0.21.0");
+}
+
+#[test]
+fn apply_update_failed_restores_available_or_clears_ready_banner() {
+    let mut state = WorkspaceBannerState::default();
+    let release = ReleaseUpdateInfo {
+        version: "0.21.0".to_string(),
+        tag_name: "v0.21.0".to_string(),
+        html_url: "https://github.com/vantoan1511/orbit/releases/tag/v0.21.0".to_string(),
+        title: None,
+    };
+    state.apply_update_ready(&staged_update("0.21.0"));
+    state.apply_update_failed(Some(&release));
+
+    let visible = state.visible_banners();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id, "app-update-v0.21.0");
+
+    state.apply_update_ready(&staged_update("0.21.0"));
+    state.apply_update_failed(None);
+    assert!(state.visible_banners().is_empty());
+}
+
+#[test]
+fn app_update_apply_failed_event_maps_to_notification() {
+    let pre_swap = crate::state::ClusterBridgeEvent::AppUpdateApplyFailed {
+        message: "access denied".to_string(),
+        binary_replaced: false,
+    };
+    let (severity, title, msg) = crate::shell::coordinator::notification_from_bridge_event(&pre_swap)
+        .expect("pre-swap failure produces notification");
+    assert_eq!(severity, crate::components::NotificationSeverity::Error);
+    assert_eq!(title, "Update Failed");
+    assert_eq!(msg, "access denied");
+
+    let post_swap = crate::state::ClusterBridgeEvent::AppUpdateApplyFailed {
+        message: "spawn failed".to_string(),
+        binary_replaced: true,
+    };
+    let (severity, title, msg) =
+        crate::shell::coordinator::notification_from_bridge_event(&post_swap)
+            .expect("post-swap relaunch failure produces notification");
+    assert_eq!(severity, crate::components::NotificationSeverity::Warning);
+    assert_eq!(title, "Restart Required");
+    assert!(msg.contains("spawn failed"));
+    assert!(msg.contains("restart Orbit manually"));
 }
