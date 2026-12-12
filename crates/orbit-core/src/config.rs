@@ -4,8 +4,52 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+pub const MIN_MAX_LOG_FILES: usize = 1;
+pub const MAX_MAX_LOG_FILES: usize = 1000;
+
 pub fn default_max_log_files() -> usize {
     10
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationPreferences {
+    #[serde(default = "default_true")]
+    pub enable_toasts: bool,
+    #[serde(default = "default_true")]
+    pub notify_on_success: bool,
+    #[serde(default = "default_true")]
+    pub notify_on_error: bool,
+    #[serde(default = "default_true")]
+    pub notify_on_updates: bool,
+}
+
+impl Default for NotificationPreferences {
+    fn default() -> Self {
+        Self {
+            enable_toasts: true,
+            notify_on_success: true,
+            notify_on_error: true,
+            notify_on_updates: true,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxySettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub http_proxy: String,
+    #[serde(default)]
+    pub https_proxy: String,
+    #[serde(default)]
+    pub no_proxy: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -584,6 +628,14 @@ impl OrbitConfig {
             })
     }
 
+    /// Returns typed notification preferences, defaulting any missing fields to `true`.
+    pub fn notification_preferences_typed(&self) -> NotificationPreferences {
+        self.values
+            .get("notificationPreferences")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default()
+    }
+
     /// Returns HTTP and HTTPS proxy settings.
     pub fn proxy_settings(&self) -> serde_json::Value {
         self.values
@@ -597,6 +649,14 @@ impl OrbitConfig {
                     "noProxy": ""
                 })
             })
+    }
+
+    /// Returns typed HTTP/HTTPS proxy settings, defaulting to disabled with empty URLs.
+    pub fn proxy_settings_typed(&self) -> ProxySettings {
+        self.values
+            .get("proxySettings")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default()
     }
 
     /// Returns custom keyboard shortcuts keybindings map.
@@ -700,6 +760,125 @@ impl OrbitConfig {
         }
     }
 
+    /// Updates `maxLogFiles` clamped to `[MIN_MAX_LOG_FILES, MAX_MAX_LOG_FILES]`, omitting the default `10`.
+    pub fn update_max_log_files(&mut self, value: usize) {
+        let clamped = value.clamp(MIN_MAX_LOG_FILES, MAX_MAX_LOG_FILES);
+        if clamped == default_max_log_files() {
+            self.values.remove("maxLogFiles");
+        } else {
+            self.values
+                .insert("maxLogFiles".to_string(), serde_json::json!(clamped));
+        }
+    }
+
+    /// Updates `customKubeconfigPaths` with trimmed, deduplicated paths, omitting an empty list.
+    pub fn update_custom_kubeconfig_paths(&mut self, paths: Vec<String>) {
+        let mut seen = std::collections::HashSet::new();
+        let cleaned: Vec<String> = paths
+            .into_iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty() && seen.insert(p.clone()))
+            .collect();
+        if cleaned.is_empty() {
+            self.values.remove("customKubeconfigPaths");
+        } else if let Ok(v) = serde_json::to_value(cleaned) {
+            self.values.insert("customKubeconfigPaths".to_string(), v);
+        }
+    }
+
+    /// Updates `autoCheckUpdates`, omitting the default `true`.
+    pub fn update_auto_check_updates(&mut self, enabled: bool) {
+        if enabled {
+            self.values.remove("autoCheckUpdates");
+        } else {
+            self.values.insert(
+                "autoCheckUpdates".to_string(),
+                serde_json::Value::Bool(false),
+            );
+        }
+    }
+
+    /// Updates `launchOnStartup`, omitting the default `false`.
+    pub fn update_launch_on_startup(&mut self, enabled: bool) {
+        if enabled {
+            self.values.insert(
+                "launchOnStartup".to_string(),
+                serde_json::Value::Bool(true),
+            );
+        } else {
+            self.values.remove("launchOnStartup");
+        }
+    }
+
+    /// Updates `closeToTray`, omitting the default `true`.
+    pub fn update_close_to_tray(&mut self, enabled: bool) {
+        if enabled {
+            self.values.remove("closeToTray");
+        } else {
+            self.values
+                .insert("closeToTray".to_string(), serde_json::Value::Bool(false));
+        }
+    }
+
+    /// Updates `defaultTerminalShell`, trimming whitespace and omitting an empty value.
+    pub fn update_default_terminal_shell(&mut self, shell: &str) {
+        let trimmed = shell.trim();
+        if trimmed.is_empty() {
+            self.values.remove("defaultTerminalShell");
+        } else {
+            self.values.insert(
+                "defaultTerminalShell".to_string(),
+                serde_json::Value::String(trimmed.to_string()),
+            );
+        }
+    }
+
+    /// Updates `notificationPreferences`, omitting the all-enabled default.
+    pub fn update_notification_preferences(&mut self, prefs: NotificationPreferences) {
+        if prefs == NotificationPreferences::default() {
+            self.values.remove("notificationPreferences");
+        } else if let Ok(v) = serde_json::to_value(prefs) {
+            self.values
+                .insert("notificationPreferences".to_string(), v);
+        }
+    }
+
+    /// Updates `proxySettings`, trimming proxy URLs and omitting the disabled empty default.
+    pub fn update_proxy_settings(&mut self, settings: ProxySettings) {
+        let normalized = ProxySettings {
+            enabled: settings.enabled,
+            http_proxy: settings.http_proxy.trim().to_string(),
+            https_proxy: settings.https_proxy.trim().to_string(),
+            no_proxy: settings.no_proxy.trim().to_string(),
+        };
+        if normalized == ProxySettings::default() {
+            self.values.remove("proxySettings");
+        } else if let Ok(v) = serde_json::to_value(normalized) {
+            self.values.insert("proxySettings".to_string(), v);
+        }
+    }
+
+    /// Updates `keyboardShortcuts`, trimming keys/values and omitting empty entries or an empty map.
+    pub fn update_keyboard_shortcuts(&mut self, shortcuts: HashMap<String, String>) {
+        let cleaned: HashMap<String, String> = shortcuts
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let key = k.trim().to_string();
+                let val = v.trim().to_string();
+                if key.is_empty() || val.is_empty() {
+                    None
+                } else {
+                    Some((key, val))
+                }
+            })
+            .collect();
+        if cleaned.is_empty() {
+            self.values.remove("keyboardShortcuts");
+        } else if let Ok(v) = serde_json::to_value(cleaned) {
+            self.values.insert("keyboardShortcuts".to_string(), v);
+        }
+    }
+
     /// Resets `themeMode`, `uiStyle`, and `accentColor` back to system defaults.
     pub fn reset_appearance_preferences(&mut self) {
         self.values.remove("themeMode");
@@ -772,7 +951,9 @@ impl OrbitConfig {
             };
             map.insert(id.to_string(), sanitized);
         }
-        if let Ok(v) = serde_json::to_value(map) {
+        if map.is_empty() {
+            self.values.remove("clusterCustomizations");
+        } else if let Ok(v) = serde_json::to_value(map) {
             self.values.insert("clusterCustomizations".to_string(), v);
         }
     }
@@ -2367,5 +2548,179 @@ mod tests {
             vec!["app-update-v0.21.0".to_string()]
         );
         assert!(reloaded.is_banner_dismissed("app-update-v0.21.0"));
+    }
+
+    #[test]
+    fn test_typed_settings_mutators_validate_and_omit_defaults() {
+        let mut config = OrbitConfig::default();
+
+        // maxLogFiles clamping & default omission
+        config.update_max_log_files(0);
+        assert_eq!(config.max_log_files(), MIN_MAX_LOG_FILES);
+        config.update_max_log_files(9999);
+        assert_eq!(config.max_log_files(), MAX_MAX_LOG_FILES);
+        config.update_max_log_files(default_max_log_files());
+        assert!(!config.values.contains_key("maxLogFiles"));
+        assert_eq!(config.max_log_files(), default_max_log_files());
+
+        // customKubeconfigPaths trimming, deduplication & empty omission
+        config.update_custom_kubeconfig_paths(vec![
+            "  /tmp/a.yaml  ".to_string(),
+            "".to_string(),
+            "/tmp/a.yaml".to_string(),
+            " /tmp/b.yaml".to_string(),
+        ]);
+        assert_eq!(
+            config.custom_kubeconfig_paths(),
+            vec!["/tmp/a.yaml".to_string(), "/tmp/b.yaml".to_string()]
+        );
+        config.update_custom_kubeconfig_paths(vec!["   ".to_string()]);
+        assert!(!config.values.contains_key("customKubeconfigPaths"));
+
+        // boolean settings default omission
+        config.update_auto_check_updates(false);
+        assert!(!config.auto_check_updates());
+        config.update_auto_check_updates(true);
+        assert!(!config.values.contains_key("autoCheckUpdates"));
+
+        config.update_launch_on_startup(true);
+        assert!(config.launch_on_startup());
+        config.update_launch_on_startup(false);
+        assert!(!config.values.contains_key("launchOnStartup"));
+
+        config.update_close_to_tray(false);
+        assert!(!config.close_to_tray());
+        config.update_close_to_tray(true);
+        assert!(!config.values.contains_key("closeToTray"));
+
+        // defaultTerminalShell trimming & empty omission
+        config.update_default_terminal_shell("  /bin/zsh  ");
+        assert_eq!(
+            config.default_terminal_shell(),
+            Some("/bin/zsh".to_string())
+        );
+        config.update_default_terminal_shell("   ");
+        assert!(!config.values.contains_key("defaultTerminalShell"));
+
+        // NotificationPreferences default omission
+        let custom_notif = NotificationPreferences {
+            enable_toasts: true,
+            notify_on_success: false,
+            notify_on_error: true,
+            notify_on_updates: false,
+        };
+        config.update_notification_preferences(custom_notif.clone());
+        assert_eq!(config.notification_preferences_typed(), custom_notif);
+        config.update_notification_preferences(NotificationPreferences::default());
+        assert!(!config.values.contains_key("notificationPreferences"));
+
+        // ProxySettings trimming & default omission
+        config.update_proxy_settings(ProxySettings {
+            enabled: true,
+            http_proxy: "  http://127.0.0.1:8080  ".to_string(),
+            https_proxy: " https://127.0.0.1:8443 ".to_string(),
+            no_proxy: " localhost,127.0.0.1 ".to_string(),
+        });
+        assert_eq!(
+            config.proxy_settings_typed(),
+            ProxySettings {
+                enabled: true,
+                http_proxy: "http://127.0.0.1:8080".to_string(),
+                https_proxy: "https://127.0.0.1:8443".to_string(),
+                no_proxy: "localhost,127.0.0.1".to_string(),
+            }
+        );
+        config.update_proxy_settings(ProxySettings::default());
+        assert!(!config.values.contains_key("proxySettings"));
+
+        // keyboardShortcuts trimming & empty omission
+        let mut shortcuts = HashMap::new();
+        shortcuts.insert("  open_settings ".to_string(), " ctrl-, ".to_string());
+        shortcuts.insert("empty_val".to_string(), "   ".to_string());
+        shortcuts.insert("   ".to_string(), "ctrl-k".to_string());
+        config.update_keyboard_shortcuts(shortcuts);
+        let mut expected_shortcuts = HashMap::new();
+        expected_shortcuts.insert("open_settings".to_string(), "ctrl-,".to_string());
+        assert_eq!(config.keyboard_shortcuts(), expected_shortcuts);
+        config.update_keyboard_shortcuts(HashMap::new());
+        assert!(!config.values.contains_key("keyboardShortcuts"));
+
+        // set_cluster_customization removes key when map becomes empty
+        config.set_cluster_customization(
+            "ctx-1",
+            crate::kubernetes::models::ClusterCustomization {
+                alias: Some("Prod".to_string()),
+                ..Default::default()
+            },
+        );
+        assert!(config.values.contains_key("clusterCustomizations"));
+        config.set_cluster_customization(
+            "ctx-1",
+            crate::kubernetes::models::ClusterCustomization::default(),
+        );
+        assert!(!config.values.contains_key("clusterCustomizations"));
+    }
+
+    #[test]
+    fn test_typed_settings_roundtrip_save_and_load() {
+        let guard = TestConfigDirGuard::new("typed_settings_roundtrip");
+        let mut config = OrbitConfig::default();
+
+        config.update_max_log_files(42);
+        config.update_custom_kubeconfig_paths(vec!["/etc/k8s/prod.yaml".to_string()]);
+        config.update_auto_check_updates(false);
+        config.update_launch_on_startup(true);
+        config.update_close_to_tray(false);
+        config.update_default_terminal_shell("pwsh.exe");
+        config.update_notification_preferences(NotificationPreferences {
+            enable_toasts: false,
+            notify_on_success: true,
+            notify_on_error: false,
+            notify_on_updates: true,
+        });
+        config.update_proxy_settings(ProxySettings {
+            enabled: true,
+            http_proxy: "http://proxy.local:3128".to_string(),
+            https_proxy: String::new(),
+            no_proxy: "localhost".to_string(),
+        });
+        let mut shortcuts = HashMap::new();
+        shortcuts.insert("open_command_palette".to_string(), "ctrl-p".to_string());
+        config.update_keyboard_shortcuts(shortcuts.clone());
+
+        config.save().expect("save typed settings");
+
+        let loaded = OrbitConfig::load_from_dir(&guard.temp_dir);
+        assert_eq!(loaded.max_log_files(), 42);
+        assert_eq!(
+            loaded.custom_kubeconfig_paths(),
+            vec!["/etc/k8s/prod.yaml".to_string()]
+        );
+        assert!(!loaded.auto_check_updates());
+        assert!(loaded.launch_on_startup());
+        assert!(!loaded.close_to_tray());
+        assert_eq!(
+            loaded.default_terminal_shell(),
+            Some("pwsh.exe".to_string())
+        );
+        assert_eq!(
+            loaded.notification_preferences_typed(),
+            NotificationPreferences {
+                enable_toasts: false,
+                notify_on_success: true,
+                notify_on_error: false,
+                notify_on_updates: true,
+            }
+        );
+        assert_eq!(
+            loaded.proxy_settings_typed(),
+            ProxySettings {
+                enabled: true,
+                http_proxy: "http://proxy.local:3128".to_string(),
+                https_proxy: String::new(),
+                no_proxy: "localhost".to_string(),
+            }
+        );
+        assert_eq!(loaded.keyboard_shortcuts(), shortcuts);
     }
 }

@@ -17,9 +17,9 @@ use crate::shell::coordinator::*;
 use crate::shell::dialog::ActiveShellDialog;
 use crate::state::{
     AddClusterModalState, AppUpdateState, ClusterBridgeCommand, ClusterBridgeEvent,
-    ClusterSwitcherState, KUBECONFIG_ERROR_BANNER_ID, OptimisticSettingsState, SettingsSaveTarget,
-    TerminalPanelState, WorkspaceBannerState, WorkspaceResourcesState, WorkspaceTabsState,
-    kubeconfig_error_banner,
+    ClusterSwitcherState, KUBECONFIG_ERROR_BANNER_ID, OptimisticSettingsState, OrbitSettingsState,
+    SettingsSaveTarget, TerminalPanelState, WorkspaceBannerState, WorkspaceResourcesState,
+    WorkspaceTabsState, kubeconfig_error_banner,
 };
 use crate::theme::{OrbitTheme, ThemeMode, sync_native_titlebar_appearance};
 
@@ -58,6 +58,7 @@ pub struct OrbitShell {
     pub(crate) command_tx: mpsc::UnboundedSender<ClusterBridgeCommand>,
     pub(crate) bridge_thread: std::sync::Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
     pub(crate) enable_experience_features: bool,
+    pub(crate) settings: OrbitSettingsState,
     pub(crate) resolved_system_is_dark: bool,
     pub(crate) settings_open: bool,
     pub(crate) settings_error: Option<String>,
@@ -778,6 +779,7 @@ impl OrbitShell {
             command_tx,
             bridge_thread: std::sync::Arc::new(std::sync::Mutex::new(None)),
             enable_experience_features: config.enable_experience_features(),
+            settings: OrbitSettingsState::from_config(config),
             resolved_system_is_dark,
             settings_open: false,
             settings_error: None,
@@ -792,7 +794,11 @@ impl OrbitShell {
             port_forward_inputs: None,
             port_forward_subscriptions: Vec::new(),
             table_subscriptions: Vec::new(),
-            action_toast: ActionToastState::default(),
+            action_toast: {
+                let mut toast = ActionToastState::default();
+                toast.set_notification_preferences(config.notification_preferences_typed());
+                toast
+            },
             active_shell_drawer: ActiveShellDrawer::default(),
             mounted_dialog: None,
             mounted_sheet: None,
@@ -830,7 +836,63 @@ impl OrbitShell {
                             self.enable_experience_features = prev_enabled;
                         }
                     }
-                    SettingsSaveTarget::TableConfig
+                    SettingsSaveTarget::MaxLogFiles => {
+                        if let Some(prev) = self.optimistic_settings.rollback_max_log_files() {
+                            self.settings.max_log_files = prev;
+                        }
+                    }
+                    SettingsSaveTarget::CustomKubeconfigPaths => {
+                        if let Some(prev) = self
+                            .optimistic_settings
+                            .rollback_custom_kubeconfig_paths()
+                        {
+                            self.settings.custom_kubeconfig_paths = prev;
+                        }
+                    }
+                    SettingsSaveTarget::AutoCheckUpdates => {
+                        if let Some(prev) = self.optimistic_settings.rollback_auto_check_updates() {
+                            self.settings.auto_check_updates = prev;
+                        }
+                    }
+                    SettingsSaveTarget::LaunchOnStartup => {
+                        if let Some(prev) = self.optimistic_settings.rollback_launch_on_startup() {
+                            self.settings.launch_on_startup = prev;
+                        }
+                    }
+                    SettingsSaveTarget::CloseToTray => {
+                        if let Some(prev) = self.optimistic_settings.rollback_close_to_tray() {
+                            self.settings.close_to_tray = prev;
+                        }
+                    }
+                    SettingsSaveTarget::DefaultTerminalShell => {
+                        if let Some(prev) = self
+                            .optimistic_settings
+                            .rollback_default_terminal_shell()
+                        {
+                            self.settings.default_terminal_shell = prev;
+                        }
+                    }
+                    SettingsSaveTarget::NotificationPreferences => {
+                        if let Some(prev) = self
+                            .optimistic_settings
+                            .rollback_notification_preferences()
+                        {
+                            self.settings.notification_preferences = prev.clone();
+                            self.action_toast.set_notification_preferences(prev);
+                        }
+                    }
+                    SettingsSaveTarget::ProxySettings => {
+                        if let Some(prev) = self.optimistic_settings.rollback_proxy_settings() {
+                            self.settings.proxy_settings = prev;
+                        }
+                    }
+                    SettingsSaveTarget::KeyboardShortcuts => {
+                        if let Some(prev) = self.optimistic_settings.rollback_keyboard_shortcuts() {
+                            self.settings.keyboard_shortcuts = prev;
+                        }
+                    }
+                    SettingsSaveTarget::ClusterCustomization
+                    | SettingsSaveTarget::TableConfig
                     | SettingsSaveTarget::ClusterTableFilters => {
                         self.optimistic_settings.rollback_target(*target);
                     }

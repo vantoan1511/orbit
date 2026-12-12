@@ -5,6 +5,7 @@ mod logs;
 mod namespace_menu;
 mod overlays;
 mod port_forward;
+mod settings_ops;
 mod sidebar;
 mod tables;
 mod tabs;

@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 
 use gpui::ElementId;
 use gpui::component::notification::{Notification, NotificationType};
+use orbit_core::config::NotificationPreferences;
 
 /// Marker type used to namespace Orbit action toast notifications in `gpui-kit`'s `NotificationList`.
 pub struct OrbitActionToast;
@@ -53,9 +54,14 @@ pub struct ActionToastState {
     last_pushed: Option<ActionToast>,
     clear_requested: bool,
     next_id: u64,
+    preferences: NotificationPreferences,
 }
 
 impl ActionToastState {
+    pub fn set_notification_preferences(&mut self, preferences: NotificationPreferences) {
+        self.preferences = preferences;
+    }
+
     pub fn show_success(&mut self, title: impl Into<String>, message: impl Into<String>) -> u64 {
         self.push(ActionToastKind::Success, title, message)
     }
@@ -72,12 +78,26 @@ impl ActionToastState {
         self.push(ActionToastKind::Info, title, message)
     }
 
+    fn should_emit(&self, kind: ActionToastKind) -> bool {
+        if !self.preferences.enable_toasts {
+            return false;
+        }
+        match kind {
+            ActionToastKind::Success => self.preferences.notify_on_success,
+            ActionToastKind::Error => self.preferences.notify_on_error,
+            ActionToastKind::Warning | ActionToastKind::Info => true,
+        }
+    }
+
     fn push(
         &mut self,
         kind: ActionToastKind,
         title: impl Into<String>,
         message: impl Into<String>,
     ) -> u64 {
+        if !self.should_emit(kind) {
+            return 0;
+        }
         self.next_id = self.next_id.saturating_add(1);
         let id = self.next_id;
         let toast = ActionToast {
@@ -189,5 +209,43 @@ mod tests {
             };
             let _notification = toast.to_notification();
         }
+    }
+
+    #[test]
+    fn test_action_toast_respects_notification_preferences() {
+        let mut state = ActionToastState::default();
+
+        // Disable all toasts
+        state.set_notification_preferences(NotificationPreferences {
+            enable_toasts: false,
+            notify_on_success: true,
+            notify_on_error: true,
+            notify_on_updates: true,
+        });
+        assert_eq!(state.show_success("Ok", "Done"), 0);
+        assert_eq!(state.show_error("Err", "Boom"), 0);
+        assert_eq!(state.drain_pending().count(), 0);
+
+        // Enable toasts, disable success only
+        state.set_notification_preferences(NotificationPreferences {
+            enable_toasts: true,
+            notify_on_success: false,
+            notify_on_error: true,
+            notify_on_updates: true,
+        });
+        assert_eq!(state.show_success("Ok", "Suppressed"), 0);
+        assert!(state.show_error("Err", "Shown") > 0);
+        assert_eq!(state.drain_pending().count(), 1);
+
+        // Enable toasts, disable error only
+        state.set_notification_preferences(NotificationPreferences {
+            enable_toasts: true,
+            notify_on_success: true,
+            notify_on_error: false,
+            notify_on_updates: true,
+        });
+        assert_eq!(state.show_error("Err", "Suppressed"), 0);
+        assert!(state.show_success("Ok", "Shown") > 0);
+        assert_eq!(state.drain_pending().count(), 1);
     }
 }

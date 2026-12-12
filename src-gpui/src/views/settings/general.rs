@@ -1,0 +1,228 @@
+use gpui::assets::IconName;
+use gpui::component::{
+    Sizable as _,
+    button::{Button, ButtonVariants as _},
+    setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage},
+};
+use gpui::{Entity, SharedString, StyleRefinement, div, prelude::*};
+use orbit_core::config::{MAX_MAX_LOG_FILES, MIN_MAX_LOG_FILES, default_max_log_files};
+
+use crate::OrbitShell;
+use crate::theme::{OrbitTheme, apply_text_step};
+
+pub(super) fn build_general_page(
+    shell_entity: Entity<OrbitShell>,
+    page_header_style: &StyleRefinement,
+) -> SettingPage {
+    let shell_log_get = shell_entity.clone();
+    let shell_log_set = shell_entity.clone();
+
+    let shell_term_get = shell_entity.clone();
+    let shell_term_set = shell_entity.clone();
+
+    let shell_kube = shell_entity.clone();
+
+    let shell_updates_get = shell_entity.clone();
+    let shell_updates_set = shell_entity.clone();
+
+    let shell_startup_get = shell_entity.clone();
+    let shell_startup_set = shell_entity.clone();
+
+    let shell_tray_get = shell_entity.clone();
+    let shell_tray_set = shell_entity.clone();
+
+    let shell_exp_get = shell_entity.clone();
+    let shell_exp_set = shell_entity;
+
+    SettingPage::new("General")
+        .icon(IconName::Settings)
+        .default_open(true)
+        .resettable(true)
+        .header_style(page_header_style)
+        .group(
+            SettingGroup::new().title("Logging").item(
+                SettingItem::new(
+                    "Log Retention Limit",
+                    SettingField::number_input(
+                        NumberFieldOptions {
+                            min: MIN_MAX_LOG_FILES as f64,
+                            max: MAX_MAX_LOG_FILES as f64,
+                            step: 1.0,
+                        },
+                        move |cx| shell_log_get.read(cx).settings.max_log_files as f64,
+                        move |val, cx| {
+                            let clamped = val.round().max(MIN_MAX_LOG_FILES as f64) as usize;
+                            shell_log_set.update(cx, |shell, cx| {
+                                shell.set_max_log_files(clamped, cx);
+                            });
+                        },
+                    )
+                    .default_value(default_max_log_files() as f64),
+                )
+                .description(
+                    "Maximum number of application log files to retain before rotation (1–1000).",
+                ),
+            ),
+        )
+        .group(
+            SettingGroup::new().title("Terminal").item(
+                SettingItem::new(
+                    "Default Terminal Shell",
+                    SettingField::input(
+                        move |cx| {
+                            SharedString::from(
+                                shell_term_get.read(cx).settings.default_terminal_shell.clone(),
+                            )
+                        },
+                        move |val: SharedString, cx| {
+                            shell_term_set.update(cx, |shell, cx| {
+                                shell.set_default_terminal_shell(val.to_string(), cx);
+                            });
+                        },
+                    )
+                    .default_value(SharedString::from("")),
+                )
+                .description(
+                    "Path to the default shell executable for local terminal sessions (leave empty for system default).",
+                ),
+            ),
+        )
+        .group(
+            SettingGroup::new().title("Kubernetes").item(
+                SettingItem::new(
+                    "Custom Kubeconfig Paths",
+                    SettingField::render(move |_, _, cx| {
+                        let theme = OrbitTheme::get(cx);
+                        let paths = shell_kube.read(cx).settings.custom_kubeconfig_paths.clone();
+                        let error = shell_kube.read(cx).settings.kubeconfig_path_error.clone();
+                        let shell_for_clear = shell_kube.clone();
+
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .when(paths.is_empty(), |el| {
+                                el.child(
+                                    apply_text_step(div(), theme.typography.size_xs)
+                                        .text_color(theme.text.muted)
+                                        .child("No custom kubeconfig paths configured."),
+                                )
+                            })
+                            .children(paths.iter().enumerate().map(|(idx, path)| {
+                                let path_for_remove = path.clone();
+                                let shell_for_remove = shell_kube.clone();
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(super::render_mono_value(theme, path.clone()))
+                                    .child(
+                                        Button::new(("remove-kubeconfig-path", idx))
+                                            .label("Remove")
+                                            .ghost()
+                                            .xsmall()
+                                            .on_click(move |_, _, cx| {
+                                                let target = path_for_remove.clone();
+                                                shell_for_remove.update(cx, |shell, cx| {
+                                                    shell.remove_custom_kubeconfig_path(&target, cx);
+                                                });
+                                            }),
+                                    )
+                            }))
+                            .when(!paths.is_empty(), |el| {
+                                el.child(
+                                    Button::new("clear-kubeconfig-paths-btn")
+                                        .label("Clear All")
+                                        .ghost()
+                                        .xsmall()
+                                        .on_click(move |_, _, cx| {
+                                            shell_for_clear.update(cx, |shell, cx| {
+                                                shell.set_custom_kubeconfig_paths(Vec::new(), cx);
+                                            });
+                                        }),
+                                )
+                            })
+                            .when_some(error, |el, msg| {
+                                el.child(
+                                    apply_text_step(div(), theme.typography.size_xs)
+                                        .text_color(theme.semantic.danger.solid)
+                                        .child(msg),
+                                )
+                            })
+                    }),
+                )
+                .description(
+                    "Additional kubeconfig file paths used to discover Kubernetes cluster contexts.",
+                ),
+            ),
+        )
+        .group(
+            SettingGroup::new()
+                .title("Updates & Startup")
+                .item(
+                    SettingItem::new(
+                        "Automatically Check for Updates",
+                        SettingField::switch(
+                            move |cx| shell_updates_get.read(cx).settings.auto_check_updates,
+                            move |enabled, cx| {
+                                shell_updates_set.update(cx, |shell, cx| {
+                                    shell.set_auto_check_updates(enabled, cx);
+                                });
+                            },
+                        )
+                        .default_value(true),
+                    )
+                    .description("Periodically check for new Orbit releases in the background."),
+                )
+                .item(
+                    SettingItem::new(
+                        "Launch on Startup",
+                        SettingField::switch(
+                            move |cx| shell_startup_get.read(cx).settings.launch_on_startup,
+                            move |enabled, cx| {
+                                shell_startup_set.update(cx, |shell, cx| {
+                                    shell.set_launch_on_startup(enabled, cx);
+                                });
+                            },
+                        )
+                        .default_value(false),
+                    )
+                    .description("Automatically launch Orbit when signing into your desktop."),
+                )
+                .item(
+                    SettingItem::new(
+                        "Close to System Tray",
+                        SettingField::switch(
+                            move |cx| shell_tray_get.read(cx).settings.close_to_tray,
+                            move |enabled, cx| {
+                                shell_tray_set.update(cx, |shell, cx| {
+                                    shell.set_close_to_tray(enabled, cx);
+                                });
+                            },
+                        )
+                        .default_value(true),
+                    )
+                    .description("Keep Orbit running in the system tray when closing the window."),
+                ),
+        )
+        .group(
+            SettingGroup::new().title("Experience Features").item(
+                SettingItem::new(
+                    "Native GPUI Preview Shell",
+                    SettingField::switch(
+                        move |cx| shell_exp_get.read(cx).enable_experience_features,
+                        move |enabled, cx| {
+                            shell_exp_set.update(cx, |shell, cx| {
+                                shell.toggle_experience_features(enabled, cx);
+                            });
+                        },
+                    )
+                    .default_value(false),
+                )
+                .description(
+                    "Sets enableExperienceFeatures in config.json for desktop shell previews.",
+                ),
+            ),
+        )
+}
