@@ -4,7 +4,7 @@ use gpui::component::{
     button::{Button, ButtonVariants as _},
     setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage},
 };
-use gpui::{Entity, SharedString, StyleRefinement, div, prelude::*};
+use gpui::{Axis, Entity, SharedString, StyleRefinement, div, prelude::*};
 use orbit_core::config::{MAX_MAX_LOG_FILES, MIN_MAX_LOG_FILES, default_max_log_files};
 
 use crate::OrbitShell;
@@ -82,6 +82,7 @@ pub(super) fn build_general_page(
                     )
                     .default_value(SharedString::from("")),
                 )
+                .layout(Axis::Vertical)
                 .description(
                     "Path to the default shell executable for local terminal sessions (leave empty for system default).",
                 ),
@@ -152,6 +153,7 @@ pub(super) fn build_general_page(
                             })
                     }),
                 )
+                .layout(Axis::Vertical)
                 .description(
                     "Additional kubeconfig file paths used to discover Kubernetes cluster contexts.",
                 ),

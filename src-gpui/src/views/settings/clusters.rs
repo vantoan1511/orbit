@@ -5,7 +5,7 @@ use gpui::component::{
     setting::{SettingField, SettingGroup, SettingItem, SettingPage},
     tag::Tag,
 };
-use gpui::{Entity, StyleRefinement, div, prelude::*};
+use gpui::{Axis, Entity, StyleRefinement, div, prelude::*};
 
 use crate::OrbitShell;
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -93,6 +93,7 @@ pub(super) fn build_clusters_page(
                             }))
                     }),
                 )
+                .layout(Axis::Vertical)
                 .description("Clusters discovered from default and custom kubeconfig files."),
             ),
         )

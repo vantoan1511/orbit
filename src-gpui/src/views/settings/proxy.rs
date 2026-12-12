@@ -1,6 +1,6 @@
 use gpui::assets::IconName;
 use gpui::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui::{Entity, SharedString, StyleRefinement};
+use gpui::{Axis, Entity, SharedString, StyleRefinement};
 
 use crate::OrbitShell;
 
@@ -65,6 +65,7 @@ pub(super) fn build_proxy_page(
                         )
                         .default_value(SharedString::from("")),
                     )
+                    .layout(Axis::Vertical)
                     .description("HTTP proxy URL (e.g. http://127.0.0.1:8080)."),
                 )
                 .item(
@@ -91,6 +92,7 @@ pub(super) fn build_proxy_page(
                         )
                         .default_value(SharedString::from("")),
                     )
+                    .layout(Axis::Vertical)
                     .description("HTTPS proxy URL (e.g. https://127.0.0.1:8443)."),
                 )
                 .item(
@@ -117,6 +119,7 @@ pub(super) fn build_proxy_page(
                         )
                         .default_value(SharedString::from("")),
                     )
+                    .layout(Axis::Vertical)
                     .description("Comma-separated hosts or CIDRs that bypass the proxy."),
                 ),
         )
