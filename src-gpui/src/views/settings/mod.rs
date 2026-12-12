@@ -68,6 +68,7 @@ pub fn render_settings_dialog_content(
 
     let container = div()
         .id("orbit-settings-dialog-content")
+        .relative()
         .h(px(560.0))
         .w_full()
         .flex()
@@ -82,16 +83,16 @@ pub fn render_settings_dialog_content(
                     .child(render_save_error_banner(&error_msg)),
             )
         })
+        .child(div().flex_1().min_h(px(0.0)).w_full().child(settings))
         .when(is_saving, |el| {
             el.child(
                 div()
-                    .px_4()
-                    .pt_2()
-                    .pr(px(44.0))
+                    .absolute()
+                    .top_3()
+                    .right(px(48.0))
                     .child(render_saving_indicator(cx)),
             )
-        })
-        .child(div().flex_1().min_h(px(0.0)).w_full().child(settings));
+        });
 
     #[cfg(test)]
     let container = {
