@@ -4,6 +4,7 @@
 ;   -DOUTFILE=dist/orbit-native-0.22.0-windows-x64.exe
 ;   -DBINARY_PATH=target/release/orbit.exe
 ;   -DLICENSE_PATH=LICENSE
+;   -DTHIRD_PARTY_LICENSES_PATH=THIRD_PARTY_LICENSES.txt
 ;   -DICON_PATH=assets/icons/icon.ico
 ;   -DHEADER_IMAGE=packaging/windows/nsis/header.bmp
 ;   -DSIDEBAR_IMAGE=packaging/windows/nsis/sidebar.bmp
@@ -46,6 +47,9 @@ RequestExecutionLevel user
 !endif
 !ifndef LICENSE_PATH
   !define LICENSE_PATH "LICENSE"
+!endif
+!ifndef THIRD_PARTY_LICENSES_PATH
+  !define THIRD_PARTY_LICENSES_PATH "THIRD_PARTY_LICENSES.txt"
 !endif
 !ifndef ICON_PATH
   !define ICON_PATH "assets\icons\icon.ico"
@@ -222,6 +226,8 @@ Section "Install"
   SetOutPath "$INSTDIR"
 
   File "/oname=${MAINBINARYNAME}" "${BINARY_PATH}"
+  File "/oname=LICENSE" "${LICENSE_PATH}"
+  File "/oname=THIRD_PARTY_LICENSES.txt" "${THIRD_PARTY_LICENSES_PATH}"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -283,6 +289,8 @@ Section "Uninstall"
   SetShellVarContext current
 
   Delete "$INSTDIR\${MAINBINARYNAME}"
+  Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\THIRD_PARTY_LICENSES.txt"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 
