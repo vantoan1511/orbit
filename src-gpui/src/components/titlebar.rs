@@ -225,29 +225,49 @@ pub fn render_custom_titlebar(
         .items_center()
         .window_control_area(WindowControlArea::Drag);
 
-    if let Some(left_controls) = slots.left_controls {
-        let mut left_slot = div()
+    let left_slot = slots.left_controls.map(|left_controls| {
+        let mut slot = div()
             .id("orbit-titlebar-left-slot")
             .h_full()
             .flex()
             .items_center()
             .gap_2()
             .flex_shrink_0();
-        left_slot = if layout.left_inset_px == 0.0 {
-            left_slot.pl_3()
+        slot = if layout.left_inset_px == 0.0 {
+            slot.pl_3()
         } else {
-            left_slot.pl_1()
+            slot.pl_1()
         };
-        left_slot = left_slot.child(left_controls);
+        let slot = slot.child(left_controls);
 
         #[cfg(test)]
-        let left_slot = {
+        let slot = {
             use gpui::test::TestSupportExt as _;
-            left_slot.test_support()
+            slot.test_support()
         };
 
-        drag_surface = drag_surface.child(left_slot);
-    }
+        slot.into_any_element()
+    });
+
+    let right_slot = slots.right_controls.map(|right_controls| {
+        let slot = div()
+            .id("orbit-titlebar-right-slot")
+            .h_full()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .pr_2()
+            .flex_shrink_0()
+            .child(right_controls);
+
+        #[cfg(test)]
+        let slot = {
+            use gpui::test::TestSupportExt as _;
+            slot.test_support()
+        };
+
+        slot.into_any_element()
+    });
 
     if let Some(center_controls) = slots.center_controls {
         let drag_region_left = div()
@@ -278,10 +298,43 @@ pub fn render_custom_titlebar(
             )
         };
 
+        // Compensate for asymmetric OS chrome outside `drag_surface` (Windows/Linux
+        // window controls on the right vs. macOS traffic lights on the left) so the
+        // center slot aligns to the full window center rather than `drag_surface`.
+        let right_chrome_px = if layout.show_window_controls {
+            3.0 * WINDOW_CONTROL_WIDTH
+        } else {
+            0.0
+        };
+        let chrome_delta_px = right_chrome_px - layout.left_inset_px;
+
+        let left_group = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .flex()
+            .items_center()
+            .when_some(left_slot, |el, slot| el.child(slot))
+            .child(drag_region_left);
+        let right_group = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .flex()
+            .items_center()
+            .child(drag_region)
+            .when_some(right_slot, |el, slot| el.child(slot));
+
         drag_surface = drag_surface
-            .child(drag_region_left)
+            .child(left_group)
+            .when(chrome_delta_px > 0.0, |el| {
+                el.child(div().w(px(chrome_delta_px)).min_w(px(0.0)).h_full())
+            })
             .child(center_slot)
-            .child(drag_region);
+            .when(chrome_delta_px < 0.0, |el| {
+                el.child(div().w(px(-chrome_delta_px)).min_w(px(0.0)).h_full())
+            })
+            .child(right_group);
     } else {
         let drag_region = div()
             .id("orbit-titlebar-drag-region")
@@ -295,27 +348,10 @@ pub fn render_custom_titlebar(
             drag_region.test_support()
         };
 
-        drag_surface = drag_surface.child(drag_region);
-    }
-
-    if let Some(right_controls) = slots.right_controls {
-        let right_slot = div()
-            .id("orbit-titlebar-right-slot")
-            .h_full()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .pr_2()
-            .flex_shrink_0()
-            .child(right_controls);
-
-        #[cfg(test)]
-        let right_slot = {
-            use gpui::test::TestSupportExt as _;
-            right_slot.test_support()
-        };
-
-        drag_surface = drag_surface.child(right_slot);
+        drag_surface = drag_surface
+            .when_some(left_slot, |el, slot| el.child(slot))
+            .child(drag_region)
+            .when_some(right_slot, |el, slot| el.child(slot));
     }
 
     match platform {
@@ -866,12 +902,13 @@ mod tests {
 
                 assert!(left_drag.right() <= center_slot.left());
                 assert!(center_slot.right() <= right_drag.left());
-                let width_delta = (left_drag.size.width - right_drag.size.width).abs();
+                let window_center_x = window.viewport_size().width / 2.0;
+                let center_delta = (center_slot.center().x - window_center_x).abs();
                 assert!(
-                    width_delta <= px(2.0),
-                    "expected center slot to be horizontally balanced, got left={:?}, right={:?}",
-                    left_drag.size.width,
-                    right_drag.size.width
+                    center_delta <= px(2.0),
+                    "expected center slot to be aligned to window center ({:?}), got center_x={:?}",
+                    window_center_x,
+                    center_slot.center().x
                 );
 
                 // Clicking center pill stops propagation.
