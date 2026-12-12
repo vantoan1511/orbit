@@ -376,7 +376,7 @@ pub const ORBIT_SHELL_CHROME: ShellChromeLayout = ShellChromeLayout {
     #[cfg(test)]
     show_sidebar_panel_collapse_btn: false,
     #[cfg(test)]
-    show_header_sidebar_toggle_btn: false,
+    show_header_sidebar_toggle_btn: true,
 };
 
 pub const fn dropdown_chevron_icon(is_open: bool) -> Icon {

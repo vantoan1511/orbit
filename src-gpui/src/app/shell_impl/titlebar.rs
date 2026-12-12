@@ -137,6 +137,35 @@ impl OrbitShell {
             .into_any_element()
     }
 
+    pub(crate) fn render_titlebar_sidebar_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
+        let toggle_btn = gpui::component::sidebar::SidebarToggleButton::new()
+            .collapsed(self.sidebar.is_collapsed)
+            .accessibility_label("Toggle sidebar")
+            .on_click(cx.listener(|this, _event, _window, cx| {
+                this.sidebar.toggle_collapse();
+                cx.notify();
+            }));
+
+        let wrapper = div()
+            .id("titlebar-sidebar-toggle-btn")
+            .flex()
+            .items_center()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_event, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .child(toggle_btn);
+
+        #[cfg(test)]
+        let wrapper = {
+            use gpui::test::TestSupportExt as _;
+            wrapper.test_support()
+        };
+
+        wrapper.into_any_element()
+    }
+
     pub(crate) fn render_titlebar_center_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = OrbitTheme::get(cx).clone();
         let control_hover = theme.surface.control_hover;
