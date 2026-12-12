@@ -131,6 +131,7 @@ jobs:
             /DOUTFILE="$PWD/dist/orbit-native-$env:VERSION-windows-x64.exe" `
             /DBINARY_PATH="$PWD/target/release/orbit.exe" `
             /DLICENSE_PATH="$PWD/LICENSE" `
+            /DTHIRD_PARTY_LICENSES_PATH="$PWD/THIRD_PARTY_LICENSES.txt" `
             /DICON_PATH="$PWD/assets/icons/icon.ico" `
             /DHEADER_IMAGE="$PWD/packaging/windows/nsis/header.bmp" `
             /DSIDEBAR_IMAGE="$PWD/packaging/windows/nsis/sidebar.bmp" `
@@ -177,6 +178,10 @@ jobs:
         with:
           path: release-artifacts
           merge-multiple: true
+      - name: Include License Notices
+        run: |
+          cp LICENSE release-artifacts/LICENSE
+          cp THIRD_PARTY_LICENSES.txt release-artifacts/THIRD_PARTY_LICENSES.txt
       - name: Generate SHA256SUMS.txt
         run: |
           cd release-artifacts
