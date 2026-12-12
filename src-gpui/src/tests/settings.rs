@@ -1,4 +1,4 @@
-use gpui::{Window, WindowAppearance, div, prelude::*, px};
+use gpui::{Window, WindowAppearance, div, px};
 use orbit_core::config::OrbitConfig;
 
 use super::*;
