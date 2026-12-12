@@ -43,22 +43,7 @@ fn main() -> std::process::ExitCode {
             }
             startup_timer.mark(StartupPhase::RegisterLucideFont);
 
-            cx.bind_keys([
-                gpui::KeyBinding::new("ctrl-k", OpenCommandPalette, Some("!OrbitTerminal")),
-                gpui::KeyBinding::new("cmd-k", OpenCommandPalette, Some("!OrbitTerminal")),
-                gpui::KeyBinding::new("ctrl-p", OpenCommandPalette, Some("!OrbitTerminal")),
-                gpui::KeyBinding::new("cmd-p", OpenCommandPalette, Some("!OrbitTerminal")),
-                gpui::KeyBinding::new("ctrl-b", ToggleSidebar, Some("!OrbitTerminal")),
-                gpui::KeyBinding::new("cmd-b", ToggleSidebar, Some("!OrbitTerminal")),
-                gpui::KeyBinding::new("ctrl-,", OpenSettings, Some("!OrbitTerminal")),
-                gpui::KeyBinding::new("cmd-,", OpenSettings, Some("!OrbitTerminal")),
-                gpui::KeyBinding::new("ctrl-`", ToggleTerminal, None),
-                gpui::KeyBinding::new("cmd-`", ToggleTerminal, None),
-                gpui::KeyBinding::new("ctrl-\\", SplitPaneRight, Some("!OrbitTerminal")),
-                gpui::KeyBinding::new("cmd-\\", SplitPaneRight, Some("!OrbitTerminal")),
-                gpui::KeyBinding::new("ctrl-shift-\\", SplitPaneDown, Some("!OrbitTerminal")),
-                gpui::KeyBinding::new("cmd-shift-\\", SplitPaneDown, Some("!OrbitTerminal")),
-            ]);
+            crate::state::apply_orbit_keybindings(&config.keyboard_shortcuts(), cx);
 
             cx.on_window_closed(|cx, _window_id| {
                 if cx.windows().is_empty() {

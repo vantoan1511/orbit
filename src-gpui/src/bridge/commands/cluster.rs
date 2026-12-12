@@ -198,6 +198,125 @@ pub(super) async fn handle(
                 event_tx,
             );
         }
+        ClusterBridgeCommand::SaveMaxLogFiles { max_log_files } => {
+            let mut guard = manager.write().await;
+            guard.config.update_max_log_files(max_log_files);
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::MaxLogFiles,
+                "max log files",
+                event_tx,
+            );
+        }
+        ClusterBridgeCommand::SaveCustomKubeconfigPaths { paths } => {
+            let mut guard = manager.write().await;
+            guard.config.update_custom_kubeconfig_paths(paths);
+            if persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::CustomKubeconfigPaths,
+                "custom kubeconfig paths",
+                event_tx,
+            ) {
+                let clusters = guard.get_clusters();
+                let kubeconfig_error = guard.kubeconfig_load_error().map(ToString::to_string);
+                let _ = event_tx.send(ClusterBridgeEvent::ContextsLoaded {
+                    clusters,
+                    kubeconfig_error,
+                });
+            }
+        }
+        ClusterBridgeCommand::SaveAutoCheckUpdates { enabled } => {
+            let mut guard = manager.write().await;
+            guard.config.update_auto_check_updates(enabled);
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::AutoCheckUpdates,
+                "auto check updates",
+                event_tx,
+            );
+        }
+        ClusterBridgeCommand::SaveLaunchOnStartup { enabled } => {
+            let mut guard = manager.write().await;
+            guard.config.update_launch_on_startup(enabled);
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::LaunchOnStartup,
+                "launch on startup",
+                event_tx,
+            );
+        }
+        ClusterBridgeCommand::SaveCloseToTray { enabled } => {
+            let mut guard = manager.write().await;
+            guard.config.update_close_to_tray(enabled);
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::CloseToTray,
+                "close to tray",
+                event_tx,
+            );
+        }
+        ClusterBridgeCommand::SaveDefaultTerminalShell { shell } => {
+            let mut guard = manager.write().await;
+            guard.config.update_default_terminal_shell(&shell);
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::DefaultTerminalShell,
+                "default terminal shell",
+                event_tx,
+            );
+        }
+        ClusterBridgeCommand::SaveNotificationPreferences { preferences } => {
+            let mut guard = manager.write().await;
+            guard.config.update_notification_preferences(preferences);
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::NotificationPreferences,
+                "notification preferences",
+                event_tx,
+            );
+        }
+        ClusterBridgeCommand::SaveProxySettings { settings } => {
+            let mut guard = manager.write().await;
+            guard.config.update_proxy_settings(settings);
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::ProxySettings,
+                "proxy settings",
+                event_tx,
+            );
+        }
+        ClusterBridgeCommand::SaveKeyboardShortcuts { shortcuts } => {
+            let mut guard = manager.write().await;
+            guard.config.update_keyboard_shortcuts(shortcuts);
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::KeyboardShortcuts,
+                "keyboard shortcuts",
+                event_tx,
+            );
+        }
+        ClusterBridgeCommand::SaveClusterCustomization {
+            cluster_id,
+            customization,
+        } => {
+            let mut guard = manager.write().await;
+            guard
+                .config
+                .set_cluster_customization(&cluster_id, customization);
+            if persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::ClusterCustomization,
+                "cluster customization",
+                event_tx,
+            ) {
+                let clusters = guard.get_clusters();
+                let kubeconfig_error = guard.kubeconfig_load_error().map(ToString::to_string);
+                let _ = event_tx.send(ClusterBridgeEvent::ContextsLoaded {
+                    clusters,
+                    kubeconfig_error,
+                });
+            }
+        }
         ClusterBridgeCommand::CheckAppUpdate { current_version } => {
             app_update::spawn_check_and_download(current_version, event_tx.clone());
         }
@@ -240,14 +359,16 @@ fn persist_settings_target(
     target: SettingsSaveTarget,
     context: &str,
     event_tx: &mpsc::UnboundedSender<ClusterBridgeEvent>,
-) {
+) -> bool {
     match config.save() {
         Ok(()) => {
             let _ = event_tx.send(ClusterBridgeEvent::SettingsSaved { target });
+            true
         }
         Err(message) => {
             tracing::warn!(context = %context, error = %message, "Failed to persist settings");
             let _ = event_tx.send(ClusterBridgeEvent::SettingsSaveFailed { target, message });
+            false
         }
     }
 }

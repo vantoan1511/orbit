@@ -42,6 +42,16 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::SaveClusterTableFilters { .. }
         | ClusterBridgeCommand::SaveThemeMode { .. }
         | ClusterBridgeCommand::SaveEnableExperienceFeatures { .. }
+        | ClusterBridgeCommand::SaveMaxLogFiles { .. }
+        | ClusterBridgeCommand::SaveCustomKubeconfigPaths { .. }
+        | ClusterBridgeCommand::SaveAutoCheckUpdates { .. }
+        | ClusterBridgeCommand::SaveLaunchOnStartup { .. }
+        | ClusterBridgeCommand::SaveCloseToTray { .. }
+        | ClusterBridgeCommand::SaveDefaultTerminalShell { .. }
+        | ClusterBridgeCommand::SaveNotificationPreferences { .. }
+        | ClusterBridgeCommand::SaveProxySettings { .. }
+        | ClusterBridgeCommand::SaveKeyboardShortcuts { .. }
+        | ClusterBridgeCommand::SaveClusterCustomization { .. }
         | ClusterBridgeCommand::CheckAppUpdate { .. }
         | ClusterBridgeCommand::ApplyStagedUpdate { .. }
         | ClusterBridgeCommand::DismissBanner { .. }

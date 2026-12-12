@@ -206,6 +206,37 @@ pub enum ClusterBridgeCommand {
     SaveEnableExperienceFeatures {
         enabled: bool,
     },
+    SaveMaxLogFiles {
+        max_log_files: usize,
+    },
+    SaveCustomKubeconfigPaths {
+        paths: Vec<String>,
+    },
+    SaveAutoCheckUpdates {
+        enabled: bool,
+    },
+    SaveLaunchOnStartup {
+        enabled: bool,
+    },
+    SaveCloseToTray {
+        enabled: bool,
+    },
+    SaveDefaultTerminalShell {
+        shell: String,
+    },
+    SaveNotificationPreferences {
+        preferences: orbit_core::config::NotificationPreferences,
+    },
+    SaveProxySettings {
+        settings: orbit_core::config::ProxySettings,
+    },
+    SaveKeyboardShortcuts {
+        shortcuts: std::collections::HashMap<String, String>,
+    },
+    SaveClusterCustomization {
+        cluster_id: String,
+        customization: orbit_core::kubernetes::models::ClusterCustomization,
+    },
     CheckAppUpdate {
         current_version: String,
     },

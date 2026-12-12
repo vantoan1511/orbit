@@ -801,3 +801,57 @@ fn test_settling_background_mutation_does_not_close_or_corrupt_unrelated_modal()
     let _ = resources.begin_watch_session();
     assert!(resources.optimistic.is_empty());
 }
+
+#[test]
+fn test_optimistic_settings_tracks_and_rolls_back_all_targets() {
+    use orbit_core::config::{NotificationPreferences, ProxySettings};
+    use std::collections::HashMap;
+
+    let mut state = OptimisticSettingsState::default();
+
+    // Rapid double edit on MaxLogFiles preserves first confirmed snapshot (10)
+    state.begin_max_log_files(10);
+    state.begin_max_log_files(20);
+    assert!(state.is_pending(SettingsSaveTarget::MaxLogFiles));
+    assert_eq!(state.rollback_max_log_files(), None);
+    assert!(state.is_pending(SettingsSaveTarget::MaxLogFiles));
+    assert_eq!(state.rollback_max_log_files(), Some(10));
+    assert!(!state.is_pending(SettingsSaveTarget::MaxLogFiles));
+
+    // All other targets track & roll back cleanly
+    state.begin_custom_kubeconfig_paths(vec!["/a.yaml".to_string()]);
+    assert_eq!(
+        state.rollback_custom_kubeconfig_paths(),
+        Some(vec!["/a.yaml".to_string()])
+    );
+
+    state.begin_auto_check_updates(true);
+    assert_eq!(state.rollback_auto_check_updates(), Some(true));
+
+    state.begin_launch_on_startup(false);
+    assert_eq!(state.rollback_launch_on_startup(), Some(false));
+
+    state.begin_close_to_tray(true);
+    assert_eq!(state.rollback_close_to_tray(), Some(true));
+
+    state.begin_default_terminal_shell("pwsh.exe".to_string());
+    assert_eq!(
+        state.rollback_default_terminal_shell(),
+        Some("pwsh.exe".to_string())
+    );
+
+    let prev_notif = NotificationPreferences::default();
+    state.begin_notification_preferences(prev_notif.clone());
+    assert_eq!(state.rollback_notification_preferences(), Some(prev_notif));
+
+    let prev_proxy = ProxySettings::default();
+    state.begin_proxy_settings(prev_proxy.clone());
+    assert_eq!(state.rollback_proxy_settings(), Some(prev_proxy));
+
+    let mut prev_shortcuts = HashMap::new();
+    prev_shortcuts.insert("open_settings".to_string(), "ctrl-,".to_string());
+    state.begin_keyboard_shortcuts(prev_shortcuts.clone());
+    assert_eq!(state.rollback_keyboard_shortcuts(), Some(prev_shortcuts));
+
+    assert!(!state.has_any_pending());
+}

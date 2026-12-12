@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use orbit_core::config::{NotificationPreferences, ProxySettings};
 use orbit_core::kubernetes::models::ContainerImageInfo;
 
 use crate::theme::ThemeMode;
@@ -23,6 +24,16 @@ impl PendingMutationKind {
 pub enum SettingsSaveTarget {
     ThemeMode,
     ExperienceFeatures,
+    MaxLogFiles,
+    CustomKubeconfigPaths,
+    AutoCheckUpdates,
+    LaunchOnStartup,
+    CloseToTray,
+    DefaultTerminalShell,
+    NotificationPreferences,
+    ProxySettings,
+    KeyboardShortcuts,
+    ClusterCustomization,
     TableConfig,
     ClusterTableFilters,
 }
@@ -164,6 +175,15 @@ impl OptimisticMutationsState {
 pub struct OptimisticSettingsState {
     previous_theme_mode: Option<ThemeMode>,
     previous_experience_features: Option<bool>,
+    previous_max_log_files: Option<usize>,
+    previous_custom_kubeconfig_paths: Option<Vec<String>>,
+    previous_auto_check_updates: Option<bool>,
+    previous_launch_on_startup: Option<bool>,
+    previous_close_to_tray: Option<bool>,
+    previous_default_terminal_shell: Option<String>,
+    previous_notification_preferences: Option<NotificationPreferences>,
+    previous_proxy_settings: Option<ProxySettings>,
+    previous_keyboard_shortcuts: Option<HashMap<String, String>>,
     pending_counts: HashMap<SettingsSaveTarget, usize>,
 }
 
@@ -180,6 +200,69 @@ impl OptimisticSettingsState {
             self.previous_experience_features = Some(previous);
         }
         self.begin_target(SettingsSaveTarget::ExperienceFeatures);
+    }
+
+    pub fn begin_max_log_files(&mut self, previous: usize) {
+        if self.previous_max_log_files.is_none() {
+            self.previous_max_log_files = Some(previous);
+        }
+        self.begin_target(SettingsSaveTarget::MaxLogFiles);
+    }
+
+    pub fn begin_custom_kubeconfig_paths(&mut self, previous: Vec<String>) {
+        if self.previous_custom_kubeconfig_paths.is_none() {
+            self.previous_custom_kubeconfig_paths = Some(previous);
+        }
+        self.begin_target(SettingsSaveTarget::CustomKubeconfigPaths);
+    }
+
+    pub fn begin_auto_check_updates(&mut self, previous: bool) {
+        if self.previous_auto_check_updates.is_none() {
+            self.previous_auto_check_updates = Some(previous);
+        }
+        self.begin_target(SettingsSaveTarget::AutoCheckUpdates);
+    }
+
+    pub fn begin_launch_on_startup(&mut self, previous: bool) {
+        if self.previous_launch_on_startup.is_none() {
+            self.previous_launch_on_startup = Some(previous);
+        }
+        self.begin_target(SettingsSaveTarget::LaunchOnStartup);
+    }
+
+    pub fn begin_close_to_tray(&mut self, previous: bool) {
+        if self.previous_close_to_tray.is_none() {
+            self.previous_close_to_tray = Some(previous);
+        }
+        self.begin_target(SettingsSaveTarget::CloseToTray);
+    }
+
+    pub fn begin_default_terminal_shell(&mut self, previous: String) {
+        if self.previous_default_terminal_shell.is_none() {
+            self.previous_default_terminal_shell = Some(previous);
+        }
+        self.begin_target(SettingsSaveTarget::DefaultTerminalShell);
+    }
+
+    pub fn begin_notification_preferences(&mut self, previous: NotificationPreferences) {
+        if self.previous_notification_preferences.is_none() {
+            self.previous_notification_preferences = Some(previous);
+        }
+        self.begin_target(SettingsSaveTarget::NotificationPreferences);
+    }
+
+    pub fn begin_proxy_settings(&mut self, previous: ProxySettings) {
+        if self.previous_proxy_settings.is_none() {
+            self.previous_proxy_settings = Some(previous);
+        }
+        self.begin_target(SettingsSaveTarget::ProxySettings);
+    }
+
+    pub fn begin_keyboard_shortcuts(&mut self, previous: HashMap<String, String>) {
+        if self.previous_keyboard_shortcuts.is_none() {
+            self.previous_keyboard_shortcuts = Some(previous);
+        }
+        self.begin_target(SettingsSaveTarget::KeyboardShortcuts);
     }
 
     pub fn begin_target(&mut self, target: SettingsSaveTarget) {
@@ -204,7 +287,24 @@ impl OptimisticSettingsState {
             match target {
                 SettingsSaveTarget::ThemeMode => self.previous_theme_mode = None,
                 SettingsSaveTarget::ExperienceFeatures => self.previous_experience_features = None,
-                SettingsSaveTarget::TableConfig | SettingsSaveTarget::ClusterTableFilters => {}
+                SettingsSaveTarget::MaxLogFiles => self.previous_max_log_files = None,
+                SettingsSaveTarget::CustomKubeconfigPaths => {
+                    self.previous_custom_kubeconfig_paths = None;
+                }
+                SettingsSaveTarget::AutoCheckUpdates => self.previous_auto_check_updates = None,
+                SettingsSaveTarget::LaunchOnStartup => self.previous_launch_on_startup = None,
+                SettingsSaveTarget::CloseToTray => self.previous_close_to_tray = None,
+                SettingsSaveTarget::DefaultTerminalShell => {
+                    self.previous_default_terminal_shell = None;
+                }
+                SettingsSaveTarget::NotificationPreferences => {
+                    self.previous_notification_preferences = None;
+                }
+                SettingsSaveTarget::ProxySettings => self.previous_proxy_settings = None,
+                SettingsSaveTarget::KeyboardShortcuts => self.previous_keyboard_shortcuts = None,
+                SettingsSaveTarget::ClusterCustomization
+                | SettingsSaveTarget::TableConfig
+                | SettingsSaveTarget::ClusterTableFilters => {}
             }
         }
     }
@@ -225,18 +325,104 @@ impl OptimisticSettingsState {
         }
     }
 
+    pub fn rollback_max_log_files(&mut self) -> Option<usize> {
+        if self.settle_target(SettingsSaveTarget::MaxLogFiles) {
+            self.previous_max_log_files.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn rollback_custom_kubeconfig_paths(&mut self) -> Option<Vec<String>> {
+        if self.settle_target(SettingsSaveTarget::CustomKubeconfigPaths) {
+            self.previous_custom_kubeconfig_paths.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn rollback_auto_check_updates(&mut self) -> Option<bool> {
+        if self.settle_target(SettingsSaveTarget::AutoCheckUpdates) {
+            self.previous_auto_check_updates.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn rollback_launch_on_startup(&mut self) -> Option<bool> {
+        if self.settle_target(SettingsSaveTarget::LaunchOnStartup) {
+            self.previous_launch_on_startup.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn rollback_close_to_tray(&mut self) -> Option<bool> {
+        if self.settle_target(SettingsSaveTarget::CloseToTray) {
+            self.previous_close_to_tray.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn rollback_default_terminal_shell(&mut self) -> Option<String> {
+        if self.settle_target(SettingsSaveTarget::DefaultTerminalShell) {
+            self.previous_default_terminal_shell.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn rollback_notification_preferences(&mut self) -> Option<NotificationPreferences> {
+        if self.settle_target(SettingsSaveTarget::NotificationPreferences) {
+            self.previous_notification_preferences.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn rollback_proxy_settings(&mut self) -> Option<ProxySettings> {
+        if self.settle_target(SettingsSaveTarget::ProxySettings) {
+            self.previous_proxy_settings.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn rollback_keyboard_shortcuts(&mut self) -> Option<HashMap<String, String>> {
+        if self.settle_target(SettingsSaveTarget::KeyboardShortcuts) {
+            self.previous_keyboard_shortcuts.take()
+        } else {
+            None
+        }
+    }
+
     pub fn rollback_target(&mut self, target: SettingsSaveTarget) {
         let _ = self.settle_target(target);
     }
 
+    #[cfg(test)]
     pub fn is_pending(&self, target: SettingsSaveTarget) -> bool {
         self.pending_counts.contains_key(&target)
+    }
+
+    pub fn has_any_pending(&self) -> bool {
+        !self.pending_counts.is_empty()
     }
 
     #[cfg(test)]
     pub fn clear(&mut self) {
         self.previous_theme_mode = None;
         self.previous_experience_features = None;
+        self.previous_max_log_files = None;
+        self.previous_custom_kubeconfig_paths = None;
+        self.previous_auto_check_updates = None;
+        self.previous_launch_on_startup = None;
+        self.previous_close_to_tray = None;
+        self.previous_default_terminal_shell = None;
+        self.previous_notification_preferences = None;
+        self.previous_proxy_settings = None;
+        self.previous_keyboard_shortcuts = None;
         self.pending_counts.clear();
     }
 }

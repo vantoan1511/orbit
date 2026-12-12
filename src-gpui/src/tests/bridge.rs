@@ -2523,3 +2523,137 @@ fn test_bulk_workload_action_aggregation_tracks_failed_targets() {
     assert_eq!(first_error.as_deref(), Some("forbidden"));
     assert_eq!(failed_targets, vec![api]);
 }
+
+#[tokio::test]
+async fn test_bridge_persists_all_settings_commands_to_config_json() {
+    use crate::state::SettingsSaveTarget;
+    use orbit_core::config::{NotificationPreferences, ProxySettings};
+    use orbit_core::kubernetes::models::ClusterCustomization;
+    use std::collections::HashMap;
+
+    let _guard = orbit_core::config::TestConfigDirGuard::new("bridge_all_settings");
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    let mut shortcuts = HashMap::new();
+    shortcuts.insert("open_settings".to_string(), "ctrl-shift-s".to_string());
+
+    let commands = vec![
+        (
+            ClusterBridgeCommand::SaveMaxLogFiles { max_log_files: 25 },
+            SettingsSaveTarget::MaxLogFiles,
+            false,
+        ),
+        (
+            ClusterBridgeCommand::SaveCustomKubeconfigPaths {
+                paths: vec!["/etc/k8s/extra.yaml".to_string()],
+            },
+            SettingsSaveTarget::CustomKubeconfigPaths,
+            true,
+        ),
+        (
+            ClusterBridgeCommand::SaveAutoCheckUpdates { enabled: false },
+            SettingsSaveTarget::AutoCheckUpdates,
+            false,
+        ),
+        (
+            ClusterBridgeCommand::SaveLaunchOnStartup { enabled: true },
+            SettingsSaveTarget::LaunchOnStartup,
+            false,
+        ),
+        (
+            ClusterBridgeCommand::SaveCloseToTray { enabled: false },
+            SettingsSaveTarget::CloseToTray,
+            false,
+        ),
+        (
+            ClusterBridgeCommand::SaveDefaultTerminalShell {
+                shell: "/bin/zsh".to_string(),
+            },
+            SettingsSaveTarget::DefaultTerminalShell,
+            false,
+        ),
+        (
+            ClusterBridgeCommand::SaveNotificationPreferences {
+                preferences: NotificationPreferences {
+                    enable_toasts: true,
+                    notify_on_success: false,
+                    notify_on_error: true,
+                    notify_on_updates: false,
+                },
+            },
+            SettingsSaveTarget::NotificationPreferences,
+            false,
+        ),
+        (
+            ClusterBridgeCommand::SaveProxySettings {
+                settings: ProxySettings {
+                    enabled: true,
+                    http_proxy: "http://proxy:8080".to_string(),
+                    https_proxy: String::new(),
+                    no_proxy: "localhost".to_string(),
+                },
+            },
+            SettingsSaveTarget::ProxySettings,
+            false,
+        ),
+        (
+            ClusterBridgeCommand::SaveKeyboardShortcuts {
+                shortcuts: shortcuts.clone(),
+            },
+            SettingsSaveTarget::KeyboardShortcuts,
+            false,
+        ),
+        (
+            ClusterBridgeCommand::SaveClusterCustomization {
+                cluster_id: "prod".to_string(),
+                customization: ClusterCustomization {
+                    alias: Some("Production".to_string()),
+                    ..Default::default()
+                },
+            },
+            SettingsSaveTarget::ClusterCustomization,
+            true,
+        ),
+    ];
+
+    for (cmd, expected_target, expects_contexts_reload) in commands {
+        handle_bridge_command(cmd, &manager, &event_tx).await;
+        match event_rx.recv().await {
+            Some(ClusterBridgeEvent::SettingsSaved { target }) => {
+                assert_eq!(target, expected_target);
+            }
+            other => panic!("Expected SettingsSaved({expected_target:?}), got {other:?}"),
+        }
+        if expects_contexts_reload {
+            match event_rx.recv().await {
+                Some(ClusterBridgeEvent::ContextsLoaded { .. }) => {}
+                other => panic!("Expected ContextsLoaded after {expected_target:?}, got {other:?}"),
+            }
+        }
+    }
+
+    let loaded = OrbitConfig::load_from_dir(&_guard.temp_dir);
+    assert_eq!(loaded.max_log_files(), 25);
+    assert_eq!(
+        loaded.custom_kubeconfig_paths(),
+        vec!["/etc/k8s/extra.yaml".to_string()]
+    );
+    assert!(!loaded.auto_check_updates());
+    assert!(loaded.launch_on_startup());
+    assert!(!loaded.close_to_tray());
+    assert_eq!(
+        loaded.default_terminal_shell(),
+        Some("/bin/zsh".to_string())
+    );
+    assert!(!loaded.notification_preferences_typed().notify_on_success);
+    assert!(loaded.proxy_settings_typed().enabled);
+    assert_eq!(loaded.keyboard_shortcuts(), shortcuts);
+    assert_eq!(
+        loaded
+            .cluster_customizations()
+            .get("prod")
+            .and_then(|c| c.alias.as_deref()),
+        Some("Production")
+    );
+}

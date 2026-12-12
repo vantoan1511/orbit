@@ -1,0 +1,285 @@
+use std::collections::HashMap;
+
+use gpui::Context;
+use orbit_core::config::{
+    MAX_MAX_LOG_FILES, MIN_MAX_LOG_FILES, NotificationPreferences, ProxySettings,
+};
+use orbit_core::kubernetes::models::ClusterCustomization;
+
+use crate::app::OrbitShell;
+use crate::state::{
+    ClusterBridgeCommand, SettingsSaveTarget, apply_orbit_keybindings, detect_shortcut_conflict,
+    normalize_shortcut_binding,
+};
+
+impl OrbitShell {
+    pub(crate) fn set_max_log_files(&mut self, value: usize, cx: &mut Context<Self>) {
+        let clamped = value.clamp(MIN_MAX_LOG_FILES, MAX_MAX_LOG_FILES);
+        if self.settings.max_log_files == clamped {
+            return;
+        }
+        let previous = self.settings.max_log_files;
+        self.optimistic_settings.begin_max_log_files(previous);
+        self.settings.max_log_files = clamped;
+        self.settings_error = None;
+        let _ = self
+            .command_tx
+            .send(ClusterBridgeCommand::SaveMaxLogFiles {
+                max_log_files: clamped,
+            });
+        cx.notify();
+    }
+
+    pub(crate) fn set_custom_kubeconfig_paths(
+        &mut self,
+        paths: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut seen = std::collections::HashSet::new();
+        let cleaned: Vec<String> = paths
+            .into_iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty() && seen.insert(p.clone()))
+            .collect();
+        if self.settings.custom_kubeconfig_paths == cleaned {
+            return;
+        }
+        let previous = self.settings.custom_kubeconfig_paths.clone();
+        self.optimistic_settings
+            .begin_custom_kubeconfig_paths(previous);
+        self.settings.custom_kubeconfig_paths = cleaned.clone();
+        self.settings.kubeconfig_path_error = None;
+        self.settings_error = None;
+        let _ = self
+            .command_tx
+            .send(ClusterBridgeCommand::SaveCustomKubeconfigPaths { paths: cleaned });
+        cx.notify();
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn add_custom_kubeconfig_path(&mut self, raw: &str, cx: &mut Context<Self>) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            self.settings.kubeconfig_path_error =
+                Some("Enter a kubeconfig file path before adding.".to_string());
+            cx.notify();
+            return;
+        }
+        if self
+            .settings
+            .custom_kubeconfig_paths
+            .iter()
+            .any(|existing| existing == trimmed)
+        {
+            self.settings.kubeconfig_path_error =
+                Some("That kubeconfig path is already configured.".to_string());
+            cx.notify();
+            return;
+        }
+        let mut next = self.settings.custom_kubeconfig_paths.clone();
+        next.push(trimmed.to_string());
+        self.settings.kubeconfig_path_draft.clear();
+        self.set_custom_kubeconfig_paths(next, cx);
+    }
+
+    pub(crate) fn remove_custom_kubeconfig_path(&mut self, path: &str, cx: &mut Context<Self>) {
+        let next: Vec<String> = self
+            .settings
+            .custom_kubeconfig_paths
+            .iter()
+            .filter(|existing| existing.as_str() != path)
+            .cloned()
+            .collect();
+        self.set_custom_kubeconfig_paths(next, cx);
+    }
+
+    pub(crate) fn set_auto_check_updates(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings.auto_check_updates == enabled {
+            return;
+        }
+        let previous = self.settings.auto_check_updates;
+        self.optimistic_settings.begin_auto_check_updates(previous);
+        self.settings.auto_check_updates = enabled;
+        self.settings_error = None;
+        let _ = self
+            .command_tx
+            .send(ClusterBridgeCommand::SaveAutoCheckUpdates { enabled });
+        cx.notify();
+    }
+
+    pub(crate) fn set_launch_on_startup(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings.launch_on_startup == enabled {
+            return;
+        }
+        let previous = self.settings.launch_on_startup;
+        self.optimistic_settings.begin_launch_on_startup(previous);
+        self.settings.launch_on_startup = enabled;
+        self.settings_error = None;
+        let _ = self
+            .command_tx
+            .send(ClusterBridgeCommand::SaveLaunchOnStartup { enabled });
+        cx.notify();
+    }
+
+    pub(crate) fn set_close_to_tray(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings.close_to_tray == enabled {
+            return;
+        }
+        let previous = self.settings.close_to_tray;
+        self.optimistic_settings.begin_close_to_tray(previous);
+        self.settings.close_to_tray = enabled;
+        self.settings_error = None;
+        let _ = self
+            .command_tx
+            .send(ClusterBridgeCommand::SaveCloseToTray { enabled });
+        cx.notify();
+    }
+
+    pub(crate) fn set_default_terminal_shell(&mut self, shell: String, cx: &mut Context<Self>) {
+        let trimmed = shell.trim().to_string();
+        if self.settings.default_terminal_shell == trimmed {
+            return;
+        }
+        let previous = self.settings.default_terminal_shell.clone();
+        self.optimistic_settings
+            .begin_default_terminal_shell(previous);
+        self.settings.default_terminal_shell = trimmed.clone();
+        self.settings_error = None;
+        let _ = self
+            .command_tx
+            .send(ClusterBridgeCommand::SaveDefaultTerminalShell { shell: trimmed });
+        cx.notify();
+    }
+
+    pub(crate) fn set_notification_preferences(
+        &mut self,
+        preferences: NotificationPreferences,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.notification_preferences == preferences {
+            return;
+        }
+        let previous = self.settings.notification_preferences.clone();
+        self.optimistic_settings
+            .begin_notification_preferences(previous);
+        self.settings.notification_preferences = preferences.clone();
+        self.action_toast
+            .set_notification_preferences(preferences.clone());
+        self.settings_error = None;
+        let _ = self
+            .command_tx
+            .send(ClusterBridgeCommand::SaveNotificationPreferences { preferences });
+        cx.notify();
+    }
+
+    pub(crate) fn set_proxy_settings(&mut self, settings: ProxySettings, cx: &mut Context<Self>) {
+        let normalized = ProxySettings {
+            enabled: settings.enabled,
+            http_proxy: settings.http_proxy.trim().to_string(),
+            https_proxy: settings.https_proxy.trim().to_string(),
+            no_proxy: settings.no_proxy.trim().to_string(),
+        };
+        if self.settings.proxy_settings == normalized {
+            return;
+        }
+        let previous = self.settings.proxy_settings.clone();
+        self.optimistic_settings.begin_proxy_settings(previous);
+        self.settings.proxy_settings = normalized.clone();
+        self.settings_error = None;
+        let _ = self
+            .command_tx
+            .send(ClusterBridgeCommand::SaveProxySettings {
+                settings: normalized,
+            });
+        cx.notify();
+    }
+
+    pub(crate) fn set_keyboard_shortcuts(
+        &mut self,
+        shortcuts: HashMap<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.keyboard_shortcuts == shortcuts {
+            return;
+        }
+        let previous = self.settings.keyboard_shortcuts.clone();
+        self.optimistic_settings.begin_keyboard_shortcuts(previous);
+        self.settings.keyboard_shortcuts = shortcuts.clone();
+        self.settings.shortcut_error = None;
+        self.settings_error = None;
+        apply_orbit_keybindings(&shortcuts, cx);
+        let _ = self
+            .command_tx
+            .send(ClusterBridgeCommand::SaveKeyboardShortcuts { shortcuts });
+        cx.notify();
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn update_shortcut_binding(
+        &mut self,
+        id: &str,
+        raw_binding: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let normalized = normalize_shortcut_binding(raw_binding);
+        if normalized.is_empty() {
+            self.settings.shortcut_error =
+                Some("Shortcut binding cannot be empty.".to_string());
+            cx.notify();
+            return;
+        }
+        if let Some(conflict) =
+            detect_shortcut_conflict(id, &normalized, &self.settings.keyboard_shortcuts)
+        {
+            self.settings.shortcut_error = Some(format!(
+                "Conflicts with \"{}\" ({}).",
+                conflict.name, normalized
+            ));
+            cx.notify();
+            return;
+        }
+        let mut next = self.settings.keyboard_shortcuts.clone();
+        next.insert(id.to_string(), normalized);
+        self.settings.editing_shortcut_id = None;
+        self.settings.shortcut_draft.clear();
+        self.set_keyboard_shortcuts(next, cx);
+    }
+
+    pub(crate) fn reset_shortcut_binding(&mut self, id: &str, cx: &mut Context<Self>) {
+        let mut next = self.settings.keyboard_shortcuts.clone();
+        next.remove(id);
+        self.settings.editing_shortcut_id = None;
+        self.settings.shortcut_draft.clear();
+        self.settings.shortcut_error = None;
+        self.set_keyboard_shortcuts(next, cx);
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn save_cluster_customization(
+        &mut self,
+        cluster_id: String,
+        customization: ClusterCustomization,
+        cx: &mut Context<Self>,
+    ) {
+        self.optimistic_settings
+            .begin_target(SettingsSaveTarget::ClusterCustomization);
+        self.settings.editing_cluster_id = None;
+        self.settings_error = None;
+        let _ = self
+            .command_tx
+            .send(ClusterBridgeCommand::SaveClusterCustomization {
+                cluster_id,
+                customization,
+            });
+        cx.notify();
+    }
+
+    pub(crate) fn trigger_app_update_check(&mut self, cx: &mut Context<Self>) {
+        let _ = self
+            .command_tx
+            .send(ClusterBridgeCommand::CheckAppUpdate {
+                current_version: env!("CARGO_PKG_VERSION").to_string(),
+            });
+        cx.notify();
+    }
+}

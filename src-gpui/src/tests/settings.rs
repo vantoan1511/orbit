@@ -1,0 +1,361 @@
+use gpui::{Window, WindowAppearance, div, px};
+use orbit_core::config::OrbitConfig;
+
+use super::*;
+use crate::theme::{AccentColor, OrbitTheme, SemanticColorsPreference, ThemeMode, UiStyle};
+
+struct SettingsDialogHarness {
+    shell: gpui::Entity<crate::OrbitShell>,
+}
+
+impl gpui::Render for SettingsDialogHarness {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .w(px(860.0))
+            .h(px(620.0))
+            .child(render_settings_dialog_content(
+                self.shell.read(cx),
+                self.shell.clone(),
+                window,
+                cx,
+            ))
+    }
+}
+
+#[test]
+fn test_settings_theme_mode_label_and_parsing() {
+    for mode in ThemeMode::ALL {
+        assert_eq!(ThemeMode::from_str_lossy(mode.id()), mode);
+    }
+    assert_eq!(ThemeMode::from_str_lossy("unknown"), ThemeMode::Dark);
+    assert_eq!(theme_mode_dropdown_label(ThemeMode::Dark, true), "Dark");
+    assert_eq!(theme_mode_dropdown_label(ThemeMode::Light, false), "Light");
+    assert_eq!(
+        theme_mode_dropdown_label(ThemeMode::System, true),
+        "System (Dark)"
+    );
+    assert_eq!(
+        theme_mode_dropdown_label(ThemeMode::System, false),
+        "System (Light)"
+    );
+}
+
+#[gpui::test]
+fn test_settings_dialog_renders_all_seven_pages_and_excludes_ui_style_controls(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::test::{TestQueryExt as _, TestWindowExt as _};
+
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::Flat,
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+            let config = OrbitConfig::default();
+            let shell = cx.new(|cx| crate::OrbitShell::new_for_test(&config, window, cx));
+            cx.new(|_| SettingsDialogHarness { shell })
+        })
+    });
+    let Ok((window, _view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("orbit-settings-dialog-content").is_some());
+            assert!(window.try_find_by_label("Log Retention Limit").is_some());
+            assert!(window.try_find_by_label("UI Style").is_none());
+            assert!(window.try_find_by_label("Accent Color").is_none());
+            assert!(window.try_find_by_label("Semantic Colors").is_none());
+        });
+    });
+}
+
+#[gpui::test]
+fn test_settings_general_controls_bind_and_dispatch_saves(cx: &mut gpui::TestAppContext) {
+    use gpui::test::{TestQueryExt as _, TestWindowExt as _};
+
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::Flat,
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            let shell =
+                cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
+            cx.new(|_| SettingsDialogHarness { shell })
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find_by_label("Log Retention Limit").is_some());
+        });
+    });
+
+    cx.update(|cx| {
+        let shell_entity = view.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            shell.toggle_experience_features(true, cx);
+            assert!(shell.enable_experience_features);
+            shell.set_max_log_files(42, cx);
+            shell.set_auto_check_updates(false, cx);
+            shell.set_launch_on_startup(true, cx);
+            shell.set_close_to_tray(false, cx);
+            shell.set_default_terminal_shell("/bin/zsh".to_string(), cx);
+            shell.add_custom_kubeconfig_path("/etc/k8s/dev.yaml", cx);
+        });
+    });
+
+    let mut seen_exp = false;
+    let mut seen_log = false;
+    let mut seen_updates = false;
+    let mut seen_startup = false;
+    let mut seen_tray = false;
+    let mut seen_shell = false;
+    let mut seen_kube = false;
+    while let Ok(cmd) = command_rx.try_recv() {
+        match cmd {
+            crate::state::ClusterBridgeCommand::SaveEnableExperienceFeatures { enabled: true } => {
+                seen_exp = true;
+            }
+            crate::state::ClusterBridgeCommand::SaveMaxLogFiles { max_log_files: 42 } => {
+                seen_log = true;
+            }
+            crate::state::ClusterBridgeCommand::SaveAutoCheckUpdates { enabled: false } => {
+                seen_updates = true;
+            }
+            crate::state::ClusterBridgeCommand::SaveLaunchOnStartup { enabled: true } => {
+                seen_startup = true;
+            }
+            crate::state::ClusterBridgeCommand::SaveCloseToTray { enabled: false } => {
+                seen_tray = true;
+            }
+            crate::state::ClusterBridgeCommand::SaveDefaultTerminalShell { shell }
+                if shell == "/bin/zsh" =>
+            {
+                seen_shell = true;
+            }
+            crate::state::ClusterBridgeCommand::SaveCustomKubeconfigPaths { paths }
+                if paths == vec!["/etc/k8s/dev.yaml".to_string()] =>
+            {
+                seen_kube = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(seen_exp && seen_log && seen_updates && seen_startup && seen_tray && seen_shell && seen_kube);
+}
+
+#[gpui::test]
+fn test_settings_notifications_and_proxy_controls_dispatch_saves(cx: &mut gpui::TestAppContext) {
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::Flat,
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            let shell =
+                cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
+            cx.new(|_| SettingsDialogHarness { shell })
+        })
+    });
+    let Ok((_window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let shell_entity = view.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            shell.set_notification_preferences(
+                orbit_core::config::NotificationPreferences {
+                    enable_toasts: true,
+                    notify_on_success: false,
+                    notify_on_error: true,
+                    notify_on_updates: true,
+                },
+                cx,
+            );
+            shell.set_proxy_settings(
+                orbit_core::config::ProxySettings {
+                    enabled: true,
+                    http_proxy: "http://proxy.local:8080".to_string(),
+                    https_proxy: String::new(),
+                    no_proxy: "localhost".to_string(),
+                },
+                cx,
+            );
+        });
+    });
+
+    let mut seen_notif = false;
+    let mut seen_proxy = false;
+    while let Ok(cmd) = command_rx.try_recv() {
+        match cmd {
+            crate::state::ClusterBridgeCommand::SaveNotificationPreferences { preferences }
+                if !preferences.notify_on_success =>
+            {
+                seen_notif = true;
+            }
+            crate::state::ClusterBridgeCommand::SaveProxySettings { settings }
+                if settings.enabled && settings.http_proxy == "http://proxy.local:8080" =>
+            {
+                seen_proxy = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(seen_notif && seen_proxy);
+}
+
+#[gpui::test]
+fn test_settings_shortcuts_and_clusters_pages_render_and_persist(cx: &mut gpui::TestAppContext) {
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::Flat,
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            let shell =
+                cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
+            cx.new(|_| SettingsDialogHarness { shell })
+        })
+    });
+    let Ok((_window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let shell_entity = view.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            // Conflict rejected
+            shell.update_shortcut_binding("open_settings", "ctrl-b", cx);
+            assert!(shell.settings.shortcut_error.is_some());
+
+            // Valid rebind accepted
+            shell.update_shortcut_binding("open_settings", "ctrl-shift-o", cx);
+            assert!(shell.settings.shortcut_error.is_none());
+
+            // Cluster customization persisted
+            shell.save_cluster_customization(
+                "prod".to_string(),
+                orbit_core::kubernetes::models::ClusterCustomization {
+                    alias: Some("Production".to_string()),
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+    });
+
+    let mut seen_shortcut = false;
+    let mut seen_cluster = false;
+    while let Ok(cmd) = command_rx.try_recv() {
+        match cmd {
+            crate::state::ClusterBridgeCommand::SaveKeyboardShortcuts { shortcuts }
+                if shortcuts.get("open_settings").map(String::as_str) == Some("ctrl-shift-o") =>
+            {
+                seen_shortcut = true;
+            }
+            crate::state::ClusterBridgeCommand::SaveClusterCustomization {
+                cluster_id,
+                customization,
+            } if cluster_id == "prod" && customization.alias.as_deref() == Some("Production") => {
+                seen_cluster = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(seen_shortcut && seen_cluster);
+}
+
+#[gpui::test]
+fn test_settings_about_page_shows_version_and_dispatches_update_check(
+    cx: &mut gpui::TestAppContext,
+) {
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::Flat,
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            let shell =
+                cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
+            cx.new(|_| SettingsDialogHarness { shell })
+        })
+    });
+    let Ok((_window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let shell_entity = view.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            shell.trigger_app_update_check(cx);
+        });
+    });
+
+    let mut seen_check = false;
+    while let Ok(cmd) = command_rx.try_recv() {
+        if matches!(
+            cmd,
+            crate::state::ClusterBridgeCommand::CheckAppUpdate { .. }
+        ) {
+            seen_check = true;
+        }
+    }
+    assert!(seen_check);
+}
