@@ -762,7 +762,7 @@ fn test_shell_chrome_removes_redundant_controls() {
         assert!(!ORBIT_SHELL_CHROME.show_header_breadcrumb);
         assert!(!ORBIT_SHELL_CHROME.show_footer_breadcrumb);
         assert!(!ORBIT_SHELL_CHROME.show_sidebar_panel_collapse_btn);
-        assert!(!ORBIT_SHELL_CHROME.show_header_sidebar_toggle_btn);
+        assert!(ORBIT_SHELL_CHROME.show_header_sidebar_toggle_btn);
     }
 
     let mut sidebar = SidebarLayoutState::new();
@@ -6537,7 +6537,8 @@ fn test_shell_titlebar_interactive_controls_do_not_block_empty_drag_or_lose_clic
             assert!(window.try_find("cluster-switcher-btn").is_none());
             assert!(window.try_find("refresh-clusters-btn").is_none());
             assert!(window.try_find("switch-to-old-ui").is_none());
-            assert!(window.try_find("orbit-titlebar-left-slot").is_none());
+            assert!(window.try_find("orbit-titlebar-left-slot").is_some());
+            assert!(window.try_find("titlebar-sidebar-toggle-btn").is_some());
             assert!(window.try_find("orbit-titlebar-right-slot").is_none());
             assert!(window.try_find("namespace-selector-btn").is_some());
             assert!(window.try_find("command-palette-trigger-btn").is_some());
@@ -6552,6 +6553,25 @@ fn test_shell_titlebar_interactive_controls_do_not_block_empty_drag_or_lose_clic
                 assert_eq!(close_bounds.top(), px(0.0));
                 assert_eq!(close_bounds.right(), window.viewport_size().width);
             }
+        });
+    });
+
+    // 0. Clicking titlebar-sidebar-toggle-btn toggles sidebar collapse without dragging.
+    cx.update(|cx| {
+        assert!(!view.read(cx).sidebar.is_collapsed);
+        let _ = window.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            let toggle_center = window.find("titlebar-sidebar-toggle-btn").bounds().center();
+            let (down, _) = dispatch_mouse(window, cx, toggle_center, 1);
+            assert!(!down.propagate);
+            assert!(down.default_prevented);
+        });
+    });
+    cx.update(|cx| {
+        assert!(view.read(cx).sidebar.is_collapsed);
+        view.update(cx, |shell, cx| {
+            shell.sidebar.toggle_collapse();
+            cx.notify();
         });
     });
 

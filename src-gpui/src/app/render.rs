@@ -392,7 +392,7 @@ impl Render for OrbitShell {
             .text_color(theme.text.primary)
             .child(render_custom_titlebar(
                 TitlebarSlots {
-                    left_controls: None,
+                    left_controls: Some(self.render_titlebar_sidebar_toggle(cx)),
                     center_controls: Some(self.render_titlebar_center_controls(cx)),
                     right_controls: self.render_titlebar_update_control(cx),
                 },

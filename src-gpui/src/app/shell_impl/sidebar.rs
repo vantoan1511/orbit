@@ -8,7 +8,7 @@ use gpui::{
         menu::{DropdownMenu as _, PopupMenuItem},
         sidebar::{
             Sidebar, SidebarCollapsible, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu,
-            SidebarMenuItem, SidebarToggleButton,
+            SidebarMenuItem,
         },
         v_flex,
     },
@@ -32,7 +32,6 @@ impl OrbitShell {
             ClusterConnectionState::Connected { .. }
         );
 
-        let header = self.render_sidebar_header(is_collapsed, cx);
         let resources_group = self.render_resources_sidebar_group(is_collapsed, is_connected, cx);
         let footer = self.render_sidebar_footer(is_collapsed, cx);
 
@@ -41,7 +40,9 @@ impl OrbitShell {
             .collapsible(SidebarCollapsible::Icon)
             .collapsed(is_collapsed)
             .w(px(self.sidebar.panel_width))
-            .header(header)
+            .when(!is_collapsed, |s| {
+                s.header(self.render_cluster_dropdown_header(cx))
+            })
             .child(resources_group)
             .footer(footer);
 
@@ -71,38 +72,6 @@ impl OrbitShell {
                         ),
                 )
             })
-            .into_any_element()
-    }
-
-    fn render_sidebar_header(&self, is_collapsed: bool, cx: &mut Context<Self>) -> AnyElement {
-        let toggle_btn = SidebarToggleButton::new()
-            .collapsed(is_collapsed)
-            .accessibility_label("Toggle sidebar")
-            .on_click(cx.listener(|this, _event, _window, cx| {
-                this.sidebar.toggle_collapse();
-                cx.notify();
-            }));
-
-        if is_collapsed {
-            return h_flex()
-                .w_full()
-                .items_center()
-                .justify_center()
-                .child(toggle_btn)
-                .into_any_element();
-        }
-
-        h_flex()
-            .w_full()
-            .items_center()
-            .gap_1()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.render_cluster_dropdown_header(cx)),
-            )
-            .child(toggle_btn)
             .into_any_element()
     }
 
