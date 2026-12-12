@@ -3,6 +3,7 @@ name = "orbit-core"
 version.workspace = true
 description = "Shared Kubernetes and configuration core for Orbit"
 authors.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
