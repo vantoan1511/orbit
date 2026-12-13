@@ -3,26 +3,85 @@
 
 Runs shift-left pre-flight checks, auto-selected (or explicit) cargo tests,
 and optional clippy / binary smoke checks in a single command to minimize
-agent tool-call round-trips.
+agent tool-call round-trips and redundant Cargo passes.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
 import subprocess
 import sys
+import time
+from collections.abc import Mapping
 from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SHIFT_LEFT_SCRIPT = REPO_ROOT / ".agents" / "scripts" / "verify_shift_left.py"
+WINDOWS_LINKER_ENV_KEY = "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"
+LLVM_WINDOWS_LLD_PATH = Path(r"C:\Program Files\LLVM\bin\lld-link.exe")
 
 
-def run_step(label: str, cmd: list[str]) -> int:
+def detect_rustc_sysroot() -> Path | None:
+    try:
+        proc = subprocess.run(
+            ["rustc", "--print", "sysroot"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if proc.returncode != 0:
+        return None
+    raw = proc.stdout.strip()
+    return Path(raw) if raw else None
+
+
+def resolve_windows_lld_linker() -> str | None:
+    on_path = shutil.which("lld-link.exe")
+    if on_path:
+        return on_path
+    if LLVM_WINDOWS_LLD_PATH.exists():
+        return str(LLVM_WINDOWS_LLD_PATH)
+    sysroot = detect_rustc_sysroot()
+    if sysroot is not None:
+        rust_lld = (
+            sysroot
+            / "lib"
+            / "rustlib"
+            / "x86_64-pc-windows-msvc"
+            / "bin"
+            / "rust-lld.exe"
+        )
+        if rust_lld.exists():
+            return str(rust_lld)
+    return None
+
+
+def build_cargo_env(base_env: Mapping[str, str] | None = None) -> dict[str, str]:
+    env = dict(os.environ if base_env is None else base_env)
+    if sys.platform == "win32" and not env.get(WINDOWS_LINKER_ENV_KEY):
+        lld = resolve_windows_lld_linker()
+        if lld:
+            env[WINDOWS_LINKER_ENV_KEY] = lld
+    return env
+
+
+def run_step(label: str, cmd: list[str], env: Mapping[str, str] | None = None) -> int:
     print(f"\n==> [{label}] {' '.join(cmd)}", flush=True)
-    result = subprocess.run(cmd, cwd=str(REPO_ROOT))
+    started = time.monotonic()
+    result = subprocess.run(cmd, cwd=str(REPO_ROOT), env=dict(env) if env is not None else None)
+    elapsed = time.monotonic() - started
     if result.returncode != 0:
-        print(f"[FAIL] {label} exited with code {result.returncode}", file=sys.stderr)
+        print(
+            f"[FAIL] {label} exited with code {result.returncode} ({elapsed:.1f}s)",
+            file=sys.stderr,
+        )
+    else:
+        print(f"[OK] {label} ({elapsed:.1f}s)", flush=True)
     return result.returncode
 
 
@@ -46,6 +105,18 @@ def detect_changed_crates() -> list[str]:
     return crates or ["orbit-gpui"]
 
 
+def append_test_filters(cmd: list[str], test_filter: str | None) -> list[str]:
+    if not test_filter:
+        return cmd
+    tokens = test_filter.split()
+    if len(tokens) == 1:
+        cmd.append(tokens[0])
+    elif len(tokens) > 1:
+        cmd.append("--")
+        cmd.extend(tokens)
+    return cmd
+
+
 def cargo_check_cmd(crates: list[str], verbose: bool = False) -> list[str]:
     cmd = ["cargo", "check", "--tests"]
     if not verbose:
@@ -53,6 +124,21 @@ def cargo_check_cmd(crates: list[str], verbose: bool = False) -> list[str]:
     for crate in crates:
         cmd.extend(["-p", crate])
     return cmd
+
+
+def cargo_clippy_cmd(verbose: bool = False) -> list[str]:
+    cmd = ["cargo", "clippy", "--workspace", "--all-targets"]
+    if not verbose:
+        cmd.append("--quiet")
+    cmd.extend(["--", "-D", "warnings"])
+    return cmd
+
+
+def cargo_workspace_test_cmd(test_filter: str | None, verbose: bool = False) -> list[str]:
+    cmd = ["cargo", "test", "--workspace"]
+    if not verbose:
+        cmd.append("--quiet")
+    return append_test_filters(cmd, test_filter)
 
 
 def cargo_test_cmd(crate: str, test_filter: str | None, verbose: bool = False) -> list[str]:
@@ -63,9 +149,42 @@ def cargo_test_cmd(crate: str, test_filter: str | None, verbose: bool = False) -
     if not verbose:
         # cargo test --quiet suppresses both Cargo progress lines and libtest per-test lines.
         cmd.append("--quiet")
-    if test_filter:
-        cmd.append(test_filter)
-    return cmd
+    return append_test_filters(cmd, test_filter)
+
+
+def plan_verification_steps(
+    crates: list[str],
+    crate_arg: str,
+    test_filter: str | None,
+    check_only: bool,
+    clippy: bool,
+    smoke: bool,
+    verbose: bool,
+) -> list[tuple[str, list[str]]]:
+    if check_only:
+        return [("check", cargo_check_cmd(crates, verbose=verbose))]
+
+    steps: list[tuple[str, list[str]]] = []
+    if clippy:
+        # Run clippy first as the fail-fast compile + lint gate (avoids redundant cargo check).
+        steps.append(("clippy", cargo_clippy_cmd(verbose=verbose)))
+    elif len(crates) > 1:
+        steps.append(("check", cargo_check_cmd(crates, verbose=verbose)))
+
+    if smoke:
+        smoke_cmd = ["cargo", "check", "-p", "orbit-gpui", "--bin", "orbit"]
+        if not verbose:
+            smoke_cmd.append("--quiet")
+        steps.append(("gpui-smoke", smoke_cmd))
+
+    if crate_arg == "all" or len(crates) > 1:
+        # Single workspace invocation keeps feature unification consistent and avoids rebuilding orbit-core twice.
+        steps.append(("test:workspace", cargo_workspace_test_cmd(test_filter, verbose=verbose)))
+    else:
+        for crate in crates:
+            steps.append((f"test:{crate}", cargo_test_cmd(crate, test_filter, verbose=verbose)))
+
+    return steps
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -80,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
         "--filter",
         dest="test_filter",
         default=None,
-        help="Optional cargo test name filter.",
+        help="Optional cargo test name filter (space-separated for multiple filters).",
     )
     parser.add_argument(
         "--check",
@@ -90,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--clippy",
         action="store_true",
-        help="Also run cargo clippy --workspace --all-targets.",
+        help="Run cargo clippy --workspace --all-targets -- -D warnings as the fail-fast gate.",
     )
     parser.add_argument(
         "--smoke",
@@ -109,6 +228,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    total_started = time.monotonic()
+
     if not args.skip_shift_left and SHIFT_LEFT_SCRIPT.exists():
         rc = run_step("shift-left", [sys.executable, str(SHIFT_LEFT_SCRIPT), "--changed"])
         if rc != 0:
@@ -121,43 +242,32 @@ def main(argv: list[str] | None = None) -> int:
     else:
         crates = [args.crate]
 
+    cargo_env = build_cargo_env()
+    if sys.platform == "win32" and WINDOWS_LINKER_ENV_KEY in cargo_env:
+        print(f"==> [linker] {cargo_env[WINDOWS_LINKER_ENV_KEY]}", flush=True)
+
+    steps = plan_verification_steps(
+        crates=crates,
+        crate_arg=args.crate,
+        test_filter=args.test_filter,
+        check_only=args.check,
+        clippy=args.clippy,
+        smoke=args.smoke,
+        verbose=args.verbose,
+    )
+
+    for label, cmd in steps:
+        rc = run_step(label, cmd, env=cargo_env)
+        if rc != 0:
+            return rc
+
+    total_elapsed = time.monotonic() - total_started
     if args.check:
-        rc = run_step("check", cargo_check_cmd(crates, verbose=args.verbose))
-        if rc != 0:
-            return rc
-        print("\n[PASS] Orbit GPUI compile check succeeded.")
-        return 0
-
-    if len(crates) > 1 or args.clippy:
-        # Fail fast on compile errors before running slower multi-crate test suites or clippy.
-        rc = run_step("check", cargo_check_cmd(crates, verbose=args.verbose))
-        if rc != 0:
-            return rc
-
-    if args.smoke:
-        smoke_cmd = ["cargo", "check", "-p", "orbit-gpui", "--bin", "orbit"]
-        if not args.verbose:
-            smoke_cmd.append("--quiet")
-        rc = run_step("gpui-smoke", smoke_cmd)
-        if rc != 0:
-            return rc
-
-    for crate in crates:
-        rc = run_step(f"test:{crate}", cargo_test_cmd(crate, args.test_filter, verbose=args.verbose))
-        if rc != 0:
-            return rc
-
-    if args.clippy:
-        clippy_cmd = ["cargo", "clippy", "--workspace", "--all-targets"]
-        if not args.verbose:
-            clippy_cmd.append("--quiet")
-        rc = run_step("clippy", clippy_cmd)
-        if rc != 0:
-            return rc
-
-    print("\n[PASS] Orbit GPUI verification succeeded.")
+        print(f"\n[PASS] Orbit GPUI compile check succeeded ({total_elapsed:.1f}s).")
+    else:
+        print(f"\n[PASS] Orbit GPUI verification succeeded ({total_elapsed:.1f}s).")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
