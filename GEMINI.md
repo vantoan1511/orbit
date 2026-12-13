@@ -20,7 +20,7 @@ Orbit is a Cargo workspace with two crates:
   - `rg` (ripgrep) is **not installed** in this environment. Use `codegraph_explore` for structural discovery and `git grep -n "<pattern>" -- <path>` for fast text search instead of `rg` or `Select-String`. Always place context flags (`-A`, `-B`, `-C`) **before** the pattern (e.g., `git grep -n -A 8 "<pattern>" -- <path>`).
   - For all multi-line `gh` write commands (`gh pr create`, `gh issue edit`, `gh issue create`), **always** write Markdown to a file and pass `--body-file <path>` (never inline `--body` or PowerShell here-strings with backticks).
 - **GPUI UI Reference Gate**:
-  - Before implementing or modifying GPUI views/components in `src-gpui/`, inspect the stock `gpui-kit` component API/examples in the local Cargo registry (`$env:USERPROFILE\.cargo\registry\src\*\gpui-kit-*`) — list the crate directory first (`Get-ChildItem`) rather than guessing internal paths — and confirm layout expectations during `/specify`.
+  - Before implementing or modifying GPUI views/components in `src-gpui/`, inspect the stock component API/examples in the local Cargo registry: `gpui-kit-*` is a thin re-export wrapper (`src/lib.rs`), while the actual component implementations live in `$env:USERPROFILE\.cargo\registry\src\*\gpui-component-*` — list the `gpui-component-*` directory first (`Get-ChildItem`) rather than guessing internal paths — and confirm layout expectations during `/specify`.
 
 ---
 
