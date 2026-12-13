@@ -83,8 +83,13 @@ impl TerminalPanelState {
         height.clamp(MIN_TERMINAL_PANEL_HEIGHT, max_height)
     }
 
-    pub fn set_panel_height(&mut self, height: f32, viewport_height: f32) {
-        self.panel_height = Self::clamp_height(height, viewport_height);
+    pub fn set_panel_height(&mut self, height: f32, viewport_height: f32) -> bool {
+        let clamped = Self::clamp_height(height, viewport_height);
+        if (self.panel_height - clamped).abs() <= f32::EPSILON {
+            return false;
+        }
+        self.panel_height = clamped;
+        true
     }
 
     pub fn effective_height(&self, viewport_height: f32) -> f32 {

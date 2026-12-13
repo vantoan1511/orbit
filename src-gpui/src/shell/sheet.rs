@@ -7,6 +7,8 @@ use crate::components::{
     ActiveShellDrawer, SHELL_DRAWER_WIDTH, effective_drawer_width,
     render_notification_sheet_title, render_profile_sheet_title,
 };
+use crate::shell::coordinator::drawer_target_matches_watch_kind;
+use crate::state::{DrawerEvent, DrawerStore, ResourcesEvent, ResourcesStore};
 use crate::theme::OrbitTheme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,19 +22,49 @@ pub struct ShellSheetHostView {
     shell: Entity<OrbitShell>,
     kind: ActiveShellSheet,
     _shell_obs: Subscription,
+    _drawer_sub: Subscription,
+    _resources_sub: Subscription,
 }
 
 impl ShellSheetHostView {
     pub fn new(
         shell: Entity<OrbitShell>,
         kind: ActiveShellSheet,
+        drawer_store: Entity<DrawerStore>,
+        resources_store: Entity<ResourcesStore>,
         cx: &mut Context<Self>,
     ) -> Self {
         let _shell_obs = cx.observe(&shell, |_, _, cx| cx.notify());
+        let _drawer_sub = cx.subscribe(&drawer_store, |_, _, _event: &DrawerEvent, cx| {
+            cx.notify();
+        });
+        let shell_for_res = shell.clone();
+        let _resources_sub =
+            cx.subscribe(&resources_store, move |this, _, event: &ResourcesEvent, cx| {
+                let should_notify = match event {
+                    ResourcesEvent::WatchUpdated { kind, .. } => {
+                        this.kind == ActiveShellSheet::ResourceDetail
+                            && shell_for_res
+                                .read(cx)
+                                .drawer
+                                .target
+                                .as_ref()
+                                .is_some_and(|target| {
+                                    drawer_target_matches_watch_kind(target, *kind)
+                                })
+                    }
+                    ResourcesEvent::LogLinesUpdated { .. } => false,
+                };
+                if should_notify {
+                    cx.notify();
+                }
+            });
         Self {
             shell,
             kind,
             _shell_obs,
+            _drawer_sub,
+            _resources_sub,
         }
     }
 }
@@ -157,7 +189,17 @@ impl OrbitShell {
 
         self.mounted_sheet = Some(kind);
         let shell_entity = cx.entity().clone();
-        let host_view = cx.new(|cx| ShellSheetHostView::new(shell_entity.clone(), kind, cx));
+        let drawer_store = self.drawer_store.clone();
+        let resources_store = self.resources_store.clone();
+        let host_view = cx.new(|cx| {
+            ShellSheetHostView::new(
+                shell_entity.clone(),
+                kind,
+                drawer_store,
+                resources_store,
+                cx,
+            )
+        });
 
         window.defer(cx, move |window, cx| {
             if shell_entity.read(cx).mounted_sheet != Some(kind) {

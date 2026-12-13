@@ -854,15 +854,15 @@ fn test_status_tone_maps_to_aurora_light_and_dark_theme_tokens(cx: &mut gpui::Te
 
 #[test]
 fn test_render_footer_uses_stock_gpui_kit_status_bar_without_custom_overrides() {
-    let overlays_src = include_str!("../app/shell_impl/overlays.rs");
-    let render_footer_idx = overlays_src
-        .find("fn render_footer(")
-        .expect("render_footer must exist");
-    let render_footer_body = &overlays_src[render_footer_idx..];
+    let status_bar_src = include_str!("../shell/status_bar.rs");
+    let render_idx = status_bar_src
+        .find("fn render(")
+        .expect("ShellStatusBarView::render must exist");
+    let render_footer_body = &status_bar_src[render_idx..];
 
     assert!(
         render_footer_body.contains("StatusBar::new()"),
-        "render_footer must construct gpui-kit StatusBar"
+        "ShellStatusBarView::render must construct gpui-kit StatusBar"
     );
     for forbidden in [
         "OrbitTheme::get",
@@ -5075,10 +5075,7 @@ fn test_workspace_drawer_overlay_stacking_and_escape_dismissal() {
     let render_workspace_idx = main_src
         .find("fn render_workspace(")
         .expect("render_workspace must exist");
-    let render_footer_idx = main_src
-        .find("fn render_footer(")
-        .expect("render_footer must exist");
-    let render_workspace_body = &main_src[render_workspace_idx..render_footer_idx];
+    let render_workspace_body = &main_src[render_workspace_idx..];
     assert!(
         render_workspace_body.contains(".relative()"),
         "render_workspace must attach .relative() to stack the drawer as an overlay"
@@ -10330,3 +10327,5 @@ fn test_sheet_on_close_clears_orbit_drawer_state_and_stops_resize(
             .expect("window update");
     });
 }
+
+mod render_perf;

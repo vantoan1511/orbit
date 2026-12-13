@@ -41,6 +41,8 @@ impl OrbitShell {
                 &open_tabs,
                 active_tab.as_ref(),
                 shell_weak,
+                self.resources_store.clone(),
+                self.search_filter_store.clone(),
                 window,
                 cx,
             );
@@ -123,13 +125,17 @@ impl OrbitShell {
                     && log_state.search_focused != focused
                 {
                     log_state.search_focused = focused;
-                    cx.notify();
+                    self.search_filter_store.update(cx, |store, cx| {
+                        store.emit_tab_changed(tab.clone(), cx);
+                    });
                 }
             }
             WorkspaceTab::View(WorkspaceView::PortForward) => {
                 if self.resources.port_forwards.search_focused != focused {
                     self.resources.port_forwards.search_focused = focused;
-                    cx.notify();
+                    self.search_filter_store.update(cx, |store, cx| {
+                        store.emit_tab_changed(tab.clone(), cx);
+                    });
                 }
             }
             WorkspaceTab::View(view) => {
@@ -137,7 +143,9 @@ impl OrbitShell {
                     && table.filters.search_focused != focused
                 {
                     table.filters.search_focused = focused;
-                    cx.notify();
+                    self.search_filter_store.update(cx, |store, cx| {
+                        store.emit_tab_changed(tab.clone(), cx);
+                    });
                 }
             }
             WorkspaceTab::Edit(_) => {}
@@ -158,7 +166,9 @@ impl OrbitShell {
             } else {
                 log_state.next_match();
             }
-            cx.notify();
+            self.search_filter_store.update(cx, |store, cx| {
+                store.emit_tab_changed(tab.clone(), cx);
+            });
         }
     }
 
@@ -174,13 +184,17 @@ impl OrbitShell {
                     && log_state.search_query != query
                 {
                     log_state.set_search_query(query);
-                    cx.notify();
+                    self.search_filter_store.update(cx, |store, cx| {
+                        store.emit_tab_changed(tab.clone(), cx);
+                    });
                 }
             }
             WorkspaceTab::View(WorkspaceView::PortForward) => {
                 if self.resources.port_forwards.search_query != query {
                     self.resources.port_forwards.search_query = query;
-                    cx.notify();
+                    self.search_filter_store.update(cx, |store, cx| {
+                        store.emit_tab_changed(tab.clone(), cx);
+                    });
                 }
             }
             WorkspaceTab::View(view) => {
@@ -190,7 +204,9 @@ impl OrbitShell {
                     table.set_search_query(query);
                     let filters = table.to_persisted_filters();
                     self.persist_cluster_table_filters(table_id, filters);
-                    cx.notify();
+                    self.search_filter_store.update(cx, |store, cx| {
+                        store.emit_tab_changed(tab.clone(), cx);
+                    });
                 }
             }
             WorkspaceTab::Edit(_) => {}

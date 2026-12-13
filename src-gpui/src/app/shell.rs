@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use gpui::{Context, FocusHandle, Window};
+use gpui::{AppContext as _, Context, FocusHandle, Window};
 use orbit_core::config::OrbitConfig;
 use tokio::sync::mpsc;
 
@@ -17,9 +17,10 @@ use crate::shell::coordinator::*;
 use crate::shell::dialog::ActiveShellDialog;
 use crate::state::{
     AddClusterModalState, AppUpdateState, ClusterBridgeCommand, ClusterBridgeEvent,
-    ClusterSwitcherState, KUBECONFIG_ERROR_BANNER_ID, OptimisticSettingsState, OrbitSettingsState,
-    SettingsSaveTarget, TerminalPanelState, WorkspaceBannerState, WorkspaceResourcesState,
-    WorkspaceTabsState, kubeconfig_error_banner,
+    ClusterSwitcherState, DrawerStore, KUBECONFIG_ERROR_BANNER_ID, OptimisticSettingsState,
+    OrbitSettingsState, ResourcesStore, SearchFilterStore, SettingsSaveTarget, TerminalStore,
+    WatchResourceKind, WorkspaceBannerState, WorkspaceResourcesState, WorkspaceTabsState,
+    kubeconfig_error_banner,
 };
 use crate::theme::{OrbitTheme, ThemeMode, sync_native_titlebar_appearance};
 
@@ -79,11 +80,18 @@ pub struct OrbitShell {
     pub(crate) yaml_viewer_editor: Option<gpui::Entity<gpui::component::input::EditorState>>,
     pub(crate) yaml_viewer_synced_text: Option<String>,
     pub(crate) dialog_focus_handle: FocusHandle,
-    pub(crate) terminal: TerminalPanelState,
+    pub(crate) terminal: gpui::Entity<TerminalStore>,
+    pub(crate) drawer_store: gpui::Entity<DrawerStore>,
+    pub(crate) search_filter_store: gpui::Entity<SearchFilterStore>,
+    pub(crate) resources_store: gpui::Entity<ResourcesStore>,
+    pub(crate) terminal_view: gpui::Entity<crate::shell::terminal_view::TerminalPanelView>,
+    pub(crate) status_bar_view: gpui::Entity<crate::shell::status_bar::ShellStatusBarView>,
     pub(crate) terminal_focus_handle: FocusHandle,
     pub(crate) notifications: NotificationCenterState,
     pub(crate) table_preferences: orbit_core::config::PersistedTablePreferences,
     pub(crate) startup_timer: Option<StartupTimer>,
+    pub(crate) frame_profiler: FrameTimeProfiler,
+    pub(crate) root_render_count: u64,
     pub(crate) close_to_tray_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) force_quit_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) tray_available: bool,
@@ -152,8 +160,10 @@ impl OrbitShell {
                                 payload,
                             } = event
                             {
+                                let kind = payload.kind();
+                                let namespaces_changed = kind == WatchResourceKind::Namespaces;
                                 let visible_views = shell.visible_workspace_views(cx);
-                                let (outcome, follow_ups) = apply_resource_watch_update_for_views(
+                                let (_outcome, follow_ups) = apply_resource_watch_update_for_views(
                                     &mut shell.resources,
                                     &cluster_id,
                                     generation,
@@ -164,7 +174,10 @@ impl OrbitShell {
                                 for cmd in follow_ups {
                                     shell.dispatch_command(cmd);
                                 }
-                                if outcome.affects_active_ui {
+                                shell.resources_store.update(cx, |store, cx| {
+                                    store.emit_watch_updated(kind, namespaces_changed, cx);
+                                });
+                                if namespaces_changed {
                                     summary.should_notify = true;
                                 }
                                 continue;
@@ -180,12 +193,10 @@ impl OrbitShell {
                                     shell.state.active_cluster_id.as_deref(),
                                     &event,
                                 );
-                                let visible_tabs = shell.visible_workspace_tabs(cx);
-                                if crate::shell::dock::log_event_affects_visible_tabs(
-                                    &visible_tabs,
-                                    &outcome,
-                                ) {
-                                    summary.should_notify = true;
+                                if let Some(target) = outcome.updated_target {
+                                    shell.resources_store.update(cx, |store, cx| {
+                                        store.emit_log_lines_updated(target, cx);
+                                    });
                                 }
                                 continue;
                             }
@@ -197,9 +208,7 @@ impl OrbitShell {
                                     | ClusterBridgeEvent::TerminalClosed { .. }
                                     | ClusterBridgeEvent::TerminalError { .. }
                             ) {
-                                if shell.handle_terminal_bridge_event(&event) {
-                                    summary.should_notify = true;
-                                }
+                                shell.handle_terminal_bridge_event(&event, cx);
                                 continue;
                             }
 
@@ -272,7 +281,10 @@ impl OrbitShell {
                                     shell.dispatch_command(cmd);
                                 }
                                 clear_all_edit_tabs_in_state(&mut shell.tabs, &mut shell.edit_tabs);
-                                shell.terminal.close_pod_sessions_for_cluster(None);
+                                shell.terminal.update(cx, |store, cx| {
+                                    store.state.close_pod_sessions_for_cluster(None);
+                                    store.emit_visibility_or_count_changed(cx);
+                                });
                                 shell.pending_edit_close = None;
                                 shell.pending_stop_all_port_forwards = None;
                             }
@@ -736,6 +748,22 @@ impl OrbitShell {
             )
         };
 
+        let terminal = cx.new(|_| TerminalStore::new());
+        let drawer_store = cx.new(|_| DrawerStore::new());
+        let search_filter_store = cx.new(|_| SearchFilterStore::new());
+        let resources_store = cx.new(|_| ResourcesStore::new());
+        let shell_weak = cx.entity().downgrade();
+        let terminal_view = cx.new(|cx| {
+            crate::shell::terminal_view::TerminalPanelView::new(
+                shell_weak.clone(),
+                terminal.clone(),
+                cx,
+            )
+        });
+        let status_bar_view = cx.new(|cx| {
+            crate::shell::status_bar::ShellStatusBarView::new(shell_weak, terminal.clone(), cx)
+        });
+
         let mut shell = Self {
             state: ClusterSwitcherState::new(),
             sidebar: SidebarLayoutState::new(),
@@ -806,11 +834,18 @@ impl OrbitShell {
             yaml_viewer_editor: None,
             yaml_viewer_synced_text: None,
             dialog_focus_handle: cx.focus_handle(),
-            terminal: TerminalPanelState::default(),
+            terminal,
+            drawer_store,
+            search_filter_store,
+            resources_store,
+            terminal_view,
+            status_bar_view,
             terminal_focus_handle: cx.focus_handle(),
             notifications: NotificationCenterState::default(),
             table_preferences: config.table_preferences(),
             startup_timer,
+            frame_profiler: FrameTimeProfiler::from_env(),
+            root_render_count: 0,
             close_to_tray_flag: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
                 config.close_to_tray(),
             )),

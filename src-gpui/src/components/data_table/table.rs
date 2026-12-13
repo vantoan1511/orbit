@@ -156,6 +156,13 @@ impl RenderOnce for KitDataTableSync {
             });
 
             let delegate = table.delegate_mut();
+            let state_changed = delegate.row_count != self.row_count
+                || delegate.row_offset != self.row_offset
+                || delegate.selected_row_key != self.selected_row_key
+                || delegate.sort != self.sort
+                || delegate.selection_enabled != self.selection_enabled
+                || delegate.checked_row_keys != self.checked_row_keys
+                || delegate.pending_rows != self.pending_rows;
             delegate.sync_from(
                 self.columns,
                 self.row_count,
@@ -182,7 +189,9 @@ impl RenderOnce for KitDataTableSync {
             if columns_changed {
                 table.refresh(cx);
             }
-            cx.notify();
+            if columns_changed || state_changed {
+                cx.notify();
+            }
         });
 
         div()

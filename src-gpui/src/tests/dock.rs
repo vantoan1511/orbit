@@ -439,6 +439,8 @@ fn test_cluster_dock_workspace_split_and_per_cluster_isolation(cx: &mut gpui::Te
                 &initial_tabs,
                 initial_tabs.first(),
                 shell_weak.clone(),
+                shell.resources_store.clone(),
+                shell.search_filter_store.clone(),
                 window,
                 cx,
             );
@@ -489,6 +491,8 @@ fn test_cluster_dock_workspace_split_and_per_cluster_isolation(cx: &mut gpui::Te
                 &[WorkspaceTab::View(WorkspaceView::Services)],
                 Some(&WorkspaceTab::View(WorkspaceView::Services)),
                 shell_weak,
+                shell.resources_store.clone(),
+                shell.search_filter_store.clone(),
                 window,
                 cx,
             );
