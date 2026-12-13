@@ -10,6 +10,7 @@ pub mod navigation;
 mod shell;
 mod state;
 pub mod theme;
+pub mod tray;
 pub mod views;
 mod watch_state;
 
@@ -29,6 +30,13 @@ fn main() -> std::process::ExitCode {
     let mut startup_timer = StartupTimer::start();
     let config = load_startup_config();
     startup_timer.mark(StartupPhase::LoadStartupConfig);
+
+    if let Err(err) = orbit_core::logger::init_logger(config.max_log_files()) {
+        eprintln!("Failed to initialize Orbit file logger: {err}");
+    }
+    let initial_autostart_status = orbit_core::autostart::reconcile_on_startup(&config);
+    let hidden_launch = crate::tray::is_hidden_launch(std::env::args());
+
     let open_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let open_failed_for_run = std::sync::Arc::clone(&open_failed);
 
@@ -45,6 +53,19 @@ fn main() -> std::process::ExitCode {
 
             crate::state::apply_orbit_keybindings(&config.keyboard_shortcuts(), cx);
 
+            let (tray_handle, tray_rx) = match crate::tray::OrbitTrayHandle::init() {
+                Ok((handle, rx)) => (Some(handle), Some(rx)),
+                Err(err) => {
+                    tracing::warn!("System tray unavailable: {err}");
+                    (None, None)
+                }
+            };
+            let tray_available = tray_handle.is_some();
+            let close_to_tray_flag =
+                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(config.close_to_tray()));
+            let force_quit_flag =
+                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+
             cx.on_window_closed(|cx, _window_id| {
                 if cx.windows().is_empty() {
                     cx.quit();
@@ -54,14 +75,34 @@ fn main() -> std::process::ExitCode {
 
             let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
             let bounds = OrbitShell::default_window_bounds(cx);
-            let options = OrbitShell::window_options_for_theme(bounds, &initial_theme);
-            let config_for_window = config.clone();
+            let mut options = OrbitShell::window_options_for_theme(bounds, &initial_theme);
+            let show_initially = !hidden_launch || !tray_available;
+            options.show = show_initially;
+            options.focus = show_initially;
 
-            if let Err(err) = gpui::open_window(options, cx, move |window, cx| {
+            let config_for_window = config.clone();
+            let close_flag_for_window = std::sync::Arc::clone(&close_to_tray_flag);
+            let force_quit_for_window = std::sync::Arc::clone(&force_quit_flag);
+            let autostart_for_window = initial_autostart_status.clone();
+
+            match gpui::open_window(options, cx, move |window, cx| {
                 startup_timer.mark(StartupPhase::OpenWindow);
                 let resolved_theme =
                     OrbitTheme::from_config(&config_for_window, window.appearance());
                 apply_theme(resolved_theme, window, cx);
+
+                let close_flag_cb = std::sync::Arc::clone(&close_flag_for_window);
+                let force_quit_cb = std::sync::Arc::clone(&force_quit_for_window);
+                window.on_window_should_close(cx, move |window, cx| {
+                    crate::tray::handle_window_close_request(
+                        &close_flag_cb,
+                        &force_quit_cb,
+                        tray_available,
+                        window,
+                        cx,
+                    ) == crate::tray::WindowCloseAction::ExitApplication
+                });
+
                 cx.new(|cx| {
                     let mut shell = OrbitShell::new_with_startup_timer(
                         &config_for_window,
@@ -69,15 +110,51 @@ fn main() -> std::process::ExitCode {
                         window,
                         cx,
                     );
+                    shell.configure_tray_lifecycle(
+                        close_flag_for_window,
+                        force_quit_for_window,
+                        tray_available,
+                        autostart_for_window,
+                    );
                     if let Some(timer) = shell.startup_timer.as_mut() {
                         timer.mark(StartupPhase::OrbitShellNew);
                     }
                     shell
                 })
             }) {
-                eprintln!("Failed to open Orbit GPUI window: {err}");
-                open_failed_for_run.store(true, std::sync::atomic::Ordering::SeqCst);
-                cx.quit();
+                Ok((window_handle, _shell_entity)) => {
+                    if let Some(mut rx) = tray_rx {
+                        let force_quit_for_tray = std::sync::Arc::clone(&force_quit_flag);
+                        cx.spawn(async move |cx| {
+                            // Keep the native tray handle alive for the lifetime of the app.
+                            let _keep_tray_alive = tray_handle;
+                            while let Some(cmd) = rx.recv().await {
+                                match cmd {
+                                    crate::tray::TrayCommand::ShowMainWindow => {
+                                        let _ = window_handle.update(cx, |_, window, cx| {
+                                            crate::tray::restore_window_from_tray(window, cx);
+                                        });
+                                    }
+                                    crate::tray::TrayCommand::QuitApplication => {
+                                        force_quit_for_tray
+                                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                                        let _ = window_handle.update(cx, |_, window, _| {
+                                            window.remove_window();
+                                        });
+                                        cx.update(|cx| cx.quit());
+                                        break;
+                                    }
+                                }
+                            }
+                        })
+                        .detach();
+                    }
+                }
+                Err(err) => {
+                    eprintln!("Failed to open Orbit GPUI window: {err}");
+                    open_failed_for_run.store(true, std::sync::atomic::Ordering::SeqCst);
+                    cx.quit();
+                }
             }
         });
 

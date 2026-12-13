@@ -203,9 +203,6 @@ pub enum ClusterBridgeCommand {
     SaveThemeMode {
         mode: String,
     },
-    SaveEnableExperienceFeatures {
-        enabled: bool,
-    },
     SaveMaxLogFiles {
         max_log_files: usize,
     },
@@ -811,6 +808,9 @@ pub enum ClusterBridgeEvent {
     },
     SettingsSaved {
         target: SettingsSaveTarget,
+    },
+    AutostartStatusUpdated {
+        status: orbit_core::autostart::AutostartStatusSnapshot,
     },
     SettingsSaveFailed {
         target: SettingsSaveTarget,

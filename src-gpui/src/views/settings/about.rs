@@ -23,12 +23,17 @@ pub(super) fn build_about_page(
     let config_path = OrbitConfig::file_path()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "~/.orbit/config.json".to_string());
+    let logs_dir = OrbitConfig::logs_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "~/.orbit/logs".to_string());
     let version = format!("v{}", env!("CARGO_PKG_VERSION"));
     let arch = format!("{} / {}", std::env::consts::OS, std::env::consts::ARCH);
+    let is_dev_mode = OrbitConfig::is_dev_mode();
 
-    let shell_update = shell_entity;
+    let shell_update = shell_entity.clone();
+    let shell_diag = shell_entity;
 
-    SettingPage::new("About & Updates")
+    let mut page = SettingPage::new("About & Updates")
         .icon(IconName::Info)
         .resettable(false)
         .header_style(page_header_style)
@@ -106,6 +111,15 @@ pub(super) fn build_about_page(
                 )
                 .item(
                     SettingItem::new(
+                        "Logs Directory",
+                        SettingField::render(move |_, _, cx| {
+                            super::render_mono_value(OrbitTheme::get(cx), logs_dir.clone())
+                        }),
+                    )
+                    .description("Directory where rotating Orbit application logs are stored."),
+                )
+                .item(
+                    SettingItem::new(
                         "Sidebar Layout",
                         SettingField::render(move |_, _, cx| {
                             super::render_mono_value(OrbitTheme::get(cx), sidebar_status.clone())
@@ -113,5 +127,83 @@ pub(super) fn build_about_page(
                     )
                     .description("Current workspace sidebar collapse state and width."),
                 ),
-        )
+        );
+
+    if is_dev_mode {
+        let shell_diag_auto = shell_diag.clone();
+        let shell_diag_tray = shell_diag.clone();
+        let shell_diag_logs = shell_diag;
+
+        page = page.group(
+            SettingGroup::new()
+                .title("Dev Mode Diagnostics")
+                .item(
+                    SettingItem::new(
+                        "Runtime Mode",
+                        SettingField::render(move |_, _, cx| {
+                            super::render_mono_value(
+                                OrbitTheme::get(cx),
+                                format!("Dev ({})", OrbitConfig::config_dir_name()),
+                            )
+                        }),
+                    )
+                    .description("Isolated development profile active via debug build or ORBIT_DEV=1."),
+                )
+                .item(
+                    SettingItem::new(
+                        "Autostart Backend & State",
+                        SettingField::render(move |_, _, cx| {
+                            let label = shell_diag_auto
+                                .read(cx)
+                                .settings
+                                .autostart_status
+                                .as_ref()
+                                .map(|s| {
+                                    let state = if s.registered {
+                                        "Registered"
+                                    } else {
+                                        "Not Registered"
+                                    };
+                                    format!("{} — {} ({})", s.backend_kind.display_label(), state, s.app_name)
+                                })
+                                .unwrap_or_else(|| "Uninitialized".to_string());
+                            super::render_mono_value(OrbitTheme::get(cx), label)
+                        }),
+                    )
+                    .description("Set ORBIT_ALLOW_DEV_AUTOSTART=1 to target the real OS startup backend in dev mode."),
+                )
+                .item(
+                    SettingItem::new(
+                        "System Tray Status",
+                        SettingField::render(move |_, _, cx| {
+                            let status = if shell_diag_tray.read(cx).tray_available {
+                                format!("Active ({})", crate::tray::tray_tooltip_label())
+                            } else {
+                                "Unavailable".to_string()
+                            };
+                            super::render_mono_value(OrbitTheme::get(cx), status)
+                        }),
+                    )
+                    .description("Native system tray availability for Close to System Tray."),
+                )
+                .item(
+                    SettingItem::new(
+                        "Log Retention",
+                        SettingField::render(move |_, _, cx| {
+                            let max_files = shell_diag_logs.read(cx).settings.max_log_files;
+                            let count = OrbitConfig::logs_dir()
+                                .map(|d| orbit_core::logger::inspect_log_retention(&d).total_files)
+                                .unwrap_or(0);
+                            super::render_mono_value(
+                                OrbitTheme::get(cx),
+                                format!("{count} / {max_files} files in orbit.log"),
+                            )
+                        }),
+                    )
+                    .description("Active + rotated archive files currently present in the dev logs directory."),
+                ),
+        );
+    }
+
+    page
 }

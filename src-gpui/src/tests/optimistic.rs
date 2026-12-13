@@ -127,19 +127,19 @@ fn test_optimistic_settings_state_preserves_first_confirmed_values_across_rapid_
     assert!(!settings.is_pending(SettingsSaveTarget::ThemeMode));
     assert_eq!(settings.rollback_theme_mode(), None);
 
-    settings.begin_experience_features(false);
-    settings.begin_experience_features(true);
-    assert!(settings.is_pending(SettingsSaveTarget::ExperienceFeatures));
+    settings.begin_auto_check_updates(false);
+    settings.begin_auto_check_updates(true);
+    assert!(settings.is_pending(SettingsSaveTarget::AutoCheckUpdates));
     // First toggle failing while newer is pending keeps pending active
-    assert_eq!(settings.rollback_experience_features(), None);
-    assert!(settings.is_pending(SettingsSaveTarget::ExperienceFeatures));
-    assert_eq!(settings.rollback_experience_features(), Some(false));
-    assert!(!settings.is_pending(SettingsSaveTarget::ExperienceFeatures));
+    assert_eq!(settings.rollback_auto_check_updates(), None);
+    assert!(settings.is_pending(SettingsSaveTarget::AutoCheckUpdates));
+    assert_eq!(settings.rollback_auto_check_updates(), Some(false));
+    assert!(!settings.is_pending(SettingsSaveTarget::AutoCheckUpdates));
 
-    settings.begin_experience_features(true);
-    settings.confirm(SettingsSaveTarget::ExperienceFeatures);
-    assert!(!settings.is_pending(SettingsSaveTarget::ExperienceFeatures));
-    assert_eq!(settings.rollback_experience_features(), None);
+    settings.begin_auto_check_updates(true);
+    settings.confirm(SettingsSaveTarget::AutoCheckUpdates);
+    assert!(!settings.is_pending(SettingsSaveTarget::AutoCheckUpdates));
+    assert_eq!(settings.rollback_auto_check_updates(), None);
 
     settings.begin_target(SettingsSaveTarget::TableConfig);
     assert!(settings.is_pending(SettingsSaveTarget::TableConfig));
@@ -624,23 +624,24 @@ fn test_gpui_settings_rollback_on_save_failed_restores_mode_experience_and_shows
     cx.update(|cx| {
         let _ = window.update(cx, |_, window, cx| {
             shell_view.update(cx, |shell, cx| {
-                shell.toggle_experience_features(true, cx);
-                assert!(shell.enable_experience_features);
+                let initial_auto_updates = shell.settings.auto_check_updates;
+                shell.set_auto_check_updates(!initial_auto_updates, cx);
+                assert_eq!(shell.settings.auto_check_updates, !initial_auto_updates);
                 assert!(
                     shell
                         .optimistic_settings
-                        .is_pending(SettingsSaveTarget::ExperienceFeatures)
+                        .is_pending(SettingsSaveTarget::AutoCheckUpdates)
                 );
 
                 shell.apply_settings_bridge_event(&ClusterBridgeEvent::SettingsSaveFailed {
-                    target: SettingsSaveTarget::ExperienceFeatures,
+                    target: SettingsSaveTarget::AutoCheckUpdates,
                     message: "read-only config".to_string(),
                 });
-                assert!(!shell.enable_experience_features);
+                assert_eq!(shell.settings.auto_check_updates, initial_auto_updates);
                 assert!(
                     !shell
                         .optimistic_settings
-                        .is_pending(SettingsSaveTarget::ExperienceFeatures)
+                        .is_pending(SettingsSaveTarget::AutoCheckUpdates)
                 );
                 assert_eq!(shell.settings_error.as_deref(), Some("read-only config"));
                 assert_eq!(shell.action_toast.drain_pending().len(), 1);

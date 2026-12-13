@@ -41,7 +41,6 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::SaveTableConfig { .. }
         | ClusterBridgeCommand::SaveClusterTableFilters { .. }
         | ClusterBridgeCommand::SaveThemeMode { .. }
-        | ClusterBridgeCommand::SaveEnableExperienceFeatures { .. }
         | ClusterBridgeCommand::SaveMaxLogFiles { .. }
         | ClusterBridgeCommand::SaveCustomKubeconfigPaths { .. }
         | ClusterBridgeCommand::SaveAutoCheckUpdates { .. }

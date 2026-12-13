@@ -7,7 +7,7 @@ use gpui::component::{
     kbd::Kbd,
     setting::{SettingField, SettingGroup, SettingItem, SettingPage},
 };
-use gpui::{Entity, Keystroke, StyleRefinement, div, prelude::*};
+use gpui::{Axis, Entity, Keystroke, SharedString, StyleRefinement, div, prelude::*};
 
 use crate::OrbitShell;
 use crate::state::{ORBIT_SHORTCUT_DEFINITIONS, ShortcutCategory, resolve_shortcut_binding};
@@ -32,6 +32,9 @@ pub(super) fn build_shortcuts_page(
             let id = def.id;
             let default_binding = def.default_binding;
             let shell_for_get = shell_entity.clone();
+            let shell_for_edit = shell_entity.clone();
+            let shell_for_save = shell_entity.clone();
+            let shell_for_cancel = shell_entity.clone();
             let shell_for_reset = shell_entity.clone();
 
             group = group.item(
@@ -39,10 +42,17 @@ pub(super) fn build_shortcuts_page(
                     def.name,
                     SettingField::render(move |_, _, cx| {
                         let theme = OrbitTheme::get(cx);
-                        let overrides = &shell_for_get.read(cx).settings.keyboard_shortcuts;
+                        let settings = &shell_for_get.read(cx).settings;
+                        let overrides = &settings.keyboard_shortcuts;
                         let active = resolve_shortcut_binding(id, overrides)
                             .unwrap_or_else(|| default_binding.to_string());
                         let is_custom = overrides.contains_key(id);
+                        let is_editing = settings.editing_shortcut_id.as_deref() == Some(id);
+                        let draft = settings.shortcut_draft.clone();
+                        let active_for_edit = active.clone();
+                        let shell_edit = shell_for_edit.clone();
+                        let shell_save = shell_for_save.clone();
+                        let shell_cancel = shell_for_cancel.clone();
                         let shell_reset = shell_for_reset.clone();
 
                         let kbd_el = if active == default_binding {
@@ -59,6 +69,54 @@ pub(super) fn build_shortcuts_page(
                             .items_center()
                             .gap_2()
                             .child(kbd_el)
+                            .when(!is_editing, |el| {
+                                el.child(
+                                    Button::new(("edit-shortcut", idx))
+                                        .label("Edit")
+                                        .ghost()
+                                        .xsmall()
+                                        .on_click(move |_, _, cx| {
+                                            let initial = active_for_edit.clone();
+                                            shell_edit.update(cx, |shell, cx| {
+                                                shell.settings.editing_shortcut_id =
+                                                    Some(id.to_string());
+                                                shell.settings.shortcut_draft = initial;
+                                                shell.settings.shortcut_error = None;
+                                                cx.notify();
+                                            });
+                                        }),
+                                )
+                            })
+                            .when(is_editing, |el| {
+                                el.child(
+                                    Button::new(("save-shortcut", idx))
+                                        .label("Save")
+                                        .ghost()
+                                        .xsmall()
+                                        .on_click(move |_, _, cx| {
+                                            let next = draft.clone();
+                                            shell_save.update(cx, |shell, cx| {
+                                                shell.update_shortcut_binding(id, &next, cx);
+                                                if shell.settings.shortcut_error.is_none() {
+                                                    shell.settings.editing_shortcut_id = None;
+                                                }
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new(("cancel-shortcut", idx))
+                                        .label("Cancel")
+                                        .ghost()
+                                        .xsmall()
+                                        .on_click(move |_, _, cx| {
+                                            shell_cancel.update(cx, |shell, cx| {
+                                                shell.settings.editing_shortcut_id = None;
+                                                shell.settings.shortcut_error = None;
+                                                cx.notify();
+                                            });
+                                        }),
+                                )
+                            })
                             .when(is_custom, |el| {
                                 el.child(
                                     Button::new(("reset-shortcut", idx))
@@ -80,9 +138,37 @@ pub(super) fn build_shortcuts_page(
         page = page.group(group);
     }
 
+    let shell_draft_get = shell_entity.clone();
+    let shell_draft_set = shell_entity.clone();
     let shell_reset_all = shell_entity;
     page.group(
-        SettingGroup::new().title("Manage Shortcuts").item(
+        SettingGroup::new()
+            .title("Manage Shortcuts")
+            .item(
+                SettingItem::new(
+                    "Shortcut Binding Editor",
+                    SettingField::input(
+                        move |cx| {
+                            SharedString::from(
+                                shell_draft_get.read(cx).settings.shortcut_draft.clone(),
+                            )
+                        },
+                        move |val: SharedString, cx| {
+                            shell_draft_set.update(cx, |shell, cx| {
+                                shell.settings.shortcut_draft = val.to_string();
+                                shell.settings.shortcut_error = None;
+                                cx.notify();
+                            });
+                        },
+                    )
+                    .default_value(SharedString::from("")),
+                )
+                .layout(Axis::Vertical)
+                .description(
+                    "Click Edit on any shortcut above, enter a GPUI keystroke (e.g. ctrl-shift-k), then click Save.",
+                ),
+            )
+            .item(
             SettingItem::new(
                 "Reset All Shortcuts",
                 SettingField::render(move |_, _, cx| {

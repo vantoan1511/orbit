@@ -57,7 +57,6 @@ pub struct OrbitShell {
     pub(crate) command_palette_input: gpui::Entity<gpui::component::input::InputState>,
     pub(crate) command_tx: mpsc::UnboundedSender<ClusterBridgeCommand>,
     pub(crate) bridge_thread: std::sync::Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
-    pub(crate) enable_experience_features: bool,
     pub(crate) settings: OrbitSettingsState,
     pub(crate) resolved_system_is_dark: bool,
     pub(crate) settings_open: bool,
@@ -85,6 +84,9 @@ pub struct OrbitShell {
     pub(crate) notifications: NotificationCenterState,
     pub(crate) table_preferences: orbit_core::config::PersistedTablePreferences,
     pub(crate) startup_timer: Option<StartupTimer>,
+    pub(crate) close_to_tray_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) force_quit_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) tray_available: bool,
 }
 
 impl OrbitShell {
@@ -778,7 +780,6 @@ impl OrbitShell {
             command_palette_input,
             command_tx,
             bridge_thread: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            enable_experience_features: config.enable_experience_features(),
             settings: OrbitSettingsState::from_config(config),
             resolved_system_is_dark,
             settings_open: false,
@@ -810,9 +811,27 @@ impl OrbitShell {
             notifications: NotificationCenterState::default(),
             table_preferences: config.table_preferences(),
             startup_timer,
+            close_to_tray_flag: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                config.close_to_tray(),
+            )),
+            force_quit_flag: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            tray_available: false,
         };
         shell.hydrate_exemplar_tables();
         shell
+    }
+
+    pub(crate) fn configure_tray_lifecycle(
+        &mut self,
+        close_to_tray_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        force_quit_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        tray_available: bool,
+        autostart_status: Option<orbit_core::autostart::AutostartStatusSnapshot>,
+    ) {
+        self.close_to_tray_flag = close_to_tray_flag;
+        self.force_quit_flag = force_quit_flag;
+        self.tray_available = tray_available;
+        self.settings.autostart_status = autostart_status;
     }
 
     pub(crate) fn apply_settings_bridge_event(&mut self, event: &ClusterBridgeEvent) {
@@ -821,19 +840,15 @@ impl OrbitShell {
                 self.optimistic_settings.confirm(*target);
                 self.settings_error = None;
             }
+            ClusterBridgeEvent::AutostartStatusUpdated { status } => {
+                self.settings.autostart_status = Some(status.clone());
+            }
             ClusterBridgeEvent::SettingsSaveFailed { target, message } => {
                 self.settings_error = Some(message.clone());
                 match target {
                     SettingsSaveTarget::ThemeMode => {
                         if let Some(prev_mode) = self.optimistic_settings.rollback_theme_mode() {
                             self.pending_theme_rollback = Some(prev_mode);
-                        }
-                    }
-                    SettingsSaveTarget::ExperienceFeatures => {
-                        if let Some(prev_enabled) =
-                            self.optimistic_settings.rollback_experience_features()
-                        {
-                            self.enable_experience_features = prev_enabled;
                         }
                     }
                     SettingsSaveTarget::MaxLogFiles => {
@@ -862,6 +877,8 @@ impl OrbitShell {
                     SettingsSaveTarget::CloseToTray => {
                         if let Some(prev) = self.optimistic_settings.rollback_close_to_tray() {
                             self.settings.close_to_tray = prev;
+                            self.close_to_tray_flag
+                                .store(prev, std::sync::atomic::Ordering::SeqCst);
                         }
                     }
                     SettingsSaveTarget::DefaultTerminalShell => {
