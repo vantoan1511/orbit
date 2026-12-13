@@ -9,6 +9,7 @@ use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
 pub(crate) mod actions;
 mod app_update;
 mod cluster;
+mod crds;
 mod editing;
 mod loaders_resources;
 mod loaders_workloads;
@@ -86,6 +87,14 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::LoadNodes { .. }
         | ClusterBridgeCommand::LoadEvents { .. }) => {
             let _ = loaders_resources::handle(cmd, manager, event_tx, tracker).await;
+        }
+        cmd @ (ClusterBridgeCommand::LoadCrds { .. }
+        | ClusterBridgeCommand::LoadDynamicResources { .. }
+        | ClusterBridgeCommand::LoadDynamicResourceYaml { .. }
+        | ClusterBridgeCommand::LoadDynamicResourceForEdit { .. }
+        | ClusterBridgeCommand::ApplyDynamicResource { .. }
+        | ClusterBridgeCommand::DeleteDynamicResource { .. }) => {
+            let _ = crds::handle(cmd, manager, event_tx, tracker).await;
         }
         cmd @ (ClusterBridgeCommand::LoadResourceYaml { .. }
         | ClusterBridgeCommand::LoadResourceForEdit { .. }

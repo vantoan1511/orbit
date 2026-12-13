@@ -335,6 +335,7 @@ pub const fn is_workspace_view_loading(
         WorkspaceView::AdmissionWebhooks => loading.admission_webhooks,
         WorkspaceView::Nodes => loading.nodes,
         WorkspaceView::Events => loading.events,
+        WorkspaceView::CustomResourceDefinitions => false,
     }
 }
 

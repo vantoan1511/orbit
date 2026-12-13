@@ -10,6 +10,7 @@ pub mod updater;
 pub mod kubernetes {
     pub mod batch;
     pub mod configmaps;
+    pub mod crds;
     pub mod delete;
     pub mod edit_forms;
     pub mod events;

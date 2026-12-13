@@ -78,7 +78,7 @@ impl OrbitShell {
                 .edit_tabs
                 .get(target)
                 .is_some_and(|entry| entry.session.is_dirty()),
-            WorkspaceTab::View(_) | WorkspaceTab::Logs(_) => false,
+            WorkspaceTab::View(_) | WorkspaceTab::Logs(_) | WorkspaceTab::CustomResource(_) => false,
         }
     }
 
@@ -107,6 +107,9 @@ impl OrbitShell {
             WorkspaceTab::View(view) => self
                 .table_ref_for_view(*view)
                 .map(|table| table.filters.search_query.clone()),
+            WorkspaceTab::CustomResource(_) => {
+                Some(self.resources.dynamic_resources.table.filters.search_query.clone())
+            }
             WorkspaceTab::Edit(_) => None,
         }
     }
@@ -137,6 +140,12 @@ impl OrbitShell {
                     && table.filters.search_focused != focused
                 {
                     table.filters.search_focused = focused;
+                    cx.notify();
+                }
+            }
+            WorkspaceTab::CustomResource(_) => {
+                if self.resources.dynamic_resources.table.filters.search_focused != focused {
+                    self.resources.dynamic_resources.table.filters.search_focused = focused;
                     cx.notify();
                 }
             }
@@ -190,6 +199,12 @@ impl OrbitShell {
                     table.set_search_query(query);
                     let filters = table.to_persisted_filters();
                     self.persist_cluster_table_filters(table_id, filters);
+                    cx.notify();
+                }
+            }
+            WorkspaceTab::CustomResource(_) => {
+                if self.resources.dynamic_resources.table.filters.search_query != query {
+                    self.resources.dynamic_resources.table.set_search_query(query);
                     cx.notify();
                 }
             }

@@ -52,6 +52,7 @@ pub struct OrbitShell {
     pub(crate) table_search_input: gpui::Entity<gpui::component::input::InputState>,
     pub(crate) log_search_input: gpui::Entity<gpui::component::input::InputState>,
     pub(crate) port_forward_search_input: gpui::Entity<gpui::component::input::InputState>,
+    pub(crate) crd_sidebar_filter_input: gpui::Entity<gpui::component::input::InputState>,
     pub(crate) _search_input_subscriptions: Vec<gpui::Subscription>,
     pub(crate) command_palette: CommandPaletteState,
     pub(crate) command_palette_input: gpui::Entity<gpui::component::input::InputState>,
@@ -684,6 +685,24 @@ impl OrbitShell {
         };
 
         let port_forward_search_input = create_text_input_state("Filter tunnels...", window, cx);
+        let crd_sidebar_filter_input = create_text_input_state("Filter CRDs...", window, cx);
+        let crd_sidebar_filter_sub = {
+            use gpui::component::input::InputEvent;
+            let suppress = suppress_input_sync.clone();
+            cx.subscribe_in(
+                &crd_sidebar_filter_input,
+                window,
+                move |shell, input, event: &InputEvent, _window, cx| {
+                    if let InputEvent::Change = event {
+                        if suppress.get() {
+                            return;
+                        }
+                        shell.resources.crds.sidebar_filter = input.read(cx).value().to_string();
+                        cx.notify();
+                    }
+                },
+            )
+        };
         let port_forward_search_sub = {
             use gpui::component::input::InputEvent;
             let suppress = suppress_input_sync.clone();
@@ -764,7 +783,9 @@ impl OrbitShell {
             table_search_input,
             log_search_input,
             port_forward_search_input,
+            crd_sidebar_filter_input,
             _search_input_subscriptions: vec![
+                crd_sidebar_filter_sub,
                 namespace_sub,
                 picker_sub,
                 inline_edit_sub,

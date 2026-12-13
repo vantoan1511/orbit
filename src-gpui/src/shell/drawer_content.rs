@@ -248,6 +248,17 @@ impl OrbitShell {
                 .classes
                 .iter()
                 .any(|sc| sc.name == *name),
+            ResourceDrawerTarget::CustomResourceDefinition { name } => {
+                self.resources.crds.find_by_name(name).is_some()
+            }
+            ResourceDrawerTarget::CustomResource {
+                name, namespace, ..
+            } => self
+                .resources
+                .dynamic_resources
+                .items
+                .iter()
+                .any(|item| item.name == *name && item.namespace == *namespace),
             ResourceDrawerTarget::AdmissionWebhook { is_mutating, name } => {
                 let target_kind = if *is_mutating {
                     "MutatingWebhookConfiguration"
@@ -366,6 +377,87 @@ impl OrbitShell {
             | ResourceDrawerTarget::PersistentVolumeClaim { .. }
             | ResourceDrawerTarget::StorageClass { .. } => {
                 self.build_config_storage_drawer_content(target, events_loading, theme, cx)
+            }
+            ResourceDrawerTarget::CustomResourceDefinition { name } => {
+                let crd = self.resources.crds.find_by_name(name)?;
+                let tabs = vec![
+                    ResourceDrawerTabDef {
+                        id: ResourceDrawerTabId::Overview,
+                        label: SharedString::from("Details"),
+                        badge: None,
+                    },
+                    ResourceDrawerTabDef {
+                        id: ResourceDrawerTabId::Yaml,
+                        label: SharedString::from("YAML"),
+                        badge: None,
+                    },
+                ];
+                let body = match self.drawer.active_tab {
+                    ResourceDrawerTabId::Yaml => {
+                        self.render_live_yaml_tab(crd.name.clone(), theme, cx)
+                    }
+                    _ => crate::views::crds::render_crd_drawer_overview(crd, theme),
+                };
+                Some((
+                    SharedString::from(crd.name.clone()),
+                    SharedString::from("CustomResourceDefinition"),
+                    None,
+                    Some(SharedString::from(crd.age.clone())),
+                    Some(SharedString::from(crd.scope.as_str())),
+                    tabs,
+                    body,
+                ))
+            }
+            ResourceDrawerTarget::CustomResource {
+                spec,
+                name,
+                namespace,
+            } => {
+                let item = self
+                    .resources
+                    .dynamic_resources
+                    .items
+                    .iter()
+                    .find(|i| i.name == *name && i.namespace == *namespace)?;
+                let printer_cols = self
+                    .resources
+                    .crds
+                    .find_by_spec(spec)
+                    .and_then(|c| c.preferred_version_info())
+                    .map(|v| v.printer_columns.as_slice())
+                    .unwrap_or(&[]);
+                let tabs = vec![
+                    ResourceDrawerTabDef {
+                        id: ResourceDrawerTabId::Overview,
+                        label: SharedString::from("Details"),
+                        badge: None,
+                    },
+                    ResourceDrawerTabDef {
+                        id: ResourceDrawerTabId::Yaml,
+                        label: SharedString::from("YAML"),
+                        badge: None,
+                    },
+                ];
+                let body = match self.drawer.active_tab {
+                    ResourceDrawerTabId::Yaml => {
+                        self.render_live_yaml_tab(item.name.clone(), theme, cx)
+                    }
+                    _ => crate::views::custom_resources::render_custom_resource_drawer_overview(
+                        spec,
+                        item,
+                        printer_cols,
+                        theme,
+                    ),
+                };
+                Some((
+                    SharedString::from(item.name.clone()),
+                    SharedString::from(spec.kind.clone()),
+                    item.namespace.clone().map(SharedString::from),
+                    Some(SharedString::from(item.age.clone())),
+                    Some(SharedString::from(spec.api_version())),
+                    tabs,
+                    body,
+                ))
             }
             ResourceDrawerTarget::Node { .. }
             | ResourceDrawerTarget::Namespace { .. }

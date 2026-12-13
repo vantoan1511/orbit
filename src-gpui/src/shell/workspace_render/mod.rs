@@ -6,6 +6,7 @@ use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
 mod cluster;
+mod crds;
 mod config;
 mod network_policies;
 mod network_services;
@@ -61,6 +62,9 @@ impl OrbitShell {
             WorkspaceTab::Edit(target) => {
                 self.render_edit_tab_content(target, theme, window, cx)
             }
+            WorkspaceTab::CustomResource(target) => {
+                self.render_custom_resource_tab_content(target, theme, cx)
+            }
             WorkspaceTab::View(view) => match *view {
                 WorkspaceView::Overview
                 | WorkspaceView::WorkloadsOverview
@@ -102,6 +106,7 @@ impl OrbitShell {
                 | WorkspaceView::SecurityOverview => {
                     self.render_security_workspace(*view, theme, cx)
                 }
+                WorkspaceView::CustomResourceDefinitions => self.render_crds_workspace(theme, cx),
                 _ => self.render_cluster_workspace(
                     *view,
                     panel_search_input,

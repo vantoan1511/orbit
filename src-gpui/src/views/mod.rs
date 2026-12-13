@@ -1,6 +1,8 @@
 pub mod admission_webhooks;
 pub mod configmaps;
+pub mod crds;
 pub mod cronjobs;
+pub mod custom_resources;
 pub mod daemonsets;
 pub mod deployments;
 pub mod edit;

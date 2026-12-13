@@ -2,7 +2,7 @@ use gpui::{
     Anchor, AnyElement, Context, CursorStyle, FontWeight, MouseButton, SharedString,
     assets::IconName,
     component::{
-        ActiveTheme as _, Icon, Side,
+        ActiveTheme as _, Icon, Side, Sizable as _,
         badge::Badge,
         h_flex,
         menu::{DropdownMenu as _, PopupMenuItem},
@@ -33,6 +33,8 @@ impl OrbitShell {
         );
 
         let resources_group = self.render_resources_sidebar_group(is_collapsed, is_connected, cx);
+        let custom_resources_group =
+            self.render_custom_resources_sidebar_group(is_collapsed, is_connected, cx);
         let footer = self.render_sidebar_footer(is_collapsed, cx);
 
         let sidebar = Sidebar::<SidebarGroup<SidebarMenu>>::new("orbit-workspace-sidebar")
@@ -44,6 +46,7 @@ impl OrbitShell {
                 s.header(self.render_cluster_dropdown_header(cx))
             })
             .child(resources_group)
+            .when(is_connected, |s| s.child(custom_resources_group))
             .footer(footer);
 
         div()
@@ -297,6 +300,145 @@ impl OrbitShell {
         }
 
         SidebarGroup::new("Resources").child(menu)
+    }
+
+    fn render_custom_resources_sidebar_group(
+        &self,
+        is_collapsed: bool,
+        is_connected: bool,
+        cx: &mut Context<Self>,
+    ) -> SidebarGroup<SidebarMenu> {
+        let mut menu = SidebarMenu::new();
+        let active_tab = self.tabs.active_tab();
+        let defs_active = matches!(
+            active_tab.as_ref(),
+            Some(crate::navigation::WorkspaceTab::View(
+                WorkspaceView::CustomResourceDefinitions
+            ))
+        );
+
+        let crd_count = if self.resources.crds.status == crate::state::CrdsLoadStatus::Loaded {
+            Some(self.resources.crds.crds.len())
+        } else {
+            None
+        };
+
+        let mut defs_item = SidebarMenuItem::new("Definitions")
+            .icon(IconName::Blocks)
+            .active(defs_active)
+            .on_click(cx.listener(|this, _event, _window, cx| {
+                if this.sidebar.is_collapsed {
+                    this.sidebar.toggle_collapse();
+                }
+                this.select_workspace_view(WorkspaceView::CustomResourceDefinitions, cx);
+            }));
+
+        if let Some(count) = crd_count {
+            defs_item = defs_item.suffix(move |_window, cx| {
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(count.to_string())
+            });
+        }
+        menu = menu.child(defs_item);
+
+        if !is_collapsed && is_connected {
+            match self.resources.crds.status {
+                crate::state::CrdsLoadStatus::Loading => {
+                    menu = menu.child(
+                        SidebarMenuItem::new("Discovering CRDs...")
+                            .icon(IconName::LoaderCircle)
+                            .disable(true),
+                    );
+                }
+                crate::state::CrdsLoadStatus::Forbidden => {
+                    menu = menu.child(
+                        SidebarMenuItem::new("CRD access restricted")
+                            .icon(IconName::ShieldAlert)
+                            .disable(true),
+                    );
+                }
+                crate::state::CrdsLoadStatus::Error => {
+                    menu = menu.child(
+                        SidebarMenuItem::new("Failed to load CRDs")
+                            .icon(IconName::TriangleAlert)
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                if let Some(cid) = this.active_cluster_id().map(str::to_string) {
+                                    let cmd = this.resources.crds.begin_load_for_cluster(&cid, true);
+                                    this.dispatch_command(cmd);
+                                    cx.notify();
+                                }
+                            })),
+                    );
+                }
+                crate::state::CrdsLoadStatus::Idle => {}
+                crate::state::CrdsLoadStatus::Loaded => {
+                    if self.resources.crds.crds.is_empty() {
+                        menu = menu.child(
+                            SidebarMenuItem::new("No CRDs found")
+                                .disable(true),
+                        );
+                    } else {
+                        let filter_input = self.crd_sidebar_filter_input.clone();
+                        menu = menu.child(
+                            SidebarMenuItem::new("")
+                                .disable(true)
+                                .suffix(move |_window, _cx| {
+                                    div().w_full().child(
+                                        gpui::component::input::Input::new(&filter_input)
+                                            .xsmall(),
+                                    )
+                                }),
+                        );
+                        let is_filtering = !self.resources.crds.sidebar_filter.trim().is_empty();
+                        let groups = self.resources.crds.grouped_crds();
+                        if groups.is_empty() {
+                            menu = menu.child(
+                                SidebarMenuItem::new("No matching CRDs")
+                                    .disable(true),
+                            );
+                        } else {
+                            for (group_name, crds) in groups {
+                                let is_group_active = matches!(
+                                    active_tab.as_ref(),
+                                    Some(crate::navigation::WorkspaceTab::CustomResource(t))
+                                        if t.spec.group == group_name
+                                            || (group_name == "core" && t.spec.group.is_empty())
+                                );
+                                let sub_items: Vec<SidebarMenuItem> = crds
+                                    .into_iter()
+                                    .map(|crd| {
+                                        let spec = crd.to_dynamic_spec();
+                                        let is_item_active = matches!(
+                                            active_tab.as_ref(),
+                                            Some(crate::navigation::WorkspaceTab::CustomResource(t))
+                                                if t.spec == spec
+                                        );
+                                        let crd_clone = crd.clone();
+                                        SidebarMenuItem::new(crd.kind.clone())
+                                            .active(is_item_active)
+                                            .on_click(cx.listener(move |this, _event, _window, cx| {
+                                                this.open_custom_resource_tab(&crd_clone, cx);
+                                            }))
+                                    })
+                                    .collect();
+
+                                menu = menu.child(
+                                    SidebarMenuItem::new(group_name)
+                                        .icon(IconName::Folder)
+                                        .default_open(is_filtering || is_group_active)
+                                        .click_to_toggle(true)
+                                        .children(sub_items),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        SidebarGroup::new("Custom Resources").child(menu)
     }
 
     fn render_resource_sub_item(
