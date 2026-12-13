@@ -122,8 +122,6 @@ fn test_settings_general_controls_bind_and_dispatch_saves(cx: &mut gpui::TestApp
     cx.update(|cx| {
         let shell_entity = view.read(cx).shell.clone();
         shell_entity.update(cx, |shell, cx| {
-            shell.toggle_experience_features(true, cx);
-            assert!(shell.enable_experience_features);
             shell.set_max_log_files(42, cx);
             shell.set_auto_check_updates(false, cx);
             shell.set_launch_on_startup(true, cx);
@@ -133,7 +131,6 @@ fn test_settings_general_controls_bind_and_dispatch_saves(cx: &mut gpui::TestApp
         });
     });
 
-    let mut seen_exp = false;
     let mut seen_log = false;
     let mut seen_updates = false;
     let mut seen_startup = false;
@@ -142,9 +139,6 @@ fn test_settings_general_controls_bind_and_dispatch_saves(cx: &mut gpui::TestApp
     let mut seen_kube = false;
     while let Ok(cmd) = command_rx.try_recv() {
         match cmd {
-            crate::state::ClusterBridgeCommand::SaveEnableExperienceFeatures { enabled: true } => {
-                seen_exp = true;
-            }
             crate::state::ClusterBridgeCommand::SaveMaxLogFiles { max_log_files: 42 } => {
                 seen_log = true;
             }
@@ -170,7 +164,7 @@ fn test_settings_general_controls_bind_and_dispatch_saves(cx: &mut gpui::TestApp
             _ => {}
         }
     }
-    assert!(seen_exp && seen_log && seen_updates && seen_startup && seen_tray && seen_shell && seen_kube);
+    assert!(seen_log && seen_updates && seen_startup && seen_tray && seen_shell && seen_kube);
 }
 
 #[gpui::test]

@@ -646,7 +646,7 @@ async fn test_handle_bridge_command_persists_appearance_and_experience_settings(
     )
     .await;
     handle_bridge_command(
-        ClusterBridgeCommand::SaveEnableExperienceFeatures { enabled: true },
+        ClusterBridgeCommand::SaveAutoCheckUpdates { enabled: false },
         &manager,
         &event_tx,
     )
@@ -661,14 +661,14 @@ async fn test_handle_bridge_command_persists_appearance_and_experience_settings(
     assert!(matches!(
         event_rx.try_recv(),
         Ok(ClusterBridgeEvent::SettingsSaved {
-            target: crate::state::SettingsSaveTarget::ExperienceFeatures,
+            target: crate::state::SettingsSaveTarget::AutoCheckUpdates,
         })
     ));
     assert!(event_rx.try_recv().is_err());
 
     let loaded = OrbitConfig::load();
     assert_eq!(loaded.theme_mode(), "light");
-    assert!(loaded.enable_experience_features());
+    assert!(!loaded.auto_check_updates());
     assert_eq!(loaded.ui_style(), "glass");
     assert_eq!(loaded.accent_color(), "violet");
 
@@ -694,7 +694,7 @@ async fn test_handle_bridge_command_persists_appearance_and_experience_settings(
     assert!(!after_reset.values.contains_key("themeMode"));
     assert_eq!(after_reset.ui_style(), "glass");
     assert_eq!(after_reset.accent_color(), "violet");
-    assert!(after_reset.enable_experience_features());
+    assert!(!after_reset.auto_check_updates());
 }
 
 #[tokio::test]
@@ -2449,7 +2449,7 @@ async fn test_bridge_settings_commands_emit_settings_saved_and_failed_with_targe
     ));
 
     handle_bridge_command(
-        ClusterBridgeCommand::SaveEnableExperienceFeatures { enabled: true },
+        ClusterBridgeCommand::SaveAutoCheckUpdates { enabled: false },
         &manager,
         &event_tx,
     )
@@ -2457,7 +2457,7 @@ async fn test_bridge_settings_commands_emit_settings_saved_and_failed_with_targe
     assert!(matches!(
         event_rx.recv().await,
         Some(ClusterBridgeEvent::SettingsSaved {
-            target: SettingsSaveTarget::ExperienceFeatures,
+            target: SettingsSaveTarget::AutoCheckUpdates,
         })
     ));
 
@@ -2483,17 +2483,17 @@ async fn test_bridge_settings_commands_emit_settings_saved_and_failed_with_targe
     }
 
     handle_bridge_command(
-        ClusterBridgeCommand::SaveEnableExperienceFeatures { enabled: false },
+        ClusterBridgeCommand::SaveAutoCheckUpdates { enabled: true },
         &manager,
         &event_tx,
     )
     .await;
     match event_rx.recv().await {
         Some(ClusterBridgeEvent::SettingsSaveFailed { target, message }) => {
-            assert_eq!(target, SettingsSaveTarget::ExperienceFeatures);
+            assert_eq!(target, SettingsSaveTarget::AutoCheckUpdates);
             assert!(!message.trim().is_empty());
         }
-        other => panic!("Expected SettingsSaveFailed(ExperienceFeatures), got {other:?}"),
+        other => panic!("Expected SettingsSaveFailed(AutoCheckUpdates), got {other:?}"),
     }
 }
 

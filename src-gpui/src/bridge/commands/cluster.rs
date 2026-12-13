@@ -188,16 +188,6 @@ pub(super) async fn handle(
                 event_tx,
             );
         }
-        ClusterBridgeCommand::SaveEnableExperienceFeatures { enabled } => {
-            let mut guard = manager.write().await;
-            guard.config.update_enable_experience_features(enabled);
-            persist_settings_target(
-                &guard.config,
-                SettingsSaveTarget::ExperienceFeatures,
-                "experience features toggle",
-                event_tx,
-            );
-        }
         ClusterBridgeCommand::SaveMaxLogFiles { max_log_files } => {
             let mut guard = manager.write().await;
             guard.config.update_max_log_files(max_log_files);

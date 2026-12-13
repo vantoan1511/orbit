@@ -94,18 +94,13 @@ fn main() -> std::process::ExitCode {
                 let close_flag_cb = std::sync::Arc::clone(&close_flag_for_window);
                 let force_quit_cb = std::sync::Arc::clone(&force_quit_for_window);
                 window.on_window_should_close(cx, move |window, cx| {
-                    let action = crate::tray::determine_window_close_action(
-                        close_flag_cb.load(std::sync::atomic::Ordering::SeqCst),
+                    crate::tray::handle_window_close_request(
+                        &close_flag_cb,
+                        &force_quit_cb,
                         tray_available,
-                        force_quit_cb.load(std::sync::atomic::Ordering::SeqCst),
-                    );
-                    match action {
-                        crate::tray::WindowCloseAction::HideToTray => {
-                            crate::tray::hide_window_to_tray(window, cx);
-                            false
-                        }
-                        crate::tray::WindowCloseAction::ExitApplication => true,
-                    }
+                        window,
+                        cx,
+                    ) == crate::tray::WindowCloseAction::ExitApplication
                 });
 
                 cx.new(|cx| {

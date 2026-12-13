@@ -11,6 +11,7 @@ pub use backend::{
     AutostartBackend, AutostartBackendKind, AutostartEntry, AutostartError,
     AutostartStatusSnapshot, RegisteredEntry,
 };
+pub use file_backend::FileAutostartBackend;
 pub use memory::InMemoryBackend;
 pub use provider::{service, set_global_service};
 #[cfg(any(test, feature = "test-utils"))]

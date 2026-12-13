@@ -215,3 +215,49 @@ fn test_windows_sandbox_run_key_roundtrip_and_isolation() {
     backend.unregister("OrbitTestEntry").unwrap();
     assert!(backend.list().unwrap().is_empty());
 }
+
+#[test]
+fn test_file_backend_linux_and_macos_roundtrip_matches_app_name() {
+    let dir = std::env::temp_dir().join(format!("orbit-file-autostart-{}", Uuid::new_v4()));
+    let cases = [
+        (
+            "Orbit Dev",
+            dir.join("autostart").join("orbit-dev.desktop"),
+            AutostartBackendKind::LinuxDesktopEntry,
+            "Exec=",
+        ),
+        (
+            "Orbit Dev",
+            dir.join("LaunchAgents").join("com.orbit-dev.app.plist"),
+            AutostartBackendKind::MacOsLaunchAgent,
+            "<key>ProgramArguments</key>",
+        ),
+    ];
+
+    for (app_name, path, kind, expected_marker) in cases {
+        let backend = Arc::new(FileAutostartBackend::for_path(app_name, path.clone(), kind));
+        let svc = AutostartService::new(
+            backend.clone(),
+            RunMode::DevReal,
+            app_name.to_string(),
+            PathBuf::from("/usr/local/bin/orbit"),
+            vec!["--hidden".to_string()],
+        );
+
+        assert!(!svc.is_enabled().unwrap());
+        svc.set_enabled(true).unwrap();
+
+        let entries = backend.list().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, app_name);
+        assert!(entries[0].raw_value.contains(expected_marker));
+        assert!(svc.is_enabled().unwrap());
+        assert!(svc.status_snapshot().registered);
+
+        svc.set_enabled(false).unwrap();
+        assert!(!path.exists());
+        assert!(!svc.is_enabled().unwrap());
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

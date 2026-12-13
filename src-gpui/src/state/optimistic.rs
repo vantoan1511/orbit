@@ -23,7 +23,6 @@ impl PendingMutationKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsSaveTarget {
     ThemeMode,
-    ExperienceFeatures,
     MaxLogFiles,
     CustomKubeconfigPaths,
     AutoCheckUpdates,
@@ -174,7 +173,6 @@ impl OptimisticMutationsState {
 #[derive(Debug, Clone, Default)]
 pub struct OptimisticSettingsState {
     previous_theme_mode: Option<ThemeMode>,
-    previous_experience_features: Option<bool>,
     previous_max_log_files: Option<usize>,
     previous_custom_kubeconfig_paths: Option<Vec<String>>,
     previous_auto_check_updates: Option<bool>,
@@ -193,14 +191,6 @@ impl OptimisticSettingsState {
             self.previous_theme_mode = Some(previous);
         }
         self.begin_target(SettingsSaveTarget::ThemeMode);
-    }
-
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn begin_experience_features(&mut self, previous: bool) {
-        if self.previous_experience_features.is_none() {
-            self.previous_experience_features = Some(previous);
-        }
-        self.begin_target(SettingsSaveTarget::ExperienceFeatures);
     }
 
     pub fn begin_max_log_files(&mut self, previous: usize) {
@@ -287,7 +277,6 @@ impl OptimisticSettingsState {
         if self.settle_target(target) {
             match target {
                 SettingsSaveTarget::ThemeMode => self.previous_theme_mode = None,
-                SettingsSaveTarget::ExperienceFeatures => self.previous_experience_features = None,
                 SettingsSaveTarget::MaxLogFiles => self.previous_max_log_files = None,
                 SettingsSaveTarget::CustomKubeconfigPaths => {
                     self.previous_custom_kubeconfig_paths = None;
@@ -313,14 +302,6 @@ impl OptimisticSettingsState {
     pub fn rollback_theme_mode(&mut self) -> Option<ThemeMode> {
         if self.settle_target(SettingsSaveTarget::ThemeMode) {
             self.previous_theme_mode.take()
-        } else {
-            None
-        }
-    }
-
-    pub fn rollback_experience_features(&mut self) -> Option<bool> {
-        if self.settle_target(SettingsSaveTarget::ExperienceFeatures) {
-            self.previous_experience_features.take()
         } else {
             None
         }
@@ -414,7 +395,6 @@ impl OptimisticSettingsState {
     #[cfg(test)]
     pub fn clear(&mut self) {
         self.previous_theme_mode = None;
-        self.previous_experience_features = None;
         self.previous_max_log_files = None;
         self.previous_custom_kubeconfig_paths = None;
         self.previous_auto_check_updates = None;

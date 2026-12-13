@@ -203,9 +203,6 @@ pub enum ClusterBridgeCommand {
     SaveThemeMode {
         mode: String,
     },
-    SaveEnableExperienceFeatures {
-        enabled: bool,
-    },
     SaveMaxLogFiles {
         max_log_files: usize,
     },

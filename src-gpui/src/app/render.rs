@@ -400,18 +400,15 @@ impl Render for OrbitShell {
                         let force_quit = std::sync::Arc::clone(&self.force_quit_flag);
                         let tray_available = self.tray_available;
                         Box::new(move |window, cx| {
-                            let action = crate::tray::determine_window_close_action(
-                                close_to_tray.load(std::sync::atomic::Ordering::SeqCst),
+                            if crate::tray::handle_window_close_request(
+                                &close_to_tray,
+                                &force_quit,
                                 tray_available,
-                                force_quit.load(std::sync::atomic::Ordering::SeqCst),
-                            );
-                            match action {
-                                crate::tray::WindowCloseAction::HideToTray => {
-                                    crate::tray::hide_window_to_tray(window, cx);
-                                }
-                                crate::tray::WindowCloseAction::ExitApplication => {
-                                    window.remove_window();
-                                }
+                                window,
+                                cx,
+                            ) == crate::tray::WindowCloseAction::ExitApplication
+                            {
+                                window.remove_window();
                             }
                         })
                     }),

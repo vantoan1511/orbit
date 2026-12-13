@@ -1,15 +1,11 @@
-#[cfg(not(windows))]
 use super::backend::{
     AutostartBackend, AutostartBackendKind, AutostartEntry, AutostartError, RegisteredEntry,
 };
-#[cfg(not(windows))]
 use super::format_linux_desktop_exec;
-#[cfg(not(windows))]
 use std::path::PathBuf;
 
 /// File-based autostart backend for Linux (`~/.config/autostart/orbit.desktop`)
 /// and macOS (`~/Library/LaunchAgents/com.orbit.app.plist`).
-#[cfg(not(windows))]
 #[derive(Debug, Clone)]
 pub struct FileAutostartBackend {
     app_name: String,
@@ -17,8 +13,17 @@ pub struct FileAutostartBackend {
     kind: AutostartBackendKind,
 }
 
-#[cfg(not(windows))]
 impl FileAutostartBackend {
+    /// Creates a `FileAutostartBackend` targeting an explicit file path and backend kind.
+    pub fn for_path(app_name: impl Into<String>, path: PathBuf, kind: AutostartBackendKind) -> Self {
+        Self {
+            app_name: app_name.into(),
+            path,
+            kind,
+        }
+    }
+
+    #[cfg(not(windows))]
     pub fn for_current_platform(app_name: &str) -> Result<Self, AutostartError> {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
@@ -53,7 +58,6 @@ impl FileAutostartBackend {
     }
 }
 
-#[cfg(not(windows))]
 impl AutostartBackend for FileAutostartBackend {
     fn kind(&self) -> AutostartBackendKind {
         self.kind

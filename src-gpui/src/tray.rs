@@ -34,6 +34,25 @@ pub fn determine_window_close_action(
     }
 }
 
+/// Evaluates the close policy against the shared atomic flags and hides the window when configured.
+pub fn handle_window_close_request(
+    close_to_tray: &std::sync::atomic::AtomicBool,
+    force_quit: &std::sync::atomic::AtomicBool,
+    tray_available: bool,
+    window: &gpui::Window,
+    cx: &mut gpui::App,
+) -> WindowCloseAction {
+    let action = determine_window_close_action(
+        close_to_tray.load(std::sync::atomic::Ordering::SeqCst),
+        tray_available,
+        force_quit.load(std::sync::atomic::Ordering::SeqCst),
+    );
+    if action == WindowCloseAction::HideToTray {
+        hide_window_to_tray(window, cx);
+    }
+    action
+}
+
 /// Returns `true` if process CLI arguments request a hidden/minimized startup.
 pub fn is_hidden_launch<I, S>(args: I) -> bool
 where

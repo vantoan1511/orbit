@@ -57,7 +57,6 @@ pub struct OrbitShell {
     pub(crate) command_palette_input: gpui::Entity<gpui::component::input::InputState>,
     pub(crate) command_tx: mpsc::UnboundedSender<ClusterBridgeCommand>,
     pub(crate) bridge_thread: std::sync::Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
-    pub(crate) enable_experience_features: bool,
     pub(crate) settings: OrbitSettingsState,
     pub(crate) resolved_system_is_dark: bool,
     pub(crate) settings_open: bool,
@@ -781,7 +780,6 @@ impl OrbitShell {
             command_palette_input,
             command_tx,
             bridge_thread: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            enable_experience_features: config.enable_experience_features(),
             settings: OrbitSettingsState::from_config(config),
             resolved_system_is_dark,
             settings_open: false,
@@ -851,13 +849,6 @@ impl OrbitShell {
                     SettingsSaveTarget::ThemeMode => {
                         if let Some(prev_mode) = self.optimistic_settings.rollback_theme_mode() {
                             self.pending_theme_rollback = Some(prev_mode);
-                        }
-                    }
-                    SettingsSaveTarget::ExperienceFeatures => {
-                        if let Some(prev_enabled) =
-                            self.optimistic_settings.rollback_experience_features()
-                        {
-                            self.enable_experience_features = prev_enabled;
                         }
                     }
                     SettingsSaveTarget::MaxLogFiles => {
