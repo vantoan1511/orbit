@@ -56,7 +56,6 @@ impl OrbitShell {
         cx.notify();
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn add_custom_kubeconfig_path(&mut self, raw: &str, cx: &mut Context<Self>) {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -128,6 +127,8 @@ impl OrbitShell {
         let previous = self.settings.close_to_tray;
         self.optimistic_settings.begin_close_to_tray(previous);
         self.settings.close_to_tray = enabled;
+        self.close_to_tray_flag
+            .store(enabled, std::sync::atomic::Ordering::SeqCst);
         self.settings_error = None;
         let _ = self
             .command_tx
@@ -214,7 +215,6 @@ impl OrbitShell {
         cx.notify();
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn update_shortcut_binding(
         &mut self,
         id: &str,

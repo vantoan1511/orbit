@@ -85,6 +85,9 @@ pub struct OrbitShell {
     pub(crate) notifications: NotificationCenterState,
     pub(crate) table_preferences: orbit_core::config::PersistedTablePreferences,
     pub(crate) startup_timer: Option<StartupTimer>,
+    pub(crate) close_to_tray_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) force_quit_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) tray_available: bool,
 }
 
 impl OrbitShell {
@@ -810,9 +813,27 @@ impl OrbitShell {
             notifications: NotificationCenterState::default(),
             table_preferences: config.table_preferences(),
             startup_timer,
+            close_to_tray_flag: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                config.close_to_tray(),
+            )),
+            force_quit_flag: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            tray_available: false,
         };
         shell.hydrate_exemplar_tables();
         shell
+    }
+
+    pub(crate) fn configure_tray_lifecycle(
+        &mut self,
+        close_to_tray_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        force_quit_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        tray_available: bool,
+        autostart_status: Option<orbit_core::autostart::AutostartStatusSnapshot>,
+    ) {
+        self.close_to_tray_flag = close_to_tray_flag;
+        self.force_quit_flag = force_quit_flag;
+        self.tray_available = tray_available;
+        self.settings.autostart_status = autostart_status;
     }
 
     pub(crate) fn apply_settings_bridge_event(&mut self, event: &ClusterBridgeEvent) {
@@ -820,6 +841,9 @@ impl OrbitShell {
             ClusterBridgeEvent::SettingsSaved { target } => {
                 self.optimistic_settings.confirm(*target);
                 self.settings_error = None;
+            }
+            ClusterBridgeEvent::AutostartStatusUpdated { status } => {
+                self.settings.autostart_status = Some(status.clone());
             }
             ClusterBridgeEvent::SettingsSaveFailed { target, message } => {
                 self.settings_error = Some(message.clone());
@@ -862,6 +886,8 @@ impl OrbitShell {
                     SettingsSaveTarget::CloseToTray => {
                         if let Some(prev) = self.optimistic_settings.rollback_close_to_tray() {
                             self.settings.close_to_tray = prev;
+                            self.close_to_tray_flag
+                                .store(prev, std::sync::atomic::Ordering::SeqCst);
                         }
                     }
                     SettingsSaveTarget::DefaultTerminalShell => {

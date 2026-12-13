@@ -293,6 +293,7 @@ impl ClusterSwitcherState {
             }
             ClusterBridgeEvent::AddClusterFailed { .. }
             | ClusterBridgeEvent::SettingsSaved { .. }
+            | ClusterBridgeEvent::AutostartStatusUpdated { .. }
             | ClusterBridgeEvent::SettingsSaveFailed { .. }
             | ClusterBridgeEvent::PortForwardsLoaded { .. }
             | ClusterBridgeEvent::PortForwardStarted { .. }

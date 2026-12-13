@@ -20,6 +20,8 @@ pub(super) fn build_general_page(
     let shell_term_get = shell_entity.clone();
     let shell_term_set = shell_entity.clone();
 
+    let shell_kube_draft_get = shell_entity.clone();
+    let shell_kube_draft_set = shell_entity.clone();
     let shell_kube = shell_entity.clone();
 
     let shell_updates_get = shell_entity.clone();
@@ -29,10 +31,7 @@ pub(super) fn build_general_page(
     let shell_startup_set = shell_entity.clone();
 
     let shell_tray_get = shell_entity.clone();
-    let shell_tray_set = shell_entity.clone();
-
-    let shell_exp_get = shell_entity.clone();
-    let shell_exp_set = shell_entity;
+    let shell_tray_set = shell_entity;
 
     SettingPage::new("General")
         .icon(IconName::Settings)
@@ -89,75 +88,141 @@ pub(super) fn build_general_page(
             ),
         )
         .group(
-            SettingGroup::new().title("Kubernetes").item(
-                SettingItem::new(
-                    "Custom Kubeconfig Paths",
-                    SettingField::render(move |_, _, cx| {
-                        let theme = OrbitTheme::get(cx);
-                        let paths = shell_kube.read(cx).settings.custom_kubeconfig_paths.clone();
-                        let error = shell_kube.read(cx).settings.kubeconfig_path_error.clone();
-                        let shell_for_clear = shell_kube.clone();
-
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1p5()
-                            .when(paths.is_empty(), |el| {
-                                el.child(
-                                    apply_text_step(div(), theme.typography.size_xs)
-                                        .text_color(theme.text.muted)
-                                        .child("No custom kubeconfig paths configured."),
+            SettingGroup::new()
+                .title("Kubernetes")
+                .item(
+                    SettingItem::new(
+                        "Add Kubeconfig Path",
+                        SettingField::input(
+                            move |cx| {
+                                SharedString::from(
+                                    shell_kube_draft_get
+                                        .read(cx)
+                                        .settings
+                                        .kubeconfig_path_draft
+                                        .clone(),
                                 )
-                            })
-                            .children(paths.iter().enumerate().map(|(idx, path)| {
-                                let path_for_remove = path.clone();
-                                let shell_for_remove = shell_kube.clone();
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .child(super::render_mono_value(theme, path.clone()))
-                                    .child(
-                                        Button::new(("remove-kubeconfig-path", idx))
-                                            .label("Remove")
-                                            .ghost()
-                                            .xsmall()
-                                            .on_click(move |_, _, cx| {
-                                                let target = path_for_remove.clone();
-                                                shell_for_remove.update(cx, |shell, cx| {
-                                                    shell.remove_custom_kubeconfig_path(&target, cx);
-                                                });
-                                            }),
-                                    )
-                            }))
-                            .when(!paths.is_empty(), |el| {
-                                el.child(
-                                    Button::new("clear-kubeconfig-paths-btn")
-                                        .label("Clear All")
-                                        .ghost()
-                                        .xsmall()
-                                        .on_click(move |_, _, cx| {
-                                            shell_for_clear.update(cx, |shell, cx| {
-                                                shell.set_custom_kubeconfig_paths(Vec::new(), cx);
-                                            });
+                            },
+                            move |val: SharedString, cx| {
+                                shell_kube_draft_set.update(cx, |shell, cx| {
+                                    shell.settings.kubeconfig_path_draft = val.to_string();
+                                    shell.settings.kubeconfig_path_error = None;
+                                    cx.notify();
+                                });
+                            },
+                        )
+                        .default_value(SharedString::from("")),
+                    )
+                    .layout(Axis::Vertical)
+                    .description("Enter a kubeconfig file path, then click Add Path below."),
+                )
+                .item(
+                    SettingItem::new(
+                        "Custom Kubeconfig Paths",
+                        SettingField::render(move |_, _, cx| {
+                            let theme = OrbitTheme::get(cx);
+                            let paths =
+                                shell_kube.read(cx).settings.custom_kubeconfig_paths.clone();
+                            let draft = shell_kube.read(cx).settings.kubeconfig_path_draft.clone();
+                            let error = shell_kube.read(cx).settings.kubeconfig_path_error.clone();
+                            let shell_for_add = shell_kube.clone();
+                            let shell_for_clear = shell_kube.clone();
+
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            Button::new("add-kubeconfig-path-btn")
+                                                .label("Add Path")
+                                                .ghost()
+                                                .xsmall()
+                                                .on_click(move |_, _, cx| {
+                                                    let candidate = draft.clone();
+                                                    shell_for_add.update(cx, |shell, cx| {
+                                                        shell.add_custom_kubeconfig_path(
+                                                            &candidate, cx,
+                                                        );
+                                                        if shell
+                                                            .settings
+                                                            .kubeconfig_path_error
+                                                            .is_none()
+                                                        {
+                                                            shell
+                                                                .settings
+                                                                .kubeconfig_path_draft
+                                                                .clear();
+                                                        }
+                                                    });
+                                                }),
+                                        )
+                                        .when(!paths.is_empty(), |el| {
+                                            el.child(
+                                                Button::new("clear-kubeconfig-paths-btn")
+                                                    .label("Clear All")
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .on_click(move |_, _, cx| {
+                                                        shell_for_clear.update(cx, |shell, cx| {
+                                                            shell.set_custom_kubeconfig_paths(
+                                                                Vec::new(),
+                                                                cx,
+                                                            );
+                                                        });
+                                                    }),
+                                            )
                                         }),
                                 )
-                            })
-                            .when_some(error, |el, msg| {
-                                el.child(
-                                    apply_text_step(div(), theme.typography.size_xs)
-                                        .text_color(theme.semantic.danger.solid)
-                                        .child(msg),
-                                )
-                            })
-                    }),
-                )
-                .layout(Axis::Vertical)
-                .description(
-                    "Additional kubeconfig file paths used to discover Kubernetes cluster contexts.",
+                                .when(paths.is_empty(), |el| {
+                                    el.child(
+                                        apply_text_step(div(), theme.typography.size_xs)
+                                            .text_color(theme.text.muted)
+                                            .child("No custom kubeconfig paths configured."),
+                                    )
+                                })
+                                .children(paths.iter().enumerate().map(|(idx, path)| {
+                                    let path_for_remove = path.clone();
+                                    let shell_for_remove = shell_kube.clone();
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(super::render_mono_value(theme, path.clone()))
+                                        .child(
+                                            Button::new(("remove-kubeconfig-path", idx))
+                                                .label("Remove")
+                                                .ghost()
+                                                .xsmall()
+                                                .on_click(move |_, _, cx| {
+                                                    let target = path_for_remove.clone();
+                                                    shell_for_remove.update(cx, |shell, cx| {
+                                                        shell.remove_custom_kubeconfig_path(
+                                                            &target, cx,
+                                                        );
+                                                    });
+                                                }),
+                                        )
+                                }))
+                                .when_some(error, |el, msg| {
+                                    el.child(
+                                        apply_text_step(div(), theme.typography.size_xs)
+                                            .text_color(theme.semantic.danger.solid)
+                                            .child(msg),
+                                    )
+                                })
+                        }),
+                    )
+                    .layout(Axis::Vertical)
+                    .description(
+                        "Additional kubeconfig file paths used to discover Kubernetes cluster contexts.",
+                    ),
                 ),
-            ),
         )
         .group(
             SettingGroup::new()
@@ -207,24 +272,5 @@ pub(super) fn build_general_page(
                     )
                     .description("Keep Orbit running in the system tray when closing the window."),
                 ),
-        )
-        .group(
-            SettingGroup::new().title("Experience Features").item(
-                SettingItem::new(
-                    "Native GPUI Preview Shell",
-                    SettingField::switch(
-                        move |cx| shell_exp_get.read(cx).enable_experience_features,
-                        move |enabled, cx| {
-                            shell_exp_set.update(cx, |shell, cx| {
-                                shell.toggle_experience_features(enabled, cx);
-                            });
-                        },
-                    )
-                    .default_value(false),
-                )
-                .description(
-                    "Sets enableExperienceFeatures in config.json for desktop shell previews.",
-                ),
-            ),
         )
 }

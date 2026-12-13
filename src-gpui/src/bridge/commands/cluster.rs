@@ -201,12 +201,14 @@ pub(super) async fn handle(
         ClusterBridgeCommand::SaveMaxLogFiles { max_log_files } => {
             let mut guard = manager.write().await;
             guard.config.update_max_log_files(max_log_files);
-            persist_settings_target(
+            if persist_settings_target(
                 &guard.config,
                 SettingsSaveTarget::MaxLogFiles,
                 "max log files",
                 event_tx,
-            );
+            ) {
+                orbit_core::logger::cleanup_default_logs(max_log_files);
+            }
         }
         ClusterBridgeCommand::SaveCustomKubeconfigPaths { paths } => {
             let mut guard = manager.write().await;
@@ -236,14 +238,28 @@ pub(super) async fn handle(
             );
         }
         ClusterBridgeCommand::SaveLaunchOnStartup { enabled } => {
-            let mut guard = manager.write().await;
-            guard.config.update_launch_on_startup(enabled);
-            persist_settings_target(
-                &guard.config,
-                SettingsSaveTarget::LaunchOnStartup,
-                "launch on startup",
-                event_tx,
-            );
+            match orbit_core::autostart::service()
+                .and_then(|svc| svc.set_enabled(enabled).map(|_| svc.status_snapshot()))
+            {
+                Ok(status) => {
+                    let mut guard = manager.write().await;
+                    guard.config.update_launch_on_startup(enabled);
+                    if persist_settings_target(
+                        &guard.config,
+                        SettingsSaveTarget::LaunchOnStartup,
+                        "launch on startup",
+                        event_tx,
+                    ) {
+                        let _ = event_tx.send(ClusterBridgeEvent::AutostartStatusUpdated { status });
+                    }
+                }
+                Err(err) => {
+                    let _ = event_tx.send(ClusterBridgeEvent::SettingsSaveFailed {
+                        target: SettingsSaveTarget::LaunchOnStartup,
+                        message: format!("Failed to update launch on startup: {err}"),
+                    });
+                }
+            }
         }
         ClusterBridgeCommand::SaveCloseToTray { enabled } => {
             let mut guard = manager.write().await;

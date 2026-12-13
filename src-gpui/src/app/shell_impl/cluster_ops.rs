@@ -552,6 +552,7 @@ impl OrbitShell {
         cx.notify();
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn toggle_experience_features(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let previous = self.enable_experience_features;
         self.optimistic_settings.begin_experience_features(previous);

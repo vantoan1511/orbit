@@ -195,6 +195,7 @@ impl OptimisticSettingsState {
         self.begin_target(SettingsSaveTarget::ThemeMode);
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn begin_experience_features(&mut self, previous: bool) {
         if self.previous_experience_features.is_none() {
             self.previous_experience_features = Some(previous);

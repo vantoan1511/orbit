@@ -359,3 +359,129 @@ fn test_settings_about_page_shows_version_and_dispatches_update_check(
     }
     assert!(seen_check);
 }
+
+#[gpui::test]
+async fn test_set_close_to_tray_syncs_atomic_flag_and_rolls_back_on_failure(
+    cx: &mut gpui::TestAppContext,
+) {
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::default(),
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+    let (command_tx, _command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            let shell =
+                cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
+            cx.new(|_| SettingsDialogHarness { shell })
+        })
+    });
+    let Ok((_window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let shell_entity = view.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            let initial = shell.settings.close_to_tray;
+            assert_eq!(
+                shell
+                    .close_to_tray_flag
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                initial
+            );
+
+            let toggled = !initial;
+            shell.set_close_to_tray(toggled, cx);
+            assert_eq!(shell.settings.close_to_tray, toggled);
+            assert_eq!(
+                shell
+                    .close_to_tray_flag
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                toggled
+            );
+
+            shell.apply_settings_bridge_event(
+                &crate::state::ClusterBridgeEvent::SettingsSaveFailed {
+                    target: crate::state::SettingsSaveTarget::CloseToTray,
+                    message: "disk full".to_string(),
+                },
+            );
+            assert_eq!(shell.settings.close_to_tray, initial);
+            assert_eq!(
+                shell
+                    .close_to_tray_flag
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                initial
+            );
+        });
+    });
+}
+
+#[gpui::test]
+async fn test_settings_kubeconfig_add_and_shortcut_edit_flows(cx: &mut gpui::TestAppContext) {
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::default(),
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+    let (command_tx, _command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            let shell =
+                cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
+            cx.new(|_| SettingsDialogHarness { shell })
+        })
+    });
+    let Ok((_window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let shell_entity = view.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            // Custom kubeconfig path add + duplicate rejection
+            shell.add_custom_kubeconfig_path("/tmp/extra-kubeconfig.yaml", cx);
+            assert!(shell.settings.kubeconfig_path_error.is_none());
+            assert!(
+                shell
+                    .settings
+                    .custom_kubeconfig_paths
+                    .contains(&"/tmp/extra-kubeconfig.yaml".to_string())
+            );
+
+            shell.add_custom_kubeconfig_path("/tmp/extra-kubeconfig.yaml", cx);
+            assert!(shell.settings.kubeconfig_path_error.is_some());
+
+            // Shortcut edit: valid binding succeeds, conflicting binding sets error
+            shell.update_shortcut_binding("open_settings", "ctrl-alt-s", cx);
+            assert!(shell.settings.shortcut_error.is_none());
+            assert_eq!(
+                shell
+                    .settings
+                    .keyboard_shortcuts
+                    .get("open_settings")
+                    .map(String::as_str),
+                Some("ctrl-alt-s")
+            );
+
+            shell.update_shortcut_binding("command_palette", "ctrl-alt-s", cx);
+            assert!(shell.settings.shortcut_error.is_some());
+        });
+    });
+}

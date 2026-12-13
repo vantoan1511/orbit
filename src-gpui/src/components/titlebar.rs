@@ -19,11 +19,14 @@ pub const WINDOW_CONTROL_WIDTH: f32 = 44.0;
 pub const MACOS_TRAFFIC_LIGHT_INSET: f32 = 76.0;
 pub const MACOS_TRAFFIC_LIGHT_Y: f32 = 13.0;
 
+pub type TitlebarCloseHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
+
 #[derive(Default)]
 pub struct TitlebarSlots {
     pub left_controls: Option<AnyElement>,
     pub center_controls: Option<AnyElement>,
     pub right_controls: Option<AnyElement>,
+    pub on_close: Option<TitlebarCloseHandler>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -456,6 +459,7 @@ pub fn render_custom_titlebar(
             },
         );
 
+        let on_close = slots.on_close;
         let close_btn = render_window_control_button(
             WindowControlSpec {
                 id: "orbit-titlebar-close",
@@ -468,8 +472,12 @@ pub fn render_custom_titlebar(
                 hover_fg: chrome.close_hover_fg,
             },
             platform,
-            |window, _cx| {
-                window.remove_window();
+            move |window, cx| {
+                if let Some(ref handler) = on_close {
+                    handler(window, cx);
+                } else {
+                    window.remove_window();
+                }
             },
         );
 
@@ -653,6 +661,7 @@ mod tests {
                         left_controls: Some(left_pill.into_any_element()),
                         center_controls: None,
                         right_controls: Some(right_pill.into_any_element()),
+                        on_close: None,
                     },
                     true,
                     self.is_maximized,
@@ -825,6 +834,7 @@ mod tests {
                         left_controls: None,
                         center_controls: Some(center_pill.into_any_element()),
                         right_controls: None,
+                        on_close: None,
                     },
                     true,
                     false,

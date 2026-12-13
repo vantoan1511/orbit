@@ -395,6 +395,26 @@ impl Render for OrbitShell {
                     left_controls: Some(self.render_titlebar_sidebar_toggle(cx)),
                     center_controls: Some(self.render_titlebar_center_controls(cx)),
                     right_controls: self.render_titlebar_update_control(cx),
+                    on_close: Some({
+                        let close_to_tray = std::sync::Arc::clone(&self.close_to_tray_flag);
+                        let force_quit = std::sync::Arc::clone(&self.force_quit_flag);
+                        let tray_available = self.tray_available;
+                        Box::new(move |window, cx| {
+                            let action = crate::tray::determine_window_close_action(
+                                close_to_tray.load(std::sync::atomic::Ordering::SeqCst),
+                                tray_available,
+                                force_quit.load(std::sync::atomic::Ordering::SeqCst),
+                            );
+                            match action {
+                                crate::tray::WindowCloseAction::HideToTray => {
+                                    crate::tray::hide_window_to_tray(window, cx);
+                                }
+                                crate::tray::WindowCloseAction::ExitApplication => {
+                                    window.remove_window();
+                                }
+                            }
+                        })
+                    }),
                 },
                 is_window_active,
                 is_maximized,

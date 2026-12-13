@@ -2631,6 +2631,14 @@ async fn test_bridge_persists_all_settings_commands_to_config_json() {
                 other => panic!("Expected ContextsLoaded after {expected_target:?}, got {other:?}"),
             }
         }
+        if expected_target == SettingsSaveTarget::LaunchOnStartup {
+            match event_rx.recv().await {
+                Some(ClusterBridgeEvent::AutostartStatusUpdated { .. }) => {}
+                other => {
+                    panic!("Expected AutostartStatusUpdated after LaunchOnStartup, got {other:?}")
+                }
+            }
+        }
     }
 
     let loaded = OrbitConfig::load_from_dir(&_guard.temp_dir);
@@ -2656,4 +2664,99 @@ async fn test_bridge_persists_all_settings_commands_to_config_json() {
             .and_then(|c| c.alias.as_deref()),
         Some("Production")
     );
+}
+
+#[tokio::test]
+async fn test_save_launch_on_startup_updates_autostart_service_and_rolls_back_on_error() {
+    use crate::state::SettingsSaveTarget;
+    use orbit_core::autostart::{AutostartService, AutostartTestGuard, InMemoryBackend, RunMode};
+    use std::path::PathBuf;
+
+    let _cfg_guard = orbit_core::config::TestConfigDirGuard::new("bridge_autostart_service");
+    let backend = Arc::new(InMemoryBackend::new());
+    let svc = Arc::new(AutostartService::new(
+        backend.clone(),
+        RunMode::Production,
+        "Orbit".to_string(),
+        PathBuf::from(r"C:\Program Files\Orbit\orbit.exe"),
+        vec!["--hidden".to_string()],
+    ));
+    let _auto_guard = AutostartTestGuard::install(svc);
+
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    // Success path: registers entry, persists config, emits SettingsSaved + AutostartStatusUpdated
+    handle_bridge_command(
+        ClusterBridgeCommand::SaveLaunchOnStartup { enabled: true },
+        &manager,
+        &event_tx,
+    )
+    .await;
+    assert!(matches!(
+        event_rx.recv().await,
+        Some(ClusterBridgeEvent::SettingsSaved {
+            target: SettingsSaveTarget::LaunchOnStartup
+        })
+    ));
+    match event_rx.recv().await {
+        Some(ClusterBridgeEvent::AutostartStatusUpdated { status }) => {
+            assert!(status.registered);
+        }
+        other => panic!("Expected AutostartStatusUpdated, got {other:?}"),
+    }
+    assert!(OrbitConfig::load_from_dir(&_cfg_guard.temp_dir).launch_on_startup());
+
+    // Error path: backend failure emits SettingsSaveFailed and does NOT overwrite config.json
+    backend.set_fail_on_write(Some("simulated registry denied".to_string()));
+    handle_bridge_command(
+        ClusterBridgeCommand::SaveLaunchOnStartup { enabled: false },
+        &manager,
+        &event_tx,
+    )
+    .await;
+    match event_rx.recv().await {
+        Some(ClusterBridgeEvent::SettingsSaveFailed { target, message }) => {
+            assert_eq!(target, SettingsSaveTarget::LaunchOnStartup);
+            assert!(message.contains("simulated registry denied"));
+        }
+        other => panic!("Expected SettingsSaveFailed(LaunchOnStartup), got {other:?}"),
+    }
+    assert!(OrbitConfig::load_from_dir(&_cfg_guard.temp_dir).launch_on_startup());
+}
+
+#[tokio::test]
+async fn test_save_max_log_files_triggers_immediate_log_cleanup() {
+    use crate::state::SettingsSaveTarget;
+
+    let _cfg_guard = orbit_core::config::TestConfigDirGuard::new("bridge_log_cleanup");
+    let logs_dir = _cfg_guard.temp_dir.join("logs");
+    std::fs::create_dir_all(&logs_dir).unwrap();
+    std::fs::write(logs_dir.join("orbit.log"), "active\n").unwrap();
+    for day in 1..=5 {
+        std::fs::write(
+            logs_dir.join(format!("orbit.log.2026-12-0{day}")),
+            format!("day {day}\n"),
+        )
+        .unwrap();
+    }
+
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    handle_bridge_command(
+        ClusterBridgeCommand::SaveMaxLogFiles { max_log_files: 3 },
+        &manager,
+        &event_tx,
+    )
+    .await;
+    assert!(matches!(
+        event_rx.recv().await,
+        Some(ClusterBridgeEvent::SettingsSaved {
+            target: SettingsSaveTarget::MaxLogFiles
+        })
+    ));
+
+    let summary = orbit_core::logger::inspect_log_retention(&logs_dir);
+    assert_eq!(summary.total_files, 3);
 }

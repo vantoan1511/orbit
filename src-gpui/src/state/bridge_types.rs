@@ -812,6 +812,9 @@ pub enum ClusterBridgeEvent {
     SettingsSaved {
         target: SettingsSaveTarget,
     },
+    AutostartStatusUpdated {
+        status: orbit_core::autostart::AutostartStatusSnapshot,
+    },
     SettingsSaveFailed {
         target: SettingsSaveTarget,
         message: String,
