@@ -1,7 +1,10 @@
 import importlib.util
+import io
+import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
@@ -93,6 +96,52 @@ class TestVerifyGpui(unittest.TestCase):
         self.assertEqual(labels, ["clippy", "test:workspace"])
         self.assertIn("-D", steps[0][1])
         self.assertIn("warnings", steps[0][1])
+
+    def test_resolve_step_timeout_defaults_test_steps_only(self) -> None:
+        self.assertEqual(
+            verify_gpui.resolve_step_timeout("test:orbit-gpui", None),
+            verify_gpui.DEFAULT_TEST_TIMEOUT_SECONDS,
+        )
+        self.assertEqual(
+            verify_gpui.resolve_step_timeout("test:workspace", None),
+            verify_gpui.DEFAULT_TEST_TIMEOUT_SECONDS,
+        )
+        self.assertIsNone(verify_gpui.resolve_step_timeout("clippy", None))
+        self.assertIsNone(verify_gpui.resolve_step_timeout("check", None))
+
+    def test_resolve_step_timeout_respects_explicit_value_and_disable(self) -> None:
+        self.assertEqual(verify_gpui.resolve_step_timeout("clippy", 180), 180)
+        self.assertEqual(verify_gpui.resolve_step_timeout("test:orbit-gpui", 180), 180)
+        self.assertIsNone(verify_gpui.resolve_step_timeout("test:orbit-gpui", 0))
+
+    def test_run_step_returns_timeout_exit_code_on_expiry(self) -> None:
+        err_buf = io.StringIO()
+        with (
+            mock.patch.object(
+                verify_gpui.subprocess,
+                "run",
+                side_effect=subprocess.TimeoutExpired(cmd=["cargo", "test"], timeout=120),
+            ) as run_mock,
+            redirect_stderr(err_buf),
+        ):
+            rc = verify_gpui.run_step("test:orbit-gpui", ["cargo", "test"], timeout=120)
+
+        self.assertEqual(rc, verify_gpui.TIMEOUT_EXIT_CODE)
+        self.assertEqual(run_mock.call_args.kwargs.get("timeout"), 120)
+        self.assertIn("[TIMEOUT]", err_buf.getvalue())
+        self.assertIn("120s", err_buf.getvalue())
+
+    def test_main_forwards_timeout_flag_to_run_step(self) -> None:
+        with (
+            mock.patch.object(verify_gpui, "detect_changed_crates", return_value=["orbit-gpui"]),
+            mock.patch.object(verify_gpui, "build_cargo_env", return_value={}),
+            mock.patch.object(verify_gpui, "run_step", return_value=0) as run_step_mock,
+        ):
+            rc = verify_gpui.main(["--skip-shift-left", "--timeout", "180"])
+
+        self.assertEqual(rc, 0)
+        run_step_mock.assert_called_once()
+        self.assertEqual(run_step_mock.call_args.kwargs.get("timeout"), 180)
 
 
 if __name__ == "__main__":

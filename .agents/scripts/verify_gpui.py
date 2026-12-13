@@ -22,6 +22,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SHIFT_LEFT_SCRIPT = REPO_ROOT / ".agents" / "scripts" / "verify_shift_left.py"
 WINDOWS_LINKER_ENV_KEY = "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"
 LLVM_WINDOWS_LLD_PATH = Path(r"C:\Program Files\LLVM\bin\lld-link.exe")
+DEFAULT_TEST_TIMEOUT_SECONDS = 600
+TIMEOUT_EXIT_CODE = 124
 
 
 def detect_rustc_sysroot() -> Path | None:
@@ -70,10 +72,36 @@ def build_cargo_env(base_env: Mapping[str, str] | None = None) -> dict[str, str]
     return env
 
 
-def run_step(label: str, cmd: list[str], env: Mapping[str, str] | None = None) -> int:
+def resolve_step_timeout(label: str, timeout: int | None) -> int | None:
+    if timeout is not None:
+        return timeout if timeout > 0 else None
+    if label.startswith("test:"):
+        return DEFAULT_TEST_TIMEOUT_SECONDS
+    return None
+
+
+def run_step(
+    label: str,
+    cmd: list[str],
+    env: Mapping[str, str] | None = None,
+    timeout: int | None = None,
+) -> int:
     print(f"\n==> [{label}] {' '.join(cmd)}", flush=True)
     started = time.monotonic()
-    result = subprocess.run(cmd, cwd=str(REPO_ROOT), env=dict(env) if env is not None else None)
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=str(REPO_ROOT),
+            env=dict(env) if env is not None else None,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        elapsed = time.monotonic() - started
+        print(
+            f"[TIMEOUT] {label} exceeded {timeout}s timeout ({elapsed:.1f}s)",
+            file=sys.stderr,
+        )
+        return TIMEOUT_EXIT_CODE
     elapsed = time.monotonic() - started
     if result.returncode != 0:
         print(
@@ -226,6 +254,15 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Skip verify_shift_left.py --changed.",
     )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=None,
+        help=(
+            "Per-step timeout in seconds (0 disables timeouts; "
+            f"defaults to {DEFAULT_TEST_TIMEOUT_SECONDS}s for test steps)."
+        ),
+    )
     args = parser.parse_args(argv)
 
     total_started = time.monotonic()
@@ -257,7 +294,12 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     for label, cmd in steps:
-        rc = run_step(label, cmd, env=cargo_env)
+        rc = run_step(
+            label,
+            cmd,
+            env=cargo_env,
+            timeout=resolve_step_timeout(label, args.timeout),
+        )
         if rc != 0:
             return rc
 
