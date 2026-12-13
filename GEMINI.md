@@ -11,7 +11,7 @@ Orbit is a Cargo workspace with two crates:
 - **Packaging & Release Tooling**: Standalone Windows NSIS installer (`packaging/windows/nsis/installer.nsi`), app icons (`assets/icons/`), and zero-dependency Python 3 release/verification scripts (`scripts/`).
 
 #### Canonical Verification & Tooling Commands
-- **Combined GPUI micro-validation**: `python .agents/scripts/verify_gpui.py [--check] [--filter <test>] [--crate orbit-gpui|orbit-core|all] [--clippy] [--smoke] [--verbose]` *(defaults to quiet test output; runs fail-fast `cargo check --tests` before multi-crate/clippy suites)*
+- **Combined GPUI micro-validation**: `python .agents/scripts/verify_gpui.py [--check] [--filter <test>] [--crate orbit-gpui|orbit-core|all] [--clippy] [--smoke] [--timeout <sec>] [--skip-shift-left] [--verbose]` *(defaults to quiet test output and a `600s` test-step timeout — pass `--timeout 0` to disable; already runs `verify_shift_left.py --changed` internally, so do not chain `verify_shift_left.py` around `verify_gpui.py`)*
 - **Targeted GPUI tests**: `cargo test -p orbit-gpui --bin orbit <filter>` *(note: `orbit-gpui` is a binary-only crate — never pass `--lib`)*
 - **Core crate tests**: `cargo test -p orbit-core <filter>`
 - **Workspace lint**: `cargo clippy --workspace --all-targets -- -D warnings`
