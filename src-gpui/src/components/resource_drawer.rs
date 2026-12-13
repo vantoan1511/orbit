@@ -555,9 +555,14 @@ impl ResourceDrawerState {
         self.is_resizing = false;
     }
 
-    pub fn update_resize_from_window_x(&mut self, window_width: f32, pointer_x: f32) {
+    pub fn update_resize_from_window_x(&mut self, window_width: f32, pointer_x: f32) -> bool {
         let desired = window_width - pointer_x;
-        self.width = clamp_drawer_width(desired);
+        let clamped = clamp_drawer_width(desired);
+        if (self.width - clamped).abs() <= f32::EPSILON {
+            return false;
+        }
+        self.width = clamped;
+        true
     }
 }
 

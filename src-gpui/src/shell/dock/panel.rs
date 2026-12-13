@@ -18,6 +18,7 @@ use crate::components::{create_text_input_state, set_text_input_value};
 use crate::icons::render_icon;
 use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::shell::dock::{PaneCloseScope, SplitDirection};
+use crate::state::{ResourcesEvent, ResourcesStore, SearchFilterEvent, SearchFilterStore};
 use crate::theme::{OrbitTheme, apply_text_step};
 
 pub const WORKSPACE_DOCK_PANEL_NAME: &str = "orbit-workspace-tab";
@@ -38,6 +39,8 @@ pub struct WorkspaceDockPanel {
     pub(crate) search_input: Entity<InputState>,
     _search_subscription: Option<Subscription>,
     _shell_observation: Option<Subscription>,
+    _resources_subscription: Option<Subscription>,
+    _search_filter_subscription: Option<Subscription>,
     suppress_search_sync: Rc<Cell<bool>>,
 }
 
@@ -45,6 +48,8 @@ impl WorkspaceDockPanel {
     pub fn new(
         tab: WorkspaceTab,
         shell: WeakEntity<OrbitShell>,
+        resources_store: Entity<ResourcesStore>,
+        search_filter_store: Entity<SearchFilterStore>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -91,6 +96,30 @@ impl WorkspaceDockPanel {
             },
         );
 
+        let res_sub =
+            cx.subscribe(&resources_store, |panel, _, event: &ResourcesEvent, cx| {
+                let should_notify = match event {
+                    ResourcesEvent::WatchUpdated { kind, .. } => {
+                        panel.tab == WorkspaceTab::View(kind.workspace_view())
+                    }
+                    ResourcesEvent::LogLinesUpdated { target } => {
+                        panel.tab == WorkspaceTab::Logs(target.clone())
+                    }
+                };
+                if should_notify {
+                    cx.notify();
+                }
+            });
+        let search_sub = cx.subscribe(
+            &search_filter_store,
+            |panel, _, event: &SearchFilterEvent, cx| {
+                let SearchFilterEvent::TabChanged(target_tab) = event;
+                if panel.tab == *target_tab {
+                    cx.notify();
+                }
+            },
+        );
+
         let shell_observation = shell.upgrade().map(|shell_entity| {
             cx.observe(&shell_entity, |_panel, _shell, cx| {
                 cx.notify();
@@ -104,6 +133,8 @@ impl WorkspaceDockPanel {
             search_input,
             _search_subscription: Some(sub),
             _shell_observation: shell_observation,
+            _resources_subscription: Some(res_sub),
+            _search_filter_subscription: Some(search_sub),
             suppress_search_sync,
         }
     }

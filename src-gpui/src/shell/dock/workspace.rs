@@ -15,6 +15,7 @@ use crate::shell::dock::{
     collect_visible_views, first_tab_group, reconcile_focused_group,
     resolve_pane_close_action_targets,
 };
+use crate::state::{ResourcesStore, SearchFilterStore};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitOutcome {
@@ -28,15 +29,20 @@ pub struct ClusterDockWorkspace {
     pub panels: HashMap<WorkspaceTab, Entity<WorkspaceDockPanel>>,
     pub focused_group: Option<NodeId>,
     pub pending_split: Option<PendingSplitTarget>,
+    resources_store: Entity<ResourcesStore>,
+    search_filter_store: Entity<SearchFilterStore>,
     _dock_subscription: Subscription,
 }
 
 impl ClusterDockWorkspace {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         cluster_id: &str,
         initial_tabs: &[WorkspaceTab],
         active_tab: Option<&WorkspaceTab>,
         shell: WeakEntity<OrbitShell>,
+        resources_store: Entity<ResourcesStore>,
+        search_filter_store: Entity<SearchFilterStore>,
         window: &mut Window,
         cx: &mut Context<OrbitShell>,
     ) -> Self {
@@ -51,7 +57,16 @@ impl ClusterDockWorkspace {
         let mut active_ix = 0usize;
 
         for (ix, tab) in initial_tabs.iter().enumerate() {
-            let panel = cx.new(|cx| WorkspaceDockPanel::new(tab.clone(), shell.clone(), window, cx));
+            let panel = cx.new(|cx| {
+                WorkspaceDockPanel::new(
+                    tab.clone(),
+                    shell.clone(),
+                    resources_store.clone(),
+                    search_filter_store.clone(),
+                    window,
+                    cx,
+                )
+            });
             let handle: Arc<dyn BasePanelView> = Arc::new(PanelHandle::new(panel.clone()));
             tabs_layout = tabs_layout.panel_view(handle, cx);
             if active_tab.is_some_and(|active| active == tab) {
@@ -88,6 +103,8 @@ impl ClusterDockWorkspace {
             panels,
             focused_group,
             pending_split: None,
+            resources_store,
+            search_filter_store,
             _dock_subscription: dock_subscription,
         }
     }
@@ -128,7 +145,18 @@ impl ClusterDockWorkspace {
             return;
         }
 
-        let panel = cx.new(|cx| WorkspaceDockPanel::new(tab.clone(), shell, window, cx));
+        let resources_store = self.resources_store.clone();
+        let search_filter_store = self.search_filter_store.clone();
+        let panel = cx.new(|cx| {
+            WorkspaceDockPanel::new(
+                tab.clone(),
+                shell,
+                resources_store,
+                search_filter_store,
+                window,
+                cx,
+            )
+        });
         let panel_id = PanelId::from(panel.entity_id());
         let handle: Arc<dyn BasePanelView> = Arc::new(PanelHandle::new(panel.clone()));
         self.panels.insert(tab.clone(), panel);

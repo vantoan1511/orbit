@@ -759,18 +759,23 @@ impl SidebarLayoutState {
         self.is_resizing = true;
     }
 
-    pub fn update_resize_from_window_x(&mut self, window_x: f32) {
+    pub fn update_resize_from_window_x(&mut self, window_x: f32) -> bool {
         if !self.is_resizing {
-            return;
+            return false;
         }
         let raw_width = window_x;
         if raw_width < COLLAPSE_THRESHOLD {
+            let changed = !self.is_collapsed;
             self.is_collapsed = true;
+            changed
         } else {
             let clamped = raw_width.clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+            let changed =
+                self.is_collapsed || (self.panel_width - clamped).abs() > f32::EPSILON;
             self.is_collapsed = false;
             self.panel_width = clamped;
             self.last_valid_width = clamped;
+            changed
         }
     }
 

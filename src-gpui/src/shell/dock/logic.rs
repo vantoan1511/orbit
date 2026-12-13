@@ -5,7 +5,9 @@ use gpui::component::dock::{NodeId, PaneRef, PaneTree, PanelId};
 
 use crate::components::ResourceDrawerTarget;
 use crate::navigation::{WorkspaceTab, WorkspaceView};
-use crate::shell::coordinator::{LogBridgeApplyOutcome, drawer_target_matches_watch_kind};
+#[cfg(test)]
+use crate::shell::coordinator::LogBridgeApplyOutcome;
+use crate::shell::coordinator::drawer_target_matches_watch_kind;
 use crate::state::WatchResourceKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +138,7 @@ pub fn resolve_pane_close_action_targets(
     }
 }
 
+#[cfg(test)]
 pub fn log_event_affects_visible_tabs(
     visible_tabs: &[WorkspaceTab],
     outcome: &LogBridgeApplyOutcome,

@@ -16,6 +16,8 @@ use crate::theme::OrbitTheme;
 
 impl Render for OrbitShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let render_started = std::time::Instant::now();
+        self.root_render_count = self.root_render_count.saturating_add(1);
         if let Some(mut timer) = self.startup_timer.take() {
             timer.mark_first_frame_once();
         }
@@ -27,7 +29,7 @@ impl Render for OrbitShell {
         self.sync_window_sheet(window, cx);
         self.sync_window_notifications(window, cx);
         self.sync_search_inputs_with_active_context(window, cx);
-        self.sync_active_terminal_size(window);
+        self.sync_active_terminal_size(window, cx);
         let theme = OrbitTheme::get(cx).clone();
         let viewport = window.viewport_size();
         let dismiss_entity = cx.entity().clone();
@@ -44,7 +46,7 @@ impl Render for OrbitShell {
         let decorations = window.window_decorations();
         let chrome = resolve_window_chrome_style(&theme, is_window_active, is_maximized);
 
-        div()
+        let root = div()
             .id("orbit-shell-root")
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -334,21 +336,28 @@ impl Render for OrbitShell {
                 }),
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                if this.sidebar.is_resizing {
-                    this.sidebar
-                        .update_resize_from_window_x(f32::from(event.position.x));
-                    cx.notify();
+                let mut changed = false;
+                if this.sidebar.is_resizing
+                    && this
+                        .sidebar
+                        .update_resize_from_window_x(f32::from(event.position.x))
+                {
+                    changed = true;
                 }
-                if this.drawer.is_resizing {
-                    this.drawer.update_resize_from_window_x(
+                if this.drawer.is_resizing
+                    && this.drawer.update_resize_from_window_x(
                         f32::from(window.viewport_size().width),
                         f32::from(event.position.x),
-                    );
-                    window.refresh();
-                    cx.notify();
+                    )
+                {
+                    this.drawer_store.update(cx, |store, cx| {
+                        store.emit_content_changed(cx);
+                    });
                 }
-                if this.terminal.is_resizing {
-                    this.update_terminal_panel_resize(f32::from(event.position.y), window);
+                if this.terminal.read(cx).state.is_resizing {
+                    this.update_terminal_panel_resize(f32::from(event.position.y), window, cx);
+                }
+                if changed {
                     cx.notify();
                 }
             }))
@@ -370,10 +379,12 @@ impl Render for OrbitShell {
                         this.drawer.stop_resize();
                         changed = true;
                     }
-                    if this.terminal.is_resizing {
-                        this.terminal.is_resizing = false;
-                        this.sync_active_terminal_size(window);
-                        changed = true;
+                    if this.terminal.read(cx).state.is_resizing {
+                        this.terminal.update(cx, |store, cx| {
+                            store.state.is_resizing = false;
+                            store.emit_output_or_resize_changed(cx);
+                        });
+                        this.sync_active_terminal_size(window, cx);
                     }
                     if this.tabs.clear_drag_state() {
                         changed = true;
@@ -453,17 +464,10 @@ impl Render for OrbitShell {
                                         })
                                     })
                                     .child(self.render_workspace(window, cx))
-                                    .when_some(
-                                        self.render_terminal_panel_view(
-                                            f32::from(viewport.height),
-                                            window,
-                                            cx,
-                                        ),
-                                        |el, panel| el.child(panel),
-                                    ),
+                                    .child(self.terminal_view.clone()),
                             ),
                     )
-                    .child(self.render_footer(cx)),
+                    .child(self.status_bar_view.clone()),
             )
             .when(self.resources.namespaces.dropdown_open, |el| {
                 el.child(self.render_dropdown_backdrop(
@@ -605,6 +609,23 @@ impl Render for OrbitShell {
                         el
                     }
                 },
-            )
+            );
+
+        if self.frame_profiler.is_enabled() {
+            let now = std::time::Instant::now();
+            self.frame_profiler
+                .record_frame(now.saturating_duration_since(render_started));
+            if let Some(snapshot) = self.frame_profiler.take_publishable_snapshot(now) {
+                let status_bar = self.status_bar_view.clone();
+                window.defer(cx, move |_window, cx| {
+                    status_bar.update(cx, |view, cx| {
+                        view.set_frame_profile(Some(snapshot), cx);
+                    });
+                });
+            }
+            self.frame_profiler.maybe_log_summary(now);
+        }
+
+        root
     }
 }
