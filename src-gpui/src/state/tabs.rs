@@ -8,6 +8,8 @@ use orbit_core::config::OrbitConfig;
 
 use super::*;
 
+pub const DISCONNECTED_WORKSPACE_CLUSTER_ID: &str = "__orbit_disconnected__";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabDropPosition {
     Before,
@@ -207,6 +209,16 @@ impl WorkspaceTabsState {
             });
         self.pending_scroll_to_active = entry.active_tab.is_some();
         entry.active_tab.as_ref().and_then(WorkspaceTab::as_view)
+    }
+
+    pub fn activate_disconnected_session(&mut self) {
+        self.active_cluster_id = Some(DISCONNECTED_WORKSPACE_CLUSTER_ID.to_string());
+        self.close_picker();
+        self.drop_target = None;
+        self.dragging_index = None;
+        self.by_cluster
+            .entry(DISCONNECTED_WORKSPACE_CLUSTER_ID.to_string())
+            .or_default();
     }
 
     pub fn clear_active_cluster(&mut self) {
@@ -744,6 +756,9 @@ impl WorkspaceTabsState {
 
     pub fn persistence_command(&self) -> Option<ClusterBridgeCommand> {
         let cluster_id = self.active_cluster_id.as_ref()?;
+        if cluster_id == DISCONNECTED_WORKSPACE_CLUSTER_ID {
+            return None;
+        }
         let cluster = self.by_cluster.get(cluster_id)?;
         Some(ClusterBridgeCommand::SaveWorkspaceTabs {
             cluster_id: cluster_id.clone(),

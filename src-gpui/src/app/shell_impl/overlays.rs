@@ -553,9 +553,13 @@ impl OrbitShell {
                     )
                 };
 
-                if self.migration_welcome.is_open() {
-                    self.sync_disconnected_migration_dock(window, cx)
-                        .into_any_element()
+                if !self.tabs.open_tabs().is_empty() {
+                    self.sync_active_cluster_dock(
+                        crate::state::DISCONNECTED_WORKSPACE_CLUSTER_ID,
+                        window,
+                        cx,
+                    )
+                    .into_any_element()
                 } else {
                     render_clusters_welcome()
                 }
@@ -653,7 +657,13 @@ impl OrbitShell {
                 .flex()
                 .flex_col()
                 .gap_4()
-                .child(self.render_workspace_view_header(&theme, cx))
+                .when(
+                    !matches!(
+                        self.state.connection_state,
+                        ClusterConnectionState::Disconnected
+                    ),
+                    |el| el.child(self.render_workspace_view_header(&theme, cx)),
+                )
                 .child(body)
         };
 

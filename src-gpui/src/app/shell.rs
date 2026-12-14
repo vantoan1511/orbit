@@ -323,6 +323,8 @@ impl OrbitShell {
                             }
                             let is_cluster_connected =
                                 matches!(event, ClusterBridgeEvent::ClusterConnected { .. });
+                            let is_cluster_disconnected =
+                                matches!(event, ClusterBridgeEvent::ClusterDisconnected { .. });
                             for cmd in apply_cluster_event_with_tabs(
                                 &mut shell.state,
                                 &mut shell.sidebar,
@@ -339,6 +341,11 @@ impl OrbitShell {
                                         .tabs
                                         .open_tab(crate::navigation::WorkspaceTab::MigrationWelcome);
                                 }
+                            } else if is_cluster_disconnected && shell.migration_welcome.is_open() {
+                                shell.tabs.activate_disconnected_session();
+                                shell
+                                    .tabs
+                                    .open_tab(crate::navigation::WorkspaceTab::MigrationWelcome);
                             }
                         }
 
@@ -903,6 +910,16 @@ impl OrbitShell {
         config: &OrbitConfig,
     ) {
         self.migration_welcome = crate::state::MigrationWelcomeState::from_startup(marker, config);
+        if self.migration_welcome.is_open()
+            && matches!(
+                self.state.connection_state,
+                crate::state::ClusterConnectionState::Disconnected
+            )
+        {
+            self.tabs.activate_disconnected_session();
+            self.tabs
+                .open_tab(crate::navigation::WorkspaceTab::MigrationWelcome);
+        }
     }
 
     pub(crate) fn apply_settings_bridge_event(&mut self, event: &ClusterBridgeEvent) {

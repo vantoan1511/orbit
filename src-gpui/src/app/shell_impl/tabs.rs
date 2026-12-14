@@ -24,6 +24,17 @@ impl OrbitShell {
         if view != self.sidebar.active_view {
             self.drawer.reset_for_context_change();
         }
+        if matches!(
+            self.state.connection_state,
+            crate::state::ClusterConnectionState::Disconnected
+        ) {
+            self.tabs.activate_disconnected_session();
+            self.tabs.open_tab(WorkspaceTab::View(view));
+            self.sidebar.sync_for_view(Some(view));
+            self.pending_dock_focus_tab = self.tabs.active_tab();
+            cx.notify();
+            return;
+        }
         for cmd in select_workspace_view_with_tabs(
             &self.state,
             &mut self.sidebar,
@@ -171,8 +182,6 @@ impl OrbitShell {
         if let Some(banner_id) = self.migration_welcome.dismiss() {
             self.dispatch_command(ClusterBridgeCommand::DismissBanner { banner_id });
         }
-        self.docks
-            .remove(super::dock::DISCONNECTED_MIGRATION_DOCK_ID);
         if self
             .tabs
             .open_tabs()
