@@ -4167,6 +4167,71 @@ fn filtered_rows_cache_reuses_rc_pointer_when_inputs_unchanged_and_invalidates_o
 }
 
 #[test]
+fn filtered_rows_cache_for_table_skips_recompute_on_unchanged_snapshot() {
+    use std::rc::Rc;
+
+    use crate::components::data_table::{DataTableState, SortDirection, SortState};
+
+    let cache: FilteredRowsCache<String> = FilteredRowsCache::default();
+    let mut table = DataTableState::new();
+
+    let first = cache.get_or_compute_for_table(1, 1, &table, 0, || vec!["row-1".to_string()]);
+    assert_eq!(cache.recompute_count(), 1);
+
+    let second = cache.get_or_compute_for_table(1, 1, &table, 0, || {
+        panic!("cache hit must not recompute")
+    });
+    assert!(Rc::ptr_eq(&first, &second));
+    assert_eq!(cache.recompute_count(), 1);
+
+    // 1. data_revision change
+    let r2 = cache.get_or_compute_for_table(2, 1, &table, 0, || vec!["row-2".to_string()]);
+    assert!(!Rc::ptr_eq(&first, &r2));
+    assert_eq!(cache.recompute_count(), 2);
+
+    // 2. namespaces_revision change
+    let r3 = cache.get_or_compute_for_table(2, 2, &table, 0, || vec!["row-3".to_string()]);
+    assert!(!Rc::ptr_eq(&r2, &r3));
+    assert_eq!(cache.recompute_count(), 3);
+
+    // 3. search_query change
+    table.filters.search_query = "nginx".to_string();
+    let r4 = cache.get_or_compute_for_table(2, 2, &table, 0, || vec!["row-4".to_string()]);
+    assert!(!Rc::ptr_eq(&r3, &r4));
+    assert_eq!(cache.recompute_count(), 4);
+
+    // 4. extra_filters change
+    table
+        .filters
+        .extra_filters
+        .insert("status".to_string(), "Running".to_string());
+    let r5 = cache.get_or_compute_for_table(2, 2, &table, 0, || vec!["row-5".to_string()]);
+    assert!(!Rc::ptr_eq(&r4, &r5));
+    assert_eq!(cache.recompute_count(), 5);
+
+    // 5. sort change
+    table.sort = Some(SortState {
+        column_id: "name".into(),
+        direction: SortDirection::Asc,
+    });
+    let r6 = cache.get_or_compute_for_table(2, 2, &table, 0, || vec!["row-6".to_string()]);
+    assert!(!Rc::ptr_eq(&r5, &r6));
+    assert_eq!(cache.recompute_count(), 6);
+
+    // 6. aux_filter_tag change
+    let r7 = cache.get_or_compute_for_table(2, 2, &table, 42, || vec!["row-7".to_string()]);
+    assert!(!Rc::ptr_eq(&r6, &r7));
+    assert_eq!(cache.recompute_count(), 7);
+
+    // Unchanged hit after all mutations still skips recomputation
+    let r7_hit = cache.get_or_compute_for_table(2, 2, &table, 42, || {
+        panic!("cache hit must not recompute")
+    });
+    assert!(Rc::ptr_eq(&r7, &r7_hit));
+    assert_eq!(cache.recompute_count(), 7);
+}
+
+#[test]
 fn stale_cluster_or_generation_watch_update_is_ignored() {
     let mut state = PodsState::default();
     let _ = state.begin_load_for_cluster("ctx-a");
@@ -4445,4 +4510,194 @@ fn test_resource_state_clears_checked_rows_on_cluster_reset_and_prunes_on_reload
     ns_view.table.set_row_checked("default", true);
     ns_view.reset_for_cluster();
     assert_eq!(ns_view.table.checked_row_count(), 0);
+}
+
+#[test]
+fn formatted_pod_rows_cache_reuses_snapshot_and_invalidates_on_change() {
+    use std::rc::Rc;
+
+    use crate::components::data_table::{SortDirection, SortState};
+    use crate::views::pods::cached_formatted_pod_rows;
+
+    let mut state = PodsState::new();
+    let _ = state.begin_load_for_cluster("ctx-a");
+    let generation = state.generation;
+    let pods: Vec<PodInfo> = (0..1_050)
+        .map(|i| {
+            let mut p = sample_pod(&format!("pod-{i:04}"), "default");
+            p.restarts = i % 5;
+            p
+        })
+        .collect();
+    assert!(state.apply_loaded("ctx-a", generation, pods));
+
+    let ns = NamespaceFilterState::default();
+    let first = cached_formatted_pod_rows(&state, &ns);
+    let second = cached_formatted_pod_rows(&state, &ns);
+    assert!(Rc::ptr_eq(&first, &second));
+    assert_eq!(state.formatted_row_cache.recompute_count(), 1);
+    assert_eq!(first.len(), 1_050);
+    assert_eq!(first[0].row_key.as_ref(), "default/pod-0000");
+    assert_eq!(first[0].restarts.as_ref(), "0");
+    assert_eq!(first[0].cpu.as_ref(), "100m");
+    assert_eq!(first[0].memory.as_ref(), "128Mi");
+
+    // Mutate search_query -> invalidates
+    state.table.filters.search_query = "pod-0042".to_string();
+    let filtered = cached_formatted_pod_rows(&state, &ns);
+    assert_eq!(state.formatted_row_cache.recompute_count(), 2);
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].name.as_ref(), "pod-0042");
+
+    // Mutate sort -> invalidates
+    state.table.sort = Some(SortState {
+        column_id: "restarts".into(),
+        direction: SortDirection::Desc,
+    });
+    let _sorted = cached_formatted_pod_rows(&state, &ns);
+    assert_eq!(state.formatted_row_cache.recompute_count(), 3);
+
+    // Mutate data_revision -> invalidates
+    state.data_revision = state.data_revision.wrapping_add(1);
+    let _rev = cached_formatted_pod_rows(&state, &ns);
+    assert_eq!(state.formatted_row_cache.recompute_count(), 4);
+}
+
+#[test]
+fn formatted_event_rows_cache_reuses_snapshot_and_invalidates_on_change() {
+    use std::rc::Rc;
+
+    use crate::components::data_table::{SortDirection, SortState};
+    use crate::views::events::cached_formatted_event_rows;
+
+    let mut state = EventsState::new();
+    let _ = state.begin_load_for_cluster("ctx-a");
+    let generation = state.generation;
+    let events: Vec<EventInfo> = (0..1_050)
+        .map(|i| {
+            let ty = if i % 3 == 0 { "Warning" } else { "Normal" };
+            sample_event(&format!("uid-{i:04}"), ty, &format!("Reason{i}"), "default")
+        })
+        .collect();
+    assert!(state.apply_loaded("ctx-a", generation, events));
+
+    let ns = NamespaceFilterState::default();
+    let first = cached_formatted_event_rows(&state, &ns);
+    let second = cached_formatted_event_rows(&state, &ns);
+    assert!(Rc::ptr_eq(&first, &second));
+    assert_eq!(state.formatted_row_cache.recompute_count(), 1);
+    assert_eq!(first.len(), 1_050);
+    assert_eq!(first[0].row_key.as_ref(), "uid-0000");
+    assert_eq!(first[0].object_label.as_ref(), "Pod/api-pod");
+    assert_eq!(first[0].count.as_ref(), "1");
+
+    // Mutate type_filter -> invalidates
+    state.set_type_filter(EventTypeFilter::Warning);
+    let warnings = cached_formatted_event_rows(&state, &ns);
+    assert_eq!(state.formatted_row_cache.recompute_count(), 2);
+    assert_eq!(warnings.len(), 350);
+
+    // Mutate search_query -> invalidates
+    state.table.filters.search_query = "Reason0".to_string();
+    let _searched = cached_formatted_event_rows(&state, &ns);
+    assert_eq!(state.formatted_row_cache.recompute_count(), 3);
+
+    // Mutate sort -> invalidates
+    state.table.sort = Some(SortState {
+        column_id: "reason".into(),
+        direction: SortDirection::Asc,
+    });
+    let _sorted = cached_formatted_event_rows(&state, &ns);
+    assert_eq!(state.formatted_row_cache.recompute_count(), 4);
+
+    // Mutate data_revision -> invalidates
+    state.data_revision = state.data_revision.wrapping_add(1);
+    let _rev = cached_formatted_event_rows(&state, &ns);
+    assert_eq!(state.formatted_row_cache.recompute_count(), 5);
+}
+
+#[test]
+fn crds_dynamic_resources_and_port_forwards_use_row_cache() {
+    use std::collections::BTreeMap;
+    use std::rc::Rc;
+
+    use orbit_core::kubernetes::crds::{CrdInfo, CrdScope, DynamicResourceItem};
+    use orbit_core::kubernetes::port_forward::PersistedPortForward;
+
+    use crate::views::crds::cached_filtered_crds;
+    use crate::views::custom_resources::cached_filtered_dynamic_resources;
+    use crate::views::port_forward::cached_filtered_port_forwards;
+
+    let ns = NamespaceFilterState::default();
+
+    // 1. CrdsState
+    let mut crds = CrdsState::default();
+    let _ = crds.begin_load_for_cluster("ctx-a", false);
+    let crd_gen = crds.generation;
+    let sample_crd = CrdInfo {
+        name: "certificates.cert-manager.io".to_string(),
+        group: "cert-manager.io".to_string(),
+        kind: "Certificate".to_string(),
+        plural: "certificates".to_string(),
+        singular: "certificate".to_string(),
+        short_names: vec!["cert".to_string()],
+        scope: CrdScope::Namespaced,
+        preferred_version: "v1".to_string(),
+        versions: Vec::new(),
+        age: "1d".to_string(),
+        created_at: None,
+        labels: BTreeMap::new(),
+        annotations: BTreeMap::new(),
+    };
+    let spec = sample_crd.to_dynamic_spec();
+    assert!(crds.apply_loaded("ctx-a", crd_gen, vec![sample_crd]));
+    let c1 = cached_filtered_crds(&crds);
+    let c2 = cached_filtered_crds(&crds);
+    assert!(Rc::ptr_eq(&c1, &c2));
+    assert_eq!(crds.row_cache.recompute_count(), 1);
+
+    // 2. DynamicResourcesState
+    let mut dyn_state = DynamicResourcesState::default();
+    let _ = dyn_state.begin_load_for_spec("ctx-a", spec.clone());
+    let dyn_gen = dyn_state.generation;
+    let dyn_item = DynamicResourceItem {
+        uid: "dyn-1".to_string(),
+        name: "tls-cert".to_string(),
+        namespace: Some("default".to_string()),
+        age: "2h".to_string(),
+        created_at: None,
+        column_values: vec!["True".to_string()],
+        labels: BTreeMap::new(),
+        annotations: BTreeMap::new(),
+    };
+    assert!(dyn_state.apply_loaded("ctx-a", dyn_gen, &spec, vec![dyn_item]));
+    let d1 = cached_filtered_dynamic_resources(&spec, &dyn_state, &ns);
+    let d2 = cached_filtered_dynamic_resources(&spec, &dyn_state, &ns);
+    assert!(Rc::ptr_eq(&d1, &d2));
+    assert_eq!(dyn_state.row_cache.recompute_count(), 1);
+
+    // 3. PortForwardsState
+    let mut pf_state = PortForwardsState::default();
+    let _ = pf_state.begin_load_for_cluster("ctx-a");
+    let pf_gen = pf_state.generation;
+    let pf_item = PersistedPortForward {
+        id: "pf-1".to_string(),
+        cluster_id: "ctx-a".to_string(),
+        kind: "Service".to_string(),
+        namespace: "default".to_string(),
+        name: "api".to_string(),
+        local_port: 8080,
+        remote_port: 80,
+    };
+    assert!(pf_state.apply_loaded("ctx-a", pf_gen, vec![pf_item]));
+    let p1 = cached_filtered_port_forwards(&pf_state, &ns);
+    let p2 = cached_filtered_port_forwards(&pf_state, &ns);
+    assert!(Rc::ptr_eq(&p1, &p2));
+    assert_eq!(pf_state.row_cache.recompute_count(), 1);
+
+    // Changing kind_filter or search_query invalidates PortForwardsState cache
+    pf_state.set_kind_filter(PortForwardKindFilter::Pod);
+    let p3 = cached_filtered_port_forwards(&pf_state, &ns);
+    assert_eq!(pf_state.row_cache.recompute_count(), 2);
+    assert!(p3.is_empty());
 }

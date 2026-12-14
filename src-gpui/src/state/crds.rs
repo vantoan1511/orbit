@@ -4,6 +4,7 @@ use orbit_core::kubernetes::crds::{CrdInfo, DynamicResourceItem, DynamicResource
 
 use crate::components::data_table::DataTableState;
 use crate::state::ClusterBridgeCommand;
+use crate::watch_state::FilteredRowsCache;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CrdsLoadStatus {
@@ -19,8 +20,10 @@ pub enum CrdsLoadStatus {
 pub struct CrdsState {
     pub cluster_id: Option<String>,
     pub generation: u64,
+    pub data_revision: u64,
     pub status: CrdsLoadStatus,
     pub crds: Vec<CrdInfo>,
+    pub row_cache: FilteredRowsCache<CrdInfo>,
     pub error_message: Option<String>,
     pub sidebar_filter: String,
     pub table: DataTableState,
@@ -32,6 +35,8 @@ impl CrdsState {
         self.generation = self.generation.wrapping_add(1);
         self.status = CrdsLoadStatus::Idle;
         self.crds.clear();
+        self.row_cache.clear();
+        self.data_revision = self.data_revision.wrapping_add(1);
         self.error_message = None;
         self.sidebar_filter.clear();
         self.table.selected_row_key = None;
@@ -57,6 +62,8 @@ impl CrdsState {
         self.error_message = None;
         if cluster_changed {
             self.crds.clear();
+            self.row_cache.clear();
+            self.data_revision = self.data_revision.wrapping_add(1);
             self.sidebar_filter.clear();
             self.table.selected_row_key = None;
             self.table.pagination.first = 0;
@@ -76,6 +83,8 @@ impl CrdsState {
         }
         self.status = CrdsLoadStatus::Loaded;
         self.crds = crds;
+        self.row_cache.clear();
+        self.data_revision = self.data_revision.wrapping_add(1);
         self.error_message = None;
         true
     }
@@ -162,8 +171,10 @@ pub struct DynamicResourcesState {
     pub cluster_id: Option<String>,
     pub active_spec: Option<DynamicResourceSpec>,
     pub generation: u64,
+    pub data_revision: u64,
     pub status: DynamicResourcesLoadStatus,
     pub items: Vec<DynamicResourceItem>,
+    pub row_cache: FilteredRowsCache<DynamicResourceItem>,
     pub error_message: Option<String>,
     pub table: DataTableState,
 }
@@ -175,6 +186,8 @@ impl DynamicResourcesState {
         self.generation = self.generation.wrapping_add(1);
         self.status = DynamicResourcesLoadStatus::Idle;
         self.items.clear();
+        self.row_cache.clear();
+        self.data_revision = self.data_revision.wrapping_add(1);
         self.error_message = None;
         self.reset_table_state();
     }
@@ -207,6 +220,8 @@ impl DynamicResourcesState {
         self.error_message = None;
         if context_changed {
             self.items.clear();
+            self.row_cache.clear();
+            self.data_revision = self.data_revision.wrapping_add(1);
             self.reset_table_state();
         }
         ClusterBridgeCommand::LoadDynamicResources {
@@ -231,6 +246,8 @@ impl DynamicResourcesState {
         }
         self.status = DynamicResourcesLoadStatus::Loaded;
         self.items = items;
+        self.row_cache.clear();
+        self.data_revision = self.data_revision.wrapping_add(1);
         self.error_message = None;
         true
     }

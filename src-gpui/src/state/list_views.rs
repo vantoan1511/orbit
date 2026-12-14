@@ -12,7 +12,7 @@ use super::*;
 /// Defines a cluster-scoped, generation-guarded list state machine.
 /// Namespace filtering is applied client-side by the views (see `NamespaceFilterState`).
 macro_rules! cluster_list_state {
-    (@methods $state:ident, $status:ident, $field:ident, $item:ty, $cmd:ident, $row_key:expr) => {
+    (@methods $state:ident, $status:ident, $field:ident, $item:ty, $cmd:ident, $row_key:expr $(, extra_cache: $extra_cache:ident)*) => {
         pub fn begin_load_for_cluster(&mut self, cluster_id: &str) -> ClusterBridgeCommand {
             let switching_cluster = self.cluster_id.as_deref() != Some(cluster_id);
             self.generation += 1;
@@ -23,6 +23,7 @@ macro_rules! cluster_list_state {
                 self.$field.clear();
                 self.key_index.clear();
                 self.row_cache.clear();
+                $(self.$extra_cache.clear();)*
                 self.data_revision = self.data_revision.wrapping_add(1);
                 self.table.selected_row_key = None;
                 self.table.clear_checked_rows();
@@ -67,6 +68,7 @@ macro_rules! cluster_list_state {
             self.$field.clear();
             self.key_index.clear();
             self.row_cache.clear();
+            $(self.$extra_cache.clear();)*
             self.data_revision = self.data_revision.wrapping_add(1);
             self.error_message = None;
             self.table.selected_row_key = None;
@@ -89,6 +91,7 @@ macro_rules! cluster_list_state {
                 self.table
                     .reconcile_checked_rows(self.$field.iter().map($row_key));
                 self.row_cache.clear();
+                $(self.$extra_cache.clear();)*
                 self.data_revision = self.data_revision.wrapping_add(1);
                 self.error_message = None;
                 self.table.loading = false;
@@ -217,7 +220,7 @@ macro_rules! cluster_list_state {
             cluster_list_state!(@methods $state, $status, $field, $item, $cmd, $row_key);
         }
     };
-    (paginated: $table_id:literal, $state:ident, $status:ident, $field:ident, $item:ty, $cmd:ident) => {
+    (paginated: $table_id:literal, $state:ident, $status:ident, $field:ident, $item:ty, $cmd:ident $(, formatted_cache: $formatted_field:ident : $formatted_ty:ty)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
         pub enum $status {
             #[default]
@@ -237,6 +240,7 @@ macro_rules! cluster_list_state {
             pub $field: Vec<$item>,
             pub key_index: KeyIndex,
             pub row_cache: FilteredRowsCache<$item>,
+            $(pub $formatted_field: FilteredRowsCache<$formatted_ty>,)?
             pub error_message: Option<String>,
             pub table: DataTableState,
         }
@@ -258,6 +262,7 @@ macro_rules! cluster_list_state {
                     $field: Vec::new(),
                     key_index: KeyIndex::default(),
                     row_cache: FilteredRowsCache::default(),
+                    $($formatted_field: FilteredRowsCache::default(),)?
                     error_message: None,
                     table: DataTableState::new().with_pagination(),
                 }
@@ -280,6 +285,7 @@ macro_rules! cluster_list_state {
                 $item,
                 $cmd,
                 IndexedResourceKey::indexed_key
+                $(, extra_cache: $formatted_field)?
             );
         }
     };
@@ -339,7 +345,8 @@ cluster_list_state!(
     PodsLoadStatus,
     pods,
     PodInfo,
-    LoadPods
+    LoadPods,
+    formatted_cache: formatted_row_cache: crate::views::pods::FormattedPodRow
 );
 
 impl PodsState {

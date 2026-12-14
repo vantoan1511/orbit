@@ -227,54 +227,125 @@ pub fn pods_presentation_mode(state: &PodsState) -> PodsPresentationMode {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormattedPodRow {
+    pub row_key: SharedString,
+    pub name: SharedString,
+    pub namespace: SharedString,
+    pub status: SharedString,
+    pub ready_pair: Option<(SharedString, SharedString)>,
+    pub restarts: SharedString,
+    pub restarts_count: i32,
+    pub node: SharedString,
+    pub has_node: bool,
+    pub ip: SharedString,
+    pub has_ip: bool,
+    pub cpu: SharedString,
+    pub has_cpu: bool,
+    pub memory: SharedString,
+    pub has_memory: bool,
+    pub age: SharedString,
+}
+
+impl FormattedPodRow {
+    pub fn from_pod(pod: &PodInfo) -> Self {
+        let (ready, total) = pod_ready_counts(pod);
+        let ready_pair = (total > 0).then(|| {
+            (
+                SharedString::from(ready.to_string()),
+                SharedString::from(total.to_string()),
+            )
+        });
+        let has_node = pod.node.is_some();
+        let node = pod
+            .node
+            .as_ref()
+            .map(|n| SharedString::from(n.clone()))
+            .unwrap_or_else(|| SharedString::new_static("-"));
+        let has_ip = pod.ip.is_some();
+        let ip = pod
+            .ip
+            .as_ref()
+            .map(|v| SharedString::from(v.clone()))
+            .unwrap_or_else(|| SharedString::new_static("-"));
+        let has_cpu = pod.cpu.is_some();
+        let cpu = pod
+            .cpu
+            .as_ref()
+            .map(|v| SharedString::from(v.clone()))
+            .unwrap_or_else(|| SharedString::new_static("-"));
+        let has_memory = pod.memory.is_some();
+        let memory = pod
+            .memory
+            .as_ref()
+            .map(|v| SharedString::from(v.clone()))
+            .unwrap_or_else(|| SharedString::new_static("-"));
+
+        Self {
+            row_key: SharedString::from(format!("{}/{}", pod.namespace, pod.name)),
+            name: SharedString::from(pod.name.clone()),
+            namespace: SharedString::from(pod.namespace.clone()),
+            status: SharedString::from(pod.status.clone()),
+            ready_pair,
+            restarts: SharedString::from(pod.restarts.to_string()),
+            restarts_count: pod.restarts,
+            node,
+            has_node,
+            ip,
+            has_ip,
+            cpu,
+            has_cpu,
+            memory,
+            has_memory,
+            age: SharedString::from(pod.age.clone()),
+        }
+    }
+}
+
 fn render_pod_cell(
     row_idx: usize,
-    pod: &PodInfo,
+    row: &FormattedPodRow,
     col: &TableColumn,
     theme: &OrbitTheme,
 ) -> AnyElement {
     match col.id.as_ref() {
         "name" => render_truncated_cell(
-            ElementId::NamedInteger(SharedString::from("pod-name"), row_idx as u64),
-            pod.name.clone(),
-            Some(SharedString::from(pod.name.clone())),
+            ElementId::NamedInteger(SharedString::new_static("pod-name"), row_idx as u64),
+            row.name.clone(),
+            Some(row.name.clone()),
             theme.text.primary,
             FontWeight::MEDIUM,
             false,
             theme,
         ),
         "namespace" => render_truncated_cell(
-            ElementId::NamedInteger(SharedString::from("pod-ns"), row_idx as u64),
-            pod.namespace.clone(),
+            ElementId::NamedInteger(SharedString::new_static("pod-ns"), row_idx as u64),
+            row.namespace.clone(),
             None,
             theme.text.secondary,
             FontWeight::NORMAL,
             false,
             theme,
         ),
-        "status" => render_status_badge_from_str(&pod.status, StatusBadgeVariant::Inline, theme),
-        "ready" => {
-            let (ready, total) = pod_ready_counts(pod);
-            if total == 0 {
-                apply_text_step(div(), theme.typography.size_xs)
-                    .font(table_numeric_font(theme))
-                    .text_color(theme.text.muted)
-                    .child("-")
-                    .into_any_element()
-            } else {
-                render_ratio_metric_cell(ready.to_string(), total.to_string(), theme)
-            }
-        }
+        "status" => render_status_badge_from_str(&row.status, StatusBadgeVariant::Inline, theme),
+        "ready" => match &row.ready_pair {
+            Some((ready, total)) => render_ratio_metric_cell(ready.clone(), total.clone(), theme),
+            None => apply_text_step(div(), theme.typography.size_xs)
+                .font(table_numeric_font(theme))
+                .text_color(theme.text.muted)
+                .child("-")
+                .into_any_element(),
+        },
         "restarts" => apply_text_step(div(), theme.typography.size_xs)
             .font(table_numeric_font(theme))
-            .text_color(nonzero_metric_text_color(pod.restarts, theme))
-            .child(pod.restarts.to_string())
+            .text_color(nonzero_metric_text_color(row.restarts_count, theme))
+            .child(row.restarts.clone())
             .into_any_element(),
         "node" => render_truncated_cell(
-            ElementId::NamedInteger(SharedString::from("pod-node"), row_idx as u64),
-            pod.node.as_deref().unwrap_or("-").to_string(),
-            pod.node.clone().map(SharedString::from),
-            if pod.node.is_some() {
+            ElementId::NamedInteger(SharedString::new_static("pod-node"), row_idx as u64),
+            row.node.clone(),
+            row.has_node.then(|| row.node.clone()),
+            if row.has_node {
                 theme.text.secondary
             } else {
                 theme.text.muted
@@ -284,10 +355,10 @@ fn render_pod_cell(
             theme,
         ),
         "ip" => render_truncated_cell(
-            ElementId::NamedInteger(SharedString::from("pod-ip"), row_idx as u64),
-            pod.ip.as_deref().unwrap_or("-").to_string(),
+            ElementId::NamedInteger(SharedString::new_static("pod-ip"), row_idx as u64),
+            row.ip.clone(),
             None,
-            if pod.ip.is_some() {
+            if row.has_ip {
                 theme.text.secondary
             } else {
                 theme.text.muted
@@ -298,26 +369,26 @@ fn render_pod_cell(
         ),
         "cpu" => apply_text_step(div(), theme.typography.size_xs)
             .font(theme.typography.mono_font(FontWeight::NORMAL))
-            .text_color(if pod.cpu.is_some() {
+            .text_color(if row.has_cpu {
                 theme.text.primary
             } else {
                 theme.text.muted
             })
-            .child(pod.cpu.as_deref().unwrap_or("-").to_string())
+            .child(row.cpu.clone())
             .into_any_element(),
         "memory" => apply_text_step(div(), theme.typography.size_xs)
             .font(theme.typography.mono_font(FontWeight::NORMAL))
-            .text_color(if pod.memory.is_some() {
+            .text_color(if row.has_memory {
                 theme.text.primary
             } else {
                 theme.text.muted
             })
-            .child(pod.memory.as_deref().unwrap_or("-").to_string())
+            .child(row.memory.clone())
             .into_any_element(),
         "age" => apply_text_step(div(), theme.typography.size_xs)
             .font(theme.typography.mono_font(FontWeight::NORMAL))
             .text_color(theme.text.muted)
-            .child(pod.age.clone())
+            .child(row.age.clone())
             .into_any_element(),
         _ => div().into_any_element(),
     }
@@ -413,23 +484,40 @@ pub fn cached_filtered_pods(
     namespaces: &NamespaceFilterState,
 ) -> Rc<Vec<PodInfo>> {
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Pods);
-    let key = crate::state::RowCacheKey::from_table(
+    state.row_cache.get_or_compute_for_table(
         state.data_revision,
         ns_filter.selection_revision,
         &state.table,
         0,
-    );
-    state.row_cache.get_or_compute(key, || {
-        filter_and_sort_pods_with_filters(
-            &state.pods,
-            namespaces,
-            &state.table.filters,
-            state.table.sort.as_ref(),
-        )
-        .into_iter()
-        .cloned()
-        .collect()
-    })
+        || {
+            filter_and_sort_pods_with_filters(
+                &state.pods,
+                namespaces,
+                &state.table.filters,
+                state.table.sort.as_ref(),
+            )
+            .into_iter()
+            .cloned()
+            .collect()
+        },
+    )
+}
+
+pub fn cached_formatted_pod_rows(
+    state: &PodsState,
+    namespaces: &NamespaceFilterState,
+) -> Rc<Vec<FormattedPodRow>> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Pods);
+    state.formatted_row_cache.get_or_compute_for_table(
+        state.data_revision,
+        ns_filter.selection_revision,
+        &state.table,
+        0,
+        || {
+            let filtered = cached_filtered_pods(state, namespaces);
+            filtered.iter().map(FormattedPodRow::from_pod).collect()
+        },
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -449,9 +537,10 @@ pub fn render_pods_view(
 ) -> AnyElement {
     let columns = pod_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Pods);
+    let formatted_rows = cached_formatted_pod_rows(state, namespaces);
     let filtered_rows = cached_filtered_pods(state, namespaces);
     let total_count = state.pods.len();
-    let visible_count = filtered_rows.len();
+    let visible_count = formatted_rows.len();
     let is_loading = state.status == PodsLoadStatus::Loading;
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
 
@@ -509,12 +598,13 @@ pub fn render_pods_view(
         }
         PodsPresentationMode::Table => {
             let mut table_state = state.table.clone();
+            table_state.data_revision = state.data_revision;
             table_state.loading = is_loading && state.pods.is_empty();
             table_state.refreshing = is_loading && !state.pods.is_empty();
             table_state.empty_message = SharedString::from(pods_empty_message(state));
 
-            let key_rows = filtered_rows.clone();
-            let cell_rows = filtered_rows.clone();
+            let key_rows = formatted_rows.clone();
+            let cell_rows = formatted_rows.clone();
             let ctx_rows = filtered_rows.clone();
             let has_table_filters = table_state.has_active_filters(&[("status", "All")]);
             let empty_action = crate::views::build_empty_state_action(
@@ -528,7 +618,7 @@ pub fn render_pods_view(
                 move |idx| {
                     key_rows
                         .get(idx)
-                        .map(|p| format!("{}/{}", p.namespace, p.name))
+                        .map(|p| p.row_key.to_string())
                         .unwrap_or_default()
                 },
                 move |idx, col, col_theme| {

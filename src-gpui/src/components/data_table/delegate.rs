@@ -20,11 +20,13 @@ pub struct OrbitTableDelegate {
     pub kit_columns: Vec<KitColumn>,
     pub row_count: usize,
     pub row_offset: usize,
+    pub data_revision: u64,
     pub row_key: RowKeyFn,
     pub render_cell: RenderCellFn,
     pub selected_row_key: Option<String>,
     pub selection_enabled: bool,
     pub checked_row_keys: HashSet<String>,
+    cached_header_selection_state: SelectionHeaderState,
     pub pending_rows: HashMap<String, crate::state::PendingMutationKind>,
     pub sort: Option<SortState>,
     pub theme: OrbitTheme,
@@ -49,16 +51,18 @@ impl OrbitTableDelegate {
         theme: OrbitTheme,
     ) -> Self {
         let kit_columns = build_kit_columns(&columns, state);
-        Self {
+        let mut delegate = Self {
             columns,
             kit_columns,
             row_count,
             row_offset,
+            data_revision: state.data_revision,
             row_key,
             render_cell,
             selected_row_key: state.selected_row_key.clone(),
             selection_enabled: state.selection_enabled,
             checked_row_keys: state.checked_row_keys.clone(),
+            cached_header_selection_state: SelectionHeaderState::Unchecked,
             pending_rows: state.pending_rows.clone(),
             sort: state.sort.clone(),
             theme,
@@ -70,7 +74,9 @@ impl OrbitTableDelegate {
             on_toggle_select_all: None,
             default_on_toggle_row_select: None,
             default_on_toggle_select_all: None,
-        }
+        };
+        delegate.recompute_header_selection_state();
+        delegate
     }
 
     pub fn set_default_selection_callbacks(
@@ -96,7 +102,11 @@ impl OrbitTableDelegate {
         }
     }
 
-    pub fn header_selection_state(&self) -> SelectionHeaderState {
+    pub(super) fn recompute_header_selection_state(&mut self) {
+        if self.row_count == 0 || self.checked_row_keys.is_empty() {
+            self.cached_header_selection_state = SelectionHeaderState::Unchecked;
+            return;
+        }
         let mut selected_visible = 0usize;
         for local_ix in 0..self.row_count {
             let key = (self.row_key)(self.row_offset + local_ix);
@@ -104,7 +114,12 @@ impl OrbitTableDelegate {
                 selected_visible += 1;
             }
         }
-        resolve_selection_header_state(self.row_count, selected_visible)
+        self.cached_header_selection_state =
+            resolve_selection_header_state(self.row_count, selected_visible);
+    }
+
+    pub fn header_selection_state(&self) -> SelectionHeaderState {
+        self.cached_header_selection_state
     }
 
     pub fn sync_selection(
@@ -118,6 +133,7 @@ impl OrbitTableDelegate {
         self.checked_row_keys = checked_row_keys;
         self.on_toggle_row_select = on_toggle_row_select;
         self.on_toggle_select_all = on_toggle_select_all;
+        self.recompute_header_selection_state();
     }
 
     pub fn with_on_sort(mut self, on_sort: KitSortCallback) -> Self {
@@ -165,6 +181,7 @@ impl OrbitTableDelegate {
         self.selected_row_key = selected_row_key;
         self.sort = sort;
         self.theme = theme;
+        self.recompute_header_selection_state();
     }
 
     pub fn row_key_at(&self, local_row_ix: usize) -> Option<(usize, SharedString)> {
@@ -179,6 +196,9 @@ impl OrbitTableDelegate {
         &self,
         local_row_ix: usize,
     ) -> Option<crate::state::PendingMutationKind> {
+        if self.pending_rows.is_empty() {
+            return None;
+        }
         let (_, row_key) = self.row_key_at(local_row_ix)?;
         self.pending_rows.get(row_key.as_ref()).copied()
     }
