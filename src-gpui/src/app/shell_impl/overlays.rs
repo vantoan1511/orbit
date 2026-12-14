@@ -523,33 +523,97 @@ impl OrbitShell {
 
         let body = match &self.state.connection_state {
             ClusterConnectionState::Disconnected => {
-                let select_entity = cx.entity().clone();
-                let on_select =
-                    std::rc::Rc::new(move |cid: String, _window: &mut Window, cx: &mut App| {
-                        select_entity.update(cx, |shell, cx| {
-                            shell.select_cluster(&cid, cx);
+                let render_clusters_welcome = || {
+                    let select_entity = cx.entity().clone();
+                    let on_select =
+                        std::rc::Rc::new(move |cid: String, _window: &mut Window, cx: &mut App| {
+                            select_entity.update(cx, |shell, cx| {
+                                shell.select_cluster(&cid, cx);
+                            });
                         });
-                    });
-                let refresh_entity = cx.entity().clone();
-                let on_refresh = move |_window: &mut Window, cx: &mut App| {
-                    refresh_entity.update(cx, |shell, cx| {
-                        shell.refresh_workspace(cx);
-                    });
+                    let refresh_entity = cx.entity().clone();
+                    let on_refresh = move |_window: &mut Window, cx: &mut App| {
+                        refresh_entity.update(cx, |shell, cx| {
+                            shell.refresh_workspace(cx);
+                        });
+                    };
+                    let add_entity = cx.entity().clone();
+                    let on_add_cluster = move |window: &mut Window, cx: &mut App| {
+                        add_entity.update(cx, |shell, cx| {
+                            shell.open_add_cluster_modal(window, cx);
+                        });
+                    };
+                    views::welcome::render_welcome_view(
+                        &self.state.clusters,
+                        self.state.kubeconfig_error.as_deref(),
+                        &theme,
+                        on_select,
+                        on_refresh,
+                        on_add_cluster,
+                    )
                 };
-                let add_entity = cx.entity().clone();
-                let on_add_cluster = move |window: &mut Window, cx: &mut App| {
-                    add_entity.update(cx, |shell, cx| {
-                        shell.open_add_cluster_modal(window, cx);
-                    });
-                };
-                views::welcome::render_welcome_view(
-                    &self.state.clusters,
-                    self.state.kubeconfig_error.as_deref(),
-                    &theme,
-                    on_select,
-                    on_refresh,
-                    on_add_cluster,
-                )
+
+                if self.migration_welcome.is_open()
+                    && let Some(marker) = self.migration_welcome.marker().cloned()
+                {
+                    let active_tab = self.migration_welcome.disconnected_tab();
+                    let select_tab_entity = cx.entity().clone();
+                    let on_select_tab = move |tab: crate::state::DisconnectedWelcomeTab,
+                                              _window: &mut Window,
+                                              cx: &mut App| {
+                        select_tab_entity.update(cx, |shell, cx| {
+                            shell.migration_welcome.select_disconnected_tab(tab);
+                            cx.notify();
+                        });
+                    };
+                    let close_entity = cx.entity().clone();
+                    let on_close_welcome = move |_window: &mut Window, cx: &mut App| {
+                        close_entity.update(cx, |shell, cx| {
+                            shell.dismiss_migration_welcome(cx);
+                        });
+                    };
+                    let content = match active_tab {
+                        crate::state::DisconnectedWelcomeTab::MigrationWelcome => {
+                            let get_started_entity = cx.entity().clone();
+                            let on_get_started = move |_window: &mut Window, cx: &mut App| {
+                                get_started_entity.update(cx, |shell, cx| {
+                                    shell.dismiss_migration_welcome(cx);
+                                });
+                            };
+                            let settings_entity = cx.entity().clone();
+                            let on_open_settings = move |window: &mut Window, cx: &mut App| {
+                                settings_entity.update(cx, |shell, cx| {
+                                    shell.open_settings_dialog(window, cx);
+                                });
+                            };
+                            views::migration_welcome::render_migration_welcome_view(
+                                &marker,
+                                &theme,
+                                on_get_started,
+                                on_open_settings,
+                            )
+                        }
+                        crate::state::DisconnectedWelcomeTab::Clusters => render_clusters_welcome(),
+                    };
+
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .child(
+                            views::migration_welcome::render_disconnected_welcome_tab_bar(
+                                active_tab,
+                                &theme,
+                                on_select_tab,
+                                on_close_welcome,
+                            ),
+                        )
+                        .child(content)
+                        .into_any_element()
+                } else {
+                    render_clusters_welcome()
+                }
             }
             ClusterConnectionState::Connecting {
                 cluster_id,

@@ -65,6 +65,30 @@ impl OrbitShell {
             WorkspaceTab::CustomResource(target) => {
                 self.render_custom_resource_tab_content(target, theme, cx)
             }
+            WorkspaceTab::MigrationWelcome => {
+                if let Some(marker) = self.migration_welcome.marker().cloned() {
+                    let get_started_entity = cx.entity().clone();
+                    let on_get_started = move |_window: &mut Window, cx: &mut App| {
+                        get_started_entity.update(cx, |shell, cx| {
+                            shell.dismiss_migration_welcome(cx);
+                        });
+                    };
+                    let settings_entity = cx.entity().clone();
+                    let on_open_settings = move |window: &mut Window, cx: &mut App| {
+                        settings_entity.update(cx, |shell, cx| {
+                            shell.open_settings_dialog(window, cx);
+                        });
+                    };
+                    views::migration_welcome::render_migration_welcome_view(
+                        &marker,
+                        theme,
+                        on_get_started,
+                        on_open_settings,
+                    )
+                } else {
+                    gpui::IntoElement::into_any_element(gpui::div())
+                }
+            }
             WorkspaceTab::View(view) => match *view {
                 WorkspaceView::Overview
                 | WorkspaceView::WorkloadsOverview

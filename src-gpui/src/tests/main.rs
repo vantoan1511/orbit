@@ -9552,10 +9552,116 @@ fn test_startup_config_runs_migration_before_load() {
         legacy_tauri_store: Some(legacy_store),
     };
 
-    let config = initialize_startup_config_with_paths(&paths);
+    let bundle = initialize_startup_config_with_paths(&paths);
+    let config = bundle.config;
     assert_eq!(config.theme_mode(), "light");
     assert_eq!(config.accent_color(), "emerald");
     assert_eq!(config.ui_style(), "paper");
+}
+
+#[test]
+fn test_startup_config_bundle_exposes_marker_on_first_and_subsequent_launches() {
+    let guard = orbit_core::config::TestConfigDirGuard::new("gpui_startup_bundle_marker");
+    let legacy_store = guard
+        .temp_dir
+        .join("legacy_tauri")
+        .join(orbit_core::migration::LEGACY_TAURI_STORE_FILENAME);
+    std::fs::create_dir_all(legacy_store.parent().expect("legacy parent")).expect("create dir");
+    std::fs::write(
+        &legacy_store,
+        serde_json::json!({
+            "orbit_theme_preference": "light"
+        })
+        .to_string(),
+    )
+    .expect("write legacy store");
+
+    let paths = orbit_core::migration::MigrationPaths {
+        config_dir: guard.temp_dir.clone(),
+        legacy_tauri_store: Some(legacy_store),
+    };
+
+    let first = initialize_startup_config_with_paths(&paths);
+    let first_marker = first
+        .migration_marker
+        .expect("first launch exposes Completed marker");
+    assert!(first_marker.legacy_store_found);
+    assert!(first_marker.has_legacy_migration_activity());
+
+    let second = load_startup_config_from_dir(&guard.temp_dir);
+    assert_eq!(second.migration_marker, Some(first_marker));
+    assert_eq!(second.config.theme_mode(), "light");
+}
+
+#[gpui::test]
+fn test_migration_welcome_shell_lifecycle_and_close_dismissal(cx: &mut gpui::TestAppContext) {
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, gpui::WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let (_window, view) = cx
+        .update(|cx| {
+            gpui::init(cx);
+            gpui::open_window(options, cx, move |window, cx| {
+                let resolved_theme =
+                    OrbitTheme::from_config(&config_for_window, window.appearance());
+                apply_theme(resolved_theme, window, cx);
+                cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+            })
+        })
+        .expect("failed to open OrbitShell test window");
+
+    let marker = orbit_core::migration::MigrationMarker {
+        schema_version: orbit_core::migration::CURRENT_MIGRATION_SCHEMA_VERSION,
+        migrated_at: "2026-01-01T00:00:00Z".to_string(),
+        legacy_store_found: true,
+        migrated_keys: vec!["themeMode".to_string()],
+        reconciled_kubeconfigs: 0,
+        warnings: Vec::new(),
+    };
+
+    view.update(cx, |shell, cx| {
+        let mut dismissed_cfg = OrbitConfig::default();
+        dismissed_cfg
+            .set_banner_dismissed(crate::state::NATIVE_MIGRATION_WELCOME_ID)
+            .expect("dismiss banner");
+        shell.configure_migration_welcome(Some(marker.clone()), &dismissed_cfg);
+        assert!(!shell.migration_welcome.is_open());
+
+        shell.configure_migration_welcome(Some(marker.clone()), &OrbitConfig::default());
+        assert!(shell.migration_welcome.is_open());
+
+        shell.tabs.activate_cluster("prod");
+        shell.tabs.open_tab(WorkspaceTab::MigrationWelcome);
+        assert!(
+            shell
+                .tabs
+                .open_tabs()
+                .contains(&WorkspaceTab::MigrationWelcome)
+        );
+
+        shell.execute_close_tabs_action(
+            crate::views::edit::PendingCloseTabsAction::CloseSingle(
+                WorkspaceTab::MigrationWelcome,
+            ),
+            cx,
+        );
+        assert!(!shell.migration_welcome.is_open());
+        assert!(shell.migration_welcome.is_dismissed());
+        assert!(
+            !shell
+                .tabs
+                .open_tabs()
+                .contains(&WorkspaceTab::MigrationWelcome)
+        );
+    });
 }
 
 #[gpui::test]
@@ -9729,7 +9835,7 @@ fn test_initialize_startup_config_fast_path_when_already_migrated() {
         legacy_tauri_store: None,
     };
 
-    let config = initialize_startup_config_with_paths(&paths);
+    let config = initialize_startup_config_with_paths(&paths).config;
     assert_eq!(config.theme_mode(), "light");
     assert_eq!(config.accent_color(), "amber");
     assert_eq!(

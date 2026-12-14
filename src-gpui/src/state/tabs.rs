@@ -61,6 +61,18 @@ pub fn resolve_tab_drop_target(
 pub struct ClosedWorkspaceTabs {
     pub logs: Vec<LogsTabTarget>,
     pub edits: Vec<EditTabTarget>,
+    pub migration_welcome: bool,
+}
+
+impl ClosedWorkspaceTabs {
+    fn record_ref(&mut self, tab: &WorkspaceTab) {
+        match tab {
+            WorkspaceTab::Logs(target) => self.logs.push(target.clone()),
+            WorkspaceTab::Edit(target) => self.edits.push(target.clone()),
+            WorkspaceTab::MigrationWelcome => self.migration_welcome = true,
+            WorkspaceTab::View(_) | WorkspaceTab::CustomResource(_) => {}
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -385,11 +397,7 @@ impl WorkspaceTabsState {
             self.pending_scroll_to_active = cluster.active_tab.is_some();
         }
         let mut closed = ClosedWorkspaceTabs::default();
-        match removed {
-            WorkspaceTab::Logs(target) => closed.logs.push(target),
-            WorkspaceTab::Edit(target) => closed.edits.push(target),
-            WorkspaceTab::View(_) | WorkspaceTab::CustomResource(_) => {}
-        }
+        closed.record_ref(&removed);
         closed
     }
 
@@ -412,11 +420,7 @@ impl WorkspaceTabsState {
         let mut closed = ClosedWorkspaceTabs::default();
         for existing in &cluster.open_tabs {
             if *existing != tab {
-                match existing {
-                    WorkspaceTab::Logs(target) => closed.logs.push(target.clone()),
-                    WorkspaceTab::Edit(target) => closed.edits.push(target.clone()),
-                    WorkspaceTab::View(_) | WorkspaceTab::CustomResource(_) => {}
-                }
+                closed.record_ref(existing);
             }
         }
         cluster.open_tabs = vec![tab.clone()];
@@ -435,11 +439,7 @@ impl WorkspaceTabsState {
         };
         let mut closed = ClosedWorkspaceTabs::default();
         for removed in cluster.open_tabs.drain((idx + 1)..) {
-            match removed {
-                WorkspaceTab::Logs(target) => closed.logs.push(target),
-                WorkspaceTab::Edit(target) => closed.edits.push(target),
-                WorkspaceTab::View(_) | WorkspaceTab::CustomResource(_) => {}
-            }
+            closed.record_ref(&removed);
         }
         if let Some(active) = &cluster.active_tab
             && !cluster.open_tabs.contains(active)
@@ -456,11 +456,7 @@ impl WorkspaceTabsState {
         };
         let mut closed = ClosedWorkspaceTabs::default();
         for removed in cluster.open_tabs.drain(..) {
-            match removed {
-                WorkspaceTab::Logs(target) => closed.logs.push(target),
-                WorkspaceTab::Edit(target) => closed.edits.push(target),
-                WorkspaceTab::View(_) | WorkspaceTab::CustomResource(_) => {}
-            }
+            closed.record_ref(&removed);
         }
         cluster.active_tab = None;
         closed
@@ -476,11 +472,7 @@ impl WorkspaceTabsState {
         let mut closed = ClosedWorkspaceTabs::default();
         cluster.open_tabs.retain(|tab| {
             if targets.contains(tab) {
-                match tab {
-                    WorkspaceTab::Logs(target) => closed.logs.push(target.clone()),
-                    WorkspaceTab::Edit(target) => closed.edits.push(target.clone()),
-                    WorkspaceTab::View(_) | WorkspaceTab::CustomResource(_) => {}
-                }
+                closed.record_ref(tab);
                 false
             } else {
                 true

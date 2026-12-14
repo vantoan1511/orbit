@@ -80,7 +80,10 @@ impl OrbitShell {
                 .edit_tabs
                 .get(target)
                 .is_some_and(|entry| entry.session.is_dirty()),
-            WorkspaceTab::View(_) | WorkspaceTab::Logs(_) | WorkspaceTab::CustomResource(_) => false,
+            WorkspaceTab::View(_)
+            | WorkspaceTab::Logs(_)
+            | WorkspaceTab::CustomResource(_)
+            | WorkspaceTab::MigrationWelcome => false,
         }
     }
 
@@ -112,7 +115,7 @@ impl OrbitShell {
             WorkspaceTab::CustomResource(_) => {
                 Some(self.resources.dynamic_resources.table.filters.search_query.clone())
             }
-            WorkspaceTab::Edit(_) => None,
+            WorkspaceTab::Edit(_) | WorkspaceTab::MigrationWelcome => None,
         }
     }
 
@@ -157,7 +160,7 @@ impl OrbitShell {
                     cx.notify();
                 }
             }
-            WorkspaceTab::Edit(_) => {}
+            WorkspaceTab::Edit(_) | WorkspaceTab::MigrationWelcome => {}
         }
     }
 
@@ -224,7 +227,7 @@ impl OrbitShell {
                     cx.notify();
                 }
             }
-            WorkspaceTab::Edit(_) => {}
+            WorkspaceTab::Edit(_) | WorkspaceTab::MigrationWelcome => {}
         }
     }
 

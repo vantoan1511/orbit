@@ -756,3 +756,73 @@ fn test_fast_path_already_migrated_skips_legacy_store_and_preserves_files() {
         config_raw
     );
 }
+
+#[test]
+fn test_marker_has_legacy_migration_activity_false_for_fresh_install() {
+    let marker = MigrationMarker {
+        schema_version: CURRENT_MIGRATION_SCHEMA_VERSION,
+        migrated_at: "2026-01-01T00:00:00Z".to_string(),
+        legacy_store_found: false,
+        migrated_keys: Vec::new(),
+        reconciled_kubeconfigs: 0,
+        warnings: Vec::new(),
+    };
+    assert!(!marker.has_legacy_migration_activity());
+}
+
+#[test]
+fn test_marker_has_legacy_migration_activity_true_when_any_signal_present() {
+    let base = MigrationMarker {
+        schema_version: CURRENT_MIGRATION_SCHEMA_VERSION,
+        migrated_at: "2026-01-01T00:00:00Z".to_string(),
+        legacy_store_found: false,
+        migrated_keys: Vec::new(),
+        reconciled_kubeconfigs: 0,
+        warnings: Vec::new(),
+    };
+
+    let mut with_legacy_store = base.clone();
+    with_legacy_store.legacy_store_found = true;
+    assert!(with_legacy_store.has_legacy_migration_activity());
+
+    let mut with_keys = base.clone();
+    with_keys.migrated_keys.push("themeMode".to_string());
+    assert!(with_keys.has_legacy_migration_activity());
+
+    let mut with_kubeconfigs = base.clone();
+    with_kubeconfigs.reconciled_kubeconfigs = 1;
+    assert!(with_kubeconfigs.has_legacy_migration_activity());
+
+    let mut with_warnings = base;
+    with_warnings.warnings.push("corrupt legacy store".to_string());
+    assert!(with_warnings.has_legacy_migration_activity());
+}
+
+#[test]
+fn test_read_migration_marker_roundtrips_and_handles_missing_or_corrupt() {
+    let tmp = TempMigrationDir::new("read_marker");
+    let config_dir = tmp.config_dir();
+    fs::create_dir_all(&config_dir).expect("create config dir");
+
+    assert_eq!(read_migration_marker(&config_dir), None);
+
+    fs::write(config_dir.join(MIGRATION_MARKER_FILENAME), "{not json").expect("write corrupt");
+    assert_eq!(read_migration_marker(&config_dir), None);
+
+    let _ = fs::remove_file(config_dir.join(MIGRATION_MARKER_FILENAME));
+    let legacy_path = tmp.legacy_store_path();
+    write_json_file(
+        &legacy_path,
+        &serde_json::json!({ "orbit_theme_preference": "light" }),
+    );
+    let outcome = run_native_storage_migration_with_paths(&MigrationPaths {
+        config_dir: config_dir.clone(),
+        legacy_tauri_store: Some(legacy_path),
+    });
+    let expected = match outcome {
+        MigrationOutcome::Completed(marker) => marker,
+        other => panic!("expected Completed, got {:?}", other),
+    };
+
+    assert_eq!(read_migration_marker(&config_dir), Some(expected));
+}
