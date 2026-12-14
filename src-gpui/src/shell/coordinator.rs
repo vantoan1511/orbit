@@ -119,6 +119,8 @@ pub(crate) fn drawer_target_matches_watch_kind(
         ResourceDrawerTarget::Node { .. } => kind == WatchResourceKind::Nodes,
         ResourceDrawerTarget::Namespace { .. } => kind == WatchResourceKind::Namespaces,
         ResourceDrawerTarget::Event { .. } => kind == WatchResourceKind::Events,
+        ResourceDrawerTarget::CustomResourceDefinition { .. }
+        | ResourceDrawerTarget::CustomResource { .. } => false,
     }
 }
 
@@ -447,6 +449,8 @@ pub fn apply_cluster_event_with_workspace(
                 resources.begin_watch_session();
                 commands.push(resources.overview.begin_load_for_cluster(id));
                 commands.push(resources.namespaces.begin_load_for_cluster(id));
+                commands.push(resources.crds.begin_load_for_cluster(id, false));
+                resources.dynamic_resources.reset_for_disconnected();
 
                 macro_rules! sync_view_on_connect {
                     ($view:expr, $target:expr) => {
@@ -716,6 +720,44 @@ pub fn apply_cluster_event_with_workspace(
             resources
                 .events
                 .apply_failed(&cluster_id, generation, message);
+        }
+        ClusterBridgeEvent::CrdsLoaded {
+            cluster_id,
+            generation,
+            crds,
+        } => {
+            resources.crds.apply_loaded(&cluster_id, generation, crds);
+        }
+        ClusterBridgeEvent::CrdsLoadFailed {
+            cluster_id,
+            generation,
+            forbidden,
+            message,
+        } => {
+            resources
+                .crds
+                .apply_failed(&cluster_id, generation, forbidden, message);
+        }
+        ClusterBridgeEvent::DynamicResourcesLoaded {
+            cluster_id,
+            generation,
+            spec,
+            items,
+        } => {
+            resources
+                .dynamic_resources
+                .apply_loaded(&cluster_id, generation, &spec, items);
+        }
+        ClusterBridgeEvent::DynamicResourcesLoadFailed {
+            cluster_id,
+            generation,
+            spec,
+            forbidden,
+            message,
+        } => {
+            resources
+                .dynamic_resources
+                .apply_failed(&cluster_id, generation, &spec, forbidden, message);
         }
         ClusterBridgeEvent::ServicesLoaded {
             cluster_id,

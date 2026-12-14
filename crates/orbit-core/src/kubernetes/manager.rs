@@ -6,6 +6,7 @@ use crate::kubernetes::kubeconfig_import::{
     AddClusterOutcome, AddClusterRequest, AddClusterSource, filter_kubeconfig_yaml,
     parse_kubeconfig_contexts,
 };
+use crate::kubernetes::crds::CrdInfo;
 use crate::kubernetes::models::{ClusterInfo, UserProfileInfo};
 use crate::config::OrbitConfig;
 
@@ -35,6 +36,7 @@ pub struct KubeManager {
     pub port_forward_cancel: HashMap<String, (tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<()>)>,
     pub config: OrbitConfig,
     pub kubeconfig_error: Option<String>,
+    pub crd_cache: HashMap<String, Vec<CrdInfo>>,
 }
 
 impl KubeManager {
@@ -53,6 +55,7 @@ impl KubeManager {
             port_forward_cancel: HashMap::new(),
             config,
             kubeconfig_error: None,
+            crd_cache: HashMap::new(),
         }
     }
 
@@ -369,9 +372,24 @@ impl KubeManager {
         }
     }
 
+    pub fn cached_crds(&self, context: &str) -> Option<&Vec<CrdInfo>> {
+        self.crd_cache.get(context)
+    }
+
+    pub fn set_cached_crds(&mut self, context: String, crds: Vec<CrdInfo>) {
+        self.crd_cache.insert(context, crds);
+    }
+
+    pub fn invalidate_cached_crds(&mut self, context: &str) {
+        self.crd_cache.remove(context);
+    }
+
     pub fn disconnect_active_cluster(&mut self) -> ClusterDisconnectOutcome {
         self.cancel_active_tasks();
         let previous_context = self.active_context.take();
+        if let Some(ref ctx) = previous_context {
+            self.crd_cache.remove(ctx);
+        }
         self.active_client = None;
         self.active_context_healthy = false;
         ClusterDisconnectOutcome { previous_context }

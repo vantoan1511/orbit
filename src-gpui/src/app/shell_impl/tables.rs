@@ -546,6 +546,7 @@ impl OrbitShell {
                 "admission_webhooks",
                 &mut self.resources.list_views.admission_webhooks.table,
             )),
+            WorkspaceView::CustomResourceDefinitions => Some(("crds", &mut self.resources.crds.table)),
             WorkspaceView::Overview
             | WorkspaceView::WorkloadsOverview
             | WorkspaceView::StorageOverview => None,
@@ -587,6 +588,7 @@ impl OrbitShell {
             WorkspaceView::AdmissionWebhooks => {
                 Some(&self.resources.list_views.admission_webhooks.table)
             }
+            WorkspaceView::CustomResourceDefinitions => Some(&self.resources.crds.table),
             WorkspaceView::Overview
             | WorkspaceView::WorkloadsOverview
             | WorkspaceView::StorageOverview => None,

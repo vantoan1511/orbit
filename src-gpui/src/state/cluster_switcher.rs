@@ -228,6 +228,10 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::StorageClassesLoadFailed { .. }
             | ClusterBridgeEvent::SecurityOverviewLoaded { .. }
             | ClusterBridgeEvent::SecurityOverviewLoadFailed { .. }
+            | ClusterBridgeEvent::CrdsLoaded { .. }
+            | ClusterBridgeEvent::CrdsLoadFailed { .. }
+            | ClusterBridgeEvent::DynamicResourcesLoaded { .. }
+            | ClusterBridgeEvent::DynamicResourcesLoadFailed { .. }
             | ClusterBridgeEvent::AdmissionWebhooksLoaded { .. }
             | ClusterBridgeEvent::AdmissionWebhooksLoadFailed { .. }
             | ClusterBridgeEvent::ResourceQuotasLoaded { .. }

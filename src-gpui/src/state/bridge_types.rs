@@ -1,3 +1,4 @@
+use orbit_core::kubernetes::crds::{CrdInfo, DynamicResourceItem, DynamicResourceSpec};
 use orbit_core::kubernetes::kubeconfig_import::AddClusterRequest;
 use orbit_core::kubernetes::logs::WorkloadPodTarget;
 use orbit_core::kubernetes::manager::ClusterSwitchOutcome;
@@ -151,6 +152,44 @@ pub enum ClusterBridgeCommand {
     LoadEvents {
         cluster_id: String,
         generation: u64,
+    },
+    LoadCrds {
+        cluster_id: String,
+        generation: u64,
+        force_refresh: bool,
+    },
+    LoadDynamicResources {
+        cluster_id: String,
+        generation: u64,
+        spec: DynamicResourceSpec,
+    },
+    LoadDynamicResourceYaml {
+        cluster_id: String,
+        generation: u64,
+        spec: DynamicResourceSpec,
+        namespace: Option<String>,
+        name: String,
+    },
+    LoadDynamicResourceForEdit {
+        cluster_id: String,
+        request_id: u64,
+        spec: DynamicResourceSpec,
+        namespace: Option<String>,
+        name: String,
+    },
+    ApplyDynamicResource {
+        cluster_id: String,
+        request_id: u64,
+        spec: DynamicResourceSpec,
+        namespace: Option<String>,
+        name: String,
+        raw_json: serde_json::Value,
+    },
+    DeleteDynamicResource {
+        cluster_id: String,
+        spec: DynamicResourceSpec,
+        namespace: Option<String>,
+        name: String,
     },
     LoadResourceYaml {
         cluster_id: String,
@@ -735,6 +774,30 @@ pub enum ClusterBridgeEvent {
     EventsLoadFailed {
         cluster_id: String,
         generation: u64,
+        message: String,
+    },
+    CrdsLoaded {
+        cluster_id: String,
+        generation: u64,
+        crds: Vec<CrdInfo>,
+    },
+    CrdsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        forbidden: bool,
+        message: String,
+    },
+    DynamicResourcesLoaded {
+        cluster_id: String,
+        generation: u64,
+        spec: DynamicResourceSpec,
+        items: Vec<DynamicResourceItem>,
+    },
+    DynamicResourcesLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        spec: DynamicResourceSpec,
+        forbidden: bool,
         message: String,
     },
     ResourceYamlLoaded {

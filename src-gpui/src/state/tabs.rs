@@ -388,7 +388,7 @@ impl WorkspaceTabsState {
         match removed {
             WorkspaceTab::Logs(target) => closed.logs.push(target),
             WorkspaceTab::Edit(target) => closed.edits.push(target),
-            WorkspaceTab::View(_) => {}
+            WorkspaceTab::View(_) | WorkspaceTab::CustomResource(_) => {}
         }
         closed
     }
@@ -415,7 +415,7 @@ impl WorkspaceTabsState {
                 match existing {
                     WorkspaceTab::Logs(target) => closed.logs.push(target.clone()),
                     WorkspaceTab::Edit(target) => closed.edits.push(target.clone()),
-                    WorkspaceTab::View(_) => {}
+                    WorkspaceTab::View(_) | WorkspaceTab::CustomResource(_) => {}
                 }
             }
         }
@@ -438,7 +438,7 @@ impl WorkspaceTabsState {
             match removed {
                 WorkspaceTab::Logs(target) => closed.logs.push(target),
                 WorkspaceTab::Edit(target) => closed.edits.push(target),
-                WorkspaceTab::View(_) => {}
+                WorkspaceTab::View(_) | WorkspaceTab::CustomResource(_) => {}
             }
         }
         if let Some(active) = &cluster.active_tab
@@ -459,7 +459,7 @@ impl WorkspaceTabsState {
             match removed {
                 WorkspaceTab::Logs(target) => closed.logs.push(target),
                 WorkspaceTab::Edit(target) => closed.edits.push(target),
-                WorkspaceTab::View(_) => {}
+                WorkspaceTab::View(_) | WorkspaceTab::CustomResource(_) => {}
             }
         }
         cluster.active_tab = None;
@@ -479,7 +479,7 @@ impl WorkspaceTabsState {
                 match tab {
                     WorkspaceTab::Logs(target) => closed.logs.push(target.clone()),
                     WorkspaceTab::Edit(target) => closed.edits.push(target.clone()),
-                    WorkspaceTab::View(_) => {}
+                    WorkspaceTab::View(_) | WorkspaceTab::CustomResource(_) => {}
                 }
                 false
             } else {

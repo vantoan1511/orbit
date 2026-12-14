@@ -28,6 +28,7 @@ fn search_placeholder_for_tab(tab: &WorkspaceTab) -> &'static str {
         WorkspaceTab::Logs(_) => "Filter logs...",
         WorkspaceTab::View(WorkspaceView::PortForward) => "Filter port forwards...",
         WorkspaceTab::View(_) => "Filter resources...",
+        WorkspaceTab::CustomResource(_) => "Filter custom resources...",
         WorkspaceTab::Edit(_) => "Search...",
     }
 }

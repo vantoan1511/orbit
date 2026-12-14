@@ -10,6 +10,7 @@ use gpui::{
     AnyElement, App, CursorStyle, FontWeight, MouseButton, SharedString, Styled,
     UniformListScrollHandle, Window, div, prelude::*, px,
 };
+use orbit_core::kubernetes::crds::DynamicResourceSpec;
 
 use crate::components::resource_kind::render_resource_kind_badge;
 use crate::components::status_badge::{StatusBadgeVariant, render_status_badge_from_str};
@@ -134,10 +135,18 @@ pub enum ResourceDrawerTarget {
         reason: String,
         namespace: String,
     },
+    CustomResourceDefinition {
+        name: String,
+    },
+    CustomResource {
+        spec: DynamicResourceSpec,
+        name: String,
+        namespace: Option<String>,
+    },
 }
 
 impl ResourceDrawerTarget {
-    pub fn kind(&self) -> &'static str {
+    pub fn kind(&self) -> &str {
         match self {
             Self::Deployment { .. } => "Deployment",
             Self::StatefulSet { .. } => "StatefulSet",
@@ -176,6 +185,8 @@ impl ResourceDrawerTarget {
             Self::Node { .. } => "Node",
             Self::Namespace { .. } => "Namespace",
             Self::Event { .. } => "Event",
+            Self::CustomResourceDefinition { .. } => "CustomResourceDefinition",
+            Self::CustomResource { spec, .. } => spec.kind.as_str(),
         }
     }
 
@@ -201,7 +212,9 @@ impl ResourceDrawerTarget {
             | Self::StorageClass { name }
             | Self::AdmissionWebhook { name, .. }
             | Self::Node { name }
-            | Self::Namespace { name } => name.as_str(),
+            | Self::Namespace { name }
+            | Self::CustomResourceDefinition { name }
+            | Self::CustomResource { name, .. } => name.as_str(),
             Self::SecurityPolicy {
                 kind,
                 name,
@@ -266,7 +279,9 @@ impl ResourceDrawerTarget {
             | Self::AdmissionWebhook { name, .. }
             | Self::SecurityPolicy { name, .. }
             | Self::Node { name }
-            | Self::Namespace { name } => name.as_str(),
+            | Self::Namespace { name }
+            | Self::CustomResourceDefinition { name }
+            | Self::CustomResource { name, .. } => name.as_str(),
             Self::Event { reason, .. } => reason.as_str(),
         }
     }
@@ -307,7 +322,9 @@ impl ResourceDrawerTarget {
             | Self::AdmissionWebhook { .. }
             | Self::PodSecurity { .. }
             | Self::Node { .. }
-            | Self::Namespace { .. } => None,
+            | Self::Namespace { .. }
+            | Self::CustomResourceDefinition { .. } => None,
+            Self::CustomResource { namespace, .. } => namespace.as_deref(),
         }
     }
 
@@ -437,12 +454,25 @@ impl ResourceDrawerState {
         self.clear_yaml_cache();
         self.yaml_error = None;
 
-        Some(ClusterBridgeCommand::LoadResourceYaml {
-            cluster_id: cid.to_string(),
-            generation: self.yaml_generation,
-            kind: target.kind().to_string(),
-            namespace: target.namespace().map(str::to_string),
-            name: target.name().to_string(),
+        Some(match &target {
+            ResourceDrawerTarget::CustomResource {
+                spec,
+                name,
+                namespace,
+            } => ClusterBridgeCommand::LoadDynamicResourceYaml {
+                cluster_id: cid.to_string(),
+                generation: self.yaml_generation,
+                spec: spec.clone(),
+                namespace: namespace.clone(),
+                name: name.clone(),
+            },
+            _ => ClusterBridgeCommand::LoadResourceYaml {
+                cluster_id: cid.to_string(),
+                generation: self.yaml_generation,
+                kind: target.kind().to_string(),
+                namespace: target.namespace().map(str::to_string),
+                name: target.name().to_string(),
+            },
         })
     }
 

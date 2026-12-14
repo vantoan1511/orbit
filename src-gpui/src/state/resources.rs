@@ -35,6 +35,8 @@ pub struct WorkspaceResourcesState {
     pub list_views: ClusterListViews,
     pub nodes: NodesState,
     pub events: EventsState,
+    pub crds: CrdsState,
+    pub dynamic_resources: DynamicResourcesState,
     pub optimistic: OptimisticMutationsState,
 }
 
@@ -108,6 +110,8 @@ impl WorkspaceResourcesState {
         self.resource_quotas.reset_for_disconnected();
         self.nodes.reset_for_disconnected();
         self.events.reset_for_disconnected();
+        self.crds.reset_for_disconnected();
+        self.dynamic_resources.reset_for_disconnected();
         self.list_views.reset_for_disconnected();
         self.optimistic.clear();
     }
@@ -204,6 +208,11 @@ impl WorkspaceResourcesState {
             }
             WorkspaceView::Events if self.events.needs_load_for_cluster(cluster_id) => {
                 Some(self.events.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::CustomResourceDefinitions
+                if self.crds.needs_load_for_cluster(cluster_id) =>
+            {
+                Some(self.crds.begin_load_for_cluster(cluster_id, false))
             }
             _ => self.list_views.load_command(view, cluster_id),
         }
@@ -318,6 +327,9 @@ impl WorkspaceResourcesState {
             WorkspaceView::AdmissionWebhooks => (self.list_views.admission_webhooks.status
                 == AdmissionWebhooksLoadStatus::Loaded)
                 .then_some(self.list_views.admission_webhooks.policies.len()),
+            WorkspaceView::CustomResourceDefinitions => {
+                (self.crds.status == CrdsLoadStatus::Loaded).then_some(self.crds.crds.len())
+            }
             WorkspaceView::Overview
             | WorkspaceView::WorkloadsOverview
             | WorkspaceView::StorageOverview

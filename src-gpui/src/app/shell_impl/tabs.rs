@@ -164,6 +164,60 @@ impl OrbitShell {
         cx.notify();
     }
 
+    pub(crate) fn open_custom_resource_tab(
+        &mut self,
+        crd: &orbit_core::kubernetes::crds::CrdInfo,
+        cx: &mut Context<Self>,
+    ) {
+        let spec = crd.to_dynamic_spec();
+        let tab = crate::navigation::WorkspaceTab::CustomResource(
+            crate::navigation::CustomResourceTabTarget { spec: spec.clone() },
+        );
+        self.tabs.open_tab(tab);
+        if let Some(cid) = self.active_cluster_id().map(str::to_string) {
+            if self.resources.dynamic_resources.needs_load_for_spec(&cid, &spec) {
+                let cmd = self.resources.dynamic_resources.begin_load_for_spec(&cid, spec);
+                let _ = self.command_tx.send(cmd);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn open_dynamic_edit_tab(
+        &mut self,
+        spec: orbit_core::kubernetes::crds::DynamicResourceSpec,
+        namespace: Option<&str>,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let cluster_id = self.active_cluster_id().map(str::to_string);
+        let target = crate::navigation::EditTabTarget::new_dynamic_edit(
+            spec.clone(),
+            namespace.map(str::to_string),
+            name,
+        );
+        self.tabs
+            .open_tab(crate::navigation::WorkspaceTab::Edit(target.clone()));
+
+        if let Some(cid) = cluster_id {
+            let request_id = self.next_edit_request_id;
+            self.next_edit_request_id = self.next_edit_request_id.wrapping_add(1);
+            let mut entry = views::edit::EditTabEntry::new(target.clone(), request_id);
+            entry.session.mode = orbit_core::kubernetes::edit_forms::EditMode::Yaml;
+            self.edit_tabs.insert(target.clone(), entry);
+            let _ = self
+                .command_tx
+                .send(ClusterBridgeCommand::LoadDynamicResourceForEdit {
+                    cluster_id: cid,
+                    request_id,
+                    spec,
+                    namespace: target.namespace,
+                    name: target.name,
+                });
+        }
+        cx.notify();
+    }
+
     pub(crate) fn open_edit_tab(
         &mut self,
         kind: &str,
@@ -358,6 +412,15 @@ impl OrbitShell {
                 request_id,
                 kind: target.kind.clone(),
                 namespace: resolved_create_ns,
+                raw_json: payload,
+            });
+        } else if let Some(spec) = target.dynamic_spec.clone() {
+            self.dispatch_command(ClusterBridgeCommand::ApplyDynamicResource {
+                cluster_id,
+                request_id,
+                spec,
+                namespace: target.namespace.clone(),
+                name: target.name.clone(),
                 raw_json: payload,
             });
         } else {

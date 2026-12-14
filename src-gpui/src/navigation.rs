@@ -1,5 +1,6 @@
 use gpui::assets::IconName;
 use lucide_icons::Icon;
+use orbit_core::kubernetes::crds::{CrdScope, DynamicResourceSpec};
 
 use crate::theme::K8sResourceKind;
 
@@ -163,6 +164,7 @@ pub enum WorkspaceView {
     PodSecurity,
     ResourceQuotas,
     AdmissionWebhooks,
+    CustomResourceDefinitions,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -182,6 +184,24 @@ impl LogsTabTarget {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CustomResourceTabTarget {
+    pub spec: DynamicResourceSpec,
+}
+
+impl CustomResourceTabTarget {
+    pub fn tab_id(&self) -> String {
+        format!(
+            "cr:{}:{}:{}",
+            self.spec.group, self.spec.version, self.spec.plural
+        )
+    }
+
+    pub fn tab_label(&self) -> String {
+        self.spec.kind.clone()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum EditTabMode {
     #[default]
@@ -195,6 +215,7 @@ pub struct EditTabTarget {
     pub namespace: Option<String>,
     pub name: String,
     pub mode: EditTabMode,
+    pub dynamic_spec: Option<DynamicResourceSpec>,
 }
 
 impl EditTabTarget {
@@ -210,6 +231,24 @@ impl EditTabTarget {
                 .filter(|ns| !ns.is_empty()),
             name: name.into(),
             mode: EditTabMode::Edit,
+            dynamic_spec: None,
+        }
+    }
+
+    pub fn new_dynamic_edit(
+        spec: DynamicResourceSpec,
+        namespace: Option<String>,
+        name: impl Into<String>,
+    ) -> Self {
+        let kind = spec.kind.clone();
+        Self {
+            kind,
+            namespace: namespace
+                .map(|ns| ns.trim().to_string())
+                .filter(|ns| !ns.is_empty()),
+            name: name.into(),
+            mode: EditTabMode::Edit,
+            dynamic_spec: Some(spec),
         }
     }
 
@@ -221,6 +260,7 @@ impl EditTabTarget {
                 .filter(|ns| !ns.is_empty()),
             name: String::new(),
             mode: EditTabMode::Create,
+            dynamic_spec: None,
         }
     }
 
@@ -236,6 +276,7 @@ impl EditTabTarget {
                 .filter(|ns| !ns.is_empty()),
             name: source_name.into(),
             mode: EditTabMode::Create,
+            dynamic_spec: None,
         }
     }
 
@@ -300,6 +341,7 @@ pub enum WorkspaceTab {
     View(WorkspaceView),
     Logs(LogsTabTarget),
     Edit(EditTabTarget),
+    CustomResource(CustomResourceTabTarget),
 }
 
 impl WorkspaceTab {
@@ -308,6 +350,7 @@ impl WorkspaceTab {
             Self::View(view) => view.id().to_string(),
             Self::Logs(target) => target.tab_id(),
             Self::Edit(target) => target.tab_id(),
+            Self::CustomResource(target) => target.tab_id(),
         }
     }
 
@@ -316,6 +359,7 @@ impl WorkspaceTab {
             Self::View(view) => view.label().to_string(),
             Self::Logs(target) => target.tab_label(),
             Self::Edit(target) => target.tab_label(),
+            Self::CustomResource(target) => target.tab_label(),
         }
     }
 
@@ -326,37 +370,48 @@ impl WorkspaceTab {
             Self::Edit(target) if target.is_clone() => Icon::CopyPlus,
             Self::Edit(target) if target.is_create() => Icon::Plus,
             Self::Edit(_) => Icon::Pencil,
+            Self::CustomResource(_) => Icon::Blocks,
         }
     }
 
     pub fn as_view(&self) -> Option<WorkspaceView> {
         match self {
             Self::View(view) => Some(*view),
-            Self::Logs(_) | Self::Edit(_) => None,
+            Self::Logs(_) | Self::Edit(_) | Self::CustomResource(_) => None,
         }
     }
 
     pub fn as_logs(&self) -> Option<&LogsTabTarget> {
         match self {
             Self::Logs(target) => Some(target),
-            Self::View(_) | Self::Edit(_) => None,
+            Self::View(_) | Self::Edit(_) | Self::CustomResource(_) => None,
         }
     }
 
     pub fn as_edit(&self) -> Option<&EditTabTarget> {
         match self {
             Self::Edit(target) => Some(target),
-            Self::View(_) | Self::Logs(_) => None,
+            Self::View(_) | Self::Logs(_) | Self::CustomResource(_) => None,
+        }
+    }
+
+    pub fn as_custom_resource(&self) -> Option<&CustomResourceTabTarget> {
+        match self {
+            Self::CustomResource(target) => Some(target),
+            Self::View(_) | Self::Logs(_) | Self::Edit(_) => None,
         }
     }
 
     pub fn is_ephemeral(&self) -> bool {
-        matches!(self, Self::Logs(_) | Self::Edit(_))
+        matches!(self, Self::Logs(_) | Self::Edit(_) | Self::CustomResource(_))
     }
 
     pub fn supports_namespace_filter(&self) -> bool {
-        self.as_view()
-            .is_some_and(WorkspaceView::supports_namespace_filter)
+        match self {
+            Self::View(view) => view.supports_namespace_filter(),
+            Self::CustomResource(target) => target.spec.scope == CrdScope::Namespaced,
+            Self::Logs(_) | Self::Edit(_) => false,
+        }
     }
 }
 
@@ -367,7 +422,7 @@ impl From<WorkspaceView> for WorkspaceTab {
 }
 
 impl WorkspaceView {
-    pub const ALL: [WorkspaceView; 27] = [
+    pub const ALL: [WorkspaceView; 28] = [
         Self::Overview,
         Self::Nodes,
         Self::Namespaces,
@@ -395,6 +450,7 @@ impl WorkspaceView {
         Self::PodSecurity,
         Self::ResourceQuotas,
         Self::AdmissionWebhooks,
+        Self::CustomResourceDefinitions,
     ];
 
     pub fn from_id(id: &str) -> Option<Self> {
@@ -429,7 +485,8 @@ impl WorkspaceView {
             | Self::PortForward
             | Self::PersistentVolumes
             | Self::StorageClasses
-            | Self::AdmissionWebhooks => false,
+            | Self::AdmissionWebhooks
+            | Self::CustomResourceDefinitions => false,
         }
     }
 
@@ -462,6 +519,7 @@ impl WorkspaceView {
             Self::PodSecurity => "security-pod-security",
             Self::ResourceQuotas => "security-resource",
             Self::AdmissionWebhooks => "security-admission",
+            Self::CustomResourceDefinitions => "custom-resource-definitions",
         }
     }
 
@@ -493,6 +551,7 @@ impl WorkspaceView {
             Self::PodSecurity => "Pod Security",
             Self::ResourceQuotas => "Resource Quotas & Limits",
             Self::AdmissionWebhooks => "Admission Webhooks",
+            Self::CustomResourceDefinitions => "Definitions",
         }
     }
 
@@ -525,6 +584,7 @@ impl WorkspaceView {
             Self::PodSecurity => "Pod security standards and admission enforcement.",
             Self::ResourceQuotas => "Namespace CPU, memory, and object count limits.",
             Self::AdmissionWebhooks => "Mutating and validating admission webhook configurations.",
+            Self::CustomResourceDefinitions => "Cluster Custom Resource Definitions, versions, and OpenAPI schemas.",
         }
     }
 
@@ -555,6 +615,7 @@ impl WorkspaceView {
             | Self::PodSecurity
             | Self::ResourceQuotas
             | Self::AdmissionWebhooks => Some(SidebarCategory::Security),
+            Self::CustomResourceDefinitions => None,
         }
     }
 
@@ -587,6 +648,7 @@ impl WorkspaceView {
             Self::PodSecurity => Icon::ShieldAlert,
             Self::ResourceQuotas => Icon::Sliders,
             Self::AdmissionWebhooks => Icon::Webhook,
+            Self::CustomResourceDefinitions => Icon::Blocks,
         }
     }
 
@@ -619,6 +681,7 @@ impl WorkspaceView {
             Self::PodSecurity => IconName::ShieldAlert,
             Self::ResourceQuotas => IconName::SlidersHorizontal,
             Self::AdmissionWebhooks => IconName::Webhook,
+            Self::CustomResourceDefinitions => IconName::Blocks,
         }
     }
 
@@ -676,6 +739,7 @@ impl WorkspaceView {
             Self::PodSecurity => &["pss", "psa", "podsecurity"],
             Self::ResourceQuotas => &["quota", "limits", "limitrange"],
             Self::AdmissionWebhooks => &["webhook", "admission", "mutating", "validating"],
+            Self::CustomResourceDefinitions => &["crd", "crds", "custom", "customresource", "definitions"],
         }
     }
 }
@@ -840,7 +904,7 @@ mod tests {
             ]
         );
         assert_eq!(SidebarCategory::ALL.len(), 7);
-        assert_eq!(WorkspaceView::ALL.len(), 27);
+        assert_eq!(WorkspaceView::ALL.len(), 28);
         assert_eq!(WorkspaceView::from_id("logs-main"), None);
         assert!(
             SidebarCategory::ALL
@@ -1083,7 +1147,7 @@ mod tests {
 
     #[test]
     fn test_workspace_view_id_roundtrip_and_sidebar_sync_for_view() {
-        assert_eq!(WorkspaceView::ALL.len(), 27);
+        assert_eq!(WorkspaceView::ALL.len(), 28);
         for view in WorkspaceView::ALL {
             assert_eq!(
                 WorkspaceView::from_id(view.id()),
@@ -1154,6 +1218,7 @@ mod tests {
             WorkspaceView::PersistentVolumes,
             WorkspaceView::StorageClasses,
             WorkspaceView::AdmissionWebhooks,
+            WorkspaceView::CustomResourceDefinitions,
         ];
 
         assert_eq!(namespaced.len() + non_namespaced.len(), WorkspaceView::ALL.len());

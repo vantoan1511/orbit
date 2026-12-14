@@ -941,6 +941,11 @@ fn test_apply_cluster_event_dispatches_overview_and_namespaces_on_connect_and_re
                 cluster_id: "prod-ctx".to_string(),
                 generation: 1,
             },
+            ClusterBridgeCommand::LoadCrds {
+                cluster_id: "prod-ctx".to_string(),
+                generation: 1,
+                force_refresh: false,
+            },
         ]
     );
     assert_eq!(

@@ -12,6 +12,7 @@ use k8s_openapi::api::core::v1::{
 };
 use k8s_openapi::api::networking::v1::{Ingress, NetworkPolicy};
 use k8s_openapi::api::storage::v1::StorageClass;
+use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use k8s_openapi::Metadata;
 use kube::{
@@ -49,6 +50,7 @@ pub fn resolve_resource_scope(kind: &str) -> Option<ResourceApiScope> {
         | "Namespace"
         | "PersistentVolume"
         | "StorageClass"
+        | "CustomResourceDefinition"
         | "ValidatingWebhookConfiguration"
         | "MutatingWebhookConfiguration" => Some(ResourceApiScope::ClusterScoped),
         _ => None,
@@ -84,6 +86,7 @@ fn default_api_version(kind: &str) -> &'static str {
             "admissionregistration.k8s.io/v1"
         }
         "StorageClass" => "storage.k8s.io/v1",
+        "CustomResourceDefinition" => "apiextensions.k8s.io/v1",
         _ => "",
     }
 }
@@ -237,6 +240,9 @@ pub async fn get_resource_raw(
         "Namespace" => get_cluster_raw::<Namespace>(client, kind, name).await,
         "PersistentVolume" => get_cluster_raw::<PersistentVolume>(client, kind, name).await,
         "StorageClass" => get_cluster_raw::<StorageClass>(client, kind, name).await,
+        "CustomResourceDefinition" => {
+            get_cluster_raw::<CustomResourceDefinition>(client, kind, name).await
+        }
         "ValidatingWebhookConfiguration" => {
             get_cluster_raw::<ValidatingWebhookConfiguration>(client, kind, name).await
         }
@@ -1116,6 +1122,14 @@ mod tests {
         assert_eq!(
             resolve_resource_scope("StorageClass"),
             Some(ResourceApiScope::ClusterScoped)
+        );
+        assert_eq!(
+            resolve_resource_scope("CustomResourceDefinition"),
+            Some(ResourceApiScope::ClusterScoped)
+        );
+        assert_eq!(
+            default_api_version("CustomResourceDefinition"),
+            "apiextensions.k8s.io/v1"
         );
         assert_eq!(resolve_resource_scope("UnknownKind"), None);
     }
