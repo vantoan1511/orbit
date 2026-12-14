@@ -553,63 +553,8 @@ impl OrbitShell {
                     )
                 };
 
-                if self.migration_welcome.is_open()
-                    && let Some(marker) = self.migration_welcome.marker().cloned()
-                {
-                    let active_tab = self.migration_welcome.disconnected_tab();
-                    let select_tab_entity = cx.entity().clone();
-                    let on_select_tab = move |tab: crate::state::DisconnectedWelcomeTab,
-                                              _window: &mut Window,
-                                              cx: &mut App| {
-                        select_tab_entity.update(cx, |shell, cx| {
-                            shell.migration_welcome.select_disconnected_tab(tab);
-                            cx.notify();
-                        });
-                    };
-                    let close_entity = cx.entity().clone();
-                    let on_close_welcome = move |_window: &mut Window, cx: &mut App| {
-                        close_entity.update(cx, |shell, cx| {
-                            shell.dismiss_migration_welcome(cx);
-                        });
-                    };
-                    let content = match active_tab {
-                        crate::state::DisconnectedWelcomeTab::MigrationWelcome => {
-                            let get_started_entity = cx.entity().clone();
-                            let on_get_started = move |_window: &mut Window, cx: &mut App| {
-                                get_started_entity.update(cx, |shell, cx| {
-                                    shell.dismiss_migration_welcome(cx);
-                                });
-                            };
-                            let settings_entity = cx.entity().clone();
-                            let on_open_settings = move |window: &mut Window, cx: &mut App| {
-                                settings_entity.update(cx, |shell, cx| {
-                                    shell.open_settings_dialog(window, cx);
-                                });
-                            };
-                            views::migration_welcome::render_migration_welcome_view(
-                                &marker,
-                                &theme,
-                                on_get_started,
-                                on_open_settings,
-                            )
-                        }
-                        crate::state::DisconnectedWelcomeTab::Clusters => render_clusters_welcome(),
-                    };
-
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .child(
-                            views::migration_welcome::render_disconnected_welcome_tab_bar(
-                                active_tab,
-                                &theme,
-                                on_select_tab,
-                                on_close_welcome,
-                            ),
-                        )
-                        .child(content)
+                if self.migration_welcome.is_open() {
+                    self.sync_disconnected_migration_dock(window, cx)
                         .into_any_element()
                 } else {
                     render_clusters_welcome()

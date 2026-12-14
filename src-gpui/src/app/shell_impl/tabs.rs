@@ -171,6 +171,8 @@ impl OrbitShell {
         if let Some(banner_id) = self.migration_welcome.dismiss() {
             self.dispatch_command(ClusterBridgeCommand::DismissBanner { banner_id });
         }
+        self.docks
+            .remove(super::dock::DISCONNECTED_MIGRATION_DOCK_ID);
         if self
             .tabs
             .open_tabs()

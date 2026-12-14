@@ -8,19 +8,11 @@ use orbit_core::updater::StagedUpdate;
 pub const KUBECONFIG_ERROR_BANNER_ID: &str = "kubeconfig-error";
 pub const NATIVE_MIGRATION_WELCOME_ID: &str = "native-1.0.0-migration-welcome";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DisconnectedWelcomeTab {
-    MigrationWelcome,
-    #[default]
-    Clusters,
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct MigrationWelcomeState {
     marker: Option<MigrationMarker>,
     open: bool,
     dismissed: bool,
-    disconnected_tab: DisconnectedWelcomeTab,
 }
 
 impl MigrationWelcomeState {
@@ -30,16 +22,10 @@ impl MigrationWelcomeState {
             .as_ref()
             .is_some_and(MigrationMarker::has_legacy_migration_activity);
         let open = has_activity && !dismissed;
-        let disconnected_tab = if open {
-            DisconnectedWelcomeTab::MigrationWelcome
-        } else {
-            DisconnectedWelcomeTab::Clusters
-        };
         Self {
             marker,
             open,
             dismissed,
-            disconnected_tab,
         }
     }
 
@@ -56,21 +42,10 @@ impl MigrationWelcomeState {
         self.marker.as_ref()
     }
 
-    pub fn disconnected_tab(&self) -> DisconnectedWelcomeTab {
-        self.disconnected_tab
-    }
-
-    pub fn select_disconnected_tab(&mut self, tab: DisconnectedWelcomeTab) {
-        if self.open {
-            self.disconnected_tab = tab;
-        }
-    }
-
     /// Marks closed & dismissed. Returns `Some(NATIVE_MIGRATION_WELCOME_ID)` on first dismissal
     /// (idempotent — returns `None` if already dismissed).
     pub fn dismiss(&mut self) -> Option<String> {
         self.open = false;
-        self.disconnected_tab = DisconnectedWelcomeTab::Clusters;
         if self.dismissed {
             return None;
         }

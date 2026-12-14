@@ -196,7 +196,6 @@ fn test_migration_welcome_state_hidden_for_fresh_install_and_already_dismissed()
     let fresh = MigrationWelcomeState::from_startup(Some(sample_migration_marker(false)), &config);
     assert!(!fresh.is_open());
     assert!(!fresh.is_dismissed());
-    assert_eq!(fresh.disconnected_tab(), DisconnectedWelcomeTab::Clusters);
 
     let missing = MigrationWelcomeState::from_startup(None, &config);
     assert!(!missing.is_open());
@@ -209,10 +208,6 @@ fn test_migration_welcome_state_hidden_for_fresh_install_and_already_dismissed()
         MigrationWelcomeState::from_startup(Some(sample_migration_marker(true)), &dismissed_cfg);
     assert!(!already_dismissed.is_open());
     assert!(already_dismissed.is_dismissed());
-    assert_eq!(
-        already_dismissed.disconnected_tab(),
-        DisconnectedWelcomeTab::Clusters
-    );
 }
 
 #[test]
@@ -222,13 +217,6 @@ fn test_migration_welcome_state_opens_for_upgraded_user_and_dismisses_idempotent
         MigrationWelcomeState::from_startup(Some(sample_migration_marker(true)), &config);
     assert!(state.is_open());
     assert!(!state.is_dismissed());
-    assert_eq!(
-        state.disconnected_tab(),
-        DisconnectedWelcomeTab::MigrationWelcome
-    );
-
-    state.select_disconnected_tab(DisconnectedWelcomeTab::Clusters);
-    assert_eq!(state.disconnected_tab(), DisconnectedWelcomeTab::Clusters);
 
     assert_eq!(
         state.dismiss(),
@@ -236,7 +224,6 @@ fn test_migration_welcome_state_opens_for_upgraded_user_and_dismisses_idempotent
     );
     assert!(!state.is_open());
     assert!(state.is_dismissed());
-    assert_eq!(state.disconnected_tab(), DisconnectedWelcomeTab::Clusters);
     assert_eq!(state.dismiss(), None);
 }
 

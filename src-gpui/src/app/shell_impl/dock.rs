@@ -8,6 +8,8 @@ use crate::shell::dock::{ClusterDockWorkspace, PaneCloseScope, SplitDirection, S
 use crate::state::ClusterConnectionState;
 use crate::theme::OrbitTheme;
 
+pub(crate) const DISCONNECTED_MIGRATION_DOCK_ID: &str = "__orbit_disconnected_migration__";
+
 impl OrbitShell {
     pub(crate) fn is_dock_workspace_active(&self) -> bool {
         matches!(
@@ -69,6 +71,39 @@ impl OrbitShell {
 
         if let Some(target) = focus_tab {
             dock.focus_tab(&target, window, cx);
+        }
+
+        dock.dock_area.clone()
+    }
+
+    pub(crate) fn sync_disconnected_migration_dock(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<DockArea> {
+        let open_tabs = vec![WorkspaceTab::MigrationWelcome];
+        let active_tab = WorkspaceTab::MigrationWelcome;
+        let shell_weak = cx.entity().downgrade();
+
+        let Some(dock) = self.docks.get_mut(DISCONNECTED_MIGRATION_DOCK_ID) else {
+            let workspace = ClusterDockWorkspace::new(
+                DISCONNECTED_MIGRATION_DOCK_ID,
+                &open_tabs,
+                Some(&active_tab),
+                shell_weak,
+                self.resources_store.clone(),
+                self.search_filter_store.clone(),
+                window,
+                cx,
+            );
+            let dock_area = workspace.dock_area.clone();
+            self.docks
+                .insert(DISCONNECTED_MIGRATION_DOCK_ID.to_string(), workspace);
+            return dock_area;
+        };
+
+        if !dock.panels.contains_key(&WorkspaceTab::MigrationWelcome) {
+            dock.open_or_focus_tab(&WorkspaceTab::MigrationWelcome, shell_weak, window, cx);
         }
 
         dock.dock_area.clone()
@@ -239,6 +274,29 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = OrbitTheme::get(cx).clone();
+        if matches!(tab, WorkspaceTab::MigrationWelcome) {
+            let body = self.render_workspace_tab_body(
+                tab,
+                Some(panel_search_input),
+                "",
+                "",
+                None,
+                &theme,
+                window,
+                cx,
+            );
+            return div()
+                .id(gpui::SharedString::from(format!("dock-pane-{}", tab.tab_id())))
+                .flex_1()
+                .size_full()
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .bg(theme.surface.bg_app)
+                .flex()
+                .flex_col()
+                .child(body)
+                .into_any_element();
+        }
         let ClusterConnectionState::Connected {
             cluster_id,
             display_name,
@@ -338,6 +396,17 @@ impl OrbitShell {
         tab: &WorkspaceTab,
         cx: &mut Context<Self>,
     ) {
+        if matches!(tab, WorkspaceTab::MigrationWelcome)
+            && matches!(
+                self.state.connection_state,
+                ClusterConnectionState::Disconnected
+            )
+        {
+            self.docks.remove(DISCONNECTED_MIGRATION_DOCK_ID);
+            self.dismiss_migration_welcome(cx);
+            return;
+        }
+
         if let Some(cluster_id) = self.active_cluster_id().map(str::to_string)
             && let Some(dock) = self.docks.get_mut(&cluster_id)
         {

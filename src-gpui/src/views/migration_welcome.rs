@@ -3,15 +3,11 @@ use gpui::component::{
     alert::Alert,
     button::{Button, ButtonVariants as _},
 };
-use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement, MouseButton, SharedString,
-    StatefulInteractiveElement, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, App, FontWeight, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::migration::MigrationMarker;
 
 use crate::icons::render_icon;
-use crate::state::DisconnectedWelcomeTab;
 use crate::theme::{OrbitTheme, apply_text_step};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,133 +202,6 @@ pub fn render_migration_welcome_view(
                                 .label("Open Settings")
                                 .on_click(move |_, window, cx| on_open_settings(window, cx)),
                         ),
-                ),
-        )
-        .into_any_element()
-}
-
-pub fn render_disconnected_welcome_tab_bar(
-    active_tab: DisconnectedWelcomeTab,
-    theme: &OrbitTheme,
-    on_select_tab: impl Fn(DisconnectedWelcomeTab, &mut Window, &mut App) + Clone + 'static,
-    on_close_welcome: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let welcome_active = active_tab == DisconnectedWelcomeTab::MigrationWelcome;
-    let clusters_active = active_tab == DisconnectedWelcomeTab::Clusters;
-
-    let select_welcome = on_select_tab.clone();
-    let select_clusters = on_select_tab;
-
-    div()
-        .w_full()
-        .h(px(36.0))
-        .px_3()
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap_1()
-        .bg(theme.surface.bg_sidebar)
-        .border_b_1()
-        .border_color(theme.border.default)
-        .child(
-            div()
-                .id("disconnected-tab-migration-welcome")
-                .h_full()
-                .px_3()
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_pointer()
-                .when(welcome_active, |el| {
-                    el.bg(theme.surface.bg_panel)
-                        .border_b_2()
-                        .border_color(theme.accent.accent)
-                })
-                .when(!welcome_active, |el| {
-                    el.hover(|s| s.bg(theme.surface.bg_hover))
-                })
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    select_welcome(DisconnectedWelcomeTab::MigrationWelcome, window, cx);
-                })
-                .child(render_icon(
-                    Icon::Sparkles,
-                    px(13.0),
-                    if welcome_active {
-                        theme.accent.accent
-                    } else {
-                        theme.text.muted
-                    },
-                ))
-                .child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .font_weight(if welcome_active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
-                        .text_color(if welcome_active {
-                            theme.text.primary
-                        } else {
-                            theme.text.secondary
-                        })
-                        .child(SharedString::from("What's New in 1.0.0")),
-                )
-                .child(
-                    div()
-                        .id("disconnected-tab-migration-welcome-close")
-                        .p(px(2.0))
-                        .rounded(theme.style.radius_control)
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme.surface.bg_hover))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            cx.stop_propagation();
-                            on_close_welcome(window, cx);
-                        })
-                        .child(render_icon(Icon::X, px(12.0), theme.text.muted)),
-                ),
-        )
-        .child(
-            div()
-                .id("disconnected-tab-clusters")
-                .h_full()
-                .px_3()
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_pointer()
-                .when(clusters_active, |el| {
-                    el.bg(theme.surface.bg_panel)
-                        .border_b_2()
-                        .border_color(theme.accent.accent)
-                })
-                .when(!clusters_active, |el| {
-                    el.hover(|s| s.bg(theme.surface.bg_hover))
-                })
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    select_clusters(DisconnectedWelcomeTab::Clusters, window, cx);
-                })
-                .child(render_icon(
-                    Icon::Server,
-                    px(13.0),
-                    if clusters_active {
-                        theme.accent.accent
-                    } else {
-                        theme.text.muted
-                    },
-                ))
-                .child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .font_weight(if clusters_active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
-                        .text_color(if clusters_active {
-                            theme.text.primary
-                        } else {
-                            theme.text.secondary
-                        })
-                        .child(SharedString::from("Clusters")),
                 ),
         )
         .into_any_element()

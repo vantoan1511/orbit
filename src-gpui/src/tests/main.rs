@@ -9628,6 +9628,9 @@ fn test_migration_welcome_shell_lifecycle_and_close_dismissal(cx: &mut gpui::Tes
     };
 
     view.update(cx, |shell, cx| {
+        let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+        shell.command_tx = cmd_tx;
+
         let mut dismissed_cfg = OrbitConfig::default();
         dismissed_cfg
             .set_banner_dismissed(crate::state::NATIVE_MIGRATION_WELCOME_ID)
@@ -9635,6 +9638,19 @@ fn test_migration_welcome_shell_lifecycle_and_close_dismissal(cx: &mut gpui::Tes
         shell.configure_migration_welcome(Some(marker.clone()), &dismissed_cfg);
         assert!(!shell.migration_welcome.is_open());
 
+        // Disconnected dock close path dismisses welcome tab and dispatches DismissBanner.
+        shell.configure_migration_welcome(Some(marker.clone()), &OrbitConfig::default());
+        assert!(shell.migration_welcome.is_open());
+        shell.on_dock_panel_removed(&WorkspaceTab::MigrationWelcome, cx);
+        assert!(!shell.migration_welcome.is_open());
+        assert!(shell.migration_welcome.is_dismissed());
+        assert!(matches!(
+            cmd_rx.try_recv(),
+            Ok(ClusterBridgeCommand::DismissBanner { ref banner_id })
+                if banner_id == crate::state::NATIVE_MIGRATION_WELCOME_ID
+        ));
+
+        // Connected tab close path also dismisses welcome tab and removes it from tabs.
         shell.configure_migration_welcome(Some(marker.clone()), &OrbitConfig::default());
         assert!(shell.migration_welcome.is_open());
 
@@ -9661,6 +9677,11 @@ fn test_migration_welcome_shell_lifecycle_and_close_dismissal(cx: &mut gpui::Tes
                 .open_tabs()
                 .contains(&WorkspaceTab::MigrationWelcome)
         );
+        assert!(matches!(
+            cmd_rx.try_recv(),
+            Ok(ClusterBridgeCommand::DismissBanner { ref banner_id })
+                if banner_id == crate::state::NATIVE_MIGRATION_WELCOME_ID
+        ));
     });
 }
 
