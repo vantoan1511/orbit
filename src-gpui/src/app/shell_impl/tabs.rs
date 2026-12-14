@@ -24,6 +24,17 @@ impl OrbitShell {
         if view != self.sidebar.active_view {
             self.drawer.reset_for_context_change();
         }
+        if matches!(
+            self.state.connection_state,
+            crate::state::ClusterConnectionState::Disconnected
+        ) {
+            self.tabs.activate_disconnected_session();
+            self.tabs.open_tab(WorkspaceTab::View(view));
+            self.sidebar.sync_for_view(Some(view));
+            self.pending_dock_focus_tab = self.tabs.active_tab();
+            cx.notify();
+            return;
+        }
         for cmd in select_workspace_view_with_tabs(
             &self.state,
             &mut self.sidebar,
@@ -160,7 +171,26 @@ impl OrbitShell {
         };
         self.cleanup_closed_log_tabs(closed.logs);
         cleanup_closed_edit_tabs_in_state(&mut self.edit_tabs, closed.edits);
+        if closed.migration_welcome {
+            self.dismiss_migration_welcome(cx);
+        }
         self.sync_active_tab_view(prev_view);
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss_migration_welcome(&mut self, cx: &mut Context<Self>) {
+        if let Some(banner_id) = self.migration_welcome.dismiss() {
+            self.dispatch_command(ClusterBridgeCommand::DismissBanner { banner_id });
+        }
+        if self
+            .tabs
+            .open_tabs()
+            .contains(&WorkspaceTab::MigrationWelcome)
+        {
+            let prev_view = self.sidebar.active_view;
+            self.tabs.close_tab(WorkspaceTab::MigrationWelcome);
+            self.sync_active_tab_view(prev_view);
+        }
         cx.notify();
     }
 

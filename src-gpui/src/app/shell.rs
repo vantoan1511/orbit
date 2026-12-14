@@ -96,6 +96,7 @@ pub struct OrbitShell {
     pub(crate) close_to_tray_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) force_quit_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) tray_available: bool,
+    pub(crate) migration_welcome: crate::state::MigrationWelcomeState,
 }
 
 impl OrbitShell {
@@ -322,6 +323,8 @@ impl OrbitShell {
                             }
                             let is_cluster_connected =
                                 matches!(event, ClusterBridgeEvent::ClusterConnected { .. });
+                            let is_cluster_disconnected =
+                                matches!(event, ClusterBridgeEvent::ClusterDisconnected { .. });
                             for cmd in apply_cluster_event_with_tabs(
                                 &mut shell.state,
                                 &mut shell.sidebar,
@@ -333,6 +336,16 @@ impl OrbitShell {
                             }
                             if is_cluster_connected {
                                 shell.hydrate_exemplar_tables();
+                                if shell.migration_welcome.is_open() {
+                                    shell
+                                        .tabs
+                                        .open_tab(crate::navigation::WorkspaceTab::MigrationWelcome);
+                                }
+                            } else if is_cluster_disconnected && shell.migration_welcome.is_open() {
+                                shell.tabs.activate_disconnected_session();
+                                shell
+                                    .tabs
+                                    .open_tab(crate::navigation::WorkspaceTab::MigrationWelcome);
                             }
                         }
 
@@ -872,6 +885,7 @@ impl OrbitShell {
             )),
             force_quit_flag: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             tray_available: false,
+            migration_welcome: crate::state::MigrationWelcomeState::default(),
         };
         shell.hydrate_exemplar_tables();
         shell
@@ -888,6 +902,24 @@ impl OrbitShell {
         self.force_quit_flag = force_quit_flag;
         self.tray_available = tray_available;
         self.settings.autostart_status = autostart_status;
+    }
+
+    pub(crate) fn configure_migration_welcome(
+        &mut self,
+        marker: Option<orbit_core::migration::MigrationMarker>,
+        config: &OrbitConfig,
+    ) {
+        self.migration_welcome = crate::state::MigrationWelcomeState::from_startup(marker, config);
+        if self.migration_welcome.is_open()
+            && matches!(
+                self.state.connection_state,
+                crate::state::ClusterConnectionState::Disconnected
+            )
+        {
+            self.tabs.activate_disconnected_session();
+            self.tabs
+                .open_tab(crate::navigation::WorkspaceTab::MigrationWelcome);
+        }
     }
 
     pub(crate) fn apply_settings_bridge_event(&mut self, event: &ClusterBridgeEvent) {

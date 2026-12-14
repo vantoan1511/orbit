@@ -1,3 +1,5 @@
+use gpui::component::Sizable as _;
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::dock::{DockArea, PanelId};
 use gpui::component::input::InputState;
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*, px};
@@ -12,7 +14,7 @@ impl OrbitShell {
     pub(crate) fn is_dock_workspace_active(&self) -> bool {
         matches!(
             self.state.connection_state,
-            ClusterConnectionState::Connected { .. }
+            ClusterConnectionState::Connected { .. } | ClusterConnectionState::Disconnected
         ) && !self.tabs.open_tabs().is_empty()
     }
 
@@ -80,7 +82,10 @@ impl OrbitShell {
                 .edit_tabs
                 .get(target)
                 .is_some_and(|entry| entry.session.is_dirty()),
-            WorkspaceTab::View(_) | WorkspaceTab::Logs(_) | WorkspaceTab::CustomResource(_) => false,
+            WorkspaceTab::View(_)
+            | WorkspaceTab::Logs(_)
+            | WorkspaceTab::CustomResource(_)
+            | WorkspaceTab::MigrationWelcome => false,
         }
     }
 
@@ -112,7 +117,7 @@ impl OrbitShell {
             WorkspaceTab::CustomResource(_) => {
                 Some(self.resources.dynamic_resources.table.filters.search_query.clone())
             }
-            WorkspaceTab::Edit(_) => None,
+            WorkspaceTab::Edit(_) | WorkspaceTab::MigrationWelcome => None,
         }
     }
 
@@ -157,7 +162,7 @@ impl OrbitShell {
                     cx.notify();
                 }
             }
-            WorkspaceTab::Edit(_) => {}
+            WorkspaceTab::Edit(_) | WorkspaceTab::MigrationWelcome => {}
         }
     }
 
@@ -224,7 +229,7 @@ impl OrbitShell {
                     cx.notify();
                 }
             }
-            WorkspaceTab::Edit(_) => {}
+            WorkspaceTab::Edit(_) | WorkspaceTab::MigrationWelcome => {}
         }
     }
 
@@ -236,12 +241,123 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = OrbitTheme::get(cx).clone();
+        if matches!(tab, WorkspaceTab::MigrationWelcome) {
+            let body = self.render_workspace_tab_body(
+                tab,
+                Some(panel_search_input),
+                "",
+                "",
+                None,
+                &theme,
+                window,
+                cx,
+            );
+            return div()
+                .id(gpui::SharedString::from(format!("dock-pane-{}", tab.tab_id())))
+                .flex_1()
+                .size_full()
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .bg(theme.surface.bg_app)
+                .flex()
+                .flex_col()
+                .child(body)
+                .into_any_element();
+        }
         let ClusterConnectionState::Connected {
             cluster_id,
             display_name,
             k8s_version,
         } = &self.state.connection_state
         else {
+            if matches!(
+                self.state.connection_state,
+                ClusterConnectionState::Disconnected
+            ) {
+                let add_entity = cx.entity().clone();
+                let on_add_cluster = move |window: &mut Window, cx: &mut gpui::App| {
+                    add_entity.update(cx, |shell, cx| {
+                        shell.open_add_cluster_modal(window, cx);
+                    });
+                };
+                let switcher_entity = cx.entity().clone();
+                let on_select_cluster = move |_window: &mut Window, cx: &mut gpui::App| {
+                    switcher_entity.update(cx, |shell, cx| {
+                        shell.tabs.close_all_tabs();
+                        cx.notify();
+                    });
+                };
+                return div()
+                    .id(gpui::SharedString::from(format!(
+                        "dock-pane-disconnected-{}",
+                        tab.tab_id()
+                    )))
+                    .flex_1()
+                    .size_full()
+                    .min_h(px(0.0))
+                    .bg(theme.surface.bg_app)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p_6()
+                    .child(
+                        div()
+                            .max_w(px(420.0))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_3()
+                            .child(crate::icons::render_icon(
+                                lucide_icons::Icon::Server,
+                                px(28.0),
+                                theme.text.muted,
+                            ))
+                            .child(
+                                crate::theme::apply_text_step(div(), theme.typography.size_base)
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme.text.primary)
+                                    .child("No Cluster Connected"),
+                            )
+                            .child(
+                                crate::theme::apply_text_step(div(), theme.typography.size_sm)
+                                    .text_color(theme.text.secondary)
+                                    .child(format!(
+                                        "Connect to a cluster to inspect {}.",
+                                        tab.label()
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .mt_2()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        gpui::component::button::Button::new(
+                                            "disconnected-tab-select-cluster",
+                                        )
+                                        .primary()
+                                        .small()
+                                        .label("Select Cluster")
+                                        .on_click(move |_, window, cx| {
+                                            on_select_cluster(window, cx)
+                                        }),
+                                    )
+                                    .child(
+                                        gpui::component::button::Button::new(
+                                            "disconnected-tab-add-cluster",
+                                        )
+                                        .ghost()
+                                        .small()
+                                        .label("Add Cluster")
+                                        .on_click(move |_, window, cx| {
+                                            on_add_cluster(window, cx)
+                                        }),
+                                    ),
+                            ),
+                    )
+                    .into_any_element();
+            }
             return div().size_full().into_any_element();
         };
         let cluster_id = cluster_id.clone();
@@ -335,9 +451,11 @@ impl OrbitShell {
         tab: &WorkspaceTab,
         cx: &mut Context<Self>,
     ) {
-        if let Some(cluster_id) = self.active_cluster_id().map(str::to_string)
-            && let Some(dock) = self.docks.get_mut(&cluster_id)
-        {
+        let dock_key = self
+            .active_cluster_id()
+            .map(str::to_string)
+            .unwrap_or_else(|| crate::state::DISCONNECTED_WORKSPACE_CLUSTER_ID.to_string());
+        if let Some(dock) = self.docks.get_mut(&dock_key) {
             dock.panels.remove(tab);
         }
 

@@ -156,21 +156,55 @@ pub(crate) fn log_migration_outcome(outcome: &orbit_core::migration::MigrationOu
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct StartupConfigBundle {
+    pub config: OrbitConfig,
+    pub migration_marker: Option<orbit_core::migration::MigrationMarker>,
+}
+
+fn resolve_migration_marker(
+    outcome: orbit_core::migration::MigrationOutcome,
+    config_dir: &std::path::Path,
+) -> Option<orbit_core::migration::MigrationMarker> {
+    match outcome {
+        orbit_core::migration::MigrationOutcome::Completed(marker) => Some(marker),
+        orbit_core::migration::MigrationOutcome::AlreadyMigrated { .. } => {
+            orbit_core::migration::read_migration_marker(config_dir)
+        }
+        orbit_core::migration::MigrationOutcome::SkippedNoConfigDir => None,
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn initialize_startup_config_with_paths(
     paths: &orbit_core::migration::MigrationPaths,
-) -> OrbitConfig {
+) -> StartupConfigBundle {
     let outcome = orbit_core::migration::run_native_storage_migration_with_paths(paths);
     log_migration_outcome(&outcome);
-    OrbitConfig::load_from_dir(&paths.config_dir)
+    let migration_marker = resolve_migration_marker(outcome, &paths.config_dir);
+    StartupConfigBundle {
+        config: OrbitConfig::load_from_dir(&paths.config_dir),
+        migration_marker,
+    }
 }
 
-pub(crate) fn load_startup_config() -> OrbitConfig {
+pub(crate) fn load_startup_config_from_dir(config_dir: &std::path::Path) -> StartupConfigBundle {
+    let outcome = orbit_core::migration::run_native_storage_migration_in_dir(config_dir);
+    log_migration_outcome(&outcome);
+    let migration_marker = resolve_migration_marker(outcome, config_dir);
+    StartupConfigBundle {
+        config: OrbitConfig::load_from_dir(config_dir),
+        migration_marker,
+    }
+}
+
+pub(crate) fn load_startup_config() -> StartupConfigBundle {
     let Some(config_dir) = OrbitConfig::config_dir() else {
         log_migration_outcome(&orbit_core::migration::MigrationOutcome::SkippedNoConfigDir);
-        return OrbitConfig::default();
+        return StartupConfigBundle {
+            config: OrbitConfig::default(),
+            migration_marker: None,
+        };
     };
-    let outcome = orbit_core::migration::run_native_storage_migration_in_dir(&config_dir);
-    log_migration_outcome(&outcome);
-    OrbitConfig::load_from_dir(&config_dir)
+    load_startup_config_from_dir(&config_dir)
 }

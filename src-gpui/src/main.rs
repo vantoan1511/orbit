@@ -28,7 +28,10 @@ fn main() -> std::process::ExitCode {
         orbit_core::updater::cleanup_stale_update_artifacts(&current_exe);
     }
     let mut startup_timer = StartupTimer::start();
-    let config = load_startup_config();
+    let StartupConfigBundle {
+        config,
+        migration_marker,
+    } = load_startup_config();
     startup_timer.mark(StartupPhase::LoadStartupConfig);
 
     if let Err(err) = orbit_core::logger::init_logger(config.max_log_files()) {
@@ -81,6 +84,7 @@ fn main() -> std::process::ExitCode {
             options.focus = show_initially;
 
             let config_for_window = config.clone();
+            let migration_marker_for_window = migration_marker.clone();
             let close_flag_for_window = std::sync::Arc::clone(&close_to_tray_flag);
             let force_quit_for_window = std::sync::Arc::clone(&force_quit_flag);
             let autostart_for_window = initial_autostart_status.clone();
@@ -115,6 +119,10 @@ fn main() -> std::process::ExitCode {
                         force_quit_for_window,
                         tray_available,
                         autostart_for_window,
+                    );
+                    shell.configure_migration_welcome(
+                        migration_marker_for_window,
+                        &config_for_window,
                     );
                     if let Some(timer) = shell.startup_timer.as_mut() {
                         timer.mark(StartupPhase::OrbitShellNew);

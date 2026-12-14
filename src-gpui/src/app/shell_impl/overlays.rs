@@ -523,33 +523,46 @@ impl OrbitShell {
 
         let body = match &self.state.connection_state {
             ClusterConnectionState::Disconnected => {
-                let select_entity = cx.entity().clone();
-                let on_select =
-                    std::rc::Rc::new(move |cid: String, _window: &mut Window, cx: &mut App| {
-                        select_entity.update(cx, |shell, cx| {
-                            shell.select_cluster(&cid, cx);
+                let render_clusters_welcome = || {
+                    let select_entity = cx.entity().clone();
+                    let on_select =
+                        std::rc::Rc::new(move |cid: String, _window: &mut Window, cx: &mut App| {
+                            select_entity.update(cx, |shell, cx| {
+                                shell.select_cluster(&cid, cx);
+                            });
                         });
-                    });
-                let refresh_entity = cx.entity().clone();
-                let on_refresh = move |_window: &mut Window, cx: &mut App| {
-                    refresh_entity.update(cx, |shell, cx| {
-                        shell.refresh_workspace(cx);
-                    });
+                    let refresh_entity = cx.entity().clone();
+                    let on_refresh = move |_window: &mut Window, cx: &mut App| {
+                        refresh_entity.update(cx, |shell, cx| {
+                            shell.refresh_workspace(cx);
+                        });
+                    };
+                    let add_entity = cx.entity().clone();
+                    let on_add_cluster = move |window: &mut Window, cx: &mut App| {
+                        add_entity.update(cx, |shell, cx| {
+                            shell.open_add_cluster_modal(window, cx);
+                        });
+                    };
+                    views::welcome::render_welcome_view(
+                        &self.state.clusters,
+                        self.state.kubeconfig_error.as_deref(),
+                        &theme,
+                        on_select,
+                        on_refresh,
+                        on_add_cluster,
+                    )
                 };
-                let add_entity = cx.entity().clone();
-                let on_add_cluster = move |window: &mut Window, cx: &mut App| {
-                    add_entity.update(cx, |shell, cx| {
-                        shell.open_add_cluster_modal(window, cx);
-                    });
-                };
-                views::welcome::render_welcome_view(
-                    &self.state.clusters,
-                    self.state.kubeconfig_error.as_deref(),
-                    &theme,
-                    on_select,
-                    on_refresh,
-                    on_add_cluster,
-                )
+
+                if !self.tabs.open_tabs().is_empty() {
+                    self.sync_active_cluster_dock(
+                        crate::state::DISCONNECTED_WORKSPACE_CLUSTER_ID,
+                        window,
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    render_clusters_welcome()
+                }
             }
             ClusterConnectionState::Connecting {
                 cluster_id,
@@ -644,7 +657,13 @@ impl OrbitShell {
                 .flex()
                 .flex_col()
                 .gap_4()
-                .child(self.render_workspace_view_header(&theme, cx))
+                .when(
+                    !matches!(
+                        self.state.connection_state,
+                        ClusterConnectionState::Disconnected
+                    ),
+                    |el| el.child(self.render_workspace_view_header(&theme, cx)),
+                )
                 .child(body)
         };
 

@@ -174,3 +174,72 @@ fn app_update_apply_failed_event_maps_to_notification() {
     assert!(msg.contains("spawn failed"));
     assert!(msg.contains("restart Orbit manually"));
 }
+
+fn sample_migration_marker(legacy_store_found: bool) -> orbit_core::migration::MigrationMarker {
+    orbit_core::migration::MigrationMarker {
+        schema_version: orbit_core::migration::CURRENT_MIGRATION_SCHEMA_VERSION,
+        migrated_at: "2026-01-01T00:00:00Z".to_string(),
+        legacy_store_found,
+        migrated_keys: if legacy_store_found {
+            vec!["themeMode".to_string(), "accentColor".to_string()]
+        } else {
+            Vec::new()
+        },
+        reconciled_kubeconfigs: 0,
+        warnings: Vec::new(),
+    }
+}
+
+#[test]
+fn test_migration_welcome_state_hidden_for_fresh_install_and_already_dismissed() {
+    let config = orbit_core::config::OrbitConfig::default();
+    let fresh = MigrationWelcomeState::from_startup(Some(sample_migration_marker(false)), &config);
+    assert!(!fresh.is_open());
+    assert!(!fresh.is_dismissed());
+
+    let missing = MigrationWelcomeState::from_startup(None, &config);
+    assert!(!missing.is_open());
+
+    let mut dismissed_cfg = orbit_core::config::OrbitConfig::default();
+    dismissed_cfg
+        .set_banner_dismissed(NATIVE_MIGRATION_WELCOME_ID)
+        .expect("dismiss banner");
+    let already_dismissed =
+        MigrationWelcomeState::from_startup(Some(sample_migration_marker(true)), &dismissed_cfg);
+    assert!(!already_dismissed.is_open());
+    assert!(already_dismissed.is_dismissed());
+}
+
+#[test]
+fn test_migration_welcome_state_opens_for_upgraded_user_and_dismisses_idempotently() {
+    let config = orbit_core::config::OrbitConfig::default();
+    let mut state =
+        MigrationWelcomeState::from_startup(Some(sample_migration_marker(true)), &config);
+    assert!(state.is_open());
+    assert!(!state.is_dismissed());
+
+    assert_eq!(
+        state.dismiss(),
+        Some(NATIVE_MIGRATION_WELCOME_ID.to_string())
+    );
+    assert!(!state.is_open());
+    assert!(state.is_dismissed());
+    assert_eq!(state.dismiss(), None);
+}
+
+#[test]
+fn test_workspace_tab_migration_welcome_is_ephemeral_and_reported_on_close() {
+    let tab = crate::navigation::WorkspaceTab::MigrationWelcome;
+    assert!(tab.is_ephemeral());
+    assert!(!tab.supports_namespace_filter());
+    assert_eq!(tab.tab_id(), "migration-welcome");
+    assert_eq!(tab.label(), "What's New in 1.0.0");
+
+    let mut tabs = crate::state::WorkspaceTabsState::new();
+    tabs.activate_cluster("prod");
+    tabs.open_tab(tab.clone());
+    assert!(tabs.open_tabs().contains(&tab));
+
+    let closed = tabs.close_tab(tab);
+    assert!(closed.migration_welcome);
+}

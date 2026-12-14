@@ -36,6 +36,18 @@ pub struct MigrationMarker {
     pub warnings: Vec<String>,
 }
 
+impl MigrationMarker {
+    /// Returns `true` when this marker reflects an upgrade from legacy storage
+    /// (legacy Tauri store found, keys migrated, kubeconfigs reconciled, or warnings recorded).
+    /// Fresh 1.0.0 installs write an empty marker and return `false`.
+    pub fn has_legacy_migration_activity(&self) -> bool {
+        self.legacy_store_found
+            || !self.migrated_keys.is_empty()
+            || self.reconciled_kubeconfigs > 0
+            || !self.warnings.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MigrationOutcome {
     AlreadyMigrated { schema_version: u32 },
@@ -132,6 +144,14 @@ fn read_migration_schema_version(marker_path: &Path) -> Option<u32> {
     serde_json::from_str::<MarkerSchemaVersion>(&content)
         .ok()
         .map(|marker| marker.schema_version)
+}
+
+/// Reads and deserializes `~/.orbit/migration.json` if present and valid.
+/// Returns `None` if missing, unreadable, or malformed (never panics).
+pub fn read_migration_marker(config_dir: &Path) -> Option<MigrationMarker> {
+    let marker_path = config_dir.join(MIGRATION_MARKER_FILENAME);
+    let content = fs::read_to_string(&marker_path).ok()?;
+    serde_json::from_str::<MigrationMarker>(&content).ok()
 }
 
 /// Loads native `config.json` strictly: returns `Err` if the file exists but cannot be read/parsed
