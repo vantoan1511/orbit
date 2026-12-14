@@ -103,6 +103,7 @@ struct KitDataTableSync {
     kit_columns: Vec<KitColumn>,
     row_count: usize,
     row_offset: usize,
+    data_revision: u64,
     row_key: RowKeyFn,
     render_cell: RenderCellFn,
     selected_row_key: Option<String>,
@@ -156,30 +157,32 @@ impl RenderOnce for KitDataTableSync {
             });
 
             let delegate = table.delegate_mut();
-            let state_changed = delegate.row_count != self.row_count
+            let selection_inputs_changed = delegate.row_count != self.row_count
                 || delegate.row_offset != self.row_offset
-                || delegate.selected_row_key != self.selected_row_key
+                || delegate.data_revision != self.data_revision
                 || delegate.sort != self.sort
+                || delegate.checked_row_keys != self.checked_row_keys;
+            let state_changed = selection_inputs_changed
+                || delegate.selected_row_key != self.selected_row_key
                 || delegate.selection_enabled != self.selection_enabled
-                || delegate.checked_row_keys != self.checked_row_keys
                 || delegate.pending_rows != self.pending_rows;
-            delegate.sync_from(
-                self.columns,
-                self.row_count,
-                self.row_offset,
-                self.row_key,
-                self.render_cell,
-                self.selected_row_key,
-                self.sort,
-                self.kit_columns,
-                self.theme,
-            );
-            delegate.sync_selection(
-                self.selection_enabled,
-                self.checked_row_keys,
-                self.on_toggle_row_select,
-                self.on_toggle_select_all,
-            );
+            delegate.kit_columns = self.kit_columns;
+            delegate.columns = self.columns;
+            delegate.row_count = self.row_count;
+            delegate.row_offset = self.row_offset;
+            delegate.data_revision = self.data_revision;
+            delegate.row_key = self.row_key;
+            delegate.render_cell = self.render_cell;
+            delegate.selected_row_key = self.selected_row_key;
+            delegate.sort = self.sort;
+            delegate.theme = self.theme;
+            delegate.selection_enabled = self.selection_enabled;
+            delegate.checked_row_keys = self.checked_row_keys;
+            delegate.on_toggle_row_select = self.on_toggle_row_select;
+            delegate.on_toggle_select_all = self.on_toggle_select_all;
+            if selection_inputs_changed {
+                delegate.recompute_header_selection_state();
+            }
             delegate.pending_rows = self.pending_rows;
             delegate.on_sort = bridged_sort;
             delegate.on_row_click = self.on_row_click;
@@ -230,9 +233,6 @@ where
     } else {
         None
     };
-    let visible_cols = state.resolved_visible_columns(columns);
-    let fallback_cols = state.resolved_fallback_columns(columns);
-
     let page_slice = if state.pagination.enabled {
         Some(paginate_rows_range(
             row_count,
@@ -261,23 +261,32 @@ where
             body_mode,
             TableBodyMode::Rows | TableBodyMode::RefreshingRows
         );
+    let fallback_cols = if uses_kit_table {
+        Vec::new()
+    } else {
+        state.resolved_fallback_columns(columns)
+    };
     let row_key_fn: RowKeyFn = Rc::new(callbacks.row_key);
     let header = if uses_kit_table {
         None
     } else {
         let (header_sel_state, header_sel_disabled) = if state.selection_enabled && render_count > 0
         {
-            let mut selected_visible = 0usize;
-            for local_ix in 0..render_count {
-                let key = (row_key_fn)(row_offset + local_ix);
-                if state.checked_row_keys.contains(&key) {
-                    selected_visible += 1;
+            if state.checked_row_keys.is_empty() {
+                (SelectionHeaderState::Unchecked, false)
+            } else {
+                let mut selected_visible = 0usize;
+                for local_ix in 0..render_count {
+                    let key = (row_key_fn)(row_offset + local_ix);
+                    if state.checked_row_keys.contains(&key) {
+                        selected_visible += 1;
+                    }
                 }
+                (
+                    resolve_selection_header_state(render_count, selected_visible),
+                    false,
+                )
             }
-            (
-                resolve_selection_header_state(render_count, selected_visible),
-                false,
-            )
         } else {
             (SelectionHeaderState::Unchecked, true)
         };
@@ -309,6 +318,7 @@ where
         ),
         TableBodyMode::Rows | TableBodyMode::RefreshingRows => {
             if let Some(kit_table) = state.kit_table.clone() {
+                let visible_cols = state.resolved_visible_columns(columns);
                 let kit_columns = build_kit_columns(&visible_cols, state);
                 KitDataTableSync {
                     entity: kit_table,
@@ -316,6 +326,7 @@ where
                     kit_columns,
                     row_count: render_count,
                     row_offset,
+                    data_revision: state.data_revision,
                     row_key: row_key_fn,
                     render_cell: Rc::new(callbacks.render_cell),
                     selected_row_key: state.selected_row_key.clone(),
@@ -371,7 +382,11 @@ where
                         for local_idx in range {
                             let row_idx = row_offset + local_idx;
                             let key = (row_key_fn)(row_idx);
-                            let pending_action = pending_rows.get(&key).copied();
+                            let pending_action = if pending_rows.is_empty() {
+                                None
+                            } else {
+                                pending_rows.get(&key).copied()
+                            };
                             let dims_row = pending_action.is_some_and(|kind| kind.dims_row());
                             let is_selected = selected_key.as_deref() == Some(key.as_str());
                             let key_shared = SharedString::from(key);
@@ -435,7 +450,8 @@ where
                             }
 
                             if selection_enabled {
-                                let is_checked = checked_row_keys.contains(key_shared.as_ref());
+                                let is_checked = !checked_row_keys.is_empty()
+                                    && checked_row_keys.contains(key_shared.as_ref());
                                 let mut props = CheckboxProps::new(ElementId::NamedInteger(
                                     row_select_cb_prefix.clone(),
                                     row_idx as u64,

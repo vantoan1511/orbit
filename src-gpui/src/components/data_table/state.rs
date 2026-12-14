@@ -121,6 +121,7 @@ pub struct DataTableState {
     pub hidden_columns: HashSet<String>,
     pub config_popover_open: bool,
     pub column_widths: HashMap<String, f32>,
+    pub data_revision: u64,
     pub kit_table: Option<Entity<TableState<OrbitTableDelegate>>>,
 }
 
@@ -147,6 +148,7 @@ impl DataTableState {
             hidden_columns: HashSet::new(),
             config_popover_open: false,
             column_widths: HashMap::new(),
+            data_revision: 0,
             kit_table: None,
         }
     }

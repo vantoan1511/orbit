@@ -64,8 +64,10 @@ impl PortForwardKindFilter {
 pub struct PortForwardsState {
     pub cluster_id: Option<String>,
     pub generation: u64,
+    pub data_revision: u64,
     pub status: PortForwardsLoadStatus,
     pub port_forwards: Vec<PersistedPortForward>,
+    pub row_cache: FilteredRowsCache<PersistedPortForward>,
     pub stopping_ids: HashSet<String>,
     pub selected_ids: HashSet<String>,
     pub kind_filter: PortForwardKindFilter,
@@ -95,6 +97,8 @@ impl PortForwardsState {
         self.error_message = None;
         if switching_cluster {
             self.port_forwards.clear();
+            self.row_cache.clear();
+            self.data_revision = self.data_revision.wrapping_add(1);
             self.stopping_ids.clear();
             self.selected_ids.clear();
             self.kind_filter = PortForwardKindFilter::All;
@@ -134,6 +138,8 @@ impl PortForwardsState {
         self.cluster_id = Some(cluster_id.to_string());
         self.status = PortForwardsLoadStatus::Idle;
         self.port_forwards.clear();
+        self.row_cache.clear();
+        self.data_revision = self.data_revision.wrapping_add(1);
         self.stopping_ids.clear();
         self.selected_ids.clear();
         self.kind_filter = PortForwardKindFilter::All;
@@ -154,6 +160,8 @@ impl PortForwardsState {
         self.cluster_id = None;
         self.status = PortForwardsLoadStatus::Idle;
         self.port_forwards.clear();
+        self.row_cache.clear();
+        self.data_revision = self.data_revision.wrapping_add(1);
         self.stopping_ids.clear();
         self.selected_ids.clear();
         self.kind_filter = PortForwardKindFilter::All;
@@ -188,6 +196,8 @@ impl PortForwardsState {
                 self.pending_load_cleared = false;
             }
             self.port_forwards = port_forwards;
+            self.row_cache.clear();
+            self.data_revision = self.data_revision.wrapping_add(1);
             let active_ids: HashSet<&str> =
                 self.port_forwards.iter().map(|pf| pf.id.as_str()).collect();
             self.stopping_ids
@@ -214,6 +224,8 @@ impl PortForwardsState {
         self.stopping_ids.remove(&port_forward.id);
         self.port_forwards.retain(|pf| pf.id != port_forward.id);
         self.port_forwards.push(port_forward);
+        self.row_cache.clear();
+        self.data_revision = self.data_revision.wrapping_add(1);
         self.status = PortForwardsLoadStatus::Loaded;
         self.error_message = None;
         self.table.loading = false;
@@ -231,6 +243,8 @@ impl PortForwardsState {
         self.stopping_ids.remove(id);
         self.selected_ids.remove(id);
         self.port_forwards.retain(|pf| pf.id != id);
+        self.row_cache.clear();
+        self.data_revision = self.data_revision.wrapping_add(1);
         if self.table.selected_row_key.as_deref() == Some(id) {
             self.table.selected_row_key = None;
         }
@@ -248,6 +262,8 @@ impl PortForwardsState {
         self.stopping_ids.clear();
         self.selected_ids.clear();
         self.port_forwards.clear();
+        self.row_cache.clear();
+        self.data_revision = self.data_revision.wrapping_add(1);
         self.table.selected_row_key = None;
         self.status = PortForwardsLoadStatus::Loaded;
         self.error_message = None;

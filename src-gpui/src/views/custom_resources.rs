@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::rc::Rc;
 
 use gpui::component::{
     Sizable as _,
@@ -238,6 +239,38 @@ pub struct DynamicResourcesViewCallbacks {
     pub on_sort: crate::views::crds::CrdSortCallback,
 }
 
+pub fn cached_filtered_dynamic_resources(
+    spec: &DynamicResourceSpec,
+    state: &DynamicResourcesState,
+    namespaces: &NamespaceFilterState,
+) -> Rc<Vec<DynamicResourceItem>> {
+    let ns_rev = namespaces
+        .view_filter(crate::navigation::WorkspaceView::CustomResourceDefinitions)
+        .selection_revision;
+    let scope_tag = match spec.scope {
+        CrdScope::Namespaced => 1u64,
+        CrdScope::Cluster => 2u64,
+    };
+    state.row_cache.get_or_compute_for_table(
+        state.data_revision,
+        ns_rev,
+        &state.table,
+        scope_tag,
+        || {
+            filter_and_sort_dynamic_resources(
+                &state.items,
+                spec.scope,
+                namespaces,
+                &state.table.filters.search_query,
+                state.table.sort.as_ref(),
+            )
+            .into_iter()
+            .cloned()
+            .collect()
+        },
+    )
+}
+
 pub fn render_dynamic_resources_view(
     spec: &DynamicResourceSpec,
     crd: Option<&CrdInfo>,
@@ -247,16 +280,7 @@ pub fn render_dynamic_resources_view(
     theme: &OrbitTheme,
     callbacks: DynamicResourcesViewCallbacks,
 ) -> AnyElement {
-    let filtered: Vec<DynamicResourceItem> = filter_and_sort_dynamic_resources(
-        &state.items,
-        spec.scope,
-        namespaces,
-        &state.table.filters.search_query,
-        state.table.sort.as_ref(),
-    )
-    .into_iter()
-    .cloned()
-    .collect();
+    let filtered = cached_filtered_dynamic_resources(spec, state, namespaces);
     let total_count = state.items.len();
     let visible_count = filtered.len();
     let count_label = if visible_count == total_count {
@@ -326,6 +350,7 @@ pub fn render_dynamic_resources_view(
         DynamicResourcesPresentationMode::Table => {
             let columns = dynamic_resource_columns(crd, spec.scope);
             let mut table_state = state.table.clone();
+            table_state.data_revision = state.data_revision;
             table_state.loading = is_loading && state.items.is_empty();
             table_state.refreshing = is_loading && !state.items.is_empty();
             table_state.empty_message = SharedString::from(if state.items.is_empty() {

@@ -202,3 +202,202 @@ fn test_frame_profiler_records_real_shell_renders(cx: &mut TestAppContext) {
         "snapshot should report valid timing metrics"
     );
 }
+
+#[test]
+fn test_datatable_1500_pods_and_events_scroll_cache_hit_within_frame_budget() {
+    use std::rc::Rc;
+    use std::time::Instant;
+
+    use gpui::{IntoElement as _, div, px};
+    use orbit_core::kubernetes::models::{EventInfo, PodInfo};
+
+    use crate::components::data_table::{
+        DataTableState, OrbitTableDelegate, SelectionHeaderState, TableColumn,
+    };
+    use crate::state::{EventsState, NamespaceFilterState, PodsState};
+    use crate::views::events::cached_formatted_event_rows;
+    use crate::views::pods::cached_formatted_pod_rows;
+
+    const ROW_COUNT: usize = 1_500;
+    const FRAMES: usize = 60;
+    const WINDOW_ROWS: usize = 30;
+
+    let mut pods_state = PodsState::new();
+    let _ = pods_state.begin_load_for_cluster("ctx-perf");
+    let pods_gen = pods_state.generation;
+    let pods: Vec<PodInfo> = (0..ROW_COUNT)
+        .map(|i| PodInfo {
+            name: format!("pod-{i:04}"),
+            namespace: "default".to_string(),
+            status: "Running".to_string(),
+            age: "12m".to_string(),
+            cpu: Some("100m".to_string()),
+            memory: Some("128Mi".to_string()),
+            cpu_cores: Some(0.1),
+            memory_bytes: Some(134_217_728.0),
+            cpu_pct: None,
+            memory_pct: None,
+            node: Some("node-1".to_string()),
+            restarts: (i % 4) as i32,
+            images: vec!["nginx:latest".to_string()],
+            labels: Default::default(),
+            annotations: Default::default(),
+            ip: Some("10.0.0.2".to_string()),
+            node_ip: Some("192.168.1.2".to_string()),
+            controlled_by: None,
+            qos_class: Some("Burstable".to_string()),
+            containers: vec![],
+        })
+        .collect();
+    assert!(pods_state.apply_loaded("ctx-perf", pods_gen, pods));
+
+    let mut events_state = EventsState::new();
+    let _ = events_state.begin_load_for_cluster("ctx-perf");
+    let events_gen = events_state.generation;
+    let events: Vec<EventInfo> = (0..ROW_COUNT)
+        .map(|i| EventInfo {
+            uid: format!("uid-{i:04}"),
+            name: String::new(),
+            time: "2m".to_string(),
+            r#type: if i % 5 == 0 { "Warning" } else { "Normal" }.to_string(),
+            reason: format!("Reason{i}"),
+            object_name: format!("api-pod-{i}"),
+            object_kind: "Pod".to_string(),
+            message: "Scheduled pod cleanly".to_string(),
+            namespace: "default".to_string(),
+            source: "kubelet".to_string(),
+            first_seen: "Nov 15, 2026, 07:00 PM".to_string(),
+            last_seen: "Nov 15, 2026, 07:05 PM".to_string(),
+            count: 1,
+            labels: Default::default(),
+            annotations: Default::default(),
+        })
+        .collect();
+    assert!(events_state.apply_loaded("ctx-perf", events_gen, events));
+
+    let ns = NamespaceFilterState::default();
+    let initial_pods = cached_formatted_pod_rows(&pods_state, &ns);
+    let initial_events = cached_formatted_event_rows(&events_state, &ns);
+    assert_eq!(initial_pods.len(), ROW_COUNT);
+    assert_eq!(initial_events.len(), ROW_COUNT);
+
+    let table_state = DataTableState::new();
+    let cols = vec![TableColumn::new("name", "Name").fixed_width(px(180.0))];
+    let theme = OrbitTheme::resolve(
+        crate::theme::ThemeMode::Dark,
+        crate::theme::UiStyle::Flat,
+        crate::theme::AccentColor::Blue,
+        crate::theme::SemanticColorsPreference::default(),
+        gpui::WindowAppearance::Dark,
+    );
+    let key_rows = Rc::clone(&initial_pods);
+    let delegate = OrbitTableDelegate::new(
+        cols,
+        ROW_COUNT,
+        0,
+        Rc::new(move |i| key_rows[i].row_key.to_string()),
+        Rc::new(|_, _, _| div().into_any_element()),
+        &table_state,
+        theme,
+    );
+
+    let start = Instant::now();
+    let mut touched_bytes = 0usize;
+    for frame in 0..FRAMES {
+        let pod_rows = cached_formatted_pod_rows(&pods_state, &ns);
+        let event_rows = cached_formatted_event_rows(&events_state, &ns);
+        assert_eq!(
+            delegate.header_selection_state(),
+            SelectionHeaderState::Unchecked
+        );
+
+        let offset = (frame * 20) % (ROW_COUNT - WINDOW_ROWS);
+        for row_ix in offset..(offset + WINDOW_ROWS) {
+            assert_eq!(delegate.pending_action_at(row_ix), None);
+            let p = &pod_rows[row_ix];
+            let e = &event_rows[row_ix];
+            touched_bytes += p.name.len() + p.status.len() + e.reason.len() + e.object_label.len();
+        }
+    }
+    let avg_ms = start.elapsed().as_secs_f64() * 1000.0 / FRAMES as f64;
+    assert!(touched_bytes > 0);
+    assert_eq!(
+        pods_state.formatted_row_cache.recompute_count(),
+        1,
+        "unchanged 1,500-pod snapshot must not recompute during 60 scroll frames"
+    );
+    assert_eq!(
+        events_state.formatted_row_cache.recompute_count(),
+        1,
+        "unchanged 1,500-event snapshot must not recompute during 60 scroll frames"
+    );
+    assert!(
+        avg_ms < FRAME_BUDGET_MS,
+        "DataTable 1,500-row scroll average ({avg_ms:.3}ms) exceeded {FRAME_BUDGET_MS:.2}ms budget"
+    );
+}
+
+#[test]
+fn test_log_viewer_10k_wrapped_lines_scroll_and_eviction_within_frame_budget() {
+    use std::time::Instant;
+
+    use crate::navigation::LogsTabTarget;
+    use crate::views::logs::{DEFAULT_LOG_WRAP_CHARS, LOG_BUFFER_CAP, LogViewerState};
+
+    const EVICT_BATCH: usize = 500;
+    const FRAMES: usize = 60;
+    const WINDOW_ROWS: usize = 40;
+
+    let mut state = LogViewerState::new(
+        LogsTabTarget {
+            kind: "Deployment".to_string(),
+            namespace: "default".to_string(),
+            name: "api".to_string(),
+        },
+        1,
+    );
+    let long_prefix = "payload ".repeat(DEFAULT_LOG_WRAP_CHARS / 8 + 4);
+    let initial_lines: Vec<String> = (0..LOG_BUFFER_CAP)
+        .map(|i| {
+            if i % 5 == 0 {
+                format!("{long_prefix} line-{i}")
+            } else {
+                format!("INFO request handled id={i}")
+            }
+        })
+        .collect();
+    state.push_lines("api-7d9f8c-x4k2p", "app", initial_lines);
+
+    // Measure streaming eviction batch of 500 lines at the 10k ring-buffer cap
+    let eviction_lines: Vec<String> = (0..EVICT_BATCH)
+        .map(|i| format!("{long_prefix} stream-{i}"))
+        .collect();
+    let evict_start = Instant::now();
+    state.push_lines("api-7d9f8c-x4k2p", "app", eviction_lines);
+    let evict_ms = evict_start.elapsed().as_secs_f64() * 1000.0;
+
+    assert_eq!(state.entries.len(), LOG_BUFFER_CAP);
+    assert_eq!(state.base_visible_seq, EVICT_BATCH as u64);
+    let total_visual = state.visual_row_count();
+    assert!(total_visual >= LOG_BUFFER_CAP);
+
+    let scroll_start = Instant::now();
+    let mut touched_bytes = 0usize;
+    for frame in 0..FRAMES {
+        let offset = (frame * 150) % (total_visual - WINDOW_ROWS);
+        for row_idx in offset..(offset + WINDOW_ROWS) {
+            let vrow = state.visual_rows.get(row_idx).expect("visual row in range");
+            let entry_idx = (vrow.entry_seq - state.base_seq) as usize;
+            let entry = state.entries.get(entry_idx).expect("entry in range");
+            let text = vrow.text.clone();
+            let _visible_idx = vrow.visible_idx(state.base_visible_seq);
+            touched_bytes += text.len() + entry.pod_shorthand.len();
+        }
+    }
+    let avg_scroll_ms = scroll_start.elapsed().as_secs_f64() * 1000.0 / FRAMES as f64;
+    assert!(touched_bytes > 0);
+    assert!(
+        avg_scroll_ms < FRAME_BUDGET_MS,
+        "Log viewer 10k-line scroll average ({avg_scroll_ms:.3}ms) exceeded {FRAME_BUDGET_MS:.2}ms budget (eviction batch: {evict_ms:.2}ms)"
+    );
+}

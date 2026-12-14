@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use gpui::component::{Sizable as _, Size, clipboard::Clipboard, input::InputState};
@@ -173,6 +174,37 @@ pub struct PortForwardViewCallbacks {
     pub on_refresh: PortForwardActionCallback,
 }
 
+pub fn cached_filtered_port_forwards(
+    state: &PortForwardsState,
+    namespaces: &NamespaceFilterState,
+) -> Rc<Vec<PersistedPortForward>> {
+    let ns_rev = namespaces
+        .view_filter(crate::navigation::WorkspaceView::PortForward)
+        .selection_revision;
+    let mut hasher = DefaultHasher::new();
+    (state.kind_filter as u8).hash(&mut hasher);
+    state.search_query.hash(&mut hasher);
+    let aux_tag = hasher.finish();
+    state.row_cache.get_or_compute_for_table(
+        state.data_revision,
+        ns_rev,
+        &state.table,
+        aux_tag,
+        || {
+            filter_and_sort_port_forwards(
+                &state.port_forwards,
+                namespaces,
+                state.kind_filter,
+                &state.search_query,
+                state.table.sort.as_ref(),
+            )
+            .into_iter()
+            .cloned()
+            .collect()
+        },
+    )
+}
+
 pub fn render_port_forward_view(
     state: &PortForwardsState,
     namespaces: &NamespaceFilterState,
@@ -181,15 +213,7 @@ pub fn render_port_forward_view(
     callbacks: PortForwardViewCallbacks,
 ) -> AnyElement {
     let columns = port_forward_columns();
-    let filtered_refs = filter_and_sort_port_forwards(
-        &state.port_forwards,
-        namespaces,
-        state.kind_filter,
-        &state.search_query,
-        state.table.sort.as_ref(),
-    );
-    let filtered_rows: Rc<Vec<PersistedPortForward>> =
-        Rc::new(filtered_refs.into_iter().cloned().collect());
+    let filtered_rows = cached_filtered_port_forwards(state, namespaces);
     let visible_ids: Vec<String> = filtered_rows.iter().map(|pf| pf.id.clone()).collect();
     let total_count = state.port_forwards.len();
     let visible_count = filtered_rows.len();
@@ -233,6 +257,7 @@ pub fn render_port_forward_view(
     });
 
     let mut table_state = state.table.clone();
+    table_state.data_revision = state.data_revision;
     table_state.selection_enabled = true;
     table_state.checked_row_keys = state.selected_ids.clone();
     table_state.loading = is_loading && state.port_forwards.is_empty();

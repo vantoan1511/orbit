@@ -206,21 +206,118 @@ fn display_last_seen(ev: &EventInfo) -> String {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormattedEventRow {
+    pub row_key: SharedString,
+    pub event_type: SharedString,
+    pub reason: SharedString,
+    pub object_kind: SharedString,
+    pub object_label: SharedString,
+    pub namespace: SharedString,
+    pub has_namespace: bool,
+    pub message: SharedString,
+    pub has_message: bool,
+    pub count: SharedString,
+    pub last_seen: SharedString,
+}
+
+impl FormattedEventRow {
+    pub fn from_event(ev: &EventInfo) -> Self {
+        let row_key = if !ev.uid.is_empty() {
+            SharedString::from(ev.uid.clone())
+        } else {
+            SharedString::from(format!("{}/{}/{}", ev.namespace, ev.reason, ev.object_name))
+        };
+        let reason = if ev.reason.is_empty() {
+            SharedString::new_static("-")
+        } else {
+            SharedString::from(ev.reason.clone())
+        };
+        let has_namespace = !ev.namespace.is_empty();
+        let namespace = if has_namespace {
+            SharedString::from(ev.namespace.clone())
+        } else {
+            SharedString::new_static("-")
+        };
+        let has_message = !ev.message.is_empty();
+        let message = if has_message {
+            SharedString::from(ev.message.clone())
+        } else {
+            SharedString::new_static("-")
+        };
+
+        Self {
+            row_key,
+            event_type: SharedString::from(ev.r#type.clone()),
+            reason,
+            object_kind: SharedString::from(ev.object_kind.clone()),
+            object_label: SharedString::from(format_involved_object(
+                &ev.object_kind,
+                &ev.object_name,
+            )),
+            namespace,
+            has_namespace,
+            message,
+            has_message,
+            count: SharedString::from(ev.count.to_string()),
+            last_seen: SharedString::from(display_last_seen(ev)),
+        }
+    }
+}
+
+pub fn cached_filtered_events(
+    state: &EventsState,
+    namespaces: &NamespaceFilterState,
+) -> Rc<Vec<EventInfo>> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Events);
+    state.row_cache.get_or_compute_for_table(
+        state.data_revision,
+        ns_filter.selection_revision,
+        &state.table,
+        state.type_filter as u64,
+        || {
+            filter_and_sort_events_with_filters(
+                &state.events,
+                namespaces,
+                state.type_filter,
+                &state.table.filters,
+                state.table.sort.as_ref(),
+            )
+            .into_iter()
+            .cloned()
+            .collect()
+        },
+    )
+}
+
+pub fn cached_formatted_event_rows(
+    state: &EventsState,
+    namespaces: &NamespaceFilterState,
+) -> Rc<Vec<FormattedEventRow>> {
+    let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Events);
+    state.formatted_row_cache.get_or_compute_for_table(
+        state.data_revision,
+        ns_filter.selection_revision,
+        &state.table,
+        state.type_filter as u64,
+        || {
+            let filtered = cached_filtered_events(state, namespaces);
+            filtered.iter().map(FormattedEventRow::from_event).collect()
+        },
+    )
+}
+
 fn render_event_cell(
     row_idx: usize,
-    ev: &EventInfo,
+    row: &FormattedEventRow,
     col: &TableColumn,
     theme: &OrbitTheme,
 ) -> AnyElement {
     match col.id.as_ref() {
-        "type" => render_status_badge_from_str(&ev.r#type, StatusBadgeVariant::Inline, theme),
+        "type" => render_status_badge_from_str(&row.event_type, StatusBadgeVariant::Inline, theme),
         "reason" => render_truncated_cell(
-            ElementId::NamedInteger(SharedString::from("ev-reason"), row_idx as u64),
-            if ev.reason.is_empty() {
-                "-".to_string()
-            } else {
-                ev.reason.clone()
-            },
+            ElementId::NamedInteger(SharedString::new_static("ev-reason"), row_idx as u64),
+            row.reason.clone(),
             None,
             theme.text.primary,
             FontWeight::MEDIUM,
@@ -228,12 +325,11 @@ fn render_event_cell(
             theme,
         ),
         "object" => {
-            let meta = resource_kind_meta_from_str(&ev.object_kind, theme);
-            let label = format_involved_object(&ev.object_kind, &ev.object_name);
-            let tip = SharedString::from(label.clone());
+            let meta = resource_kind_meta_from_str(&row.object_kind, theme);
+            let tip = row.object_label.clone();
             div()
                 .id(ElementId::NamedInteger(
-                    SharedString::from("ev-obj"),
+                    SharedString::new_static("ev-obj"),
                     row_idx as u64,
                 ))
                 .flex()
@@ -251,53 +347,41 @@ fn render_event_cell(
                         .font_weight(FontWeight::NORMAL)
                         .text_color(theme.text.primary)
                         .truncate()
-                        .child(label),
+                        .child(row.object_label.clone()),
                 )
                 .into_any_element()
         }
         "namespace" => render_truncated_cell(
-            ElementId::NamedInteger(SharedString::from("ev-ns"), row_idx as u64),
-            if ev.namespace.is_empty() {
-                "-".to_string()
-            } else {
-                ev.namespace.clone()
-            },
+            ElementId::NamedInteger(SharedString::new_static("ev-ns"), row_idx as u64),
+            row.namespace.clone(),
             None,
-            if ev.namespace.is_empty() {
-                theme.text.muted
-            } else {
+            if row.has_namespace {
                 theme.text.secondary
+            } else {
+                theme.text.muted
             },
             FontWeight::NORMAL,
             false,
             theme,
         ),
-        "message" => {
-            let text = if ev.message.is_empty() {
-                "-".to_string()
-            } else {
-                ev.message.clone()
-            };
-            let tip = (!ev.message.is_empty()).then(|| SharedString::from(ev.message.clone()));
-            render_truncated_cell(
-                ElementId::NamedInteger(SharedString::from("ev-msg"), row_idx as u64),
-                text,
-                tip,
-                theme.text.secondary,
-                FontWeight::NORMAL,
-                false,
-                theme,
-            )
-        }
+        "message" => render_truncated_cell(
+            ElementId::NamedInteger(SharedString::new_static("ev-msg"), row_idx as u64),
+            row.message.clone(),
+            row.has_message.then(|| row.message.clone()),
+            theme.text.secondary,
+            FontWeight::NORMAL,
+            false,
+            theme,
+        ),
         "count" => apply_text_step(div(), theme.typography.size_xs)
             .font(table_numeric_font(theme))
             .text_color(theme.text.primary)
-            .child(ev.count.to_string())
+            .child(row.count.clone())
             .into_any_element(),
         "last_seen" => apply_text_step(div(), theme.typography.size_xs)
             .font(theme.typography.mono_font(FontWeight::NORMAL))
             .text_color(theme.text.muted)
-            .child(display_last_seen(ev))
+            .child(row.last_seen.clone())
             .into_any_element(),
         _ => div().into_any_element(),
     }
@@ -425,32 +509,19 @@ pub fn render_events_view(
 ) -> AnyElement {
     let columns = event_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Events);
-    let ns_filtered: Vec<&EventInfo> = state
-        .events
-        .iter()
-        .filter(|ev| ns_filter.matches_resource_namespace(Some(&ev.namespace)))
-        .collect();
-    let total_ns_count = ns_filtered.len();
+    let total_ns_count = if ns_filter.is_all_namespaces() {
+        state.events.len()
+    } else {
+        state
+            .events
+            .iter()
+            .filter(|ev| ns_filter.matches_resource_namespace(Some(&ev.namespace)))
+            .count()
+    };
 
-    let cache_key = crate::state::RowCacheKey::from_table(
-        state.data_revision,
-        ns_filter.selection_revision,
-        &state.table,
-        state.type_filter as u64,
-    );
-    let filtered_rows = state.row_cache.get_or_compute(cache_key, || {
-        filter_and_sort_events_with_filters(
-            &state.events,
-            namespaces,
-            state.type_filter,
-            &state.table.filters,
-            state.table.sort.as_ref(),
-        )
-        .into_iter()
-        .cloned()
-        .collect()
-    });
-    let visible_count = filtered_rows.len();
+    let formatted_rows = cached_formatted_event_rows(state, namespaces);
+    let filtered_rows = cached_filtered_events(state, namespaces);
+    let visible_count = formatted_rows.len();
     let is_loading = state.status == EventsLoadStatus::Loading;
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
     let on_type_filter_rc: super::ValueCallback<EventTypeFilter> = Rc::new(on_type_filter);
@@ -513,12 +584,13 @@ pub fn render_events_view(
         }
         EventsPresentationMode::Table => {
             let mut table_state = state.table.clone();
+            table_state.data_revision = state.data_revision;
             table_state.loading = is_loading && state.events.is_empty();
             table_state.refreshing = is_loading && !state.events.is_empty();
             table_state.empty_message = SharedString::from(events_empty_message(state, namespaces));
 
-            let key_rows = filtered_rows.clone();
-            let cell_rows = filtered_rows.clone();
+            let key_rows = formatted_rows.clone();
+            let cell_rows = formatted_rows.clone();
             let ctx_rows = filtered_rows.clone();
 
             let has_table_filters = table_state.has_active_filters(&[("type", "All")]);
@@ -531,15 +603,16 @@ pub fn render_events_view(
             );
             let callbacks = DataTableCallbacks::new(
                 move |idx| {
-                    let ev = &key_rows[idx];
-                    if !ev.uid.is_empty() {
-                        ev.uid.clone()
-                    } else {
-                        format!("{}/{}/{}", ev.namespace, ev.reason, ev.object_name)
-                    }
+                    key_rows
+                        .get(idx)
+                        .map(|ev| ev.row_key.to_string())
+                        .unwrap_or_default()
                 },
                 move |row_idx, col, theme| {
-                    render_event_cell(row_idx, &cell_rows[row_idx], col, theme)
+                    cell_rows
+                        .get(row_idx)
+                        .map(|ev| render_event_cell(row_idx, ev, col, theme))
+                        .unwrap_or_else(|| div().into_any_element())
                 },
             )
             .on_sort(on_sort)

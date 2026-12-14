@@ -304,9 +304,9 @@ fn test_visual_rows_map_wrapped_subrows_to_logical_visible_index_and_evict_clean
     assert!(state.wrap_lines);
     assert_eq!(state.visible_len(), 2);
     assert!(state.visual_row_count() >= 3);
-    assert_eq!(state.visual_rows[0].visible_idx, 0);
+    assert_eq!(state.visual_rows[0].visible_idx(state.base_visible_seq), 0);
     assert!(!state.visual_rows[0].is_continuation);
-    assert_eq!(state.visual_rows[1].visible_idx, 0);
+    assert_eq!(state.visual_rows[1].visible_idx(state.base_visible_seq), 0);
     assert!(state.visual_rows[1].is_continuation);
     assert_eq!(state.visual_row_for_visible_idx(0), Some(0));
 
@@ -397,4 +397,106 @@ fn test_logs_status_banner_uses_gpui_kit_alert() {
     assert!(src.contains("Alert::error(\"logs-status-banner\""));
     assert!(src.contains("Alert::info(\"logs-status-banner\""));
     assert!(src.contains(".banner().xsmall()"));
+}
+
+#[test]
+fn visual_log_row_pre_caches_wrapped_text_slices() {
+    let mut state = LogViewerState::new(sample_target(), 1);
+    let long_msg = "alpha beta gamma delta ".repeat(10); // > 120 chars -> wraps
+    let short_msg = "short message".to_string();
+    state.push_lines("pod-1", "app", vec![long_msg.clone(), short_msg.clone()]);
+
+    assert!(state.visual_rows.len() >= 3);
+    for vrow in state.visual_rows.iter() {
+        let entry_idx = (vrow.entry_seq - state.base_seq) as usize;
+        let entry = &state.entries[entry_idx];
+        assert_eq!(
+            vrow.text.as_ref(),
+            &entry.message[vrow.byte_range.clone()],
+            "pre-cached VisualLogRow::text must match entry.message[byte_range]"
+        );
+    }
+    let last_vrow = state.visual_rows.back().expect("last visual row");
+    assert_eq!(last_vrow.text.as_ref(), short_msg);
+}
+
+#[test]
+fn log_viewer_ring_buffer_eviction_preserves_visible_idx_and_binary_search_at_10k_lines() {
+    let mut state = LogViewerState::new(sample_target(), 1);
+    let long_prefix = "x".repeat(DEFAULT_LOG_WRAP_CHARS + 20);
+    let total_lines = LOG_BUFFER_CAP + 2_000;
+    let lines: Vec<String> = (0..total_lines)
+        .map(|i| {
+            if i % 4 == 0 {
+                format!("{long_prefix} line-{i}")
+            } else {
+                format!("line-{i}")
+            }
+        })
+        .collect();
+    state.push_lines("pod-1", "app", lines);
+
+    assert_eq!(state.entries.len(), LOG_BUFFER_CAP);
+    assert_eq!(state.base_seq, 2_000);
+    assert_eq!(state.base_visible_seq, 2_000);
+    assert_eq!(state.visual_row_for_visible_idx(0), Some(0));
+
+    let last_vrow_pos = state
+        .visual_row_for_visible_idx(LOG_BUFFER_CAP - 1)
+        .expect("last visible line should resolve via binary search");
+    let last_vrow = &state.visual_rows[last_vrow_pos];
+    assert_eq!(
+        last_vrow.visible_idx(state.base_visible_seq),
+        LOG_BUFFER_CAP - 1
+    );
+    let last_entry_idx = (last_vrow.entry_seq - state.base_seq) as usize;
+    assert_eq!(
+        state.entries[last_entry_idx].message.as_ref(),
+        format!("line-{}", total_lines - 1)
+    );
+
+    // Spot-check first visible row maps to line-2000
+    let first_vrow = &state.visual_rows[0];
+    assert_eq!(first_vrow.visible_idx(state.base_visible_seq), 0);
+    let first_entry_idx = (first_vrow.entry_seq - state.base_seq) as usize;
+    assert!(state.entries[first_entry_idx].message.ends_with("line-2000"));
+}
+
+#[test]
+fn has_multiple_containers_matches_available_containers() {
+    let mut state = LogViewerState::new(sample_target(), 1);
+    assert!(!state.has_multiple_containers());
+
+    state.pods = vec![
+        WorkloadPodTarget {
+            name: "pod-a".to_string(),
+            phase: "Running".to_string(),
+            containers: vec!["app".to_string()],
+            is_available: true,
+            is_terminating: false,
+        },
+        WorkloadPodTarget {
+            name: "pod-b".to_string(),
+            phase: "Running".to_string(),
+            containers: vec!["app".to_string()],
+            is_available: true,
+            is_terminating: false,
+        },
+    ];
+    assert!(!state.has_multiple_containers());
+    assert_eq!(state.available_containers().len(), 1);
+
+    state.pods[1].containers.push("sidecar".to_string());
+    assert!(state.has_multiple_containers());
+    assert_eq!(state.available_containers().len(), 2);
+
+    // Selecting pod-a restricts to 1 container
+    state.selected_pod = Some("pod-a".to_string());
+    assert!(!state.has_multiple_containers());
+    assert_eq!(state.available_containers().len(), 1);
+
+    // Selecting pod-b has 2 containers
+    state.selected_pod = Some("pod-b".to_string());
+    assert!(state.has_multiple_containers());
+    assert_eq!(state.available_containers().len(), 2);
 }

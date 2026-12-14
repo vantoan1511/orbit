@@ -173,19 +173,27 @@ pub fn build_crd_context_menu_entries(
     ]
 }
 
+pub fn cached_filtered_crds(state: &CrdsState) -> Rc<Vec<CrdInfo>> {
+    state
+        .row_cache
+        .get_or_compute_for_table(state.data_revision, 0, &state.table, 0, || {
+            filter_and_sort_crds(
+                &state.crds,
+                &state.table.filters.search_query,
+                state.table.sort.as_ref(),
+            )
+            .into_iter()
+            .cloned()
+            .collect()
+        })
+}
+
 pub fn render_crds_view(
     state: &CrdsState,
     theme: &OrbitTheme,
     callbacks: CrdsViewCallbacks,
 ) -> AnyElement {
-    let filtered: Vec<CrdInfo> = filter_and_sort_crds(
-        &state.crds,
-        &state.table.filters.search_query,
-        state.table.sort.as_ref(),
-    )
-    .into_iter()
-    .cloned()
-    .collect();
+    let filtered = cached_filtered_crds(state);
     let total_count = state.crds.len();
     let visible_count = filtered.len();
     let count_label = if visible_count == total_count {
@@ -252,6 +260,7 @@ pub fn render_crds_view(
         CrdsPresentationMode::Table => {
             let columns = crd_columns();
             let mut table_state = state.table.clone();
+            table_state.data_revision = state.data_revision;
             table_state.loading = is_loading && state.crds.is_empty();
             table_state.refreshing = is_loading && !state.crds.is_empty();
             table_state.empty_message = SharedString::from(crds_empty_message(state));

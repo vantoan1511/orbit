@@ -1298,3 +1298,108 @@ fn test_data_table_pending_rows_lifecycle_and_delegate_sync() {
     state.clear_all_pending_rows();
     assert_eq!(state.pending_row_action("default/api"), None);
 }
+
+#[test]
+fn delegate_header_selection_and_pending_checks_skip_row_key_when_empty() {
+    use std::cell::Cell;
+
+    let state = DataTableState::new();
+    let cols = vec![TableColumn::new("name", "Name").fixed_width(px(160.0))];
+    let theme = OrbitTheme::resolve(
+        crate::theme::ThemeMode::Dark,
+        crate::theme::UiStyle::Flat,
+        crate::theme::AccentColor::Blue,
+        crate::theme::SemanticColorsPreference::default(),
+        gpui::WindowAppearance::Dark,
+    );
+
+    let key_calls = Rc::new(Cell::new(0usize));
+    let key_calls_cb = Rc::clone(&key_calls);
+    let delegate = OrbitTableDelegate::new(
+        cols,
+        1_000,
+        0,
+        Rc::new(move |i| {
+            key_calls_cb.set(key_calls_cb.get() + 1);
+            format!("default/pod-{i}")
+        }),
+        Rc::new(|_, _, _| div().into_any_element()),
+        &state,
+        theme,
+    );
+
+    assert_eq!(delegate.header_selection_state(), SelectionHeaderState::Unchecked);
+    assert_eq!(
+        key_calls.get(),
+        0,
+        "header_selection_state must not invoke row_key when checked_row_keys is empty"
+    );
+
+    for row_ix in 0..1_000 {
+        assert_eq!(delegate.pending_action_at(row_ix), None);
+    }
+    assert_eq!(
+        key_calls.get(),
+        0,
+        "pending_action_at must not invoke row_key when pending_rows is empty"
+    );
+}
+
+#[test]
+fn delegate_header_selection_caches_non_empty_checked_state() {
+    use std::cell::Cell;
+    use std::collections::HashSet;
+
+    let mut state = DataTableState::new();
+    state.set_row_checked("default/pod-0", true);
+    let cols = vec![TableColumn::new("name", "Name").fixed_width(px(160.0))];
+    let theme = OrbitTheme::resolve(
+        crate::theme::ThemeMode::Dark,
+        crate::theme::UiStyle::Flat,
+        crate::theme::AccentColor::Blue,
+        crate::theme::SemanticColorsPreference::default(),
+        gpui::WindowAppearance::Dark,
+    );
+
+    let key_calls = Rc::new(Cell::new(0usize));
+    let key_calls_cb = Rc::clone(&key_calls);
+    let mut delegate = OrbitTableDelegate::new(
+        cols,
+        2,
+        0,
+        Rc::new(move |i| {
+            key_calls_cb.set(key_calls_cb.get() + 1);
+            format!("default/pod-{i}")
+        }),
+        Rc::new(|_, _, _| div().into_any_element()),
+        &state,
+        theme,
+    );
+
+    let calls_after_new = key_calls.get();
+    assert_eq!(
+        delegate.header_selection_state(),
+        SelectionHeaderState::Indeterminate
+    );
+    assert_eq!(
+        delegate.header_selection_state(),
+        SelectionHeaderState::Indeterminate
+    );
+    assert_eq!(
+        key_calls.get(),
+        calls_after_new,
+        "repeated header_selection_state reads must use cached value without calling row_key"
+    );
+
+    let mut all_checked = HashSet::new();
+    all_checked.insert("default/pod-0".to_string());
+    all_checked.insert("default/pod-1".to_string());
+    delegate.sync_selection(true, all_checked, None, None);
+    assert_eq!(delegate.header_selection_state(), SelectionHeaderState::Checked);
+
+    delegate.sync_selection(true, HashSet::new(), None, None);
+    assert_eq!(
+        delegate.header_selection_state(),
+        SelectionHeaderState::Unchecked
+    );
+}

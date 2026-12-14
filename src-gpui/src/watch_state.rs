@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -489,6 +489,14 @@ pub fn hash_extra_filters(extra_filters: &HashMap<String, String>) -> u64 {
     if extra_filters.is_empty() {
         return 0;
     }
+    if extra_filters.len() == 1
+        && let Some((k, v)) = extra_filters.iter().next()
+    {
+        let mut hasher = DefaultHasher::new();
+        k.hash(&mut hasher);
+        v.hash(&mut hasher);
+        return hasher.finish();
+    }
     let mut pairs: Vec<(&String, &String)> = extra_filters.iter().collect();
     pairs.sort_unstable_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(b.1)));
     let mut hasher = DefaultHasher::new();
@@ -514,17 +522,23 @@ pub struct RowCacheKey {
 #[derive(Debug, Clone)]
 pub struct FilteredRowsCache<T> {
     entry: RefCell<Option<(RowCacheKey, Rc<Vec<T>>)>>,
+    recompute_count: Cell<u64>,
 }
 
 impl<T> Default for FilteredRowsCache<T> {
     fn default() -> Self {
         Self {
             entry: RefCell::new(None),
+            recompute_count: Cell::new(0),
         }
     }
 }
 
 impl<T> FilteredRowsCache<T> {
+    pub fn recompute_count(&self) -> u64 {
+        self.recompute_count.get()
+    }
+
     pub fn get_or_compute<F>(&self, key: RowCacheKey, compute: F) -> Rc<Vec<T>>
     where
         F: FnOnce() -> Vec<T>,
@@ -534,6 +548,33 @@ impl<T> FilteredRowsCache<T> {
         {
             return Rc::clone(cached_rows);
         }
+        self.recompute_count
+            .set(self.recompute_count.get().wrapping_add(1));
+        let rows = Rc::new(compute());
+        *self.entry.borrow_mut() = Some((key, Rc::clone(&rows)));
+        rows
+    }
+
+    /// Zero-allocation cache lookup on hit; builds an owned `RowCacheKey` only on miss.
+    pub fn get_or_compute_for_table<F>(
+        &self,
+        data_revision: u64,
+        namespaces_revision: u64,
+        table: &crate::components::data_table::DataTableState,
+        aux_filter_tag: u64,
+        compute: F,
+    ) -> Rc<Vec<T>>
+    where
+        F: FnOnce() -> Vec<T>,
+    {
+        if let Some((cached_key, cached_rows)) = self.entry.borrow().as_ref()
+            && cached_key.matches_table(data_revision, namespaces_revision, table, aux_filter_tag)
+        {
+            return Rc::clone(cached_rows);
+        }
+        self.recompute_count
+            .set(self.recompute_count.get().wrapping_add(1));
+        let key = RowCacheKey::from_table(data_revision, namespaces_revision, table, aux_filter_tag);
         let rows = Rc::new(compute());
         *self.entry.borrow_mut() = Some((key, Rc::clone(&rows)));
         rows
@@ -559,5 +600,20 @@ impl RowCacheKey {
             sort: table.sort.clone(),
             aux_filter_tag,
         }
+    }
+
+    pub fn matches_table(
+        &self,
+        data_revision: u64,
+        namespaces_revision: u64,
+        table: &crate::components::data_table::DataTableState,
+        aux_filter_tag: u64,
+    ) -> bool {
+        self.data_revision == data_revision
+            && self.namespaces_revision == namespaces_revision
+            && self.aux_filter_tag == aux_filter_tag
+            && self.search_query == table.filters.search_query
+            && self.sort == table.sort
+            && self.extra_filters_hash == hash_extra_filters(&table.filters.extra_filters)
     }
 }

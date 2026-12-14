@@ -41,6 +41,7 @@ pub struct EventsState {
     pub events: Vec<EventInfo>,
     pub key_index: KeyIndex,
     pub row_cache: FilteredRowsCache<EventInfo>,
+    pub formatted_row_cache: FilteredRowsCache<crate::views::events::FormattedEventRow>,
     pub type_filter: EventTypeFilter,
     pub error_message: Option<String>,
     pub table: DataTableState,
@@ -63,6 +64,7 @@ impl EventsState {
             events: Vec::new(),
             key_index: KeyIndex::default(),
             row_cache: FilteredRowsCache::default(),
+            formatted_row_cache: FilteredRowsCache::default(),
             type_filter: EventTypeFilter::All,
             error_message: None,
             table: DataTableState::new().with_pagination(),
@@ -88,6 +90,7 @@ impl EventsState {
             self.events.clear();
             self.key_index.clear();
             self.row_cache.clear();
+            self.formatted_row_cache.clear();
             self.data_revision = self.data_revision.wrapping_add(1);
             self.type_filter = EventTypeFilter::All;
             self.table.selected_row_key = None;
@@ -122,6 +125,7 @@ impl EventsState {
         self.events.clear();
         self.key_index.clear();
         self.row_cache.clear();
+        self.formatted_row_cache.clear();
         self.data_revision = self.data_revision.wrapping_add(1);
         self.type_filter = EventTypeFilter::All;
         self.error_message = None;
@@ -140,6 +144,7 @@ impl EventsState {
         self.events.clear();
         self.key_index.clear();
         self.row_cache.clear();
+        self.formatted_row_cache.clear();
         self.data_revision = self.data_revision.wrapping_add(1);
         self.type_filter = EventTypeFilter::All;
         self.error_message = None;
@@ -184,6 +189,7 @@ impl EventsState {
             self.table
                 .reconcile_checked_rows(self.events.iter().map(Self::event_table_row_key));
             self.row_cache.clear();
+            self.formatted_row_cache.clear();
             self.data_revision = self.data_revision.wrapping_add(1);
             self.error_message = None;
             self.table.loading = false;
