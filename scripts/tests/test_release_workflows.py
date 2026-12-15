@@ -42,6 +42,20 @@ class TestReleaseWorkflows(unittest.TestCase):
         self.assertIn("Cargo.toml", content)
         self.assertIn(r"^orbit-native-.*-windows-x64\.exe$", content)
 
+    def test_release_workflow_installs_linux_tray_system_dependencies(self) -> None:
+        content = RELEASE_YML.read_text(encoding="utf-8")
+        for expected in (
+            "libgtk-3-dev",
+            "libxdo-dev",
+            "libayatana-appindicator3-dev",
+        ):
+            self.assertIn(expected, content, f"Missing '{expected}' in release.yml")
+
+    def test_release_workflow_uses_supported_macos_runner(self) -> None:
+        content = RELEASE_YML.read_text(encoding="utf-8")
+        self.assertNotIn("os: macos-14", content, "Retired macos-14 runner found in release.yml")
+        self.assertIn("os: macos-15", content, "Expected supported macos-15 runner in release.yml")
+
 
 if __name__ == "__main__":
     unittest.main()
