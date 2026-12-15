@@ -113,6 +113,22 @@ jobs:
             libgtk-3-dev \
             libxdo-dev \
             libayatana-appindicator3-dev
+      - name: Install Windows NSIS Packaging Dependencies
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $nsisDir = 'C:\Program Files (x86)\NSIS'
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            if (-not (Test-Path (Join-Path $nsisDir 'makensis.exe'))) {
+              choco install nsis --no-progress -y
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            if (Test-Path (Join-Path $nsisDir 'makensis.exe')) {
+              $nsisDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              $env:PATH = "$nsisDir;$env:PATH"
+            }
+          }
+          makensis /VERSION
       - name: Setup Rust Environment
         uses: ./.github/actions/setup-rust-env
         with:
