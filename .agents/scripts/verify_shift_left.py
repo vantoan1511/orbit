@@ -473,6 +473,48 @@ def check_rust_safety(file_path: Path, content: str) -> list[Violation]:
 
     return violations
 
+def check_gpui_test_isolation(file_path: Path, content: str) -> list[Violation]:
+    """Rule: GPUI tests must use OrbitShell::new_for_test(...) instead of OrbitShell::new(...)."""
+    violations = []
+    norm_path = file_path.as_posix()
+    if not norm_path.endswith(".rs") or "/src-gpui/src/" not in f"/{norm_path}":
+        return violations
+
+    is_test_file = "/src-gpui/src/tests/" in f"/{norm_path}"
+    in_test_module = is_test_file
+    test_brace_depth = 0
+
+    for idx, line in enumerate(content.splitlines(), start=1):
+        stripped = line.strip()
+
+        if not is_test_file:
+            if "#[cfg(test)]" in line:
+                in_test_module = True
+                test_brace_depth = 0
+                continue
+            if in_test_module:
+                test_brace_depth += line.count("{") - line.count("}")
+
+        if not in_test_module:
+            continue
+
+        if "shift-left-ignore" not in line and not stripped.startswith("//"):
+            if re.search(r"\bOrbitShell::new\s*\(", line):
+                violations.append(
+                    Violation(
+                        file=norm_path,
+                        line=idx,
+                        code=line,
+                        rule="Direct `OrbitShell::new(...)` call in GPUI test code",
+                        suggestion="Use `OrbitShell::new_for_test(...)` so tests never spawn background ClusterBridge tasks or mutate `~/.orbit-dev/config.json`.",
+                    )
+                )
+
+        if not is_test_file and in_test_module and test_brace_depth <= 0 and "}" in line:
+            in_test_module = False
+
+    return violations
+
 def run_command_check(name: str, cmd: list[str], cwd: Path) -> bool:
     print_header(f"Running {name}: {' '.join(cmd)}")
     try:
@@ -507,6 +549,7 @@ def scan_files(files: list[Path]) -> dict[str, list[Violation]]:
         file_violations.extend(check_tooltip_directive(f, content))
         file_violations.extend(check_design_tokens(f, content))
         file_violations.extend(check_rust_safety(f, content))
+        file_violations.extend(check_gpui_test_isolation(f, content))
 
         if file_violations:
             results[f.as_posix()] = file_violations

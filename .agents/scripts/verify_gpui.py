@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -80,6 +81,27 @@ def resolve_step_timeout(label: str, timeout: int | None) -> int | None:
     return None
 
 
+def terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
+    """Terminate a child process and its descendants so Cargo locks release immediately."""
+    if sys.platform == "win32":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+
+
 def run_step(
     label: str,
     cmd: list[str],
@@ -88,29 +110,44 @@ def run_step(
 ) -> int:
     print(f"\n==> [{label}] {' '.join(cmd)}", flush=True)
     started = time.monotonic()
-    try:
-        result = subprocess.run(
+    step_env = dict(env) if env is not None else None
+    if sys.platform == "win32":
+        proc = subprocess.Popen(
             cmd,
             cwd=str(REPO_ROOT),
-            env=dict(env) if env is not None else None,
-            timeout=timeout,
+            env=step_env,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
+    else:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(REPO_ROOT),
+            env=step_env,
+            start_new_session=True,
+        )
+    try:
+        returncode = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
+        terminate_process_tree(proc)
         elapsed = time.monotonic() - started
         print(
             f"[TIMEOUT] {label} exceeded {timeout}s timeout ({elapsed:.1f}s)",
             file=sys.stderr,
         )
         return TIMEOUT_EXIT_CODE
+    except KeyboardInterrupt:
+        terminate_process_tree(proc)
+        raise
+
     elapsed = time.monotonic() - started
-    if result.returncode != 0:
+    if returncode != 0:
         print(
-            f"[FAIL] {label} exited with code {result.returncode} ({elapsed:.1f}s)",
+            f"[FAIL] {label} exited with code {returncode} ({elapsed:.1f}s)",
             file=sys.stderr,
         )
     else:
         print(f"[OK] {label} ({elapsed:.1f}s)", flush=True)
-    return result.returncode
+    return returncode
 
 
 def detect_changed_crates() -> list[str]:
@@ -190,6 +227,8 @@ def plan_verification_steps(
     verbose: bool,
 ) -> list[tuple[str, list[str]]]:
     if check_only:
+        if clippy:
+            return [("clippy", cargo_clippy_cmd(verbose=verbose))]
         return [("check", cargo_check_cmd(crates, verbose=verbose))]
 
     steps: list[tuple[str, list[str]]] = []
@@ -240,6 +279,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Run cargo clippy --workspace --all-targets -- -D warnings as the fail-fast gate.",
     )
     parser.add_argument(
+        "--clippy-only",
+        action="store_true",
+        help="Run workspace clippy (-D warnings) only and skip running cargo tests.",
+    )
+    parser.add_argument(
         "--smoke",
         action="store_true",
         help="Verify orbit-gpui binary compiles cleanly (cargo check --bin orbit).",
@@ -283,12 +327,14 @@ def main(argv: list[str] | None = None) -> int:
     if sys.platform == "win32" and WINDOWS_LINKER_ENV_KEY in cargo_env:
         print(f"==> [linker] {cargo_env[WINDOWS_LINKER_ENV_KEY]}", flush=True)
 
+    check_only = args.check or args.clippy_only
+    clippy = args.clippy or args.clippy_only
     steps = plan_verification_steps(
         crates=crates,
         crate_arg=args.crate,
         test_filter=args.test_filter,
-        check_only=args.check,
-        clippy=args.clippy,
+        check_only=check_only,
+        clippy=clippy,
         smoke=args.smoke,
         verbose=args.verbose,
     )
@@ -304,7 +350,9 @@ def main(argv: list[str] | None = None) -> int:
             return rc
 
     total_elapsed = time.monotonic() - total_started
-    if args.check:
+    if check_only and clippy:
+        print(f"\n[PASS] Orbit GPUI clippy check succeeded ({total_elapsed:.1f}s).")
+    elif check_only:
         print(f"\n[PASS] Orbit GPUI compile check succeeded ({total_elapsed:.1f}s).")
     else:
         print(f"\n[PASS] Orbit GPUI verification succeeded ({total_elapsed:.1f}s).")

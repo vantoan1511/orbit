@@ -36,7 +36,7 @@ Do **not** append large `#[cfg(test)] mod tests { ... }` blocks inline inside pr
 - **Shared mocks/fixtures**: Put reusable backend test helpers in `orbit-core` behind the `test-utils` feature flag (`orbit-core = { workspace = true, features = ["test-utils"] }` in `[dev-dependencies]`).
 - **Integration tests (`<crate>/tests/`)**: For library crates (`orbit-core`), use the single-binary pattern (`tests/it/main.rs` + `mod common;` + feature submodules) instead of multiple top-level `tests/*.rs` files to avoid redundant link steps.
 - **GPUI test invariants (`src-gpui`)**:
-  - Always construct `OrbitShell` via `OrbitShell::new_for_test` in GPUI tests — never `OrbitShell::new`, which spawns real background Kubernetes tasks.
+  - Always construct `OrbitShell` via `OrbitShell::new_for_test` in GPUI tests — never `OrbitShell::new`, which spawns real background Kubernetes tasks and can mutate `~/.orbit-dev/config.json` (enforced by `verify_shift_left.py`).
   - Never schedule `window.defer` inside `render()`-triggered sync helpers that mutate observed entities; this triggers infinite render feedback loops that hang GPUI visual tests.
 
 ---
