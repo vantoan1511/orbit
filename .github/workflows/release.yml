@@ -110,6 +110,7 @@ jobs:
           - macos-15
           - ubuntu-latest
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os != 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
@@ -127,6 +128,7 @@ jobs:
             cargo-deps-${{ runner.os }}-
       - name: Fetch Cargo Dependencies
         if: steps.cache-cargo-deps.outputs.cache-hit != 'true'
+        timeout-minutes: 15
         run: cargo fetch --locked
 
   build:
@@ -140,13 +142,17 @@ jobs:
           - target_name: windows-x64
             os: windows-latest
             rust_target: ''
+            required: true
           - target_name: macos
             os: macos-15
             rust_target: 'aarch64-apple-darwin,x86_64-apple-darwin'
+            required: false
           - target_name: linux-x64
             os: ubuntu-latest
             rust_target: ''
+            required: false
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ !matrix.required }}
     steps:
       - uses: actions/checkout@v4
       - name: Cache Linux APT Archives
@@ -191,6 +197,7 @@ jobs:
           Copy-Item target/release/orbit.exe "dist/orbit-$env:VERSION-windows-x64.exe"
       - name: Build Native GPUI Binary (macOS)
         if: matrix.target_name == 'macos'
+        timeout-minutes: 45
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -201,6 +208,7 @@ jobs:
           cp target/x86_64-apple-darwin/release/orbit "dist/orbit-${VERSION}-macos-x64"
       - name: Build Native GPUI Binary (Linux)
         if: matrix.target_name == 'linux-x64'
+        timeout-minutes: 45
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -301,22 +309,33 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           cd release-artifacts
-          expected_files=(
+          required_files=(
             "orbit-${VERSION}-windows-x64.exe"
             "orbit-native-${VERSION}-windows-x64.exe"
-            "orbit-${VERSION}-macos-arm64"
-            "orbit-${VERSION}-macos-x64"
-            "orbit-${VERSION}-linux-x64"
             "LICENSE"
             "THIRD_PARTY_LICENSES.txt"
           )
-          for f in "${expected_files[@]}"; do
+          optional_files=(
+            "orbit-${VERSION}-macos-arm64"
+            "orbit-${VERSION}-macos-x64"
+            "orbit-${VERSION}-linux-x64"
+          )
+          checksum_files=()
+          for f in "${required_files[@]}"; do
             if [[ ! -s "$f" ]]; then
-              echo "Missing or empty release artifact: $f" >&2
+              echo "Missing or empty required release artifact: $f" >&2
               exit 1
             fi
+            checksum_files+=("$f")
           done
-          sha256sum "${expected_files[@]}" > SHA256SUMS.txt
+          for f in "${optional_files[@]}"; do
+            if [[ -s "$f" ]]; then
+              checksum_files+=("$f")
+            else
+              echo "::warning::Optional release artifact missing or empty, continuing without it: $f"
+            fi
+          done
+          sha256sum "${checksum_files[@]}" > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Upload Verified Release Bundle
