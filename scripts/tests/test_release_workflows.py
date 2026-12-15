@@ -73,6 +73,33 @@ class TestReleaseWorkflows(unittest.TestCase):
             "NSIS installation must run before makensis invocation in package-windows",
         )
 
+    def test_release_workflow_passes_windows_backslash_paths_to_makensis(self) -> None:
+        content = RELEASE_YML.read_text(encoding="utf-8")
+        package_section = content.split("  package-windows:", 1)[1].split("  verify-release:", 1)[0]
+        makensis_block = package_section.split("makensis `", 1)[1].split("if ($LASTEXITCODE", 1)[0]
+        for define in (
+            "/DOUTFILE=",
+            "/DBINARY_PATH=",
+            "/DLICENSE_PATH=",
+            "/DTHIRD_PARTY_LICENSES_PATH=",
+            "/DICON_PATH=",
+            "/DHEADER_IMAGE=",
+            "/DSIDEBAR_IMAGE=",
+        ):
+            matching_lines = [line.strip() for line in makensis_block.splitlines() if define in line]
+            self.assertEqual(len(matching_lines), 1, f"Expected single {define} line in makensis call")
+            value = matching_lines[0].split(define, 1)[1].rstrip(" `")
+            self.assertNotIn(
+                "/",
+                value,
+                f"NSIS define {define} must use Windows backslashes, got: {value}",
+            )
+            self.assertIn(
+                "\\",
+                value,
+                f"NSIS define {define} must use Windows backslashes, got: {value}",
+            )
+
     def test_setup_rust_env_saves_cache_on_release_refs_and_supports_override(self) -> None:
         content = RUST_ACTION_YML.read_text(encoding="utf-8")
         self.assertIn("  save-cache:", content, "Missing optional save-cache input in setup-rust-env")
