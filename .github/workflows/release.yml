@@ -12,6 +12,11 @@ on:
           - 'auto'
           - 'true'
           - 'false'
+      dry_run:
+        description: "Build, package, and verify release artifacts without pushing a tag or publishing a GitHub Release"
+        required: false
+        default: false
+        type: boolean
   push:
     branches:
       - main
@@ -20,12 +25,16 @@ on:
     tags:
       - 'v*'
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   prepare:
-    name: Prepare Release Metadata
+    name: Prepare Release Metadata & Preflight
     if: "contains(github.event.head_commit.message, 'chore: release v') || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')"
     runs-on: ubuntu-latest
     outputs:
@@ -34,6 +43,7 @@ jobs:
       should_release: ${{ steps.meta.outputs.should_release }}
       make_latest: ${{ steps.meta.outputs.make_latest }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      dry_run: ${{ steps.meta.outputs.dry_run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,11 +55,18 @@ jobs:
           GIT_REF_NAME: ${{ github.ref_name }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           INPUT_MAKE_LATEST: ${{ inputs.make_latest }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: |
           VERSION=$(python3 scripts/lib/release_helpers.py version Cargo.toml)
           EXPECTED_TAG="v${VERSION}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${EXPECTED_TAG}" >> "$GITHUB_OUTPUT"
+
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$INPUT_DRY_RUN" == "true" ]]; then
+            echo "dry_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "dry_run=false" >> "$GITHUB_OUTPUT"
+          fi
 
           if [[ "$GIT_REF" == refs/tags/v* && "$GIT_REF_NAME" != "$EXPECTED_TAG" ]]; then
             echo "Pushed tag '$GIT_REF_NAME' does not match Cargo.toml version '$EXPECTED_TAG'." >&2
@@ -73,9 +90,48 @@ jobs:
           echo "make_latest=${MAKE_LATEST}" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
 
+      - name: Preflight Verification
+        if: steps.meta.outputs.should_release == 'true'
+        run: |
+          test -s LICENSE
+          test -s THIRD_PARTY_LICENSES.txt
+          python3 -m unittest discover -s scripts/tests -v
+          python3 .agents/scripts/verify_shift_left.py
+
+  warm-deps:
+    name: Warm Cargo Dependencies (${{ matrix.os }})
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - macos-15
+          - ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo Dependencies
+        id: cache-cargo-deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-deps-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-deps-${{ runner.os }}-
+      - name: Fetch Cargo Dependencies
+        if: steps.cache-cargo-deps.outputs.cache-hit != 'true'
+        run: cargo fetch --locked
+
   build:
     name: Build (${{ matrix.target_name }})
-    needs: prepare
+    needs: [prepare, warm-deps]
     if: needs.prepare.outputs.should_release == 'true'
     strategy:
       fail-fast: false
@@ -96,11 +152,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Cache Linux APT Archives
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/apt-archives
+          key: apt-linux-gpui-deps-${{ runner.os }}-v1
       - name: Install Linux GPUI System Dependencies
         if: matrix.os == 'ubuntu-latest'
         run: |
+          mkdir -p "$HOME/.cache/apt-archives/partial"
           sudo apt-get update
           sudo apt-get install -y \
+            -o Dir::Cache::archives="$HOME/.cache/apt-archives" \
+            -o APT::Keep-Downloaded-Packages=true \
             pkg-config \
             libxcb1-dev \
             libxkbcommon-dev \
@@ -113,22 +178,6 @@ jobs:
             libgtk-3-dev \
             libxdo-dev \
             libayatana-appindicator3-dev
-      - name: Install Windows NSIS Packaging Dependencies
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          $nsisDir = 'C:\Program Files (x86)\NSIS'
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
-            if (-not (Test-Path (Join-Path $nsisDir 'makensis.exe'))) {
-              choco install nsis --no-progress -y
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            }
-            if (Test-Path (Join-Path $nsisDir 'makensis.exe')) {
-              $nsisDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-              $env:PATH = "$nsisDir;$env:PATH"
-            }
-          }
-          makensis /VERSION
       - name: Setup Rust Environment
         uses: ./.github/actions/setup-rust-env
         with:
@@ -143,19 +192,6 @@ jobs:
           cargo build --release -p orbit-gpui --bin orbit
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target/release/orbit.exe "dist/orbit-$env:VERSION-windows-x64.exe"
-          $viVersion = ($env:VERSION -replace '-.*$', '') + '.0'
-          makensis `
-            /DVERSION=$env:VERSION `
-            /DVI_VERSION=$viVersion `
-            /DOUTFILE="$PWD/dist/orbit-native-$env:VERSION-windows-x64.exe" `
-            /DBINARY_PATH="$PWD/target/release/orbit.exe" `
-            /DLICENSE_PATH="$PWD/LICENSE" `
-            /DTHIRD_PARTY_LICENSES_PATH="$PWD/THIRD_PARTY_LICENSES.txt" `
-            /DICON_PATH="$PWD/assets/icons/icon.ico" `
-            /DHEADER_IMAGE="$PWD/packaging/windows/nsis/header.bmp" `
-            /DSIDEBAR_IMAGE="$PWD/packaging/windows/nsis/sidebar.bmp" `
-            packaging/windows/nsis/installer.nsi
-          python scripts/verify_installer_elevation.py "dist/orbit-native-$env:VERSION-windows-x64.exe"
       - name: Build Native GPUI Binary (macOS)
         if: startsWith(matrix.target_name, 'macos-')
         env:
@@ -176,36 +212,137 @@ jobs:
         if: always()
         continue-on-error: true
         run: sccache --show-stats
-      - name: Upload Release Artifacts
+      - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.target_name }}
+          name: build-${{ matrix.target_name }}
           path: dist/*
+          retention-days: 1
           if-no-files-found: error
 
-  publish:
-    name: Publish GitHub Release
+  package-windows:
+    name: Package Windows Installer
     needs: [prepare, build]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Windows Binary Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: build-windows-x64
+          path: dist
+      - name: Install Windows NSIS Packaging Dependencies
+        shell: pwsh
+        run: |
+          $nsisDir = 'C:\Program Files (x86)\NSIS'
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            if (-not (Test-Path (Join-Path $nsisDir 'makensis.exe'))) {
+              choco install nsis --no-progress -y
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            if (Test-Path (Join-Path $nsisDir 'makensis.exe')) {
+              $nsisDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              $env:PATH = "$nsisDir;$env:PATH"
+            }
+          }
+          makensis /VERSION
+      - name: Build and Verify Windows NSIS Installer
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $viVersion = ($env:VERSION -replace '-.*$', '') + '.0'
+          makensis `
+            /DVERSION=$env:VERSION `
+            /DVI_VERSION=$viVersion `
+            /DOUTFILE="$PWD/dist/orbit-native-$env:VERSION-windows-x64.exe" `
+            /DBINARY_PATH="$PWD/dist/orbit-$env:VERSION-windows-x64.exe" `
+            /DLICENSE_PATH="$PWD/LICENSE" `
+            /DTHIRD_PARTY_LICENSES_PATH="$PWD/THIRD_PARTY_LICENSES.txt" `
+            /DICON_PATH="$PWD/assets/icons/icon.ico" `
+            /DHEADER_IMAGE="$PWD/packaging/windows/nsis/header.bmp" `
+            /DSIDEBAR_IMAGE="$PWD/packaging/windows/nsis/sidebar.bmp" `
+            packaging/windows/nsis/installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/verify_installer_elevation.py "dist/orbit-native-$env:VERSION-windows-x64.exe"
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-windows-x64
+          path: dist/orbit-native-*-windows-x64.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  verify-release:
+    name: Verify Release Bundle
+    needs: [prepare, build, package-windows]
     if: needs.prepare.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Download All Release Artifacts
+      - name: Download Build Artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: build-*
           path: release-artifacts
           merge-multiple: true
+      - name: Download Windows Installer Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: package-windows-x64
+          path: release-artifacts
       - name: Include License Notices
         run: |
           cp LICENSE release-artifacts/LICENSE
           cp THIRD_PARTY_LICENSES.txt release-artifacts/THIRD_PARTY_LICENSES.txt
-      - name: Generate SHA256SUMS.txt
+      - name: Verify Artifacts and Generate SHA256SUMS.txt
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           cd release-artifacts
-          sha256sum * > SHA256SUMS.txt
+          expected_files=(
+            "orbit-${VERSION}-windows-x64.exe"
+            "orbit-native-${VERSION}-windows-x64.exe"
+            "orbit-${VERSION}-macos-arm64"
+            "orbit-${VERSION}-macos-x64"
+            "orbit-${VERSION}-linux-x64"
+            "LICENSE"
+            "THIRD_PARTY_LICENSES.txt"
+          )
+          for f in "${expected_files[@]}"; do
+            if [[ ! -s "$f" ]]; then
+              echo "Missing or empty release artifact: $f" >&2
+              exit 1
+            fi
+          done
+          sha256sum "${expected_files[@]}" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
           cat SHA256SUMS.txt
+      - name: Upload Verified Release Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-${{ needs.prepare.outputs.tag }}
+          path: release-artifacts/*
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [prepare, verify-release]
+    if: needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download Verified Release Bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle-${{ needs.prepare.outputs.tag }}
+          path: release-artifacts
       - name: Create and Push Tag
         env:
           TAG_NAME: ${{ needs.prepare.outputs.tag }}

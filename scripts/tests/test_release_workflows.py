@@ -58,17 +58,99 @@ class TestReleaseWorkflows(unittest.TestCase):
 
     def test_release_workflow_installs_windows_nsis_before_build(self) -> None:
         content = RELEASE_YML.read_text(encoding="utf-8")
+        self.assertIn("  package-windows:", content, "Missing package-windows job in release.yml")
+        package_section = content.split("  package-windows:", 1)[1].split("  verify-release:", 1)[0]
         for expected in (
             "choco install nsis",
             "GITHUB_PATH",
             "makensis /VERSION",
+            "makensis `",
+        ):
+            self.assertIn(expected, package_section, f"Missing '{expected}' in package-windows job")
+        self.assertLess(
+            package_section.index("choco install nsis"),
+            package_section.index("makensis `"),
+            "NSIS installation must run before makensis invocation in package-windows",
+        )
+
+    def test_setup_rust_env_saves_cache_on_release_refs_and_supports_override(self) -> None:
+        content = RUST_ACTION_YML.read_text(encoding="utf-8")
+        self.assertIn("  save-cache:", content, "Missing optional save-cache input in setup-rust-env")
+        for expected in (
+            "inputs.save-cache",
+            "refs/heads/main",
+            "refs/heads/release/",
+            "refs/heads/hotfix/",
+            "refs/tags/v",
+        ):
+            self.assertIn(expected, content, f"Missing '{expected}' in setup-rust-env save-if policy")
+
+    def test_release_workflow_has_five_stage_dag_and_preflight(self) -> None:
+        content = RELEASE_YML.read_text(encoding="utf-8")
+        for expected in (
+            "  prepare:",
+            "  warm-deps:",
+            "  build:",
+            "  package-windows:",
+            "  verify-release:",
+            "  publish:",
+            "needs: prepare",
+            "needs: [prepare, warm-deps]",
+            "needs: [prepare, build]",
+            "needs: [prepare, build, package-windows]",
+            "needs: [prepare, verify-release]",
+            "verify_shift_left.py",
+            "unittest discover -s scripts/tests",
         ):
             self.assertIn(expected, content, f"Missing '{expected}' in release.yml")
-        self.assertLess(
-            content.index("choco install nsis"),
-            content.index("Build Native GPUI Binary (Windows)"),
-            "NSIS installation must run before the Windows release build",
-        )
+
+    def test_release_workflow_caches_per_os_cargo_deps_and_linux_apt(self) -> None:
+        content = RELEASE_YML.read_text(encoding="utf-8")
+        self.assertIn("  warm-deps:", content, "Missing warm-deps job in release.yml")
+        warm_section = content.split("  warm-deps:", 1)[1].split("  build:", 1)[0]
+        for expected in (
+            "windows-latest",
+            "macos-15",
+            "ubuntu-latest",
+            "cargo-deps-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}",
+            "cargo fetch --locked",
+        ):
+            self.assertIn(expected, warm_section, f"Missing '{expected}' in warm-deps job")
+
+        build_section = content.split("  build:", 1)[1].split("  package-windows:", 1)[0]
+        for expected in (
+            "~/.cache/apt-archives",
+            'Dir::Cache::archives="$HOME/.cache/apt-archives"',
+            "APT::Keep-Downloaded-Packages=true",
+        ):
+            self.assertIn(expected, build_section, f"Missing '{expected}' in build job")
+
+    def test_release_workflow_has_concurrency_guard_and_dry_run(self) -> None:
+        content = RELEASE_YML.read_text(encoding="utf-8")
+        for expected in (
+            "concurrency:",
+            "cancel-in-progress: false",
+            "dry_run:",
+            "dry_run != 'true'",
+        ):
+            self.assertIn(expected, content, f"Missing '{expected}' in release.yml")
+
+        header_section = content.split("jobs:", 1)[0]
+        self.assertIn("contents: read", header_section, "Top-level permissions must be contents: read")
+        self.assertNotIn("contents: write", header_section, "Top-level permissions must not grant contents: write")
+
+        publish_section = content.split("  publish:", 1)[1]
+        self.assertIn("contents: write", publish_section, "publish job must request contents: write")
+
+    def test_winget_workflow_skips_when_release_publish_job_skipped(self) -> None:
+        content = WINGET_YML.read_text(encoding="utf-8")
+        for expected in (
+            "github.event.workflow_run.id",
+            "actions/runs/",
+            "Publish GitHub Release",
+            "should_publish=false",
+        ):
+            self.assertIn(expected, content, f"Missing '{expected}' in winget.yml")
 
 
 if __name__ == "__main__":
