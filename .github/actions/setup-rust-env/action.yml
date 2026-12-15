@@ -1,5 +1,5 @@
 name: Setup Rust & Build Cache Environment
-description: Configure Rust toolchain, cargo registry cache, sccache, rust-cache, and conditional Windows lld-link
+description: Configure Rust toolchain, cargo registry cache, sccache, and rust-cache
 
 inputs:
   components:
@@ -47,7 +47,7 @@ runs:
         echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
         sccache --start-server
 
-    - name: Configure sccache & lld-link (Windows)
+    - name: Configure sccache (Windows)
       if: runner.os == 'Windows'
       shell: pwsh
       run: |
@@ -55,19 +55,6 @@ runs:
         "SCCACHE_GHA_ENABLED=true" >> $env:GITHUB_ENV
         "SCCACHE_IDLE_TIMEOUT=0" >> $env:GITHUB_ENV
         "CARGO_INCREMENTAL=0" >> $env:GITHUB_ENV
-
-        $llvmBin = "C:\Program Files\LLVM\bin"
-        if (Test-Path (Join-Path $llvmBin "lld-link.exe")) {
-          $llvmBin >> $env:GITHUB_PATH
-          $env:PATH = "$llvmBin;$env:PATH"
-        }
-        $lld = Get-Command lld-link.exe -ErrorAction SilentlyContinue
-        if ($lld) {
-          Write-Output "Using lld-link.exe at $($lld.Source)"
-          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link.exe" >> $env:GITHUB_ENV
-        } else {
-          Write-Output "lld-link.exe not found; falling back to default MSVC link.exe"
-        }
         sccache --start-server
 
     - name: Rust Cache

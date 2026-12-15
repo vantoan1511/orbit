@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -21,56 +20,12 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SHIFT_LEFT_SCRIPT = REPO_ROOT / ".agents" / "scripts" / "verify_shift_left.py"
-WINDOWS_LINKER_ENV_KEY = "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"
-LLVM_WINDOWS_LLD_PATH = Path(r"C:\Program Files\LLVM\bin\lld-link.exe")
 DEFAULT_TEST_TIMEOUT_SECONDS = 600
 TIMEOUT_EXIT_CODE = 124
 
 
-def detect_rustc_sysroot() -> Path | None:
-    try:
-        proc = subprocess.run(
-            ["rustc", "--print", "sysroot"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except OSError:
-        return None
-    if proc.returncode != 0:
-        return None
-    raw = proc.stdout.strip()
-    return Path(raw) if raw else None
-
-
-def resolve_windows_lld_linker() -> str | None:
-    on_path = shutil.which("lld-link.exe")
-    if on_path:
-        return on_path
-    if LLVM_WINDOWS_LLD_PATH.exists():
-        return str(LLVM_WINDOWS_LLD_PATH)
-    sysroot = detect_rustc_sysroot()
-    if sysroot is not None:
-        rust_lld = (
-            sysroot
-            / "lib"
-            / "rustlib"
-            / "x86_64-pc-windows-msvc"
-            / "bin"
-            / "rust-lld.exe"
-        )
-        if rust_lld.exists():
-            return str(rust_lld)
-    return None
-
-
 def build_cargo_env(base_env: Mapping[str, str] | None = None) -> dict[str, str]:
-    env = dict(os.environ if base_env is None else base_env)
-    if sys.platform == "win32" and not env.get(WINDOWS_LINKER_ENV_KEY):
-        lld = resolve_windows_lld_linker()
-        if lld:
-            env[WINDOWS_LINKER_ENV_KEY] = lld
-    return env
+    return dict(os.environ if base_env is None else base_env)
 
 
 def resolve_step_timeout(label: str, timeout: int | None) -> int | None:
@@ -324,8 +279,6 @@ def main(argv: list[str] | None = None) -> int:
         crates = [args.crate]
 
     cargo_env = build_cargo_env()
-    if sys.platform == "win32" and WINDOWS_LINKER_ENV_KEY in cargo_env:
-        print(f"==> [linker] {cargo_env[WINDOWS_LINKER_ENV_KEY]}", flush=True)
 
     check_only = args.check or args.clippy_only
     clippy = args.clippy or args.clippy_only
