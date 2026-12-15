@@ -528,7 +528,7 @@ impl Render for OrbitShell {
                 |el| {
                     #[cfg(target_os = "linux")]
                     {
-                        use gpui::ResizeEdge;
+                        use gpui::{CursorStyle, ResizeEdge};
                         const EDGE: f32 = 5.0;
                         const CORNER: f32 = 10.0;
                         let resize_edge = |id: &'static str, edge: ResizeEdge| {
