@@ -27,9 +27,8 @@ class TestReleaseWorkflows(unittest.TestCase):
         for expected in (
             "orbit-native-",
             "-windows-x64.exe",
-            "macos-arm64",
-            "macos-x64",
-            "orbit-${VERSION}-${{ matrix.target_name }}",
+            "orbit-${VERSION}-macos-arm64",
+            "orbit-${VERSION}-macos-x64",
             "-linux-x64",
             "SHA256SUMS.txt",
             "scripts/verify_installer_elevation.py",
@@ -55,6 +54,13 @@ class TestReleaseWorkflows(unittest.TestCase):
         content = RELEASE_YML.read_text(encoding="utf-8")
         self.assertNotIn("os: macos-14", content, "Retired macos-14 runner found in release.yml")
         self.assertIn("os: macos-15", content, "Expected supported macos-15 runner in release.yml")
+        build_section = content.split("  build:", 1)[1].split("  package-windows:", 1)[0]
+        self.assertEqual(
+            build_section.count("os: macos-15"),
+            1,
+            "Expected a single macOS matrix entry to avoid competing for macos-15 runners",
+        )
+        self.assertIn("aarch64-apple-darwin,x86_64-apple-darwin", build_section)
 
     def test_release_workflow_installs_windows_nsis_before_build(self) -> None:
         content = RELEASE_YML.read_text(encoding="utf-8")
