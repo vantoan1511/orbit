@@ -56,6 +56,20 @@ class TestReleaseWorkflows(unittest.TestCase):
         self.assertNotIn("os: macos-14", content, "Retired macos-14 runner found in release.yml")
         self.assertIn("os: macos-15", content, "Expected supported macos-15 runner in release.yml")
 
+    def test_release_workflow_installs_windows_nsis_before_build(self) -> None:
+        content = RELEASE_YML.read_text(encoding="utf-8")
+        for expected in (
+            "choco install nsis",
+            "GITHUB_PATH",
+            "makensis /VERSION",
+        ):
+            self.assertIn(expected, content, f"Missing '{expected}' in release.yml")
+        self.assertLess(
+            content.index("choco install nsis"),
+            content.index("Build Native GPUI Binary (Windows)"),
+            "NSIS installation must run before the Windows release build",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
