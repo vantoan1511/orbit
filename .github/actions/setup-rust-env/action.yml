@@ -13,6 +13,10 @@ inputs:
   shared-key:
     description: Job-scoped shared-key for swatinem/rust-cache
     required: true
+  save-cache:
+    description: Optional override ('true' or 'false') for swatinem/rust-cache save-if
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -64,4 +68,4 @@ runs:
           . -> target
         shared-key: ${{ inputs.shared-key }}
         cache-on-failure: true
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        save-if: ${{ inputs.save-cache == 'true' || (inputs.save-cache == '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/') || startsWith(github.ref, 'refs/tags/v'))) }}

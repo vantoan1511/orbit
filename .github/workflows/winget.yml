@@ -35,6 +35,7 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           RELEASE_TAG_NAME: ${{ github.event.release.tag_name }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
           WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           GITHUB_REPOSITORY_NAME: ${{ github.repository }}
         run: |
@@ -98,6 +99,25 @@ jobs:
           if (-not $ExplicitTagOverride -and $EventName -eq "release") {
             $Tag = if ($null -ne $env:RELEASE_TAG_NAME) { $env:RELEASE_TAG_NAME.Trim() } else { "" }
           } elseif (-not $ExplicitTagOverride -and $EventName -eq "workflow_run") {
+            $WorkflowRunId = if ($null -ne $env:WORKFLOW_RUN_ID) { $env:WORKFLOW_RUN_ID.Trim() } else { "" }
+            if ([string]::IsNullOrWhiteSpace($WorkflowRunId)) {
+              Write-Error "workflow_run.id is missing; cannot verify Release publish job status."
+              exit 1
+            }
+            try {
+              $runJobs = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY_NAME/actions/runs/$WorkflowRunId/jobs?per_page=100" -Headers $headers
+              $publishJob = $runJobs.jobs | Where-Object { $_.name -eq "Publish GitHub Release" } | Select-Object -First 1
+              if ($null -eq $publishJob -or $publishJob.conclusion -ne "success") {
+                $conclusion = if ($null -ne $publishJob) { $publishJob.conclusion } else { "not-found" }
+                Write-Output "Release run $WorkflowRunId did not publish a GitHub Release (Publish GitHub Release conclusion: $conclusion). Skipping WinGet submission."
+                "should_publish=false" >> $env:GITHUB_OUTPUT
+                exit 0
+              }
+            } catch {
+              Write-Error "Failed to verify Release publish job status for run ${WorkflowRunId}: $_"
+              exit 1
+            }
+
             $HeadSha = if ($null -ne $env:WORKFLOW_RUN_HEAD_SHA) { $env:WORKFLOW_RUN_HEAD_SHA.Trim() } else { "" }
             if ([string]::IsNullOrWhiteSpace($HeadSha)) {
               Write-Error "workflow_run.head_sha is missing; cannot resolve exact release tag."
