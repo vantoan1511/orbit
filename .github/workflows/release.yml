@@ -140,12 +140,9 @@ jobs:
           - target_name: windows-x64
             os: windows-latest
             rust_target: ''
-          - target_name: macos-arm64
+          - target_name: macos
             os: macos-15
-            rust_target: aarch64-apple-darwin
-          - target_name: macos-x64
-            os: macos-15
-            rust_target: x86_64-apple-darwin
+            rust_target: 'aarch64-apple-darwin,x86_64-apple-darwin'
           - target_name: linux-x64
             os: ubuntu-latest
             rust_target: ''
@@ -193,13 +190,15 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target/release/orbit.exe "dist/orbit-$env:VERSION-windows-x64.exe"
       - name: Build Native GPUI Binary (macOS)
-        if: startsWith(matrix.target_name, 'macos-')
+        if: matrix.target_name == 'macos'
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          cargo build --release -p orbit-gpui --bin orbit --target "${{ matrix.rust_target }}"
           mkdir -p dist
-          cp "target/${{ matrix.rust_target }}/release/orbit" "dist/orbit-${VERSION}-${{ matrix.target_name }}"
+          cargo build --release -p orbit-gpui --bin orbit --target aarch64-apple-darwin
+          cp target/aarch64-apple-darwin/release/orbit "dist/orbit-${VERSION}-macos-arm64"
+          cargo build --release -p orbit-gpui --bin orbit --target x86_64-apple-darwin
+          cp target/x86_64-apple-darwin/release/orbit "dist/orbit-${VERSION}-macos-x64"
       - name: Build Native GPUI Binary (Linux)
         if: matrix.target_name == 'linux-x64'
         env:
