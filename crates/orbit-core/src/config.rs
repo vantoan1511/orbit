@@ -1189,6 +1189,36 @@ impl OrbitConfig {
         self.save()
     }
 
+    /// Returns the last app version for which the user has seen or acknowledged release notes.
+    pub fn last_seen_version(&self) -> Option<String> {
+        self.values
+            .get("lastSeenVersion")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(ToString::to_string)
+    }
+
+    /// Updates `lastSeenVersion` in memory (trimmed; ignores empty strings).
+    pub fn set_last_seen_version_in_memory(&mut self, version: &str) {
+        let trimmed = version.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.values
+            .insert("lastSeenVersion".to_string(), serde_json::json!(trimmed));
+    }
+
+    /// Updates `lastSeenVersion` and persists the configuration to disk.
+    pub fn set_last_seen_version(&mut self, version: &str) -> Result<(), String> {
+        let trimmed = version.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        self.set_last_seen_version_in_memory(trimmed);
+        self.save()
+    }
+
     /// Returns the persisted DataTable preferences (per-table config + per-cluster filters).
     pub fn table_preferences(&self) -> PersistedTablePreferences {
         self.values
@@ -2722,5 +2752,36 @@ mod tests {
             }
         );
         assert_eq!(loaded.keyboard_shortcuts(), shortcuts);
+    }
+
+    #[test]
+    fn test_last_seen_version_defaults_none_and_persists_roundtrip() {
+        let guard = TestConfigDirGuard::new("last_seen_version_roundtrip");
+        let mut config = OrbitConfig::default();
+
+        assert_eq!(config.last_seen_version(), None);
+
+        config
+            .set_last_seen_version("0.21.0")
+            .expect("save last_seen_version");
+        assert_eq!(config.last_seen_version(), Some("0.21.0".to_string()));
+
+        let loaded = OrbitConfig::load_from_dir(&guard.temp_dir);
+        assert_eq!(loaded.last_seen_version(), Some("0.21.0".to_string()));
+    }
+
+    #[test]
+    fn test_set_last_seen_version_ignores_empty_and_trims() {
+        let mut config = OrbitConfig::default();
+
+        config.set_last_seen_version_in_memory("   ");
+        assert_eq!(config.last_seen_version(), None);
+        assert!(!config.values.contains_key("lastSeenVersion"));
+
+        config.set_last_seen_version_in_memory("  0.20.3  ");
+        assert_eq!(config.last_seen_version(), Some("0.20.3".to_string()));
+
+        config.set_last_seen_version_in_memory("");
+        assert_eq!(config.last_seen_version(), Some("0.20.3".to_string()));
     }
 }

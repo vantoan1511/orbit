@@ -1,6 +1,6 @@
 use gpui::assets::IconName;
 use gpui::component::{
-    Sizable as _,
+    Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     setting::{SettingField, SettingGroup, SettingItem, SettingPage},
 };
@@ -30,6 +30,7 @@ pub(super) fn build_about_page(
     let arch = format!("{} / {}", std::env::consts::OS, std::env::consts::ARCH);
     let is_dev_mode = OrbitConfig::is_dev_mode();
 
+    let shell_whats_new = shell_entity.clone();
     let shell_update = shell_entity.clone();
     let shell_diag = shell_entity;
 
@@ -44,7 +45,27 @@ pub(super) fn build_about_page(
                     SettingItem::new(
                         "Version",
                         SettingField::render(move |_, _, cx| {
-                            super::render_mono_value(OrbitTheme::get(cx), version.clone())
+                            let shell_open = shell_whats_new.clone();
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(super::render_mono_value(
+                                    OrbitTheme::get(cx),
+                                    version.clone(),
+                                ))
+                                .child(
+                                    Button::new("settings-whats-new-btn")
+                                        .label("What's New")
+                                        .ghost()
+                                        .xsmall()
+                                        .on_click(move |_, window, cx| {
+                                            window.close_dialog(cx);
+                                            shell_open.update(cx, |shell, cx| {
+                                                shell.open_whats_new_tab(cx);
+                                            });
+                                        }),
+                                )
                         }),
                     )
                     .description("Installed Orbit native desktop version."),

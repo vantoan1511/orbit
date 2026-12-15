@@ -9690,6 +9690,91 @@ fn test_migration_welcome_shell_lifecycle_and_close_dismissal(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn test_whats_new_startup_dismiss_and_reopen_lifecycle(cx: &mut gpui::TestAppContext) {
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, gpui::WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let (_window, view) = cx
+        .update(|cx| {
+            gpui::init(cx);
+            gpui::open_window(options, cx, move |window, cx| {
+                let resolved_theme =
+                    OrbitTheme::from_config(&config_for_window, window.appearance());
+                apply_theme(resolved_theme, window, cx);
+                cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+            })
+        })
+        .expect("failed to open OrbitShell test window");
+
+    view.update(cx, |shell, cx| {
+        let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+        shell.command_tx = cmd_tx;
+
+        // Fresh install: does not open tab, silently stamps lastSeenVersion.
+        shell.configure_whats_new("0.21.0", &OrbitConfig::default());
+        assert!(!shell.whats_new.is_open());
+        assert!(matches!(
+            cmd_rx.try_recv(),
+            Ok(ClusterBridgeCommand::SetLastSeenVersion { ref version }) if version == "0.21.0"
+        ));
+
+        // Upgrade from previous version: opens tab and dispatches FetchReleaseNotes.
+        let mut upgraded_cfg = OrbitConfig::default();
+        upgraded_cfg.set_last_seen_version_in_memory("0.20.3");
+        shell.configure_whats_new("0.21.0", &upgraded_cfg);
+        assert!(shell.whats_new.is_open());
+        assert!(
+            shell
+                .tabs
+                .open_tabs()
+                .contains(&WorkspaceTab::WhatsNew("0.21.0".to_string()))
+        );
+        assert!(matches!(
+            cmd_rx.try_recv(),
+            Ok(ClusterBridgeCommand::FetchReleaseNotes {
+                request_seq: 1,
+                ref current_version,
+                ref previous_version,
+            }) if current_version == "0.21.0" && previous_version.as_deref() == Some("0.20.3")
+        ));
+
+        // Closing via dock removal dismisses tab and persists lastSeenVersion once.
+        shell.on_dock_panel_removed(&WorkspaceTab::WhatsNew("0.21.0".to_string()), cx);
+        assert!(!shell.whats_new.is_open());
+        assert!(matches!(
+            cmd_rx.try_recv(),
+            Ok(ClusterBridgeCommand::SetLastSeenVersion { ref version }) if version == "0.21.0"
+        ));
+
+        // Manual reopen reopens the tab and triggers a fresh fetch when still Loading/Idle.
+        shell.open_whats_new_tab(cx);
+        assert!(shell.whats_new.is_open());
+        assert!(
+            shell
+                .tabs
+                .open_tabs()
+                .contains(&WorkspaceTab::WhatsNew("0.21.0".to_string()))
+        );
+        assert!(matches!(
+            cmd_rx.try_recv(),
+            Ok(ClusterBridgeCommand::FetchReleaseNotes {
+                request_seq: 2,
+                ref current_version,
+                ..
+            }) if current_version == "0.21.0"
+        ));
+    });
+}
+
+#[gpui::test]
 fn test_workload_add_button_wiring_disables_without_cluster_and_opens_create_tab_with_namespace(
     cx: &mut gpui::TestAppContext,
 ) {

@@ -243,3 +243,111 @@ fn test_workspace_tab_migration_welcome_is_ephemeral_and_reported_on_close() {
     let closed = tabs.close_tab(tab);
     assert!(closed.migration_welcome);
 }
+
+#[test]
+fn whats_new_fresh_install_does_not_open_and_stamps_version() {
+    let config = orbit_core::config::OrbitConfig::default();
+    let (state, silent_persist) = WhatsNewState::from_startup("0.21.0", &config, false);
+    assert!(!state.is_open());
+    assert_eq!(silent_persist.as_deref(), Some("0.21.0"));
+    assert_eq!(state.status(), &WhatsNewLoadStatus::Idle);
+}
+
+#[test]
+fn whats_new_same_version_does_not_open() {
+    let mut config = orbit_core::config::OrbitConfig::default();
+    config.set_last_seen_version_in_memory("0.21.0");
+    let (state, silent_persist) = WhatsNewState::from_startup("0.21.0", &config, false);
+    assert!(!state.is_open());
+    assert_eq!(state.previous_version(), None);
+    assert_eq!(silent_persist, None);
+}
+
+#[test]
+fn whats_new_upgrade_opens_tab_and_starts_loading() {
+    let mut config = orbit_core::config::OrbitConfig::default();
+    config.set_last_seen_version_in_memory("0.20.3");
+    let (state, silent_persist) = WhatsNewState::from_startup("0.21.0", &config, false);
+    assert!(state.is_open());
+    assert_eq!(silent_persist, None);
+    assert_eq!(state.current_version(), "0.21.0");
+    assert_eq!(state.previous_version(), Some("0.20.3"));
+    assert_eq!(state.status(), &WhatsNewLoadStatus::Loading);
+    assert_eq!(state.request_seq(), 1);
+}
+
+#[test]
+fn whats_new_suppressed_when_migration_welcome_open() {
+    let mut config = orbit_core::config::OrbitConfig::default();
+    config.set_last_seen_version_in_memory("0.20.9");
+    let (state, silent_persist) = WhatsNewState::from_startup("1.0.0", &config, true);
+    assert!(!state.is_open());
+    assert_eq!(silent_persist.as_deref(), Some("1.0.0"));
+}
+
+#[test]
+fn whats_new_dismiss_is_idempotent_and_returns_version_once() {
+    let mut config = orbit_core::config::OrbitConfig::default();
+    config.set_last_seen_version_in_memory("0.20.3");
+    let (mut state, _) = WhatsNewState::from_startup("0.21.0", &config, false);
+
+    assert_eq!(state.dismiss().as_deref(), Some("0.21.0"));
+    assert!(!state.is_open());
+    assert_eq!(state.dismiss(), None);
+}
+
+#[test]
+fn whats_new_apply_loaded_ignores_stale_request_seq() {
+    let mut config = orbit_core::config::OrbitConfig::default();
+    config.set_last_seen_version_in_memory("0.20.3");
+    let (mut state, _) = WhatsNewState::from_startup("0.21.0", &config, false);
+    let seq2 = state.retry_load();
+    assert_eq!(seq2, 2);
+
+    assert!(!state.apply_loaded(1, Some("stale notes".to_string())));
+    assert_eq!(state.status(), &WhatsNewLoadStatus::Loading);
+
+    assert!(state.apply_loaded(2, Some("  ## Highlights\n- Fresh  ".to_string())));
+    assert_eq!(
+        state.status(),
+        &WhatsNewLoadStatus::Loaded("## Highlights\n- Fresh".to_string())
+    );
+}
+
+#[test]
+fn whats_new_open_manual_reuses_loaded_notes_and_fetches_when_idle_or_unavailable() {
+    let mut config = orbit_core::config::OrbitConfig::default();
+    config.set_last_seen_version_in_memory("0.21.0");
+    let (mut state, _) = WhatsNewState::from_startup("0.21.0", &config, false);
+
+    let seq1 = state.open_manual().expect("idle triggers fetch");
+    assert!(state.is_open());
+    assert_eq!(state.status(), &WhatsNewLoadStatus::Loading);
+
+    assert!(state.apply_loaded(seq1, None));
+    assert_eq!(state.status(), &WhatsNewLoadStatus::Unavailable);
+
+    let seq2 = state.open_manual().expect("unavailable triggers fetch");
+    assert_eq!(seq2, seq1 + 1);
+    assert!(state.apply_loaded(seq2, Some("## Notes".to_string())));
+
+    assert_eq!(state.open_manual(), None);
+    assert!(state.is_open());
+}
+
+#[test]
+fn whats_new_tab_metadata() {
+    let tab = crate::navigation::WorkspaceTab::WhatsNew("0.21.0".to_string());
+    assert!(tab.is_ephemeral());
+    assert!(!tab.supports_namespace_filter());
+    assert_eq!(tab.tab_id(), "whats-new");
+    assert_eq!(tab.label(), "What's new in 0.21.0");
+
+    let mut tabs = crate::state::WorkspaceTabsState::new();
+    tabs.activate_cluster("prod");
+    tabs.open_tab(tab.clone());
+    assert!(tabs.open_tabs().contains(&tab));
+
+    let closed = tabs.close_tab(tab);
+    assert!(closed.whats_new);
+}

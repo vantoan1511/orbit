@@ -64,6 +64,7 @@ pub struct ClosedWorkspaceTabs {
     pub logs: Vec<LogsTabTarget>,
     pub edits: Vec<EditTabTarget>,
     pub migration_welcome: bool,
+    pub whats_new: bool,
 }
 
 impl ClosedWorkspaceTabs {
@@ -72,6 +73,7 @@ impl ClosedWorkspaceTabs {
             WorkspaceTab::Logs(target) => self.logs.push(target.clone()),
             WorkspaceTab::Edit(target) => self.edits.push(target.clone()),
             WorkspaceTab::MigrationWelcome => self.migration_welcome = true,
+            WorkspaceTab::WhatsNew(_) => self.whats_new = true,
             WorkspaceTab::View(_) | WorkspaceTab::CustomResource(_) => {}
         }
     }

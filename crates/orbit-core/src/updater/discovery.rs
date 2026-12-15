@@ -312,3 +312,67 @@ pub async fn check_for_update(
     };
     check_for_update_with_base_url(current_version, platform, GITHUB_API_BASE_URL).await
 }
+
+/// Fetches GitHub release notes for `current_version` against `api_base_url` (injectable for tests).
+///
+/// When `previous_version` is provided and strictly older than `current_version`, attempts to
+/// aggregate release notes across all intermediate releases first, falling back to the single
+/// release tag `v{current_version}`. Gracefully returns `Ok(None)` on 404, rate limits, empty
+/// bodies, or network errors.
+pub async fn fetch_release_notes_for_version_with_base_url(
+    current_version: &str,
+    previous_version: Option<&str>,
+    api_base_url: &str,
+) -> Result<Option<String>, UpdaterError> {
+    let current_norm = current_version.trim().trim_start_matches('v');
+    if current_norm.is_empty() {
+        return Ok(None);
+    }
+
+    let client = reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(Duration::from_secs(RELEASE_CHECK_TIMEOUT_SECS))
+        .build()
+        .map_err(|err| UpdaterError::Http(err.to_string()))?;
+
+    let base = api_base_url.trim_end_matches('/');
+
+    if let Some(prev_raw) = previous_version {
+        let prev_norm = prev_raw.trim().trim_start_matches('v');
+        if let (Ok(current_sem), Ok(prev_sem)) = (
+            semver::Version::parse(current_norm),
+            semver::Version::parse(prev_norm),
+        ) && current_sem > prev_sem
+            && let Some(notes) =
+                fetch_aggregated_release_notes(&client, base, current_norm, prev_norm).await
+        {
+            return Ok(Some(notes));
+        }
+    }
+
+    let tag_url = format!("{base}/repos/{ORBIT_GITHUB_REPO}/releases/tags/v{current_norm}");
+    let Some(release) = fetch_release_item_by_url(&client, &tag_url).await else {
+        return Ok(None);
+    };
+
+    let body = release
+        .body
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(ToString::to_string);
+    Ok(body)
+}
+
+/// Fetches GitHub release notes for `current_version` (optionally aggregated from `previous_version`).
+pub async fn fetch_release_notes_for_version(
+    current_version: &str,
+    previous_version: Option<&str>,
+) -> Result<Option<String>, UpdaterError> {
+    fetch_release_notes_for_version_with_base_url(
+        current_version,
+        previous_version,
+        GITHUB_API_BASE_URL,
+    )
+    .await
+}

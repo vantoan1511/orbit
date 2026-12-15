@@ -1,6 +1,7 @@
 use orbit_core::updater::{
     ApplyOutcome, ShellInstallerLauncher, StagedUpdate, UpdateCandidate, UpdaterError,
-    apply_update, check_for_update, default_staging_dir, download_and_verify, relaunch,
+    apply_update, check_for_update, default_staging_dir, download_and_verify,
+    fetch_release_notes_for_version, relaunch,
 };
 use tokio::sync::mpsc;
 
@@ -51,6 +52,33 @@ pub(super) fn spawn_check_and_download(
             }
             Err(err) => tracing::warn!(error = %err, "Background update download failed"),
         }
+    });
+}
+
+pub(super) fn spawn_fetch_release_notes(
+    request_seq: u64,
+    current_version: String,
+    previous_version: Option<String>,
+    event_tx: mpsc::UnboundedSender<ClusterBridgeEvent>,
+) {
+    tokio::spawn(async move {
+        let notes = match fetch_release_notes_for_version(
+            &current_version,
+            previous_version.as_deref(),
+        )
+        .await
+        {
+            Ok(notes) => notes,
+            Err(err) => {
+                tracing::warn!(
+                    version = %current_version,
+                    error = %err,
+                    "Failed to fetch GitHub release notes"
+                );
+                None
+            }
+        };
+        let _ = event_tx.send(ClusterBridgeEvent::ReleaseNotesLoaded { request_seq, notes });
     });
 }
 

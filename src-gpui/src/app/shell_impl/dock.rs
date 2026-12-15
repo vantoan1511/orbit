@@ -85,7 +85,8 @@ impl OrbitShell {
             WorkspaceTab::View(_)
             | WorkspaceTab::Logs(_)
             | WorkspaceTab::CustomResource(_)
-            | WorkspaceTab::MigrationWelcome => false,
+            | WorkspaceTab::MigrationWelcome
+            | WorkspaceTab::WhatsNew(_) => false,
         }
     }
 
@@ -117,7 +118,9 @@ impl OrbitShell {
             WorkspaceTab::CustomResource(_) => {
                 Some(self.resources.dynamic_resources.table.filters.search_query.clone())
             }
-            WorkspaceTab::Edit(_) | WorkspaceTab::MigrationWelcome => None,
+            WorkspaceTab::Edit(_) | WorkspaceTab::MigrationWelcome | WorkspaceTab::WhatsNew(_) => {
+                None
+            }
         }
     }
 
@@ -162,7 +165,7 @@ impl OrbitShell {
                     cx.notify();
                 }
             }
-            WorkspaceTab::Edit(_) | WorkspaceTab::MigrationWelcome => {}
+            WorkspaceTab::Edit(_) | WorkspaceTab::MigrationWelcome | WorkspaceTab::WhatsNew(_) => {}
         }
     }
 
@@ -229,7 +232,7 @@ impl OrbitShell {
                     cx.notify();
                 }
             }
-            WorkspaceTab::Edit(_) | WorkspaceTab::MigrationWelcome => {}
+            WorkspaceTab::Edit(_) | WorkspaceTab::MigrationWelcome | WorkspaceTab::WhatsNew(_) => {}
         }
     }
 
@@ -241,7 +244,10 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = OrbitTheme::get(cx).clone();
-        if matches!(tab, WorkspaceTab::MigrationWelcome) {
+        if matches!(
+            tab,
+            WorkspaceTab::MigrationWelcome | WorkspaceTab::WhatsNew(_)
+        ) {
             let body = self.render_workspace_tab_body(
                 tab,
                 Some(panel_search_input),

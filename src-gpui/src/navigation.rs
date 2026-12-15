@@ -343,6 +343,7 @@ pub enum WorkspaceTab {
     Edit(EditTabTarget),
     CustomResource(CustomResourceTabTarget),
     MigrationWelcome,
+    WhatsNew(String),
 }
 
 impl WorkspaceTab {
@@ -353,6 +354,7 @@ impl WorkspaceTab {
             Self::Edit(target) => target.tab_id(),
             Self::CustomResource(target) => target.tab_id(),
             Self::MigrationWelcome => "migration-welcome".to_string(),
+            Self::WhatsNew(_) => "whats-new".to_string(),
         }
     }
 
@@ -363,6 +365,7 @@ impl WorkspaceTab {
             Self::Edit(target) => target.tab_label(),
             Self::CustomResource(target) => target.tab_label(),
             Self::MigrationWelcome => "What's New in 1.0.0".to_string(),
+            Self::WhatsNew(version) => format!("What's new in {version}"),
         }
     }
 
@@ -374,7 +377,7 @@ impl WorkspaceTab {
             Self::Edit(target) if target.is_create() => Icon::Plus,
             Self::Edit(_) => Icon::Pencil,
             Self::CustomResource(_) => Icon::Blocks,
-            Self::MigrationWelcome => Icon::Sparkles,
+            Self::MigrationWelcome | Self::WhatsNew(_) => Icon::Sparkles,
         }
     }
 
@@ -384,7 +387,8 @@ impl WorkspaceTab {
             Self::Logs(_)
             | Self::Edit(_)
             | Self::CustomResource(_)
-            | Self::MigrationWelcome => None,
+            | Self::MigrationWelcome
+            | Self::WhatsNew(_) => None,
         }
     }
 
@@ -394,7 +398,8 @@ impl WorkspaceTab {
             Self::View(_)
             | Self::Edit(_)
             | Self::CustomResource(_)
-            | Self::MigrationWelcome => None,
+            | Self::MigrationWelcome
+            | Self::WhatsNew(_) => None,
         }
     }
 
@@ -404,21 +409,30 @@ impl WorkspaceTab {
             Self::View(_)
             | Self::Logs(_)
             | Self::CustomResource(_)
-            | Self::MigrationWelcome => None,
+            | Self::MigrationWelcome
+            | Self::WhatsNew(_) => None,
         }
     }
 
     pub fn as_custom_resource(&self) -> Option<&CustomResourceTabTarget> {
         match self {
             Self::CustomResource(target) => Some(target),
-            Self::View(_) | Self::Logs(_) | Self::Edit(_) | Self::MigrationWelcome => None,
+            Self::View(_)
+            | Self::Logs(_)
+            | Self::Edit(_)
+            | Self::MigrationWelcome
+            | Self::WhatsNew(_) => None,
         }
     }
 
     pub fn is_ephemeral(&self) -> bool {
         matches!(
             self,
-            Self::Logs(_) | Self::Edit(_) | Self::CustomResource(_) | Self::MigrationWelcome
+            Self::Logs(_)
+                | Self::Edit(_)
+                | Self::CustomResource(_)
+                | Self::MigrationWelcome
+                | Self::WhatsNew(_)
         )
     }
 
@@ -426,7 +440,7 @@ impl WorkspaceTab {
         match self {
             Self::View(view) => view.supports_namespace_filter(),
             Self::CustomResource(target) => target.spec.scope == CrdScope::Namespaced,
-            Self::Logs(_) | Self::Edit(_) | Self::MigrationWelcome => false,
+            Self::Logs(_) | Self::Edit(_) | Self::MigrationWelcome | Self::WhatsNew(_) => false,
         }
     }
 }

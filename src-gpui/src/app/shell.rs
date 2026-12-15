@@ -97,6 +97,7 @@ pub struct OrbitShell {
     pub(crate) force_quit_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) tray_available: bool,
     pub(crate) migration_welcome: crate::state::MigrationWelcomeState,
+    pub(crate) whats_new: crate::state::WhatsNewState,
 }
 
 impl OrbitShell {
@@ -229,6 +230,9 @@ impl OrbitShell {
                                 } => {
                                     shell.app_update.apply_failed(*binary_replaced);
                                 }
+                                ClusterBridgeEvent::ReleaseNotesLoaded { request_seq, notes } => {
+                                    shell.whats_new.apply_loaded(*request_seq, notes.clone());
+                                }
                                 ClusterBridgeEvent::ContextsLoaded {
                                     kubeconfig_error: Some(err),
                                     ..
@@ -341,11 +345,26 @@ impl OrbitShell {
                                         .tabs
                                         .open_tab(crate::navigation::WorkspaceTab::MigrationWelcome);
                                 }
-                            } else if is_cluster_disconnected && shell.migration_welcome.is_open() {
-                                shell.tabs.activate_disconnected_session();
-                                shell
-                                    .tabs
-                                    .open_tab(crate::navigation::WorkspaceTab::MigrationWelcome);
+                                if shell.whats_new.is_open() {
+                                    let version = shell.whats_new.current_version().to_string();
+                                    shell
+                                        .tabs
+                                        .open_tab(crate::navigation::WorkspaceTab::WhatsNew(version));
+                                }
+                            } else if is_cluster_disconnected {
+                                if shell.migration_welcome.is_open() {
+                                    shell.tabs.activate_disconnected_session();
+                                    shell
+                                        .tabs
+                                        .open_tab(crate::navigation::WorkspaceTab::MigrationWelcome);
+                                }
+                                if shell.whats_new.is_open() {
+                                    let version = shell.whats_new.current_version().to_string();
+                                    shell.tabs.activate_disconnected_session();
+                                    shell
+                                        .tabs
+                                        .open_tab(crate::navigation::WorkspaceTab::WhatsNew(version));
+                                }
                             }
                         }
 
@@ -886,6 +905,7 @@ impl OrbitShell {
             force_quit_flag: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             tray_available: false,
             migration_welcome: crate::state::MigrationWelcomeState::default(),
+            whats_new: crate::state::WhatsNewState::default(),
         };
         shell.hydrate_exemplar_tables();
         shell
@@ -919,6 +939,36 @@ impl OrbitShell {
             self.tabs.activate_disconnected_session();
             self.tabs
                 .open_tab(crate::navigation::WorkspaceTab::MigrationWelcome);
+        }
+    }
+
+    pub(crate) fn configure_whats_new(&mut self, current_version: &str, config: &OrbitConfig) {
+        let (state, silent_persist_version) = crate::state::WhatsNewState::from_startup(
+            current_version,
+            config,
+            self.migration_welcome.is_open(),
+        );
+        self.whats_new = state;
+
+        if let Some(version) = silent_persist_version {
+            self.dispatch_command(ClusterBridgeCommand::SetLastSeenVersion { version });
+        }
+
+        if self.whats_new.is_open() {
+            if matches!(
+                self.state.connection_state,
+                crate::state::ClusterConnectionState::Disconnected
+            ) {
+                self.tabs.activate_disconnected_session();
+            }
+            let version = self.whats_new.current_version().to_string();
+            self.tabs
+                .open_tab(crate::navigation::WorkspaceTab::WhatsNew(version.clone()));
+            self.dispatch_command(ClusterBridgeCommand::FetchReleaseNotes {
+                request_seq: self.whats_new.request_seq(),
+                current_version: version,
+                previous_version: self.whats_new.previous_version().map(ToString::to_string),
+            });
         }
     }
 

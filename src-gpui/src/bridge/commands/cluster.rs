@@ -339,6 +339,28 @@ pub(super) async fn handle(
                 );
             }
         }
+        ClusterBridgeCommand::SetLastSeenVersion { version } => {
+            let mut guard = manager.write().await;
+            if let Err(err) = guard.config.set_last_seen_version(&version) {
+                tracing::warn!(
+                    version = %version,
+                    error = %err,
+                    "Failed to persist lastSeenVersion"
+                );
+            }
+        }
+        ClusterBridgeCommand::FetchReleaseNotes {
+            request_seq,
+            current_version,
+            previous_version,
+        } => {
+            app_update::spawn_fetch_release_notes(
+                request_seq,
+                current_version,
+                previous_version,
+                event_tx.clone(),
+            );
+        }
         ClusterBridgeCommand::AddCluster(request) => {
             let mut guard = manager.write().await;
             match guard.register_kubeconfig(request).await {
