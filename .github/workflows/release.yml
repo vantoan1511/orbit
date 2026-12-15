@@ -85,10 +85,10 @@ jobs:
             os: windows-latest
             rust_target: ''
           - target_name: macos-arm64
-            os: macos-14
+            os: macos-15
             rust_target: aarch64-apple-darwin
           - target_name: macos-x64
-            os: macos-14
+            os: macos-15
             rust_target: x86_64-apple-darwin
           - target_name: linux-x64
             os: ubuntu-latest
@@ -109,7 +109,10 @@ jobs:
             libvulkan-dev \
             libfontconfig1-dev \
             libssl-dev \
-            libasound2-dev
+            libasound2-dev \
+            libgtk-3-dev \
+            libxdo-dev \
+            libayatana-appindicator3-dev
       - name: Setup Rust Environment
         uses: ./.github/actions/setup-rust-env
         with:
