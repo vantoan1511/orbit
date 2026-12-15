@@ -175,6 +175,67 @@ class TestReleaseWorkflows(unittest.TestCase):
         publish_section = content.split("  publish:", 1)[1]
         self.assertIn("contents: write", publish_section, "publish job must request contents: write")
 
+    def test_release_workflow_does_not_block_on_linux_or_macos_build_failures(self) -> None:
+        content = RELEASE_YML.read_text(encoding="utf-8")
+
+        warm_section = content.split("  warm-deps:", 1)[1].split("  build:", 1)[0]
+        self.assertIn(
+            "continue-on-error: ${{ matrix.os != 'windows-latest' }}",
+            warm_section,
+            "warm-deps must tolerate non-Windows failures so Linux/macOS runner issues do not block release",
+        )
+        self.assertIn("timeout-minutes:", warm_section, "warm-deps must bound hung dependency fetches")
+
+        build_section = content.split("  build:", 1)[1].split("  package-windows:", 1)[0]
+        self.assertIn(
+            "continue-on-error: ${{ !matrix.required }}",
+            build_section,
+            "build job must set continue-on-error based on matrix.required",
+        )
+        self.assertEqual(
+            build_section.count("required: true"),
+            1,
+            "Only windows-x64 should be marked required: true in build matrix",
+        )
+        self.assertEqual(
+            build_section.count("required: false"),
+            2,
+            "Both macos and linux-x64 should be marked required: false in build matrix",
+        )
+        macos_step = build_section.split("Build Native GPUI Binary (macOS)", 1)[1].split(
+            "Build Native GPUI Binary (Linux)", 1
+        )[0]
+        linux_step = build_section.split("Build Native GPUI Binary (Linux)", 1)[1].split(
+            "Show sccache stats", 1
+        )[0]
+        self.assertIn("timeout-minutes:", macos_step, "macOS build step must define timeout-minutes")
+        self.assertIn("timeout-minutes:", linux_step, "Linux build step must define timeout-minutes")
+
+        verify_section = content.split("  verify-release:", 1)[1].split("  publish:", 1)[0]
+        self.assertIn("required_files=(", verify_section, "verify-release must separate required_files")
+        self.assertIn("optional_files=(", verify_section, "verify-release must separate optional_files")
+        required_block = verify_section.split("required_files=(", 1)[1].split(")", 1)[0]
+        optional_block = verify_section.split("optional_files=(", 1)[1].split(")", 1)[0]
+        for artifact in (
+            "orbit-${VERSION}-windows-x64.exe",
+            "orbit-native-${VERSION}-windows-x64.exe",
+            "LICENSE",
+            "THIRD_PARTY_LICENSES.txt",
+        ):
+            self.assertIn(artifact, required_block, f"Required artifact '{artifact}' missing from required_files")
+        for artifact in (
+            "orbit-${VERSION}-macos-arm64",
+            "orbit-${VERSION}-macos-x64",
+            "orbit-${VERSION}-linux-x64",
+        ):
+            self.assertIn(artifact, optional_block, f"Optional artifact '{artifact}' missing from optional_files")
+            self.assertNotIn(
+                artifact,
+                required_block,
+                f"Optional artifact '{artifact}' must not be in required_files",
+            )
+        self.assertIn('sha256sum "${checksum_files[@]}" > SHA256SUMS.txt', verify_section)
+
     def test_winget_workflow_skips_when_release_publish_job_skipped(self) -> None:
         content = WINGET_YML.read_text(encoding="utf-8")
         for expected in (
