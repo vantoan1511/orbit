@@ -1,0 +1,4 @@
+# Unified Windows linker configuration so cargo CLI, IDEs, verify_gpui.py, and CI
+# share the same Cargo target config hash and build cache without per-tool env overrides.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
