@@ -124,6 +124,7 @@ fn main() -> std::process::ExitCode {
                         migration_marker_for_window,
                         &config_for_window,
                     );
+                    shell.configure_whats_new(env!("CARGO_PKG_VERSION"), &config_for_window);
                     if let Some(timer) = shell.startup_timer.as_mut() {
                         timer.mark(StartupPhase::OrbitShellNew);
                     }

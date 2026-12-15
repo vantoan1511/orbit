@@ -12,7 +12,8 @@ pub use apply::{
 pub use checksum::{compute_file_sha256, parse_sha256_for_asset};
 pub use discovery::{
     aggregate_release_notes, check_for_update, check_for_update_with_base_url,
-    evaluate_github_release, find_checksum_asset, select_platform_asset,
+    evaluate_github_release, fetch_release_notes_for_version,
+    fetch_release_notes_for_version_with_base_url, find_checksum_asset, select_platform_asset,
 };
 pub use download::{download_and_verify, resolve_staging_paths};
 pub use launcher::{

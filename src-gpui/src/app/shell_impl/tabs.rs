@@ -174,6 +174,9 @@ impl OrbitShell {
         if closed.migration_welcome {
             self.dismiss_migration_welcome(cx);
         }
+        if closed.whats_new {
+            self.dismiss_whats_new(cx);
+        }
         self.sync_active_tab_view(prev_view);
         cx.notify();
     }
@@ -191,6 +194,60 @@ impl OrbitShell {
             self.tabs.close_tab(WorkspaceTab::MigrationWelcome);
             self.sync_active_tab_view(prev_view);
         }
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss_whats_new(&mut self, cx: &mut Context<Self>) {
+        if let Some(version) = self.whats_new.dismiss() {
+            self.dispatch_command(ClusterBridgeCommand::SetLastSeenVersion { version });
+        }
+        let open_whats_new = self
+            .tabs
+            .open_tabs()
+            .iter()
+            .find(|tab| matches!(tab, WorkspaceTab::WhatsNew(_)))
+            .cloned();
+        if let Some(tab) = open_whats_new {
+            let prev_view = self.sidebar.active_view;
+            self.tabs.close_tab(tab);
+            self.sync_active_tab_view(prev_view);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn open_whats_new_tab(&mut self, cx: &mut Context<Self>) {
+        if matches!(
+            self.state.connection_state,
+            crate::state::ClusterConnectionState::Disconnected
+        ) {
+            self.tabs.activate_disconnected_session();
+        }
+        let fetch_seq = self.whats_new.open_manual();
+        let version = self.whats_new.current_version().to_string();
+        if !version.is_empty() {
+            self.tabs.open_tab(WorkspaceTab::WhatsNew(version.clone()));
+            if let Some(request_seq) = fetch_seq {
+                self.dispatch_command(ClusterBridgeCommand::FetchReleaseNotes {
+                    request_seq,
+                    current_version: version,
+                    previous_version: self.whats_new.previous_version().map(ToString::to_string),
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn retry_whats_new_load(&mut self, cx: &mut Context<Self>) {
+        let version = self.whats_new.current_version().to_string();
+        if version.is_empty() {
+            return;
+        }
+        let request_seq = self.whats_new.retry_load();
+        self.dispatch_command(ClusterBridgeCommand::FetchReleaseNotes {
+            request_seq,
+            current_version: version,
+            previous_version: self.whats_new.previous_version().map(ToString::to_string),
+        });
         cx.notify();
     }
 

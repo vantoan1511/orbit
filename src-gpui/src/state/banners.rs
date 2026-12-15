@@ -54,6 +54,162 @@ impl MigrationWelcomeState {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum WhatsNewLoadStatus {
+    #[default]
+    Idle,
+    Loading,
+    Loaded(String),
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct WhatsNewState {
+    current_version: String,
+    previous_version: Option<String>,
+    open: bool,
+    recorded_seen: bool,
+    status: WhatsNewLoadStatus,
+    request_seq: u64,
+}
+
+impl WhatsNewState {
+    /// Evaluates startup state for the "What's New" release notes tab.
+    ///
+    /// Returns `(state, silent_persist_version)`. Fresh installs and 1.0.0 migration welcome
+    /// sessions silently record `current_version` without opening a competing tab.
+    pub fn from_startup(
+        current_version: &str,
+        config: &OrbitConfig,
+        migration_welcome_open: bool,
+    ) -> (Self, Option<String>) {
+        let current = current_version.trim().trim_start_matches('v').to_string();
+        let last_seen = config
+            .last_seen_version()
+            .map(|v| v.trim().trim_start_matches('v').to_string())
+            .filter(|v| !v.is_empty());
+
+        match last_seen {
+            None => (
+                Self {
+                    current_version: current.clone(),
+                    previous_version: None,
+                    open: false,
+                    recorded_seen: true,
+                    status: WhatsNewLoadStatus::Idle,
+                    request_seq: 0,
+                },
+                if current.is_empty() {
+                    None
+                } else {
+                    Some(current)
+                },
+            ),
+            Some(prev) if prev == current => (
+                Self {
+                    current_version: current,
+                    previous_version: None,
+                    open: false,
+                    recorded_seen: true,
+                    status: WhatsNewLoadStatus::Idle,
+                    request_seq: 0,
+                },
+                None,
+            ),
+            Some(prev) if migration_welcome_open => (
+                Self {
+                    current_version: current.clone(),
+                    previous_version: Some(prev),
+                    open: false,
+                    recorded_seen: true,
+                    status: WhatsNewLoadStatus::Idle,
+                    request_seq: 0,
+                },
+                if current.is_empty() {
+                    None
+                } else {
+                    Some(current)
+                },
+            ),
+            Some(prev) => (
+                Self {
+                    current_version: current,
+                    previous_version: Some(prev),
+                    open: true,
+                    recorded_seen: false,
+                    status: WhatsNewLoadStatus::Loading,
+                    request_seq: 1,
+                },
+                None,
+            ),
+        }
+    }
+
+    pub fn current_version(&self) -> &str {
+        &self.current_version
+    }
+
+    pub fn previous_version(&self) -> Option<&str> {
+        self.previous_version.as_deref()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn status(&self) -> &WhatsNewLoadStatus {
+        &self.status
+    }
+
+    pub fn request_seq(&self) -> u64 {
+        self.request_seq
+    }
+
+    /// Applies a release notes response if `request_seq` matches the latest in-flight request.
+    pub fn apply_loaded(&mut self, request_seq: u64, notes: Option<String>) -> bool {
+        if request_seq != self.request_seq {
+            return false;
+        }
+        let cleaned = notes
+            .map(|body| body.trim().to_string())
+            .filter(|body| !body.is_empty());
+        self.status = match cleaned {
+            Some(body) => WhatsNewLoadStatus::Loaded(body),
+            None => WhatsNewLoadStatus::Unavailable,
+        };
+        true
+    }
+
+    /// Marks the tab closed. Returns `Some(current_version)` once on first dismissal so the caller
+    /// can persist `lastSeenVersion`, then returns `None` on subsequent calls.
+    pub fn dismiss(&mut self) -> Option<String> {
+        self.open = false;
+        if self.recorded_seen || self.current_version.is_empty() {
+            return None;
+        }
+        self.recorded_seen = true;
+        Some(self.current_version.clone())
+    }
+
+    /// Opens the What's New tab on demand (e.g. from Settings → About & Updates).
+    /// Returns `Some(request_seq)` when a network fetch should be triggered, or `None` if notes
+    /// are already loaded.
+    pub fn open_manual(&mut self) -> Option<u64> {
+        self.open = true;
+        if matches!(self.status, WhatsNewLoadStatus::Loaded(_)) {
+            return None;
+        }
+        Some(self.retry_load())
+    }
+
+    /// Transitions to `Loading`, increments `request_seq`, and returns the new sequence number.
+    pub fn retry_load(&mut self) -> u64 {
+        self.request_seq = self.request_seq.saturating_add(1);
+        self.status = WhatsNewLoadStatus::Loading;
+        self.request_seq
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
 pub enum WorkspaceBannerVariant {

@@ -314,6 +314,7 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::AppUpdateReady(_)
             | ClusterBridgeEvent::AppUpdateApplied
             | ClusterBridgeEvent::AppUpdateApplyFailed { .. }
+            | ClusterBridgeEvent::ReleaseNotesLoaded { .. }
             | ClusterBridgeEvent::TerminalStarted { .. }
             | ClusterBridgeEvent::TerminalOutput { .. }
             | ClusterBridgeEvent::TerminalClosed { .. }

@@ -591,3 +591,92 @@ fn relaunch_missing_executable_returns_io_error() {
     let missing = std::env::temp_dir().join("orbit-relaunch-missing-binary");
     assert!(matches!(relaunch(&missing), Err(UpdaterError::Io(_))));
 }
+
+#[tokio::test]
+async fn fetch_release_notes_single_version_tag_returns_body() {
+    let tag_json = serde_json::json!({
+        "tag_name": "v0.21.0",
+        "body": "  ## Highlights\n- What's New tab  ",
+        "assets": []
+    })
+    .to_string();
+
+    let base_url = spawn_mock_http_server(vec![(
+        "/repos/vantoan1511/orbit/releases/tags/v0.21.0".to_string(),
+        tag_json.into_bytes(),
+        None,
+    )])
+    .await;
+
+    let notes = fetch_release_notes_for_version_with_base_url("0.21.0", None, &base_url)
+        .await
+        .expect("fetch succeeds");
+    assert_eq!(notes.as_deref(), Some("## Highlights\n- What's New tab"));
+}
+
+#[tokio::test]
+async fn fetch_release_notes_multi_version_upgrade_aggregates_releases() {
+    let list_json = serde_json::json!([
+        {
+            "tag_name": "v0.21.0",
+            "body": "- Added What's New tab",
+            "assets": []
+        },
+        {
+            "tag_name": "v0.20.1",
+            "body": "- Fixed table scroll",
+            "assets": []
+        },
+        {
+            "tag_name": "v0.20.0",
+            "body": "- Old release",
+            "assets": []
+        }
+    ])
+    .to_string();
+
+    let base_url = spawn_mock_http_server(vec![(
+        "/repos/vantoan1511/orbit/releases?per_page=100".to_string(),
+        list_json.into_bytes(),
+        None,
+    )])
+    .await;
+
+    let notes =
+        fetch_release_notes_for_version_with_base_url("0.21.0", Some("0.20.0"), &base_url)
+            .await
+            .expect("fetch succeeds")
+            .expect("aggregated notes");
+    assert!(notes.contains("## Release v0.21.0"));
+    assert!(notes.contains("- Added What's New tab"));
+    assert!(notes.contains("## Release v0.20.1"));
+    assert!(notes.contains("- Fixed table scroll"));
+    assert!(!notes.contains("v0.20.0"));
+}
+
+#[tokio::test]
+async fn fetch_release_notes_falls_back_to_none_on_404_or_empty_body() {
+    let empty_json = serde_json::json!({
+        "tag_name": "v0.21.0",
+        "body": "   ",
+        "assets": []
+    })
+    .to_string();
+
+    let base_url = spawn_mock_http_server(vec![(
+        "/repos/vantoan1511/orbit/releases/tags/v0.21.0".to_string(),
+        empty_json.into_bytes(),
+        None,
+    )])
+    .await;
+
+    let empty = fetch_release_notes_for_version_with_base_url("0.21.0", None, &base_url)
+        .await
+        .expect("empty body returns Ok(None)");
+    assert_eq!(empty, None);
+
+    let missing = fetch_release_notes_for_version_with_base_url("0.99.0", None, &base_url)
+        .await
+        .expect("404 returns Ok(None)");
+    assert_eq!(missing, None);
+}

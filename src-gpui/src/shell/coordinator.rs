@@ -1012,6 +1012,7 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::AppUpdateReady(_)
         | ClusterBridgeEvent::AppUpdateApplied
         | ClusterBridgeEvent::AppUpdateApplyFailed { .. }
+        | ClusterBridgeEvent::ReleaseNotesLoaded { .. }
         | ClusterBridgeEvent::TerminalStarted { .. }
         | ClusterBridgeEvent::TerminalOutput { .. }
         | ClusterBridgeEvent::TerminalClosed { .. }

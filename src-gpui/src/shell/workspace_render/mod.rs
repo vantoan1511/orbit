@@ -89,6 +89,21 @@ impl OrbitShell {
                     gpui::IntoElement::into_any_element(gpui::div())
                 }
             }
+            WorkspaceTab::WhatsNew(_) => {
+                let dismiss_entity = cx.entity().clone();
+                let on_dismiss = move |_window: &mut Window, cx: &mut App| {
+                    dismiss_entity.update(cx, |shell, cx| {
+                        shell.dismiss_whats_new(cx);
+                    });
+                };
+                let retry_entity = cx.entity().clone();
+                let on_retry = move |_window: &mut Window, cx: &mut App| {
+                    retry_entity.update(cx, |shell, cx| {
+                        shell.retry_whats_new_load(cx);
+                    });
+                };
+                views::whats_new::render_whats_new_view(&self.whats_new, theme, on_dismiss, on_retry)
+            }
             WorkspaceTab::View(view) => match *view {
                 WorkspaceView::Overview
                 | WorkspaceView::WorkloadsOverview

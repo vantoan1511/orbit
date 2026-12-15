@@ -282,6 +282,14 @@ pub enum ClusterBridgeCommand {
     DismissBanner {
         banner_id: String,
     },
+    SetLastSeenVersion {
+        version: String,
+    },
+    FetchReleaseNotes {
+        request_seq: u64,
+        current_version: String,
+        previous_version: Option<String>,
+    },
     AddCluster(AddClusterRequest),
     ScaleWorkload {
         cluster_id: String,
@@ -974,6 +982,10 @@ pub enum ClusterBridgeEvent {
     AppUpdateApplyFailed {
         message: String,
         binary_replaced: bool,
+    },
+    ReleaseNotesLoaded {
+        request_seq: u64,
+        notes: Option<String>,
     },
     TerminalStarted {
         session_id: String,

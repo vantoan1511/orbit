@@ -39,6 +39,7 @@ pub mod statefulsets;
 pub mod storage_classes;
 pub mod storage_overview;
 pub mod welcome;
+pub mod whats_new;
 pub mod workloads_overview;
 
 use std::collections::BTreeMap;
