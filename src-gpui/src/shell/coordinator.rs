@@ -2332,6 +2332,7 @@ mod tests {
                 color: None,
                 description: None,
                 server_url: Some("https://127.0.0.1:6443".to_string()),
+                safe_mode: false,
             }],
             profile: UserProfileInfo {
                 active_context: Some("ctx-prod".to_string()),

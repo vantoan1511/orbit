@@ -13,6 +13,16 @@ use crate::theme::OrbitTheme;
 
 impl OrbitShell {
     pub(crate) fn dispatch_command(&self, cmd: ClusterBridgeCommand) {
+        if let Some(cluster_id) = cmd.mutation_cluster_id()
+            && self.is_cluster_write_locked(cluster_id)
+        {
+            tracing::warn!(
+                cluster_id,
+                command = ?cmd,
+                "Blocked mutating bridge command while Production Safe Mode is locked"
+            );
+            return;
+        }
         if let Err(err) = self.command_tx.send(cmd) {
             tracing::warn!(error = %err, "Failed to send command to cluster bridge");
         }
@@ -473,6 +483,14 @@ impl OrbitShell {
     }
 
     pub(crate) fn submit_edit_tab_save(&mut self, target: &EditTabTarget, cx: &mut Context<Self>) {
+        let verb = if target.is_create() {
+            "Create"
+        } else {
+            "Apply changes to"
+        };
+        if !self.guard_safe_mode_action(format!("{verb} {} \"{}\"", target.kind, target.name), cx) {
+            return;
+        }
         let Some(cluster_id) = self.active_cluster_id().map(str::to_string) else {
             return;
         };

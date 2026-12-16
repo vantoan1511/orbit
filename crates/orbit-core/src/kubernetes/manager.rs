@@ -142,6 +142,7 @@ impl KubeManager {
                     color: custom.and_then(|c| c.color.clone()),
                     description: custom.and_then(|c| c.description.clone()),
                     server_url,
+                    safe_mode: custom.is_some_and(|c| c.safe_mode),
                 });
             }
         }
@@ -660,6 +661,7 @@ users:
             tags: vec!["production".to_string()],
             color: Some("#ef4444".to_string()),
             description: Some("Production node".to_string()),
+            safe_mode: true,
         });
         let enriched = manager.get_clusters();
         assert_eq!(enriched[0].alias, Some("My Friendly Cluster".to_string()));
@@ -667,6 +669,7 @@ users:
         assert_eq!(enriched[0].color, Some("#ef4444".to_string()));
         assert_eq!(enriched[0].description, Some("Production node".to_string()));
         assert_eq!(enriched[0].server_url, Some("https://127.0.0.1:6443".to_string()));
+        assert!(enriched[0].safe_mode);
 
         let _ = std::fs::remove_file(file_path);
     }
@@ -753,6 +756,7 @@ users:
                 tags: vec!["staging".to_string()],
                 color: Some("#3b82f6".to_string()),
                 description: None,
+                safe_mode: false,
             }),
             switch_context: false,
         };

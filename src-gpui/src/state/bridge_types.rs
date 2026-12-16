@@ -409,6 +409,101 @@ pub enum ClusterBridgeCommand {
     Shutdown,
 }
 
+impl ClusterBridgeCommand {
+    pub fn mutation_cluster_id(&self) -> Option<&str> {
+        match self {
+            Self::DeleteResource { cluster_id, .. }
+            | Self::DeleteDynamicResource { cluster_id, .. }
+            | Self::ScaleWorkload { cluster_id, .. }
+            | Self::UpdateWorkloadImage { cluster_id, .. }
+            | Self::RestartWorkload { cluster_id, .. }
+            | Self::RestartPod { cluster_id, .. }
+            | Self::TriggerCronJob { cluster_id, .. }
+            | Self::ExecuteBulkWorkloadAction { cluster_id, .. }
+            | Self::ApplyResource { cluster_id, .. }
+            | Self::ApplyDynamicResource { cluster_id, .. }
+            | Self::CreateResource { cluster_id, .. }
+            | Self::OpenPodTerminal { cluster_id, .. } => Some(cluster_id.as_str()),
+            Self::LoadContexts
+            | Self::SwitchCluster { .. }
+            | Self::ReconnectActiveCluster
+            | Self::DisconnectCluster
+            | Self::RefreshClusters
+            | Self::LoadOverview { .. }
+            | Self::LoadWorkloadsOverview { .. }
+            | Self::LoadNamespaces { .. }
+            | Self::LoadDeployments { .. }
+            | Self::LoadStatefulSets { .. }
+            | Self::LoadDaemonSets { .. }
+            | Self::LoadReplicaSets { .. }
+            | Self::LoadJobs { .. }
+            | Self::LoadCronJobs { .. }
+            | Self::LoadPods { .. }
+            | Self::LoadServices { .. }
+            | Self::LoadIngresses { .. }
+            | Self::LoadConfigMaps { .. }
+            | Self::LoadSecrets { .. }
+            | Self::LoadPersistentVolumes { .. }
+            | Self::LoadPersistentVolumeClaims { .. }
+            | Self::LoadStorageOverview { .. }
+            | Self::LoadNetworkPolicies { .. }
+            | Self::LoadPodSecurity { .. }
+            | Self::LoadResourceQuotas { .. }
+            | Self::LoadHpas { .. }
+            | Self::LoadStorageClasses { .. }
+            | Self::LoadSecurityOverview { .. }
+            | Self::LoadAdmissionWebhooks { .. }
+            | Self::LoadNodes { .. }
+            | Self::LoadEvents { .. }
+            | Self::LoadCrds { .. }
+            | Self::LoadDynamicResources { .. }
+            | Self::LoadDynamicResourceYaml { .. }
+            | Self::LoadDynamicResourceForEdit { .. }
+            | Self::LoadResourceYaml { .. }
+            | Self::LoadResourceForEdit { .. }
+            | Self::SaveNamespaceSelection { .. }
+            | Self::SaveWorkspaceTabs { .. }
+            | Self::SaveTableConfig { .. }
+            | Self::SaveClusterTableFilters { .. }
+            | Self::SaveThemePreset { .. }
+            | Self::SaveThemeMode { .. }
+            | Self::SaveMaxLogFiles { .. }
+            | Self::SaveCustomKubeconfigPaths { .. }
+            | Self::SaveAutoCheckUpdates { .. }
+            | Self::SaveLaunchOnStartup { .. }
+            | Self::SaveCloseToTray { .. }
+            | Self::SaveDefaultTerminalShell { .. }
+            | Self::SaveNotificationPreferences { .. }
+            | Self::SaveProxySettings { .. }
+            | Self::SaveKeyboardShortcuts { .. }
+            | Self::SaveClusterCustomization { .. }
+            | Self::CheckAppUpdate { .. }
+            | Self::ApplyStagedUpdate { .. }
+            | Self::DismissBanner { .. }
+            | Self::SetLastSeenVersion { .. }
+            | Self::FetchReleaseNotes { .. }
+            | Self::AddCluster(_)
+            | Self::StartLogStream { .. }
+            | Self::StopLogStream { .. }
+            | Self::LoadPortForwards { .. }
+            | Self::StartPortForward { .. }
+            | Self::StopPortForward { .. }
+            | Self::StopSelectedPortForwards { .. }
+            | Self::StopAllPortForwards { .. }
+            | Self::SyncActiveWatchers { .. }
+            | Self::OpenLocalTerminal { .. }
+            | Self::SendTerminalInput { .. }
+            | Self::ResizeTerminal { .. }
+            | Self::CloseTerminal { .. }
+            | Self::Shutdown => None,
+        }
+    }
+
+    pub fn is_cluster_mutation(&self) -> bool {
+        self.mutation_cluster_id().is_some()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkloadActionKind {
     Scale,

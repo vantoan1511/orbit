@@ -287,6 +287,125 @@ impl OrbitShell {
         Some(btn.into_any_element())
     }
 
+    fn build_titlebar_safe_mode_pill(
+        id: &'static str,
+        icon: Icon,
+        label: impl Into<SharedString>,
+        colors: (gpui::Rgba, gpui::Rgba),
+        tooltip_text: &'static str,
+        theme: &OrbitTheme,
+    ) -> gpui::Stateful<gpui::Div> {
+        let (bg, fg) = colors;
+        div()
+            .id(id)
+            .h(px(TITLEBAR_CONTROL_HEIGHT))
+            .px(theme.typography.control_padding_x_sm)
+            .rounded(theme.style.radius_control)
+            .bg(bg)
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .occlude()
+            .tooltip(move |_window, cx| cx.new(|_| TextTooltip::new(tooltip_text)).into())
+            .on_mouse_down(MouseButton::Left, |_event, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .child(render_icon(icon, px(12.0), fg))
+            .child(
+                apply_text_step(div(), theme.typography.size_xs)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(fg)
+                    .child(label.into()),
+            )
+    }
+
+    pub(crate) fn render_titlebar_safe_mode_control(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.is_active_cluster_safe_mode() {
+            return None;
+        }
+        let theme = OrbitTheme::get(cx).clone();
+        let remaining = self.active_cluster_safe_mode_remaining();
+        let label = crate::state::format_titlebar_safe_mode_label(remaining);
+        let hover_bg = theme.surface.control_hover;
+
+        if remaining.is_some() {
+            let warning = (theme.semantic.warning.soft, theme.semantic.warning.solid);
+            let status_pill = Self::build_titlebar_safe_mode_pill(
+                "titlebar-safe-mode-pill",
+                Icon::LockOpen,
+                label,
+                warning,
+                "Production Safe Mode temporarily unlocked — mutations allowed",
+                &theme,
+            );
+            let lock_btn = Self::build_titlebar_safe_mode_pill(
+                "titlebar-safe-mode-lock-btn",
+                Icon::Lock,
+                "Lock",
+                warning,
+                "Re-lock Production Safe Mode immediately",
+                &theme,
+            )
+            .hover(move |style| style.bg(hover_bg))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _event, _window, cx| {
+                this.lock_safe_mode_now(cx);
+            }));
+
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(status_pill)
+                    .child(lock_btn)
+                    .into_any_element(),
+            )
+        } else {
+            let danger = (theme.semantic.danger.soft, theme.semantic.danger.solid);
+            let locked_pill = Self::build_titlebar_safe_mode_pill(
+                "titlebar-safe-mode-pill",
+                Icon::Lock,
+                label,
+                danger,
+                "Production Safe Mode is active — click to temporarily unlock",
+                &theme,
+            )
+            .hover(move |style| style.bg(hover_bg))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _event, _window, cx| {
+                this.open_active_cluster_safe_mode_unlock_modal(cx);
+            }));
+
+            Some(locked_pill.into_any_element())
+        }
+    }
+
+    pub(crate) fn render_titlebar_status_controls(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let safe_mode = self.render_titlebar_safe_mode_control(cx);
+        let update = self.render_titlebar_update_control(cx);
+        match (safe_mode, update) {
+            (None, None) => None,
+            (Some(el), None) | (None, Some(el)) => Some(el),
+            (Some(safe_el), Some(update_el)) => Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(safe_el)
+                    .child(update_el)
+                    .into_any_element(),
+            ),
+        }
+    }
+
     pub(crate) fn dismiss_workspace_banner(&mut self, banner_id: &str, cx: &mut Context<Self>) {
         if banner_id == KUBECONFIG_ERROR_BANNER_ID {
             self.state.dismiss_error_banner();

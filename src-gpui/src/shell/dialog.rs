@@ -24,6 +24,7 @@ pub enum ActiveShellDialog {
     WorkloadScale,
     WorkloadConfirm,
     StopAllPortForwards,
+    SafeModeUnlock,
     CommandPalette,
     Settings,
 }
@@ -59,7 +60,8 @@ pub fn dialog_layout_spec(kind: ActiveShellDialog) -> ShellDialogLayoutSpec {
         ActiveShellDialog::PendingEditClose
         | ActiveShellDialog::WorkloadScale
         | ActiveShellDialog::WorkloadConfirm
-        | ActiveShellDialog::StopAllPortForwards => ShellDialogLayoutSpec {
+        | ActiveShellDialog::StopAllPortForwards
+        | ActiveShellDialog::SafeModeUnlock => ShellDialogLayoutSpec {
             width_px: 420.0,
             centered: true,
             margin_top_px: None,
@@ -166,6 +168,8 @@ impl OrbitShell {
             Some(ActiveShellDialog::PendingEditClose)
         } else if self.pending_stop_all_port_forwards.is_some() {
             Some(ActiveShellDialog::StopAllPortForwards)
+        } else if self.safe_mode.modal.is_some() {
+            Some(ActiveShellDialog::SafeModeUnlock)
         } else {
             match &self.workload_action_modal.dialog {
                 WorkloadActionDialogState::Scale(_) => Some(ActiveShellDialog::WorkloadScale),
@@ -205,7 +209,9 @@ impl OrbitShell {
                     WorkloadActionDialogState::Confirm(confirm) => !confirm.dialog.submitting,
                 }
             }
-            ActiveShellDialog::CommandPalette | ActiveShellDialog::Settings => true,
+            ActiveShellDialog::SafeModeUnlock
+            | ActiveShellDialog::CommandPalette
+            | ActiveShellDialog::Settings => true,
         }
     }
 
@@ -232,6 +238,10 @@ impl OrbitShell {
                 self.focus_handle.focus(window, cx);
                 cx.notify();
             }
+            ActiveShellDialog::SafeModeUnlock => {
+                self.close_safe_mode_unlock_modal(cx);
+                self.focus_handle.focus(window, cx);
+            }
             ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
                 self.workload_action_modal.close();
                 self.focus_handle.focus(window, cx);
@@ -255,6 +265,7 @@ impl OrbitShell {
             ActiveShellDialog::StopAllPortForwards => {
                 self.render_stop_all_port_forwards_overlay(cx)
             }
+            ActiveShellDialog::SafeModeUnlock => self.render_safe_mode_unlock_dialog(cx),
             ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
                 self.render_workload_action_modal_overlay(cx)
             }
@@ -312,7 +323,9 @@ impl OrbitShell {
             ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
                 self.handle_workload_action_dialog_key(kind, &key, key_char, window, cx)
             }
-            ActiveShellDialog::CommandPalette | ActiveShellDialog::Settings => {
+            ActiveShellDialog::SafeModeUnlock
+            | ActiveShellDialog::CommandPalette
+            | ActiveShellDialog::Settings => {
                 // CommandPalette navigation keys are intercepted in capture_key_down above
                 // before gpui-kit Input consumes Up/Down/Tab; Settings handles its own keys.
             }
@@ -337,6 +350,10 @@ impl OrbitShell {
             }
             ActiveShellDialog::StopAllPortForwards => {
                 self.handle_stop_all_port_forwards_dialog_key("enter", None, window, cx)
+            }
+            ActiveShellDialog::SafeModeUnlock => {
+                self.confirm_safe_mode_unlock(cx);
+                self.focus_handle.focus(window, cx);
             }
             ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
                 self.handle_workload_action_dialog_key(kind, "enter", None, window, cx)
@@ -568,7 +585,9 @@ impl OrbitShell {
             ActiveShellDialog::WorkloadScale => {
                 focus_text_input(&self.scale_modal_input, window, cx);
             }
-            ActiveShellDialog::AddCluster | ActiveShellDialog::Settings => {
+            ActiveShellDialog::AddCluster
+            | ActiveShellDialog::SafeModeUnlock
+            | ActiveShellDialog::Settings => {
                 self.dialog_focus_handle.focus(window, cx);
             }
         }

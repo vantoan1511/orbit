@@ -48,6 +48,7 @@ fn test_apply_bridge_event_cluster_added_updates_clusters_and_handles_unreachabl
         color: None,
         description: None,
         server_url: Some("https://127.0.0.1:6443".to_string()),
+        safe_mode: false,
     };
 
     let mut modal = AddClusterModalState::default();
@@ -5145,6 +5146,7 @@ fn test_disconnect_resets_workspace_tabs_drawer_sidebar_and_resource_caches_with
         tags: Vec::new(),
         color: None,
         description: None,
+        safe_mode: false,
     }];
     let profile = orbit_core::kubernetes::models::UserProfileInfo {
         user_name: Some("admin".to_string()),
@@ -6498,6 +6500,7 @@ fn test_shell_titlebar_interactive_controls_do_not_block_empty_drag_or_lose_clic
                 color: None,
                 description: None,
                 server_url: Some("https://127.0.0.1:6443".to_string()),
+                safe_mode: false,
             }];
             shell.state.active_cluster_id = Some("test-ctx".to_string());
             shell.state.connection_state = ClusterConnectionState::Connected {
@@ -7974,6 +7977,7 @@ fn test_namespace_dropdown_auto_focuses_text_input_filters_and_closes_on_escape(
                     color: None,
                     description: None,
                     server_url: Some("https://127.0.0.1:6443".to_string()),
+                    safe_mode: false,
                 }];
                 shell.state.active_cluster_id = Some("test-ctx".to_string());
                 shell.state.connection_state = ClusterConnectionState::Connected {
@@ -8079,6 +8083,7 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
                     color: None,
                     description: None,
                     server_url: Some("https://127.0.0.1:6443".to_string()),
+                    safe_mode: false,
                 },
                 ClusterInfo {
                     id: "staging-ctx".to_string(),
@@ -8089,6 +8094,7 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
                     color: None,
                     description: None,
                     server_url: Some("https://127.0.0.1:6444".to_string()),
+                    safe_mode: false,
                 },
             ];
             shell.state.active_cluster_id = Some("test-ctx".to_string());
@@ -8319,6 +8325,7 @@ fn open_inline_edit_test_shell(
                 color: None,
                 description: None,
                 server_url: Some("https://127.0.0.1:6443".to_string()),
+                safe_mode: false,
             }];
             shell.state.active_cluster_id = Some("test-ctx".to_string());
             shell.state.connection_state = ClusterConnectionState::Connected {

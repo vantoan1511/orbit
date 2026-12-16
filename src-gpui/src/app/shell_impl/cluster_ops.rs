@@ -355,6 +355,7 @@ impl OrbitShell {
 
     pub(crate) fn select_cluster(&mut self, cluster_id: &str, cx: &mut Context<Self>) {
         self.inline_edit.cancel();
+        self.safe_mode.on_cluster_changed(Some(cluster_id));
         if let Some(cmd) = self.state.begin_switch(cluster_id) {
             self.dispatch_command(cmd);
         }
@@ -371,6 +372,9 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.guard_safe_mode_action(format!("Scale {kind} \"{name}\""), cx) {
+            return;
+        }
         self.suppress_inline_edit_blur.set(true);
         let draft = self
             .inline_edit
@@ -392,6 +396,9 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.guard_safe_mode_action(format!("Update image on {kind} \"{name}\""), cx) {
+            return;
+        }
         let Some(draft) = self
             .inline_edit
             .begin_image(kind, namespace, name, &containers, &images)
@@ -409,6 +416,12 @@ impl OrbitShell {
         match self.inline_edit.validate_and_commit() {
             Ok(InlineEditCommit::NoChange) => {}
             Ok(InlineEditCommit::Scale { target, replicas }) => {
+                if !self.guard_safe_mode_action(
+                    format!("Scale {} \"{}\"", target.kind, target.name),
+                    cx,
+                ) {
+                    return;
+                }
                 if let Some(cluster_id) = self.state.active_cluster_id.clone() {
                     self.resources.apply_optimistic_scale(
                         &cluster_id,
@@ -431,6 +444,12 @@ impl OrbitShell {
                 container_name,
                 image,
             }) => {
+                if !self.guard_safe_mode_action(
+                    format!("Update image on {} \"{}\"", target.kind, target.name),
+                    cx,
+                ) {
+                    return;
+                }
                 if let Some(cluster_id) = self.state.active_cluster_id.clone() {
                     self.resources.apply_optimistic_image_update(
                         &cluster_id,
@@ -514,6 +533,7 @@ impl OrbitShell {
     }
 
     pub(crate) fn disconnect_cluster(&mut self, cx: &mut Context<Self>) {
+        self.safe_mode.on_cluster_changed(None);
         let disconnected_id = self.active_cluster_id().map(str::to_string);
         if let Some(cmd) = disconnect_cluster_with_state(
             &mut self.state,

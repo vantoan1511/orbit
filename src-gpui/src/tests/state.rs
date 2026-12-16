@@ -25,6 +25,7 @@ fn sample_cluster(id: &str, alias: Option<&str>, server_url: Option<&str>) -> Cl
         color: None,
         description: None,
         server_url: server_url.map(ToString::to_string),
+        safe_mode: false,
     }
 }
 
