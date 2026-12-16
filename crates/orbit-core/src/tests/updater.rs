@@ -94,7 +94,7 @@ fn select_platform_asset_windows_prefers_native_for_v1_and_legacy_for_v0() {
         asset("Orbit_1.0.0_x64.zip", "https://example.com/zip"),
         asset("Orbit_1.0.0_x64_setup.exe", "https://example.com/legacy"),
         asset(
-            "orbit-native-1.0.0-windows-x64.exe",
+            "orbit-native-1.0.0-windows-x64-setup.exe",
             "https://example.com/native",
         ),
     ];
@@ -102,7 +102,7 @@ fn select_platform_asset_windows_prefers_native_for_v1_and_legacy_for_v0() {
     let v1 = semver::Version::new(1, 0, 0);
     let (selected, kind) =
         select_platform_asset(&assets, Platform::WindowsX64, &v1).expect("v1 asset");
-    assert_eq!(selected.name, "orbit-native-1.0.0-windows-x64.exe");
+    assert_eq!(selected.name, "orbit-native-1.0.0-windows-x64-setup.exe");
     assert_eq!(kind, UpdateArtifactKind::Installer);
 
     let v0 = semver::Version::new(0, 20, 9);
@@ -116,10 +116,13 @@ fn select_platform_asset_windows_prefers_native_for_v1_and_legacy_for_v0() {
 fn select_platform_asset_matches_standalone_binaries() {
     let assets = vec![
         asset(
-            "orbit-1.1.0-windows-x64.exe.sha256",
+            "orbit-1.1.0-windows-x64-portable.exe.sha256",
             "https://example.com/win.sha256",
         ),
-        asset("orbit-1.1.0-windows-x64.exe", "https://example.com/win"),
+        asset(
+            "orbit-1.1.0-windows-x64-portable.exe",
+            "https://example.com/win",
+        ),
         asset("orbit-1.1.0-macos-arm64", "https://example.com/mac-arm64"),
         asset("orbit-1.1.0-linux-x64", "https://example.com/linux"),
     ];
@@ -127,7 +130,7 @@ fn select_platform_asset_matches_standalone_binaries() {
 
     let (win, win_kind) =
         select_platform_asset(&assets, Platform::WindowsX64, &v1).expect("win bin");
-    assert_eq!(win.name, "orbit-1.1.0-windows-x64.exe");
+    assert_eq!(win.name, "orbit-1.1.0-windows-x64-portable.exe");
     assert_eq!(win_kind, UpdateArtifactKind::Binary);
 
     let (mac, mac_kind) =
