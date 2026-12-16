@@ -6,6 +6,17 @@ use std::path::{Path, PathBuf};
 
 pub const MIN_MAX_LOG_FILES: usize = 1;
 pub const MAX_MAX_LOG_FILES: usize = 1000;
+pub const VALID_THEME_PRESETS: [&str; 8] = [
+    "violet",
+    "amber",
+    "midnight",
+    "nord",
+    "dracula",
+    "kanagawa",
+    "solarized",
+    "light",
+];
+pub const DEFAULT_THEME_PRESET: &str = "midnight";
 
 pub fn default_max_log_files() -> usize {
     10
@@ -667,6 +678,15 @@ impl OrbitConfig {
             .unwrap_or_default()
     }
 
+    /// Returns configured theme preset if explicitly set and valid.
+    pub fn theme_preset(&self) -> Option<String> {
+        self.values
+            .get("themePreset")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| VALID_THEME_PRESETS.contains(&s.as_str()))
+    }
+
     /// Returns configured theme mode ("dark", "light", or "system"). Defaults to "dark".
     pub fn theme_mode(&self) -> String {
         self.values
@@ -713,6 +733,23 @@ impl OrbitConfig {
         } else {
             self.values
                 .insert(key.to_string(), serde_json::Value::String(resolved));
+        }
+    }
+
+    /// Updates `themePreset` across the 8 built-in presets, omitting the default "midnight".
+    /// Keeps legacy `themeMode` in sync ("light" for `"light"`, omitted otherwise).
+    pub fn update_theme_preset(&mut self, preset: &str) {
+        self.set_validated_string_or_default(
+            "themePreset",
+            preset,
+            &VALID_THEME_PRESETS,
+            DEFAULT_THEME_PRESET,
+        );
+        let is_light = self.theme_preset().as_deref() == Some("light");
+        if is_light {
+            self.update_theme_mode("light");
+        } else {
+            self.values.remove("themeMode");
         }
     }
 
@@ -879,8 +916,9 @@ impl OrbitConfig {
         }
     }
 
-    /// Resets `themeMode`, `uiStyle`, and `accentColor` back to system defaults.
+    /// Resets `themePreset`, `themeMode`, `uiStyle`, and `accentColor` back to system defaults.
     pub fn reset_appearance_preferences(&mut self) {
+        self.values.remove("themePreset");
         self.values.remove("themeMode");
         self.values.remove("uiStyle");
         self.values.remove("accentColor");
@@ -2329,6 +2367,51 @@ mod tests {
         assert!(!reset.values.contains_key("uiStyle"));
         assert!(!reset.values.contains_key("accentColor"));
         assert!(reset.enable_experience_features());
+    }
+
+    #[test]
+    fn test_theme_preset_round_trip_and_default_omission() {
+        let _guard = TestConfigDirGuard::new("theme_preset_round_trip");
+        let mut config = OrbitConfig::default();
+
+        assert_eq!(config.theme_preset(), None);
+
+        config.update_theme_preset("  DRACULA ");
+        assert_eq!(config.theme_preset().as_deref(), Some("dracula"));
+        assert!(!config.values.contains_key("themeMode"));
+
+        config.save().expect("save config with dracula preset");
+        let reloaded = OrbitConfig::load();
+        assert_eq!(reloaded.theme_preset().as_deref(), Some("dracula"));
+
+        let mut reset = reloaded;
+        reset.update_theme_preset("midnight");
+        assert_eq!(reset.theme_preset(), None);
+        assert!(!reset.values.contains_key("themePreset"));
+        assert!(!reset.values.contains_key("themeMode"));
+    }
+
+    #[test]
+    fn test_theme_preset_syncs_legacy_theme_mode_and_rejects_unknown() {
+        let mut config = OrbitConfig::default();
+
+        config.update_theme_preset("light");
+        assert_eq!(config.theme_preset().as_deref(), Some("light"));
+        assert_eq!(config.theme_mode(), "light");
+
+        config.update_theme_preset("nord");
+        assert_eq!(config.theme_preset().as_deref(), Some("nord"));
+        assert!(!config.values.contains_key("themeMode"));
+
+        config.update_theme_preset("invalid");
+        assert_eq!(config.theme_preset(), None);
+        assert!(!config.values.contains_key("themePreset"));
+        assert!(!config.values.contains_key("themeMode"));
+
+        config.update_theme_preset("violet");
+        config.reset_appearance_preferences();
+        assert_eq!(config.theme_preset(), None);
+        assert!(!config.values.contains_key("themePreset"));
     }
 
     #[test]

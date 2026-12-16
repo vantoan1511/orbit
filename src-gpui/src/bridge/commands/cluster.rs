@@ -178,6 +178,16 @@ pub(super) async fn handle(
                 event_tx,
             );
         }
+        ClusterBridgeCommand::SaveThemePreset { preset } => {
+            let mut guard = manager.write().await;
+            guard.config.update_theme_preset(&preset);
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::ThemePreset,
+                "theme preset",
+                event_tx,
+            );
+        }
         ClusterBridgeCommand::SaveThemeMode { mode } => {
             let mut guard = manager.write().await;
             guard.config.update_theme_mode(&mode);

@@ -26,21 +26,173 @@ impl gpui::Render for SettingsDialogHarness {
     }
 }
 
-#[test]
-fn test_settings_theme_mode_label_and_parsing() {
-    for mode in ThemeMode::ALL {
-        assert_eq!(ThemeMode::from_str_lossy(mode.id()), mode);
+struct AppearancePageHarness {
+    shell: gpui::Entity<crate::OrbitShell>,
+}
+
+impl gpui::Render for AppearancePageHarness {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let settings = Settings::new("orbit-settings-appearance-test")
+            .sidebar_width(px(220.0))
+            .with_group_variant(GroupBoxVariant::Outline)
+            .pages([appearance::build_appearance_page(
+                self.shell.clone(),
+                window,
+                &StyleRefinement::default(),
+            )]);
+
+        div().w(px(820.0)).h(px(560.0)).child(settings)
     }
-    assert_eq!(ThemeMode::from_str_lossy("unknown"), ThemeMode::Dark);
-    assert_eq!(theme_mode_dropdown_label(ThemeMode::Dark, true), "Dark");
-    assert_eq!(theme_mode_dropdown_label(ThemeMode::Light, false), "Light");
-    assert_eq!(
-        theme_mode_dropdown_label(ThemeMode::System, true),
-        "System (Dark)"
+}
+
+#[gpui::test]
+fn test_appearance_page_renders_all_eight_theme_preset_cards_and_no_theme_mode_dropdown(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::test::{TestQueryExt as _, TestWindowExt as _};
+
+    let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+            let config = OrbitConfig::default();
+            let shell = cx.new(|cx| crate::OrbitShell::new_for_test(&config, window, cx));
+            cx.new(|_| AppearancePageHarness { shell })
+        })
+    });
+    let Ok((window, _view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+
+            assert!(
+                window.try_find_by_label("Theme Mode").is_none(),
+                "Legacy Theme Mode dropdown should be removed"
+            );
+            for preset in crate::theme::ThemePreset::ALL {
+                let card_id = format!("theme-preset-card-{}", preset.id());
+                assert!(
+                    window.try_find(gpui::SharedString::from(card_id)).is_some(),
+                    "Expected theme preset card {} to render",
+                    preset.id()
+                );
+            }
+        });
+    });
+}
+
+#[gpui::test]
+fn test_appearance_theme_card_click_applies_preset_and_dispatches_save(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::theme::ThemePreset;
+    use gpui::component::theme::Theme as KitTheme;
+    use gpui::test::TestWindowExt as _;
+
+    let theme = OrbitTheme::from_preset(ThemePreset::Midnight);
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            let shell =
+                cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
+            cx.new(|_| AppearancePageHarness { shell })
+        })
+    });
+    let Ok((window, _view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("theme-preset-card-dracula", cx);
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let active = OrbitTheme::get(cx);
+        assert_eq!(active.preset, ThemePreset::Dracula);
+        let kit = KitTheme::global(cx);
+        assert_eq!(kit.background, gpui::Hsla::from(active.surface.bg_app));
+    });
+
+    let mut dispatched = Vec::new();
+    while let Ok(cmd) = command_rx.try_recv() {
+        dispatched.push(cmd);
+    }
+    assert!(
+        dispatched.iter().any(|cmd| matches!(
+            cmd,
+            crate::state::ClusterBridgeCommand::SaveThemePreset { preset } if preset == "dracula"
+        )),
+        "Expected SaveThemePreset(dracula) command, got {dispatched:?}"
     );
-    assert_eq!(
-        theme_mode_dropdown_label(ThemeMode::System, false),
-        "System (Light)"
+}
+
+#[gpui::test]
+fn test_appearance_reset_restores_midnight_default(cx: &mut gpui::TestAppContext) {
+    use crate::theme::ThemePreset;
+    use gpui::test::TestWindowExt as _;
+
+    let theme = OrbitTheme::from_preset(ThemePreset::Nord);
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            let shell =
+                cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
+            cx.new(|_| AppearancePageHarness { shell })
+        })
+    });
+    let Ok((window, _view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("reset").is_some(),
+                "Reset button should render on Appearance page when non-default preset is active"
+            );
+            window.click("reset", cx);
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert_eq!(OrbitTheme::get(cx).preset, ThemePreset::Midnight);
+    });
+
+    let mut dispatched = Vec::new();
+    while let Ok(cmd) = command_rx.try_recv() {
+        dispatched.push(cmd);
+    }
+    assert!(
+        dispatched.iter().any(|cmd| matches!(
+            cmd,
+            crate::state::ClusterBridgeCommand::SaveThemePreset { preset } if preset == "midnight"
+        )),
+        "Expected SaveThemePreset(midnight) command on reset, got {dispatched:?}"
     );
 }
 

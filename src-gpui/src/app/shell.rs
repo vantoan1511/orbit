@@ -22,7 +22,7 @@ use crate::state::{
     WatchResourceKind, WorkspaceBannerState, WorkspaceResourcesState, WorkspaceTabsState,
     kubeconfig_error_banner,
 };
-use crate::theme::{OrbitTheme, ThemeMode, sync_native_titlebar_appearance};
+use crate::theme::{OrbitTheme, ThemeMode, ThemePreset, sync_native_titlebar_appearance};
 
 pub struct OrbitShell {
     pub(crate) state: ClusterSwitcherState,
@@ -64,7 +64,7 @@ pub struct OrbitShell {
     pub(crate) settings_open: bool,
     pub(crate) settings_error: Option<String>,
     pub(crate) optimistic_settings: OptimisticSettingsState,
-    pub(crate) pending_theme_rollback: Option<ThemeMode>,
+    pub(crate) pending_theme_rollback: Option<ThemePreset>,
     pub(crate) context_menu: ContextMenuState,
     pub(crate) add_cluster: AddClusterModalState,
     pub(crate) add_cluster_inputs: Option<AddClusterInputs>,
@@ -984,11 +984,13 @@ impl OrbitShell {
             ClusterBridgeEvent::SettingsSaveFailed { target, message } => {
                 self.settings_error = Some(message.clone());
                 match target {
-                    SettingsSaveTarget::ThemeMode => {
-                        if let Some(prev_mode) = self.optimistic_settings.rollback_theme_mode() {
-                            self.pending_theme_rollback = Some(prev_mode);
+                    SettingsSaveTarget::ThemePreset => {
+                        if let Some(prev_preset) = self.optimistic_settings.rollback_theme_preset()
+                        {
+                            self.pending_theme_rollback = Some(prev_preset);
                         }
                     }
+                    SettingsSaveTarget::ThemeMode => {}
                     SettingsSaveTarget::MaxLogFiles => {
                         if let Some(prev) = self.optimistic_settings.rollback_max_log_files() {
                             self.settings.max_log_files = prev;

@@ -1,19 +1,21 @@
 pub mod kit_bridge;
 pub mod palettes;
+pub mod presets;
 pub mod titlebar;
 pub mod tokens;
 pub mod typography;
 
 pub use palettes::{
     AccentTokens, BorderTokens, K8sResourceColors, NavSelectionTokens, SemanticShade,
-    SemanticTokens, StyleBundle, StyleTokens, SurfaceTokens, TextTokens,
+    SemanticTokens, StyleBundle, StyleTokens, SurfaceTokens, TextTokens, ThemePresetPalette,
+    resolve_preset_palette,
 };
 pub use titlebar::{
     TitlebarDwmConfig, resolve_titlebar_dwm_config, sync_native_titlebar_appearance,
 };
 pub use tokens::{
     AccentColor, K8sResourceKind, SemanticColorsPreference, SemanticPreset, SemanticRole,
-    ThemeMode, UiStyle, rgb_hex, rgba_hex, rgba_u8,
+    ThemeMode, ThemePreset, UiStyle, rgb_hex, rgba_hex, rgba_u8,
 };
 pub use typography::{TypographyScaleStep, TypographyTokens, apply_text_step, tabular_features};
 
@@ -22,6 +24,7 @@ use orbit_core::config::OrbitConfig;
 
 #[derive(Debug, Clone)]
 pub struct OrbitTheme {
+    pub preset: ThemePreset,
     pub mode: ThemeMode,
     pub is_dark: bool,
     pub accent_id: AccentColor,
@@ -47,12 +50,18 @@ impl OrbitTheme {
         window_appearance: WindowAppearance,
     ) -> Self {
         let is_dark = mode.resolve_is_dark(window_appearance);
+        let preset = if is_dark {
+            ThemePreset::Midnight
+        } else {
+            ThemePreset::Light
+        };
         let accent = palettes::resolve_accent_tokens(accent_id, is_dark);
         let bundle = palettes::resolve_style_bundle(ui_style, is_dark, &accent);
         let semantic = palettes::resolve_semantic_tokens(&semantic_pref, is_dark);
         let k8s = palettes::resolve_k8s_colors(is_dark);
 
         Self {
+            preset,
             mode,
             is_dark,
             accent_id,
@@ -68,17 +77,57 @@ impl OrbitTheme {
         }
     }
 
-    pub fn from_config(config: &OrbitConfig, window_appearance: WindowAppearance) -> Self {
-        let mode = ThemeMode::from_str_lossy(&config.theme_mode());
-        let semantic_pref = SemanticColorsPreference::from_json(&config.semantic_colors());
+    pub fn from_preset(preset: ThemePreset) -> Self {
+        Self::from_preset_with_semantic(preset, SemanticColorsPreference::default(), false)
+    }
 
-        Self::resolve(
-            mode,
-            UiStyle::Flat,
-            AccentColor::Blue,
+    fn from_preset_with_semantic(
+        preset: ThemePreset,
+        semantic_pref: SemanticColorsPreference,
+        use_semantic_override: bool,
+    ) -> Self {
+        let is_dark = preset.is_dark();
+        let palette = palettes::resolve_preset_palette(preset);
+        let bundle = palettes::resolve_style_bundle(UiStyle::Flat, is_dark, &palette.accent);
+        let semantic = if use_semantic_override {
+            palettes::resolve_semantic_tokens(&semantic_pref, is_dark)
+        } else {
+            palette.semantic
+        };
+        let k8s = palettes::resolve_k8s_colors(is_dark);
+
+        Self {
+            preset,
+            mode: preset.theme_mode(),
+            is_dark,
+            accent_id: AccentColor::Blue,
             semantic_pref,
+            surface: palette.surface,
+            border: palette.border,
+            text: palette.text,
+            accent: palette.accent,
+            semantic,
+            k8s,
+            style: bundle.style,
+            typography: TypographyTokens::default(),
+        }
+    }
+
+    pub fn with_preset(&self, preset: ThemePreset) -> Self {
+        let use_semantic_override = self.semantic_pref != SemanticColorsPreference::default();
+        Self::from_preset_with_semantic(preset, self.semantic_pref.clone(), use_semantic_override)
+    }
+
+    pub fn from_config(config: &OrbitConfig, window_appearance: WindowAppearance) -> Self {
+        let preset = ThemePreset::from_config_values(
+            config.theme_preset().as_deref(),
+            &config.theme_mode(),
             window_appearance,
-        )
+        );
+        let semantic_pref = SemanticColorsPreference::from_json(&config.semantic_colors());
+        let use_semantic_override = semantic_pref != SemanticColorsPreference::default();
+
+        Self::from_preset_with_semantic(preset, semantic_pref, use_semantic_override)
     }
 
     pub fn get(cx: &App) -> &Self {
@@ -209,7 +258,8 @@ mod tests {
 
         let dark_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
         assert!(dark_theme.is_dark);
-        assert_eq!(dark_theme.mode, ThemeMode::System);
+        assert_eq!(dark_theme.preset, ThemePreset::Midnight);
+        assert_eq!(dark_theme.mode, ThemeMode::Dark);
         assert_eq!(dark_theme.style.ui_style, UiStyle::Flat);
         assert_eq!(
             dark_theme.style.window_background,
@@ -220,6 +270,7 @@ mod tests {
 
         let light_theme = OrbitTheme::from_config(&config, WindowAppearance::Light);
         assert!(!light_theme.is_dark);
+        assert_eq!(light_theme.preset, ThemePreset::Light);
         assert_eq!(light_theme.style.ui_style, UiStyle::Flat);
         assert_eq!(
             light_theme.style.window_background,
@@ -227,6 +278,45 @@ mod tests {
         );
         assert_eq!(light_theme.accent_id, AccentColor::Blue);
         assert_eq!(light_theme.semantic.success.solid, rgb_hex(0x0f766e));
+    }
+
+    #[test]
+    fn test_all_eight_presets_have_distinct_palettes_and_readable_contrast() {
+        let mut seen = Vec::new();
+        for preset in ThemePreset::ALL {
+            let theme = OrbitTheme::from_preset(preset);
+            assert_eq!(theme.preset, preset);
+            assert_eq!(theme.is_dark, preset.is_dark());
+            assert_ne!(
+                theme.text.primary, theme.surface.bg_app,
+                "preset {} must have readable text contrast",
+                preset.id()
+            );
+            let luminance_diff = ((theme.text.primary.r - theme.surface.bg_app.r).abs()
+                + (theme.text.primary.g - theme.surface.bg_app.g).abs()
+                + (theme.text.primary.b - theme.surface.bg_app.b).abs())
+                / 3.0;
+            assert!(
+                luminance_diff > 0.35,
+                "preset {} text/bg contrast too low: {luminance_diff}",
+                preset.id()
+            );
+
+            let key = (
+                (theme.surface.bg_app.r * 255.0).round() as u8,
+                (theme.surface.bg_app.g * 255.0).round() as u8,
+                (theme.surface.bg_app.b * 255.0).round() as u8,
+                (theme.accent.accent.r * 255.0).round() as u8,
+                (theme.accent.accent.g * 255.0).round() as u8,
+                (theme.accent.accent.b * 255.0).round() as u8,
+            );
+            assert!(
+                !seen.contains(&key),
+                "preset {} duplicates another preset's bg_app + accent",
+                preset.id()
+            );
+            seen.push(key);
+        }
     }
 
     #[test]

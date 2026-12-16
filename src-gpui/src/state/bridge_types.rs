@@ -239,6 +239,9 @@ pub enum ClusterBridgeCommand {
         table_id: String,
         filters: orbit_core::config::PersistedClusterTableFilters,
     },
+    SaveThemePreset {
+        preset: String,
+    },
     SaveThemeMode {
         mode: String,
     },

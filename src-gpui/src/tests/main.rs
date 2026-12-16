@@ -3470,7 +3470,8 @@ fn test_settings_persisted_config_restores_theme_and_experience_on_launch() {
     let reloaded = OrbitConfig::load();
     let restored = OrbitTheme::from_config(&reloaded, WindowAppearance::Light);
 
-    assert_eq!(restored.mode, ThemeMode::System);
+    assert_eq!(restored.preset, crate::theme::ThemePreset::Light);
+    assert_eq!(restored.mode, ThemeMode::Light);
     assert!(!restored.is_dark);
     assert_eq!(restored.style.ui_style, UiStyle::Flat);
     assert_eq!(restored.accent_id, AccentColor::Blue);
@@ -10078,7 +10079,7 @@ fn test_gpui_sidebar_renders_groups_badges_and_toggles_collapse(cx: &mut gpui::T
 
             shell.sidebar.toggle_collapse();
             assert!(shell.sidebar.is_collapsed);
-            shell.select_theme_mode(ThemeMode::Light, window, cx);
+            shell.select_theme_preset(crate::theme::ThemePreset::Light, window, cx);
             cx.notify();
         });
     });

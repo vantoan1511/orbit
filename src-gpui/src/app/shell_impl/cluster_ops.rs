@@ -14,7 +14,7 @@ use crate::state::{
     ClusterBridgeCommand, ClusterConnectionState, EventsLoadStatus, NamespaceLoadStatus,
     PortForwardsLoadStatus,
 };
-use crate::theme::{OrbitTheme, ThemeMode};
+use crate::theme::{OrbitTheme, ThemePreset};
 
 impl OrbitShell {
     pub(crate) fn active_cluster_id(&self) -> Option<&str> {
@@ -534,20 +534,23 @@ impl OrbitShell {
         cx.notify();
     }
 
-    pub(crate) fn select_theme_mode(
+    pub(crate) fn select_theme_preset(
         &mut self,
-        mode: ThemeMode,
+        preset: ThemePreset,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let previous_mode = OrbitTheme::get(cx).mode;
-        self.optimistic_settings.begin_theme_mode(previous_mode);
+        let previous_preset = OrbitTheme::get(cx).preset;
+        if preset == previous_preset {
+            return;
+        }
+        self.optimistic_settings.begin_theme_preset(previous_preset);
         self.pending_theme_rollback = None;
-        let updated = OrbitTheme::get(cx).with_mode(mode, window.appearance());
+        let updated = OrbitTheme::get(cx).with_preset(preset);
         apply_theme(updated, window, cx);
         self.settings_error = None;
-        self.dispatch_command(ClusterBridgeCommand::SaveThemeMode {
-            mode: mode.id().to_string(),
+        self.dispatch_command(ClusterBridgeCommand::SaveThemePreset {
+            preset: preset.id().to_string(),
         });
         cx.notify();
     }

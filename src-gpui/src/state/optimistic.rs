@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use orbit_core::config::{NotificationPreferences, ProxySettings};
 use orbit_core::kubernetes::models::ContainerImageInfo;
 
-use crate::theme::ThemeMode;
+use crate::theme::ThemePreset;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PendingMutationKind {
@@ -22,6 +22,7 @@ impl PendingMutationKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsSaveTarget {
+    ThemePreset,
     ThemeMode,
     MaxLogFiles,
     CustomKubeconfigPaths,
@@ -172,7 +173,7 @@ impl OptimisticMutationsState {
 
 #[derive(Debug, Clone, Default)]
 pub struct OptimisticSettingsState {
-    previous_theme_mode: Option<ThemeMode>,
+    previous_theme_preset: Option<ThemePreset>,
     previous_max_log_files: Option<usize>,
     previous_custom_kubeconfig_paths: Option<Vec<String>>,
     previous_auto_check_updates: Option<bool>,
@@ -186,11 +187,11 @@ pub struct OptimisticSettingsState {
 }
 
 impl OptimisticSettingsState {
-    pub fn begin_theme_mode(&mut self, previous: ThemeMode) {
-        if self.previous_theme_mode.is_none() {
-            self.previous_theme_mode = Some(previous);
+    pub fn begin_theme_preset(&mut self, previous: ThemePreset) {
+        if self.previous_theme_preset.is_none() {
+            self.previous_theme_preset = Some(previous);
         }
-        self.begin_target(SettingsSaveTarget::ThemeMode);
+        self.begin_target(SettingsSaveTarget::ThemePreset);
     }
 
     pub fn begin_max_log_files(&mut self, previous: usize) {
@@ -276,7 +277,8 @@ impl OptimisticSettingsState {
     pub fn confirm(&mut self, target: SettingsSaveTarget) {
         if self.settle_target(target) {
             match target {
-                SettingsSaveTarget::ThemeMode => self.previous_theme_mode = None,
+                SettingsSaveTarget::ThemePreset => self.previous_theme_preset = None,
+                SettingsSaveTarget::ThemeMode => {}
                 SettingsSaveTarget::MaxLogFiles => self.previous_max_log_files = None,
                 SettingsSaveTarget::CustomKubeconfigPaths => {
                     self.previous_custom_kubeconfig_paths = None;
@@ -299,9 +301,9 @@ impl OptimisticSettingsState {
         }
     }
 
-    pub fn rollback_theme_mode(&mut self) -> Option<ThemeMode> {
-        if self.settle_target(SettingsSaveTarget::ThemeMode) {
-            self.previous_theme_mode.take()
+    pub fn rollback_theme_preset(&mut self) -> Option<ThemePreset> {
+        if self.settle_target(SettingsSaveTarget::ThemePreset) {
+            self.previous_theme_preset.take()
         } else {
             None
         }
@@ -394,7 +396,7 @@ impl OptimisticSettingsState {
 
     #[cfg(test)]
     pub fn clear(&mut self) {
-        self.previous_theme_mode = None;
+        self.previous_theme_preset = None;
         self.previous_max_log_files = None;
         self.previous_custom_kubeconfig_paths = None;
         self.previous_auto_check_updates = None;

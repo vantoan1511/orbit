@@ -21,8 +21,8 @@ impl Render for OrbitShell {
         if let Some(mut timer) = self.startup_timer.take() {
             timer.mark_first_frame_once();
         }
-        if let Some(prev_mode) = self.pending_theme_rollback.take() {
-            let updated = OrbitTheme::get(cx).with_mode(prev_mode, window.appearance());
+        if let Some(prev_preset) = self.pending_theme_rollback.take() {
+            let updated = OrbitTheme::get(cx).with_preset(prev_preset);
             apply_theme(updated, window, cx);
         }
         self.sync_window_dialog(window, cx);

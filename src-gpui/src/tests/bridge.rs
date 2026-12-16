@@ -2434,6 +2434,38 @@ async fn test_bridge_settings_commands_emit_settings_saved_and_failed_with_targe
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
 
     handle_bridge_command(
+        ClusterBridgeCommand::SaveThemePreset {
+            preset: "dracula".to_string(),
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+    assert!(matches!(
+        event_rx.recv().await,
+        Some(ClusterBridgeEvent::SettingsSaved {
+            target: SettingsSaveTarget::ThemePreset,
+        })
+    ));
+    assert_eq!(OrbitConfig::load().theme_preset().as_deref(), Some("dracula"));
+
+    handle_bridge_command(
+        ClusterBridgeCommand::SaveThemePreset {
+            preset: "midnight".to_string(),
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+    assert!(matches!(
+        event_rx.recv().await,
+        Some(ClusterBridgeEvent::SettingsSaved {
+            target: SettingsSaveTarget::ThemePreset,
+        })
+    ));
+    assert_eq!(OrbitConfig::load().theme_preset(), None);
+
+    handle_bridge_command(
         ClusterBridgeCommand::SaveThemeMode {
             mode: "light".to_string(),
         },
