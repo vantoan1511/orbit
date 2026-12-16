@@ -1,10 +1,12 @@
 """Contract tests for CI, Release, and WinGet GitHub Actions workflows."""
 
+import json
 from pathlib import Path
 import unittest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+UPDATE_MANIFEST = REPO_ROOT / "update-manifest.json"
 CI_YML = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 RELEASE_YML = REPO_ROOT / ".github" / "workflows" / "release.yml"
 WINGET_YML = REPO_ROOT / ".github" / "workflows" / "winget.yml"
@@ -246,6 +248,22 @@ class TestReleaseWorkflows(unittest.TestCase):
             "should_publish=false",
         ):
             self.assertIn(expected, content, f"Missing '{expected}' in winget.yml")
+
+    def test_legacy_update_manifest_points_to_v1_windows_installer(self) -> None:
+        self.assertTrue(
+            UPDATE_MANIFEST.is_file(),
+            "update-manifest.json must exist on main so frozen v0.14.8-v0.20.3 clients can auto-update to v1.0.0",
+        )
+        manifest = json.loads(UPDATE_MANIFEST.read_text(encoding="utf-8"))
+        self.assertEqual(manifest.get("version"), "1.0.0")
+        self.assertEqual(
+            manifest.get("url"),
+            "https://github.com/vantoan1511/orbit/releases/download/v1.0.0/orbit-native-1.0.0-windows-x64.exe",
+        )
+        self.assertTrue(
+            manifest["url"].startswith("https://github.com/vantoan1511/orbit/releases/download/"),
+            "update-manifest.json url must satisfy frozen client is_trusted_update_url prefix",
+        )
 
 
 if __name__ == "__main__":
