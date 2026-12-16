@@ -34,10 +34,11 @@ When migrating from one desktop app runtime (e.g. Neutralino → Tauri) while ma
    - Validates stream completion, flushes, and renames to `.exe`.
    - Spawns the installer via `ShellInstallerLauncher` using Win32 `ShellExecuteExW` (`open` verb).
    - **Critical Safety Guard**: `OrbitEvent::UpdateReady` is emitted strictly after the launcher returns `Ok(())`, and Orbit **only exits** (`std::process::exit(0)`) after a successful launch. If the user declines the Windows UAC elevation prompt or launch fails, Orbit stays running, emits `OrbitEvent::UpdateInstallFailed`, and resets the download state.
-3. **Zero Zip Maintenance & Manifest Retirement (Issue #379)**:
-   - `update-manifest.json` has been **retired and deleted** in #379, replaced by the native Rust updater engine in `crates/orbit-core/src/updater/` (supporting both binary self-update with transactional rollback and installer launch, plus SHA-256 checksum verification).
-   - The legacy `Package Update Zip` and `Update Manifest` steps have been retired from `.github/workflows/release.yml`, and `dist/*.zip` has been removed from release uploads.
-   - Future releases (including `v1.0.0+`) do not package or upload `orbit-update.zip`.
+3. **Zero Zip Maintenance & Manifest Bridge for Frozen `0.14.8–0.20.3` Clients**:
+   - The native Rust updater engine in `crates/orbit-core/src/updater/` (supporting both binary self-update with transactional rollback and installer launch, plus SHA-256 checksum verification) does not use `update-manifest.json`.
+   - However, frozen Tauri clients (`0.14.8–0.20.3`) fall back to `https://raw.githubusercontent.com/vantoan1511/orbit/main/update-manifest.json` whenever `/releases/latest` has no `Orbit_*.exe` / `*_setup.exe` asset (which is true for `v1.0.0+`). Deleting `update-manifest.json` causes a startup JSON decode error on those clients.
+   - Therefore, `update-manifest.json` is kept on `main` pointing to the `v1.0.0` Windows NSIS installer (`orbit-native-1.0.0-windows-x64.exe`), allowing frozen `0.14.8–0.20.3` clients to auto-update directly to `v1.0.0` (whose `crates/orbit-core/src/migration.rs` migrates legacy Tauri settings on first launch).
+   - The legacy `Package Update Zip` and `Update Manifest` steps remain retired from `.github/workflows/release.yml`, and `dist/*.zip` is not uploaded for `v1.0.0+`.
 
 ### Phase 3: Tauri-to-GPUI Bridge (`v0.20.9` → `v1.0.0`)
 
