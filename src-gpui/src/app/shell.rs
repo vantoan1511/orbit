@@ -70,6 +70,7 @@ pub struct OrbitShell {
     pub(crate) add_cluster_inputs: Option<AddClusterInputs>,
     pub(crate) add_cluster_subscriptions: Vec<gpui::Subscription>,
     pub(crate) workload_action_modal: WorkloadActionModalState,
+    pub(crate) safe_mode: crate::state::SafeModeState,
     pub(crate) port_forward_modal: Option<PortForwardModalState>,
     pub(crate) port_forward_inputs: Option<PortForwardInputs>,
     pub(crate) port_forward_subscriptions: Vec<gpui::Subscription>,
@@ -338,6 +339,17 @@ impl OrbitShell {
                             ) {
                                 shell.dispatch_command(cmd);
                             }
+                            let next_safe_mode_cluster = if matches!(
+                                shell.state.connection_state,
+                                crate::state::ClusterConnectionState::Disconnected
+                                    | crate::state::ClusterConnectionState::Unreachable { .. }
+                                    | crate::state::ClusterConnectionState::Error { .. }
+                            ) {
+                                None
+                            } else {
+                                shell.state.active_cluster_id.as_deref()
+                            };
+                            shell.safe_mode.on_cluster_changed(next_safe_mode_cluster);
                             if is_cluster_connected {
                                 shell.hydrate_exemplar_tables();
                                 if shell.migration_welcome.is_open() {
@@ -872,6 +884,7 @@ impl OrbitShell {
             add_cluster_inputs: None,
             add_cluster_subscriptions: Vec::new(),
             workload_action_modal: WorkloadActionModalState::default(),
+            safe_mode: crate::state::SafeModeState::default(),
             port_forward_modal: None,
             port_forward_inputs: None,
             port_forward_subscriptions: Vec::new(),

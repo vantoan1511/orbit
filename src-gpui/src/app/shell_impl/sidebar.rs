@@ -77,7 +77,8 @@ impl OrbitShell {
     }
 
     fn render_cluster_dropdown_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (active_label, status_label, badge_bg, badge_fg) = self.cluster_header_presentation(cx);
+        let (active_label, status_label, badge_bg, badge_fg, badge_icon) =
+            self.cluster_header_presentation(cx);
         let clusters: Vec<(String, String, bool)> = self
             .state
             .clusters
@@ -108,7 +109,11 @@ impl OrbitShell {
                     .flex_shrink_0()
                     .bg(badge_bg)
                     .text_color(badge_fg)
-                    .child(Icon::new(IconName::Server).size_4()),
+                    .child(match badge_icon {
+                        Some(icon) => crate::icons::render_icon(icon, px(16.0), badge_fg.into())
+                            .into_any_element(),
+                        None => Icon::new(IconName::Server).size_4().into_any_element(),
+                    }),
             )
             .child(
                 v_flex()
@@ -204,26 +209,62 @@ impl OrbitShell {
     fn cluster_header_presentation(
         &self,
         cx: &Context<Self>,
-    ) -> (SharedString, SharedString, gpui::Hsla, gpui::Hsla) {
+    ) -> (
+        SharedString,
+        SharedString,
+        gpui::Hsla,
+        gpui::Hsla,
+        Option<lucide_icons::Icon>,
+    ) {
         let theme = cx.theme();
         match &self.state.connection_state {
-            ClusterConnectionState::Connected { display_name, .. } => (
-                SharedString::from(display_name.clone()),
-                SharedString::from("Connected"),
-                theme.success,
-                theme.success_foreground,
-            ),
+            ClusterConnectionState::Connected { display_name, .. } => {
+                if self.is_active_cluster_safe_mode() {
+                    let remaining = self.active_cluster_safe_mode_remaining();
+                    let subtitle = crate::state::format_sidebar_safe_mode_subtitle(remaining);
+                    let (bg, fg, icon) = if remaining.is_some() {
+                        (
+                            theme.warning,
+                            theme.warning_foreground,
+                            lucide_icons::Icon::LockOpen,
+                        )
+                    } else {
+                        (
+                            theme.danger,
+                            theme.danger_foreground,
+                            lucide_icons::Icon::ShieldAlert,
+                        )
+                    };
+                    (
+                        SharedString::from(display_name.clone()),
+                        SharedString::from(subtitle),
+                        bg,
+                        fg,
+                        Some(icon),
+                    )
+                } else {
+                    (
+                        SharedString::from(display_name.clone()),
+                        SharedString::from("Connected"),
+                        theme.success,
+                        theme.success_foreground,
+                        None,
+                    )
+                }
+            }
             ClusterConnectionState::Connecting { display_name, .. } => (
                 SharedString::from(display_name.clone()),
                 SharedString::from("Connecting…"),
                 theme.warning,
                 theme.warning_foreground,
+                None,
             ),
             ClusterConnectionState::Unreachable { display_name, .. } => (
                 SharedString::from(display_name.clone()),
                 SharedString::from("Unreachable"),
                 theme.danger,
                 theme.danger_foreground,
+                None,
             ),
             ClusterConnectionState::Error { display_name, .. } => (
                 SharedString::from(
@@ -234,6 +275,7 @@ impl OrbitShell {
                 SharedString::from("Error"),
                 theme.danger,
                 theme.danger_foreground,
+                None,
             ),
             ClusterConnectionState::Disconnected => {
                 let label = self
@@ -248,6 +290,7 @@ impl OrbitShell {
                     SharedString::from("Disconnected"),
                     theme.secondary,
                     theme.secondary_foreground,
+                    None,
                 )
             }
         }

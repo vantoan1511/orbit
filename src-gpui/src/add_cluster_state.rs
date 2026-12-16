@@ -354,6 +354,7 @@ impl AddClusterModalState {
                 tags: self.tags.clone(),
                 color: self.color.clone(),
                 description: None,
+                safe_mode: false,
             })
         } else {
             None
@@ -526,6 +527,7 @@ mod tests {
             color: None,
             description: None,
             server_url: None,
+            safe_mode: false,
         }
     }
 

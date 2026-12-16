@@ -221,6 +221,9 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.guard_safe_mode_action(format!("Scale {kind} \"{name}\""), cx) {
+            return;
+        }
         let Some((_, cluster_name)) = self.active_cluster_context_and_name() else {
             return;
         };
@@ -253,6 +256,9 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.guard_safe_mode_action(format!("Delete {kind} \"{name}\""), cx) {
+            return;
+        }
         let Some((_, cluster_name)) = self.active_cluster_context_and_name() else {
             return;
         };
@@ -286,6 +292,9 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.guard_safe_mode_action(format!("Restart {kind} \"{name}\""), cx) {
+            return;
+        }
         let Some((_, cluster_name)) = self.active_cluster_context_and_name() else {
             return;
         };
@@ -304,6 +313,9 @@ impl OrbitShell {
         name: &str,
         cx: &mut Context<Self>,
     ) {
+        if !self.guard_safe_mode_action(format!("Trigger CronJob \"{name}\""), cx) {
+            return;
+        }
         let Some(cluster_id) = self.state.active_cluster_id.clone() else {
             return;
         };
@@ -338,6 +350,9 @@ impl OrbitShell {
         if targets.is_empty() {
             return;
         }
+        if !self.guard_safe_mode_action(format!("Bulk scale {} {kind}(s)", targets.len()), cx) {
+            return;
+        }
         self.state.close_dropdown();
         self.resources.namespaces.close_dropdown();
         self.context_menu.close();
@@ -369,6 +384,18 @@ impl OrbitShell {
         };
         let targets = self.resolve_checked_targets_for_view(view);
         if targets.is_empty() {
+            return;
+        }
+        let action_label = match action {
+            BulkWorkloadActionKind::Redeploy => "Redeploy",
+            BulkWorkloadActionKind::RestartPod => "Restart",
+            BulkWorkloadActionKind::Scale { .. } => "Scale",
+            BulkWorkloadActionKind::Delete => "Delete",
+        };
+        if !self.guard_safe_mode_action(
+            format!("Bulk {action_label} {} {kind}(s)", targets.len()),
+            cx,
+        ) {
             return;
         }
         self.state.close_dropdown();
@@ -573,6 +600,37 @@ impl OrbitShell {
                 }
             }
         };
+
+        let action_summary = match &cmd {
+            ClusterBridgeCommand::ScaleWorkload { kind, name, .. } => {
+                format!("Scale {kind} \"{name}\"")
+            }
+            ClusterBridgeCommand::RestartWorkload { kind, name, .. } => {
+                format!("Restart {kind} \"{name}\"")
+            }
+            ClusterBridgeCommand::RestartPod { name, .. } => format!("Restart Pod \"{name}\""),
+            ClusterBridgeCommand::DeleteResource { kind, name, .. } => {
+                format!("Delete {kind} \"{name}\"")
+            }
+            ClusterBridgeCommand::ExecuteBulkWorkloadAction {
+                kind,
+                action,
+                targets,
+                ..
+            } => {
+                let verb = match action {
+                    BulkWorkloadActionKind::Redeploy => "Redeploy",
+                    BulkWorkloadActionKind::RestartPod => "Restart",
+                    BulkWorkloadActionKind::Scale { .. } => "Scale",
+                    BulkWorkloadActionKind::Delete => "Delete",
+                };
+                format!("Bulk {verb} {} {kind}(s)", targets.len())
+            }
+            _ => "Cluster mutation".to_string(),
+        };
+        if !self.guard_safe_mode_action(action_summary, cx) {
+            return;
+        }
 
         self.apply_optimistic_for_workload_command(&cmd);
         self.workload_action_modal.close();

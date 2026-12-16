@@ -974,6 +974,7 @@ impl OrbitConfig {
                 .unwrap_or("")
                 .trim()
                 .is_empty()
+            && !customization.safe_mode
         {
             map.remove(id);
         } else {
@@ -986,6 +987,7 @@ impl OrbitConfig {
                     .collect(),
                 color: customization.color.filter(|s| !s.trim().is_empty()),
                 description: customization.description.filter(|s| !s.trim().is_empty()),
+                safe_mode: customization.safe_mode,
             };
             map.insert(id.to_string(), sanitized);
         }
@@ -2001,6 +2003,7 @@ mod tests {
             tags: vec!["prod".to_string(), "aws".to_string()],
             color: Some("#ef4444".to_string()),
             description: Some("Main payment cluster".to_string()),
+            safe_mode: false,
         };
 
         config.set_cluster_customization("ctx-1", customization.clone());
@@ -2011,6 +2014,32 @@ mod tests {
         // Test clearing customization when empty
         config.set_cluster_customization("ctx-1", ClusterCustomization::default());
         assert!(config.cluster_customizations().is_empty());
+    }
+
+    #[test]
+    fn test_cluster_customization_persists_safe_mode_flag_and_defaults_false() {
+        use crate::kubernetes::models::ClusterCustomization;
+
+        let legacy: ClusterCustomization =
+            serde_json::from_str(r#"{"alias":"Legacy Prod"}"#).expect("legacy json should parse");
+        assert!(!legacy.safe_mode);
+
+        let mut config = OrbitConfig::default();
+        config.set_cluster_customization(
+            "prod",
+            ClusterCustomization {
+                safe_mode: true,
+                ..Default::default()
+            },
+        );
+        let map = config.cluster_customizations();
+        assert_eq!(map.len(), 1);
+        assert_eq!(map.get("prod").map(|c| c.safe_mode), Some(true));
+        assert!(config.values.contains_key("clusterCustomizations"));
+
+        config.set_cluster_customization("prod", ClusterCustomization::default());
+        assert!(config.cluster_customizations().is_empty());
+        assert!(!config.values.contains_key("clusterCustomizations"));
     }
 
     #[test]

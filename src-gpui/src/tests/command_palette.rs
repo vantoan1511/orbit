@@ -17,6 +17,7 @@ fn sample_cluster(id: &str, name: &str) -> ClusterInfo {
         server_url: Some("https://127.0.0.1:6443".to_string()),
         color: None,
         description: None,
+        safe_mode: false,
     }
 }
 

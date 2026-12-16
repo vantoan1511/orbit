@@ -56,6 +56,8 @@ pub struct ClusterCustomization {
     pub color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub safe_mode: bool,
 }
 
 pub type ClusterCustomizationMap = std::collections::HashMap<String, ClusterCustomization>;
@@ -76,6 +78,8 @@ pub struct ClusterInfo {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_url: Option<String>,
+    #[serde(default)]
+    pub safe_mode: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

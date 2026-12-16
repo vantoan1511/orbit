@@ -3,6 +3,7 @@ use gpui::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
     setting::{SettingField, SettingGroup, SettingItem, SettingPage},
+    switch::Switch,
     tag::Tag,
 };
 use gpui::{Axis, Entity, StyleRefinement, div, prelude::*};
@@ -67,13 +68,16 @@ pub(super) fn build_clusters_page(
                                         .child("No clusters discovered yet."),
                                 )
                             })
-                            .children(clusters.into_iter().map(|cluster| {
+                            .children(clusters.into_iter().enumerate().map(|(idx, cluster)| {
                                 let is_active = active_id.as_deref() == Some(cluster.id.as_str());
                                 let display_name = cluster
                                     .alias
                                     .clone()
                                     .filter(|a| !a.trim().is_empty())
                                     .unwrap_or_else(|| cluster.name.clone());
+                                let cluster_id = cluster.id.clone();
+                                let safe_mode = cluster.safe_mode;
+                                let shell_toggle = shell_list.clone();
 
                                 div()
                                     .flex()
@@ -88,7 +92,34 @@ pub(super) fn build_clusters_page(
                                             .child(super::render_mono_value(theme, display_name))
                                             .when(is_active, |el| {
                                                 el.child(Tag::success().xsmall().child("Active"))
+                                            })
+                                            .when(safe_mode, |el| {
+                                                el.child(Tag::warning().xsmall().child("Safe Mode"))
                                             }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                apply_text_step(div(), theme.typography.size_xs)
+                                                    .text_color(theme.text.muted)
+                                                    .child("Safe Mode"),
+                                            )
+                                            .child(
+                                                Switch::new(("cluster-safe-mode-switch", idx))
+                                                    .checked(safe_mode)
+                                                    .on_click(move |checked, _window, cx| {
+                                                        let enabled = *checked;
+                                                        let target_id = cluster_id.clone();
+                                                        shell_toggle.update(cx, |shell, cx| {
+                                                            shell.toggle_cluster_safe_mode(
+                                                                &target_id, enabled, cx,
+                                                            );
+                                                        });
+                                                    }),
+                                            ),
                                     )
                             }))
                     }),

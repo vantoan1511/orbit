@@ -1,0 +1,477 @@
+use std::time::{Duration, Instant};
+
+use orbit_core::kubernetes::crds::{CrdScope, DynamicResourceSpec};
+
+use crate::state::{
+    BulkActionTarget, BulkWorkloadActionKind, ClusterBridgeCommand, SafeModeState,
+    SafeModeUnlockPreset,
+};
+
+#[test]
+fn test_safe_mode_locks_when_enabled_and_unlocks_until_expiry() {
+    let mut state = SafeModeState::default();
+    let t0 = Instant::now();
+
+    assert!(!state.is_write_locked("dev", false, t0));
+    assert!(state.is_write_locked("prod", true, t0));
+    assert_eq!(state.remaining_unlock("prod", t0), None);
+
+    let gen1 = state.unlock("prod".to_string(), SafeModeUnlockPreset::M5, t0);
+    assert_eq!(gen1, 1);
+    assert!(!state.is_write_locked("prod", true, t0));
+    assert!(state.is_write_locked("other-prod", true, t0));
+    assert_eq!(
+        state.remaining_unlock("prod", t0 + Duration::from_secs(28)),
+        Some(Duration::from_secs(272))
+    );
+
+    let at_expiry = t0 + Duration::from_secs(300);
+    assert!(state.is_write_locked("prod", true, at_expiry));
+    assert_eq!(state.expire_if_needed(at_expiry), Some("prod".to_string()));
+    assert!(state.active_unlock.is_none());
+    assert_eq!(state.expire_if_needed(at_expiry), None);
+}
+
+#[test]
+fn test_safe_mode_auto_relocks_on_cluster_switch_and_disconnect() {
+    let mut state = SafeModeState::default();
+    let now = Instant::now();
+
+    state.unlock("prod".to_string(), SafeModeUnlockPreset::M15, now);
+    state.open_modal(
+        "prod".to_string(),
+        "Production".to_string(),
+        Some("Delete Deployment".to_string()),
+    );
+    assert!(state.active_unlock.is_some());
+    assert!(state.modal.is_some());
+
+    // Switching to another cluster clears unlock & modal
+    state.on_cluster_changed(Some("staging"));
+    assert!(state.active_unlock.is_none());
+    assert!(state.modal.is_none());
+
+    // Disconnecting clears unlock & modal
+    state.unlock("prod".to_string(), SafeModeUnlockPreset::M30, now);
+    state.open_modal("prod".to_string(), "Production".to_string(), None);
+    state.on_cluster_changed(None);
+    assert!(state.active_unlock.is_none());
+    assert!(state.modal.is_none());
+}
+
+#[test]
+fn test_safe_mode_format_remaining_mm_ss() {
+    assert_eq!(
+        SafeModeState::format_remaining(Duration::from_secs(272)),
+        "04:32"
+    );
+    assert_eq!(
+        SafeModeState::format_remaining(Duration::from_secs(1)),
+        "00:01"
+    );
+    assert_eq!(
+        SafeModeState::format_remaining(Duration::from_millis(250)),
+        "00:01"
+    );
+    assert_eq!(SafeModeState::format_remaining(Duration::ZERO), "00:00");
+}
+
+#[test]
+fn test_cluster_bridge_command_mutation_classification() {
+    let spec = DynamicResourceSpec {
+        crd_name: "widgets.example.com".to_string(),
+        group: "example.com".to_string(),
+        version: "v1".to_string(),
+        kind: "Widget".to_string(),
+        plural: "widgets".to_string(),
+        scope: CrdScope::Namespaced,
+    };
+
+    let mutating = vec![
+        ClusterBridgeCommand::DeleteResource {
+            cluster_id: "prod".to_string(),
+            namespace: Some("default".to_string()),
+            kind: "Pod".to_string(),
+            name: "api-1".to_string(),
+        },
+        ClusterBridgeCommand::DeleteDynamicResource {
+            cluster_id: "prod".to_string(),
+            spec: spec.clone(),
+            namespace: Some("default".to_string()),
+            name: "w-1".to_string(),
+        },
+        ClusterBridgeCommand::ScaleWorkload {
+            cluster_id: "prod".to_string(),
+            namespace: "default".to_string(),
+            kind: "Deployment".to_string(),
+            name: "api".to_string(),
+            replicas: 3,
+        },
+        ClusterBridgeCommand::UpdateWorkloadImage {
+            cluster_id: "prod".to_string(),
+            namespace: "default".to_string(),
+            kind: "Deployment".to_string(),
+            name: "api".to_string(),
+            container_name: "app".to_string(),
+            image: "nginx:1.27".to_string(),
+        },
+        ClusterBridgeCommand::RestartWorkload {
+            cluster_id: "prod".to_string(),
+            namespace: "default".to_string(),
+            kind: "Deployment".to_string(),
+            name: "api".to_string(),
+        },
+        ClusterBridgeCommand::RestartPod {
+            cluster_id: "prod".to_string(),
+            namespace: "default".to_string(),
+            name: "api-1".to_string(),
+        },
+        ClusterBridgeCommand::TriggerCronJob {
+            cluster_id: "prod".to_string(),
+            namespace: "default".to_string(),
+            name: "nightly".to_string(),
+        },
+        ClusterBridgeCommand::ExecuteBulkWorkloadAction {
+            cluster_id: "prod".to_string(),
+            kind: "Deployment".to_string(),
+            action: BulkWorkloadActionKind::Redeploy,
+            targets: vec![BulkActionTarget {
+                kind: None,
+                namespace: Some("default".to_string()),
+                name: "api".to_string(),
+            }],
+        },
+        ClusterBridgeCommand::ApplyResource {
+            cluster_id: "prod".to_string(),
+            request_id: 1,
+            kind: "ConfigMap".to_string(),
+            namespace: Some("default".to_string()),
+            name: "cfg".to_string(),
+            raw_json: serde_json::json!({}),
+        },
+        ClusterBridgeCommand::ApplyDynamicResource {
+            cluster_id: "prod".to_string(),
+            request_id: 2,
+            spec,
+            namespace: Some("default".to_string()),
+            name: "w-1".to_string(),
+            raw_json: serde_json::json!({}),
+        },
+        ClusterBridgeCommand::CreateResource {
+            cluster_id: "prod".to_string(),
+            request_id: 3,
+            kind: "ConfigMap".to_string(),
+            namespace: Some("default".to_string()),
+            raw_json: serde_json::json!({}),
+        },
+        ClusterBridgeCommand::OpenPodTerminal {
+            cluster_id: "prod".to_string(),
+            session_id: "term-1".to_string(),
+            namespace: "default".to_string(),
+            pod: "api-1".to_string(),
+            container: None,
+            cols: 80,
+            rows: 24,
+        },
+    ];
+
+    assert_eq!(mutating.len(), 12);
+    for cmd in &mutating {
+        assert!(cmd.is_cluster_mutation(), "expected mutation: {cmd:?}");
+        assert_eq!(cmd.mutation_cluster_id(), Some("prod"));
+    }
+
+    let allowed = vec![
+        ClusterBridgeCommand::LoadContexts,
+        ClusterBridgeCommand::SwitchCluster {
+            cluster_id: "prod".to_string(),
+        },
+        ClusterBridgeCommand::DisconnectCluster,
+        ClusterBridgeCommand::LoadPods {
+            cluster_id: "prod".to_string(),
+            generation: 1,
+        },
+        ClusterBridgeCommand::OpenLocalTerminal {
+            session_id: "local-1".to_string(),
+            shell: None,
+            cols: 80,
+            rows: 24,
+        },
+        ClusterBridgeCommand::StartPortForward {
+            cluster_id: "prod".to_string(),
+            namespace: "default".to_string(),
+            kind: "Service".to_string(),
+            name: "api".to_string(),
+            local_port: 8080,
+            remote_port: 80,
+        },
+        ClusterBridgeCommand::SaveClusterCustomization {
+            cluster_id: "prod".to_string(),
+            customization: Default::default(),
+        },
+        ClusterBridgeCommand::Shutdown,
+    ];
+
+    for cmd in &allowed {
+        assert!(!cmd.is_cluster_mutation(), "expected non-mutation: {cmd:?}");
+        assert_eq!(cmd.mutation_cluster_id(), None);
+    }
+}
+
+#[gpui::test]
+fn test_shell_safe_mode_toggle_dispatch_guard_and_relock_lifecycle(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, WindowAppearance};
+    use orbit_core::config::OrbitConfig;
+    use orbit_core::kubernetes::models::ClusterInfo;
+
+    use crate::theme::{AccentColor, OrbitTheme, SemanticColorsPreference, ThemeMode, UiStyle};
+
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::Flat,
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
+        })
+    });
+    let Ok((_window, shell_entity)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        shell_entity.update(cx, |shell, cx| {
+            shell.state.clusters = vec![
+                ClusterInfo {
+                    id: "prod".to_string(),
+                    name: "prod".to_string(),
+                    status: "healthy".to_string(),
+                    alias: Some("Production EKS".to_string()),
+                    tags: vec!["tier-0".to_string()],
+                    color: Some("#ef4444".to_string()),
+                    description: Some("Primary prod".to_string()),
+                    server_url: Some("https://prod.example.com:6443".to_string()),
+                    safe_mode: false,
+                },
+                ClusterInfo {
+                    id: "staging".to_string(),
+                    name: "staging".to_string(),
+                    status: "offline".to_string(),
+                    alias: None,
+                    tags: Vec::new(),
+                    color: None,
+                    description: None,
+                    server_url: None,
+                    safe_mode: false,
+                },
+            ];
+            shell.state.active_cluster_id = Some("prod".to_string());
+
+            // 1. Toggle Safe Mode ON preserves existing customization fields
+            shell.toggle_cluster_safe_mode("prod", true, cx);
+            assert!(shell.is_active_cluster_safe_mode());
+            assert!(shell.is_cluster_write_locked("prod"));
+
+            // 2. While locked, dispatch_command drops mutations
+            shell.dispatch_command(ClusterBridgeCommand::DeleteResource {
+                cluster_id: "prod".to_string(),
+                namespace: Some("default".to_string()),
+                kind: "Deployment".to_string(),
+                name: "api".to_string(),
+            });
+
+            // 3. guard_safe_mode_action blocks and opens unlock modal with action context
+            assert!(!shell.guard_safe_mode_action("Delete Deployment \"api\"", cx));
+            assert_eq!(
+                shell
+                    .safe_mode
+                    .modal
+                    .as_ref()
+                    .and_then(|m| m.blocked_action.as_deref()),
+                Some("Delete Deployment \"api\"")
+            );
+
+            // 4. Confirm unlock allows mutations through dispatch_command
+            shell.select_safe_mode_unlock_preset(SafeModeUnlockPreset::M15, cx);
+            shell.confirm_safe_mode_unlock(cx);
+            assert!(!shell.is_cluster_write_locked("prod"));
+            assert!(shell.safe_mode.modal.is_none());
+
+            shell.dispatch_command(ClusterBridgeCommand::DeleteResource {
+                cluster_id: "prod".to_string(),
+                namespace: Some("default".to_string()),
+                kind: "Deployment".to_string(),
+                name: "api".to_string(),
+            });
+
+            // 5. Switching cluster re-locks immediately
+            shell.select_cluster("staging", cx);
+            assert!(shell.safe_mode.active_unlock.is_none());
+
+            // 6. Disconnecting re-locks immediately
+            shell.state.active_cluster_id = Some("prod".to_string());
+            shell.open_active_cluster_safe_mode_unlock_modal(cx);
+            shell.confirm_safe_mode_unlock(cx);
+            assert!(!shell.is_cluster_write_locked("prod"));
+            shell.disconnect_cluster(cx);
+            assert!(shell.safe_mode.active_unlock.is_none());
+        });
+    });
+
+    let mut saved_preserved = false;
+    let mut delete_count = 0usize;
+    while let Ok(cmd) = command_rx.try_recv() {
+        match cmd {
+            ClusterBridgeCommand::SaveClusterCustomization {
+                cluster_id,
+                customization,
+            } if cluster_id == "prod"
+                && customization.safe_mode
+                && customization.alias.as_deref() == Some("Production EKS")
+                && customization.tags == vec!["tier-0".to_string()]
+                && customization.color.as_deref() == Some("#ef4444")
+                && customization.description.as_deref() == Some("Primary prod") =>
+            {
+                saved_preserved = true;
+            }
+            ClusterBridgeCommand::DeleteResource { .. } => {
+                delete_count += 1;
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        saved_preserved,
+        "toggle_cluster_safe_mode must preserve existing customization metadata"
+    );
+    assert_eq!(
+        delete_count, 1,
+        "only the post-unlock DeleteResource should reach the bridge"
+    );
+}
+
+#[gpui::test]
+fn test_safe_mode_unlock_dialog_layout_and_keyboard_flow(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, WindowAppearance};
+    use orbit_core::config::OrbitConfig;
+    use orbit_core::kubernetes::models::ClusterInfo;
+
+    use crate::shell::dialog::{ActiveShellDialog, dialog_layout_spec};
+    use crate::theme::{AccentColor, OrbitTheme, SemanticColorsPreference, ThemeMode, UiStyle};
+
+    let spec = dialog_layout_spec(ActiveShellDialog::SafeModeUnlock);
+    assert_eq!(spec.width_px, 420.0);
+    assert!(spec.centered);
+    assert_eq!(spec.margin_top_px, None);
+
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::Flat,
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+    let (command_tx, _command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
+        })
+    });
+    let Ok((window, shell_entity)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            shell_entity.update(cx, |shell, cx| {
+                shell.state.clusters = vec![ClusterInfo {
+                    id: "prod".to_string(),
+                    name: "prod".to_string(),
+                    status: "healthy".to_string(),
+                    alias: None,
+                    tags: Vec::new(),
+                    color: None,
+                    description: None,
+                    server_url: None,
+                    safe_mode: true,
+                }];
+                shell.state.active_cluster_id = Some("prod".to_string());
+
+                // Trigger unlock modal and verify Escape dismisses while remaining locked
+                assert!(!shell.guard_safe_mode_action("Scale Deployment \"api\"", cx));
+                assert_eq!(
+                    shell.desired_active_dialog(),
+                    Some(ActiveShellDialog::SafeModeUnlock)
+                );
+                shell.dismiss_dialog_state(ActiveShellDialog::SafeModeUnlock, window, cx);
+                assert_eq!(shell.desired_active_dialog(), None);
+                assert!(shell.is_cluster_write_locked("prod"));
+
+                // Re-open, switch preset, and confirm via Enter action
+                shell.open_active_cluster_safe_mode_unlock_modal(cx);
+                shell.select_safe_mode_unlock_preset(SafeModeUnlockPreset::M30, cx);
+                shell.handle_dialog_confirm_action(ActiveShellDialog::SafeModeUnlock, window, cx);
+                assert_eq!(shell.desired_active_dialog(), None);
+                assert!(!shell.is_cluster_write_locked("prod"));
+
+                // TOCTOU guard: opening a scale modal while unlocked, then re-locking before submit
+                // must open SafeModeUnlock without dispatching or applying optimistic state.
+                shell.open_scale_modal("Deployment", "default", "api", 2, window, cx);
+                assert_eq!(
+                    shell.desired_active_dialog(),
+                    Some(ActiveShellDialog::WorkloadScale)
+                );
+                if let crate::components::WorkloadActionDialogState::Scale(scale) =
+                    &mut shell.workload_action_modal.dialog
+                {
+                    scale.input_value = "5".to_string();
+                }
+                shell.lock_safe_mode_now(cx);
+                shell.submit_workload_action_modal(cx);
+                assert_eq!(
+                    shell.desired_active_dialog(),
+                    Some(ActiveShellDialog::SafeModeUnlock)
+                );
+                assert_eq!(
+                    shell
+                        .safe_mode
+                        .modal
+                        .as_ref()
+                        .and_then(|m| m.blocked_action.as_deref()),
+                    Some("Scale Deployment \"api\"")
+                );
+            });
+        });
+    });
+}
+
+#[test]
+fn test_safe_mode_chrome_presentation_labels() {
+    use crate::state::{format_sidebar_safe_mode_subtitle, format_titlebar_safe_mode_label};
+
+    assert_eq!(format_titlebar_safe_mode_label(None), "PROD · Safe Mode");
+    assert_eq!(
+        format_titlebar_safe_mode_label(Some(Duration::from_secs(272))),
+        "PROD · 04:32"
+    );
+
+    assert_eq!(format_sidebar_safe_mode_subtitle(None), "Safe Mode");
+    assert_eq!(
+        format_sidebar_safe_mode_subtitle(Some(Duration::from_secs(272))),
+        "Unlocked · 04:32"
+    );
+}

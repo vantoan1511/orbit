@@ -89,6 +89,9 @@ impl OrbitShell {
             cx.notify();
             return;
         };
+        if !self.guard_safe_mode_action(format!("Exec into Pod \"{pod}\""), cx) {
+            return;
+        }
         let (cols, rows) = self.terminal_grid_size(window, cx);
         let session_id = self.terminal.update(cx, |store, cx| {
             let id = store.state.create_pod_session(

@@ -254,7 +254,6 @@ impl OrbitShell {
         self.set_keyboard_shortcuts(next, cx);
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn save_cluster_customization(
         &mut self,
         cluster_id: String,

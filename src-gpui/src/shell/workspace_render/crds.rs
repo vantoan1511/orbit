@@ -290,6 +290,12 @@ impl OrbitShell {
                         },
                         move |_w, cx| {
                             let _ = e6.update(cx, |this, cx| {
+                                if !this.guard_safe_mode_action(
+                                    format!("Delete {} \"{}\"", s_del.kind, delete_item.name),
+                                    cx,
+                                ) {
+                                    return;
+                                }
                                 if let Some(cid) = this.active_cluster_id().map(str::to_string) {
                                     this.dispatch_command(
                                         ClusterBridgeCommand::DeleteDynamicResource {

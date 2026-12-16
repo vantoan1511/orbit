@@ -405,7 +405,7 @@ impl Render for OrbitShell {
                 TitlebarSlots {
                     left_controls: Some(self.render_titlebar_sidebar_toggle(cx)),
                     center_controls: Some(self.render_titlebar_center_controls(cx)),
-                    right_controls: self.render_titlebar_update_control(cx),
+                    right_controls: self.render_titlebar_status_controls(cx),
                     on_close: Some({
                         let close_to_tray = std::sync::Arc::clone(&self.close_to_tray_flag);
                         let force_quit = std::sync::Arc::clone(&self.force_quit_flag);
