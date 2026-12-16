@@ -1,5 +1,7 @@
 use gpui::{BoxShadow, Pixels, Rgba, WindowBackgroundAppearance, point, px};
 
+pub use crate::theme::presets::{ThemePresetPalette, resolve_preset_palette};
+
 use crate::theme::tokens::{
     AccentColor, K8sResourceKind, SemanticColorsPreference, SemanticRole, UiStyle, rgb_hex,
     rgba_hex, rgba_u8,

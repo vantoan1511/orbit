@@ -18,21 +18,7 @@ use gpui::{
 };
 
 use crate::OrbitShell;
-use crate::theme::{OrbitTheme, ThemeMode, apply_text_step};
-
-pub fn theme_mode_dropdown_label(mode: ThemeMode, resolved_system_is_dark: bool) -> String {
-    match mode {
-        ThemeMode::System => {
-            let resolved = if resolved_system_is_dark {
-                "Dark"
-            } else {
-                "Light"
-            };
-            format!("{} ({resolved})", mode.label())
-        }
-        _ => mode.label().to_string(),
-    }
-}
+use crate::theme::{OrbitTheme, apply_text_step};
 
 pub fn render_settings_dialog_content(
     shell: &OrbitShell,
@@ -49,7 +35,6 @@ pub fn render_settings_dialog_content(
     let pages = [
         general::build_general_page(shell_entity.clone(), &page_header_style),
         appearance::build_appearance_page(
-            shell.resolved_system_is_dark,
             shell_entity.clone(),
             window,
             &page_header_style,

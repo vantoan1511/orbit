@@ -19,10 +19,8 @@ use gpui::{
 
 use super::super::*;
 use crate::components::ActiveShellDrawer;
-use crate::icons::{theme_mode_kit_icon, theme_mode_tooltip};
 use crate::navigation::{SidebarCategory, WorkspaceView};
 use crate::state::ClusterConnectionState;
-use crate::theme::OrbitTheme;
 
 impl OrbitShell {
     pub(crate) fn render_workspace_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -470,10 +468,7 @@ impl OrbitShell {
     }
 
     fn render_sidebar_footer(&self, is_collapsed: bool, cx: &mut Context<Self>) -> AnyElement {
-        let orbit_theme = OrbitTheme::get(cx).clone();
         let unread = self.notifications.unread_count();
-        let theme_label = theme_mode_tooltip(orbit_theme.mode, orbit_theme.is_dark);
-        let theme_icon = theme_mode_kit_icon(orbit_theme.mode);
         let notifications_label = if unread > 0 {
             format!("Notifications ({unread})")
         } else {
@@ -529,7 +524,6 @@ impl OrbitShell {
                 let profile_entity = entity.clone();
                 let notifications_entity = entity.clone();
                 let settings_entity = entity.clone();
-                let theme_entity = entity.clone();
 
                 menu = menu
                     .item(
@@ -567,18 +561,7 @@ impl OrbitShell {
                     );
                 }
 
-                menu.item(
-                    PopupMenuItem::new(SharedString::from(theme_label.clone()))
-                        .icon(theme_icon)
-                        .on_click(move |_, window, cx| {
-                            theme_entity.update(cx, |shell, cx| {
-                                let next_mode = OrbitTheme::get(cx).mode.next();
-                                shell.select_theme_mode(next_mode, window, cx);
-                            });
-                        }),
-                )
-                .separator()
-                .item(
+                menu.separator().item(
                     PopupMenuItem::new("GitHub Repository")
                         .icon(IconName::GitBranch)
                         .on_click(|_, _window, cx| {

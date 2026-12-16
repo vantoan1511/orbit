@@ -113,19 +113,19 @@ fn test_optimistic_update_image_rollback_returns_original_images_and_containers(
 fn test_optimistic_settings_state_preserves_first_confirmed_values_across_rapid_toggles() {
     let mut settings = OptimisticSettingsState::default();
 
-    settings.begin_theme_mode(ThemeMode::Dark);
-    settings.begin_theme_mode(ThemeMode::Light);
-    assert!(settings.is_pending(SettingsSaveTarget::ThemeMode));
-    // First toggle settling keeps pending active and preserves baseline Dark
-    settings.confirm(SettingsSaveTarget::ThemeMode);
-    assert!(settings.is_pending(SettingsSaveTarget::ThemeMode));
-    assert_eq!(settings.rollback_theme_mode(), Some(ThemeMode::Dark));
-    assert!(!settings.is_pending(SettingsSaveTarget::ThemeMode));
+    settings.begin_theme_preset(ThemePreset::Midnight);
+    settings.begin_theme_preset(ThemePreset::Dracula);
+    assert!(settings.is_pending(SettingsSaveTarget::ThemePreset));
+    // First toggle settling keeps pending active and preserves baseline Midnight
+    settings.confirm(SettingsSaveTarget::ThemePreset);
+    assert!(settings.is_pending(SettingsSaveTarget::ThemePreset));
+    assert_eq!(settings.rollback_theme_preset(), Some(ThemePreset::Midnight));
+    assert!(!settings.is_pending(SettingsSaveTarget::ThemePreset));
 
-    settings.begin_theme_mode(ThemeMode::System);
-    settings.confirm(SettingsSaveTarget::ThemeMode);
-    assert!(!settings.is_pending(SettingsSaveTarget::ThemeMode));
-    assert_eq!(settings.rollback_theme_mode(), None);
+    settings.begin_theme_preset(ThemePreset::Nord);
+    settings.confirm(SettingsSaveTarget::ThemePreset);
+    assert!(!settings.is_pending(SettingsSaveTarget::ThemePreset));
+    assert_eq!(settings.rollback_theme_preset(), None);
 
     settings.begin_auto_check_updates(false);
     settings.begin_auto_check_updates(true);
@@ -646,23 +646,23 @@ fn test_gpui_settings_rollback_on_save_failed_restores_mode_experience_and_shows
                 assert_eq!(shell.settings_error.as_deref(), Some("read-only config"));
                 assert_eq!(shell.action_toast.drain_pending().len(), 1);
 
-                shell.select_theme_mode(ThemeMode::Light, window, cx);
-                assert_eq!(OrbitTheme::get(cx).mode, ThemeMode::Light);
+                shell.select_theme_preset(ThemePreset::Dracula, window, cx);
+                assert_eq!(OrbitTheme::get(cx).preset, ThemePreset::Dracula);
                 assert!(
                     shell
                         .optimistic_settings
-                        .is_pending(SettingsSaveTarget::ThemeMode)
+                        .is_pending(SettingsSaveTarget::ThemePreset)
                 );
 
                 shell.apply_settings_bridge_event(&ClusterBridgeEvent::SettingsSaveFailed {
-                    target: SettingsSaveTarget::ThemeMode,
+                    target: SettingsSaveTarget::ThemePreset,
                     message: "disk full".to_string(),
                 });
-                assert_eq!(shell.pending_theme_rollback, Some(ThemeMode::Dark));
+                assert_eq!(shell.pending_theme_rollback, Some(ThemePreset::Midnight));
                 assert_eq!(shell.action_toast.drain_pending().len(), 1);
             });
             window.render_frame(cx);
-            assert_eq!(OrbitTheme::get(cx).mode, ThemeMode::Dark);
+            assert_eq!(OrbitTheme::get(cx).preset, ThemePreset::Midnight);
             assert_eq!(shell_view.read(cx).pending_theme_rollback, None);
         });
     });

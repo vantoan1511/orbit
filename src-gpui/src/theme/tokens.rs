@@ -1,6 +1,100 @@
 use gpui::{Rgba, WindowAppearance};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemePreset {
+    Violet,
+    Amber,
+    #[default]
+    Midnight,
+    Nord,
+    Dracula,
+    Kanagawa,
+    Solarized,
+    Light,
+}
+
+impl ThemePreset {
+    pub const ALL: [ThemePreset; 8] = [
+        ThemePreset::Violet,
+        ThemePreset::Amber,
+        ThemePreset::Midnight,
+        ThemePreset::Nord,
+        ThemePreset::Dracula,
+        ThemePreset::Kanagawa,
+        ThemePreset::Solarized,
+        ThemePreset::Light,
+    ];
+
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "violet" => Self::Violet,
+            "amber" => Self::Amber,
+            "midnight" | "dark" => Self::Midnight,
+            "nord" => Self::Nord,
+            "dracula" => Self::Dracula,
+            "kanagawa" => Self::Kanagawa,
+            "solarized" => Self::Solarized,
+            "light" => Self::Light,
+            _ => Self::Midnight,
+        }
+    }
+
+    pub fn from_config_values(
+        theme_preset: Option<&str>,
+        legacy_theme_mode: &str,
+        window_appearance: WindowAppearance,
+    ) -> Self {
+        if let Some(raw) = theme_preset {
+            return Self::from_str_lossy(raw);
+        }
+        let legacy_mode = ThemeMode::from_str_lossy(legacy_theme_mode);
+        if legacy_mode.resolve_is_dark(window_appearance) {
+            Self::Midnight
+        } else {
+            Self::Light
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Violet => "violet",
+            Self::Amber => "amber",
+            Self::Midnight => "midnight",
+            Self::Nord => "nord",
+            Self::Dracula => "dracula",
+            Self::Kanagawa => "kanagawa",
+            Self::Solarized => "solarized",
+            Self::Light => "light",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Violet => "Violet",
+            Self::Amber => "Amber",
+            Self::Midnight => "Midnight",
+            Self::Nord => "Nord",
+            Self::Dracula => "Dracula",
+            Self::Kanagawa => "Kanagawa",
+            Self::Solarized => "Solarized",
+            Self::Light => "Light",
+        }
+    }
+
+    pub const fn is_dark(self) -> bool {
+        !matches!(self, Self::Light)
+    }
+
+    pub const fn theme_mode(self) -> ThemeMode {
+        if self.is_dark() {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemeMode {
     #[default]
     Dark,
@@ -468,5 +562,68 @@ mod tests {
             assert_eq!(AccentColor::from_str_lossy(accent.id()), accent);
             assert!(!accent.label().is_empty());
         }
+    }
+
+    #[test]
+    fn test_theme_preset_all_order_ids_labels_and_polarity() {
+        let expected_ids = [
+            "violet",
+            "amber",
+            "midnight",
+            "nord",
+            "dracula",
+            "kanagawa",
+            "solarized",
+            "light",
+        ];
+        let expected_labels = [
+            "Violet",
+            "Amber",
+            "Midnight",
+            "Nord",
+            "Dracula",
+            "Kanagawa",
+            "Solarized",
+            "Light",
+        ];
+
+        assert_eq!(ThemePreset::ALL.len(), 8);
+        for (idx, preset) in ThemePreset::ALL.iter().copied().enumerate() {
+            assert_eq!(preset.id(), expected_ids[idx]);
+            assert_eq!(preset.label(), expected_labels[idx]);
+            assert_eq!(ThemePreset::from_str_lossy(preset.id()), preset);
+            assert_eq!(preset.is_dark(), preset != ThemePreset::Light);
+        }
+
+        assert_eq!(ThemePreset::from_str_lossy("dark"), ThemePreset::Midnight);
+        assert_eq!(ThemePreset::from_str_lossy("  NORD "), ThemePreset::Nord);
+        assert_eq!(
+            ThemePreset::from_str_lossy("unknown"),
+            ThemePreset::Midnight
+        );
+    }
+
+    #[test]
+    fn test_theme_preset_from_config_values_migrates_legacy_theme_mode() {
+        assert_eq!(
+            ThemePreset::from_config_values(Some("dracula"), "light", WindowAppearance::Light),
+            ThemePreset::Dracula
+        );
+        assert_eq!(
+            ThemePreset::from_config_values(None, "light", WindowAppearance::Dark),
+            ThemePreset::Light
+        );
+        assert_eq!(
+            ThemePreset::from_config_values(None, "dark", WindowAppearance::Light),
+            ThemePreset::Midnight
+        );
+        assert_eq!(
+            ThemePreset::from_config_values(None, "system", WindowAppearance::Light),
+            ThemePreset::Light
+        );
+        assert_eq!(
+            ThemePreset::from_config_values(None, "system", WindowAppearance::Dark),
+            ThemePreset::Midnight
+        );
     }
 }
