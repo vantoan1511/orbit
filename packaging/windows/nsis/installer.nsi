@@ -81,6 +81,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 Var PassiveMode
 Var UpdateMode
+Var OldMainBinaryName
 Var TasksPage
 Var TasksDesktopCheckbox
 Var TasksStartMenuCheckbox
@@ -136,11 +137,23 @@ UninstPage custom un.PurgePageCreate un.PurgePageLeave
 !include "languages\English.custom.nsh"
 !include "languages\Vietnamese.custom.nsh"
 
+!macro RemoveLegacyTauriFiles
+  ; Clean up legacy Tauri v0.20.x binaries and top-level Start Menu shortcut
+  Delete /REBOOTOK "$INSTDIR\orbit-app.exe"
+  Delete /REBOOTOK "$INSTDIR\orbit-gpui.exe"
+  Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+!macroend
+
 Function .onInit
   SetShellVarContext current
   StrCpy $CreateDesktopShortcut 1
   StrCpy $CreateStartMenuShortcut 1
-  StrCpy $LaunchOnStartup 0
+  ReadRegStr $R3 HKCU "${RUNKEY}" "${PRODUCTNAME}"
+  ${If} $R3 != ""
+    StrCpy $LaunchOnStartup 1
+  ${Else}
+    StrCpy $LaunchOnStartup 0
+  ${EndIf}
   StrCpy $PassiveMode 0
   StrCpy $UpdateMode 0
 
@@ -225,6 +238,14 @@ Section "Install"
   SetShellVarContext current
   SetOutPath "$INSTDIR"
 
+  ; Remove previous binary if renamed and clean up legacy Tauri v0.20.x artifacts
+  ReadRegStr $OldMainBinaryName HKCU "${UNINSTKEY}" "MainBinaryName"
+  ${If} $OldMainBinaryName != ""
+  ${AndIf} $OldMainBinaryName != "${MAINBINARYNAME}"
+    Delete /REBOOTOK "$INSTDIR\$OldMainBinaryName"
+  ${EndIf}
+  !insertmacro RemoveLegacyTauriFiles
+
   File "/oname=${MAINBINARYNAME}" "${BINARY_PATH}"
   File "/oname=LICENSE" "${LICENSE_PATH}"
   File "/oname=THIRD_PARTY_LICENSES.txt" "${THIRD_PARTY_LICENSES_PATH}"
@@ -236,6 +257,7 @@ Section "Install"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
   WriteRegStr HKCU "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNINSTKEY}" "MainBinaryName" "${MAINBINARYNAME}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\${MAINBINARYNAME},0"
   WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKCU "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
@@ -260,6 +282,8 @@ Section "Install"
   ; Launch on startup
   ${If} $LaunchOnStartup == 1
     WriteRegStr HKCU "${RUNKEY}" "${PRODUCTNAME}" '"$INSTDIR\${MAINBINARYNAME}"'
+  ${Else}
+    DeleteRegValue HKCU "${RUNKEY}" "${PRODUCTNAME}"
   ${EndIf}
 SectionEnd
 
@@ -292,6 +316,7 @@ Section "Uninstall"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\THIRD_PARTY_LICENSES.txt"
   Delete "$INSTDIR\uninstall.exe"
+  !insertmacro RemoveLegacyTauriFiles
   RMDir "$INSTDIR"
 
   Delete "$DESKTOP\${PRODUCTNAME}.lnk"
