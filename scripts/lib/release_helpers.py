@@ -283,7 +283,7 @@ Release preparation for Orbit **v{target_version}**.
 ## Automated Release Process
 
 Upon merging this PR into `{base_branch}`:
-1. The GitHub Actions `Release` workflow will build native GPUI binaries for Windows, macOS (arm64 & x64), and Linux, plus the Windows NSIS installer (`orbit-native-{target_version}-windows-x64.exe`).
+1. The GitHub Actions `Release` workflow will build native GPUI binaries for Windows, macOS (arm64 & x64), and Linux, plus the Windows NSIS installer (`orbit-native-{target_version}-windows-x64-setup.exe`).
 2. Installer elevation level (`asInvoker`) will be verified automatically.
 3. Git tag `v{target_version}`, `SHA256SUMS.txt`, and GitHub Release notes will be published (with automatic semver `make_latest` gating).
 4. Automated WinGet package submission workflow will be dispatched (skipped automatically for prereleases or older hotfix versions).

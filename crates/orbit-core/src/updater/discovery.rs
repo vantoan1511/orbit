@@ -46,7 +46,8 @@ pub fn select_platform_asset<'a>(
                 }
                 if let Some(standalone_bin) = assets.iter().find(|asset| {
                     asset.name.starts_with("orbit-")
-                        && asset.name.ends_with("-windows-x64.exe")
+                        && (asset.name.ends_with("-windows-x64-portable.exe")
+                            || asset.name.ends_with("-windows-x64.exe"))
                         && !asset.name.contains("setup")
                         && !is_ignored_auxiliary_asset(&asset.name)
                 }) {

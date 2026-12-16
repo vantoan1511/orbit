@@ -26,7 +26,8 @@ class TestReleaseWorkflows(unittest.TestCase):
         content = RELEASE_YML.read_text(encoding="utf-8")
         for expected in (
             "orbit-native-",
-            "-windows-x64.exe",
+            "-windows-x64-setup.exe",
+            "-windows-x64-portable.exe",
             "orbit-${VERSION}-macos-arm64",
             "orbit-${VERSION}-macos-x64",
             "-linux-x64",
@@ -39,7 +40,7 @@ class TestReleaseWorkflows(unittest.TestCase):
     def test_winget_workflow_uses_cargo_toml_and_native_installer_regex(self) -> None:
         content = WINGET_YML.read_text(encoding="utf-8")
         self.assertIn("Cargo.toml", content)
-        self.assertIn(r"^orbit-native-.*-windows-x64\.exe$", content)
+        self.assertIn(r"^orbit-native-.*-windows-x64-setup\.exe$", content)
 
     def test_release_workflow_installs_linux_tray_system_dependencies(self) -> None:
         content = RELEASE_YML.read_text(encoding="utf-8")
@@ -217,8 +218,8 @@ class TestReleaseWorkflows(unittest.TestCase):
         required_block = verify_section.split("required_files=(", 1)[1].split(")", 1)[0]
         optional_block = verify_section.split("optional_files=(", 1)[1].split(")", 1)[0]
         for artifact in (
-            "orbit-${VERSION}-windows-x64.exe",
-            "orbit-native-${VERSION}-windows-x64.exe",
+            "orbit-${VERSION}-windows-x64-portable.exe",
+            "orbit-native-${VERSION}-windows-x64-setup.exe",
             "LICENSE",
             "THIRD_PARTY_LICENSES.txt",
         ):

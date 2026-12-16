@@ -50,7 +50,7 @@ When migrating from one desktop app runtime (e.g. Neutralino → Tauri) while ma
      - `src-tauri/src/ipc/handlers/update.rs` enforces defense-in-depth via `validate_update_target`, rejecting direct `>= 1.0.0` installs from `< 0.20.9` before download and emitting `OrbitEvent::UpdateInstallFailed`.
 2. **Native Installer Asset Naming Contract (Issue #375)**:
    - Frozen Tauri clients (`0.14.8–0.20.3`) hardcode `find_windows_installer` to match `*_setup.exe` or `Orbit_*.exe` from `/releases/latest`.
-   - Therefore, `v1.0.0+` Windows installers produced in #375 **MUST** be named `orbit-native-<version>-windows-x64.exe` (deliberately avoiding `Orbit_*.exe` and `*_setup.exe`).
+   - Therefore, `v1.0.0+` Windows installers produced in #375 **MUST** be named `orbit-native-<version>-windows-x64-setup.exe` (deliberately avoiding `Orbit_*.exe` and `*_setup.exe` with an underscore).
    - Frozen `<= 0.20.3` clients ignore `orbit-native-*.exe` and never attempt to jump directly to `v1.0.0`.
    - Clients on `>= 0.20.9` use `find_windows_installer_for_version`, which prefers `orbit-native-*.exe` for `>= 1.0.0` (with fallback to legacy `Orbit_*.exe` / `*_setup.exe`).
 

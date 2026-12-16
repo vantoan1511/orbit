@@ -70,8 +70,8 @@ winget install vantoan1511.Orbit
 
 1. Visit the [GitHub Releases](https://github.com/vantoan1511/orbit/releases) page.
 2. Download the artifact for your platform:
-   - **Windows x64 Installer**: `orbit-native-<version>-windows-x64.exe` (per-user, elevation-free NSIS installer)
-   - **Windows x64 Portable**: `orbit-<version>-windows-x64.exe`
+   - **Windows x64 Installer**: `orbit-native-<version>-windows-x64-setup.exe` (per-user, elevation-free NSIS installer)
+   - **Windows x64 Portable**: `orbit-<version>-windows-x64-portable.exe`
    - **macOS Apple Silicon**: `orbit-<version>-macos-arm64`
    - **macOS Intel**: `orbit-<version>-macos-x64`
    - **Linux x64**: `orbit-<version>-linux-x64`

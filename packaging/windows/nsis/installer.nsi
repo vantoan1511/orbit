@@ -1,7 +1,7 @@
 ; Standalone Windows NSIS Installer for Orbit (Native GPUI)
 ; Required defines passed via makensis -D...:
 ;   -DVERSION=0.22.0
-;   -DOUTFILE=dist/orbit-native-0.22.0-windows-x64.exe
+;   -DOUTFILE=dist/orbit-native-0.22.0-windows-x64-setup.exe
 ;   -DBINARY_PATH=target/release/orbit.exe
 ;   -DLICENSE_PATH=LICENSE
 ;   -DTHIRD_PARTY_LICENSES_PATH=THIRD_PARTY_LICENSES.txt
@@ -40,7 +40,7 @@ RequestExecutionLevel user
   !define MAINBINARYNAME "orbit.exe"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "orbit-native-${VERSION}-windows-x64.exe"
+  !define OUTFILE "orbit-native-${VERSION}-windows-x64-setup.exe"
 !endif
 !ifndef BINARY_PATH
   !define BINARY_PATH "target\release\orbit.exe"

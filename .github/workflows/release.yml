@@ -194,7 +194,7 @@ jobs:
         run: |
           cargo build --release -p orbit-gpui --bin orbit
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target/release/orbit.exe "dist/orbit-$env:VERSION-windows-x64.exe"
+          Copy-Item target/release/orbit.exe "dist/orbit-$env:VERSION-windows-x64-portable.exe"
       - name: Build Native GPUI Binary (macOS)
         if: matrix.target_name == 'macos'
         timeout-minutes: 45
@@ -264,8 +264,8 @@ jobs:
           makensis `
             /DVERSION=$env:VERSION `
             /DVI_VERSION=$viVersion `
-            /DOUTFILE="$root\dist\orbit-native-$env:VERSION-windows-x64.exe" `
-            /DBINARY_PATH="$root\dist\orbit-$env:VERSION-windows-x64.exe" `
+            /DOUTFILE="$root\dist\orbit-native-$env:VERSION-windows-x64-setup.exe" `
+            /DBINARY_PATH="$root\dist\orbit-$env:VERSION-windows-x64-portable.exe" `
             /DLICENSE_PATH="$root\LICENSE" `
             /DTHIRD_PARTY_LICENSES_PATH="$root\THIRD_PARTY_LICENSES.txt" `
             /DICON_PATH="$root\assets\icons\icon.ico" `
@@ -273,12 +273,12 @@ jobs:
             /DSIDEBAR_IMAGE="$root\packaging\windows\nsis\sidebar.bmp" `
             packaging\windows\nsis\installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/verify_installer_elevation.py "dist/orbit-native-$env:VERSION-windows-x64.exe"
+          python scripts/verify_installer_elevation.py "dist/orbit-native-$env:VERSION-windows-x64-setup.exe"
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4
         with:
           name: package-windows-x64
-          path: dist/orbit-native-*-windows-x64.exe
+          path: dist/orbit-native-*-windows-x64-setup.exe
           retention-days: 1
           if-no-files-found: error
 
@@ -310,8 +310,8 @@ jobs:
         run: |
           cd release-artifacts
           required_files=(
-            "orbit-${VERSION}-windows-x64.exe"
-            "orbit-native-${VERSION}-windows-x64.exe"
+            "orbit-${VERSION}-windows-x64-portable.exe"
+            "orbit-native-${VERSION}-windows-x64-setup.exe"
             "LICENSE"
             "THIRD_PARTY_LICENSES.txt"
           )
