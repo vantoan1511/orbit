@@ -15,6 +15,34 @@ fn normalize_sha256_hex(raw: &str) -> Option<String> {
     Some(trimmed.to_ascii_lowercase())
 }
 
+fn parse_manifest_line(line: &str) -> Option<(&str, &str, &str)> {
+    let (hash_part, rest) = line.split_once(char::is_whitespace)?;
+    let filename = rest.trim().trim_start_matches('*');
+    if filename.is_empty() {
+        return None;
+    }
+    let basename = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
+    if basename.is_empty() {
+        return None;
+    }
+    Some((hash_part, filename, basename))
+}
+
+/// Parses all valid `(asset_basename, lowercase_sha256)` pairs from a `SHA256SUMS.txt`
+/// manifest, ignoring blank lines, comments (`#`), and malformed lines.
+pub fn parse_sha256_manifest_entries(content: &str) -> Vec<(String, String)> {
+    content
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| {
+            let (hash_part, _, basename) = parse_manifest_line(line)?;
+            let digest = normalize_sha256_hex(hash_part)?;
+            Some((basename.to_string(), digest))
+        })
+        .collect()
+}
+
 /// Parses the expected SHA-256 digest for `asset_name` from either a `SHA256SUMS.txt`
 /// manifest (`<64-hex>  <filename>` or `<64-hex> *<filename>`) or a single-file
 /// `<asset>.sha256` containing a bare 64-char hex digest.
@@ -38,18 +66,9 @@ pub fn parse_sha256_for_asset(content: &str, asset_name: &str) -> Result<String,
     }
 
     for line in &lines {
-        let mut parts = line.splitn(2, char::is_whitespace);
-        let Some(hash_part) = parts.next() else {
+        let Some((hash_part, filename, basename)) = parse_manifest_line(line) else {
             continue;
         };
-        let Some(rest) = parts.next() else {
-            continue;
-        };
-        let filename = rest.trim().trim_start_matches('*');
-        let basename = filename
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(filename);
 
         if filename == asset_name || basename == asset_name {
             return normalize_sha256_hex(hash_part).ok_or_else(|| {

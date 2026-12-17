@@ -221,8 +221,21 @@ impl OrbitShell {
 
                             shell.apply_settings_bridge_event(&event);
                             match &event {
-                                ClusterBridgeEvent::AppUpdateReady(staged) => {
+                                ClusterBridgeEvent::AppUpdateDownloading { version } => {
+                                    shell.app_update.set_downloading(version.clone());
+                                }
+                                ClusterBridgeEvent::AppUpdateReady { staged, .. } => {
                                     shell.app_update.set_staged(staged.clone());
+                                }
+                                ClusterBridgeEvent::AppUpdateUpToDate { .. } => {
+                                    shell.app_update.set_up_to_date();
+                                }
+                                ClusterBridgeEvent::AppUpdateCheckFailed { message, manual } => {
+                                    if *manual {
+                                        shell.app_update.set_check_failed(message.clone());
+                                    } else if shell.app_update.is_checking() {
+                                        shell.app_update.reset_check_status();
+                                    }
                                 }
                                 ClusterBridgeEvent::AppUpdateApplied => cx.quit(),
                                 ClusterBridgeEvent::AppUpdateApplyFailed {
@@ -403,9 +416,10 @@ impl OrbitShell {
 
         let mut shell = Self::new_inner(config, command_tx, startup_timer, window, cx);
         shell.bridge_thread = bridge_thread;
-        if config.auto_check_updates() {
+        if config.auto_check_updates() && shell.app_update.begin_check() {
             shell.dispatch_command(ClusterBridgeCommand::CheckAppUpdate {
                 current_version: env!("CARGO_PKG_VERSION").to_string(),
+                manual: false,
             });
         }
         shell

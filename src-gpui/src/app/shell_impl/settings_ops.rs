@@ -274,10 +274,14 @@ impl OrbitShell {
     }
 
     pub(crate) fn trigger_app_update_check(&mut self, cx: &mut Context<Self>) {
+        if !self.app_update.begin_check() {
+            return;
+        }
         let _ = self
             .command_tx
             .send(ClusterBridgeCommand::CheckAppUpdate {
                 current_version: env!("CARGO_PKG_VERSION").to_string(),
+                manual: true,
             });
         cx.notify();
     }

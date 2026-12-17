@@ -33,27 +33,49 @@ fn apply_and_relaunch(staged: &StagedUpdate) -> Result<(), (UpdaterError, bool)>
     }
 }
 
-/// Silently checks for a newer release and stages the artifact in the background; only notifies
-/// the UI once the update is verified and ready to apply.
+/// Checks for a newer release and stages the artifact in the background, emitting lifecycle
+/// events back to the UI with `manual` preserved so startup checks remain silent on up-to-date
+/// or error outcomes.
 pub(super) fn spawn_check_and_download(
     current_version: String,
+    manual: bool,
     event_tx: mpsc::UnboundedSender<ClusterBridgeEvent>,
 ) {
     tokio::spawn(async move {
         let candidate = match check_for_update(&current_version).await {
             Ok(Some((candidate, true))) => candidate,
-            Ok(_) => return,
+            Ok(_) => {
+                let _ = event_tx.send(ClusterBridgeEvent::AppUpdateUpToDate {
+                    current_version,
+                    manual,
+                });
+                return;
+            }
             Err(err) => {
-                tracing::warn!(error = %err, "Background update check failed");
+                tracing::warn!(error = %err, manual, "App update check failed");
+                let _ = event_tx.send(ClusterBridgeEvent::AppUpdateCheckFailed {
+                    message: err.to_string(),
+                    manual,
+                });
                 return;
             }
         };
 
+        let _ = event_tx.send(ClusterBridgeEvent::AppUpdateDownloading {
+            version: candidate.version.clone(),
+        });
+
         match download_candidate(&candidate).await {
             Ok(staged) => {
-                let _ = event_tx.send(ClusterBridgeEvent::AppUpdateReady(staged));
+                let _ = event_tx.send(ClusterBridgeEvent::AppUpdateReady { staged, manual });
             }
-            Err(err) => tracing::warn!(error = %err, "Background update download failed"),
+            Err(err) => {
+                tracing::warn!(error = %err, manual, "App update download failed");
+                let _ = event_tx.send(ClusterBridgeEvent::AppUpdateCheckFailed {
+                    message: err.to_string(),
+                    manual,
+                });
+            }
         }
     });
 }

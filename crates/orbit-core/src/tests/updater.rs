@@ -240,6 +240,31 @@ fn parse_sha256_for_asset_supports_sums_and_bare_files() {
 }
 
 #[test]
+fn parse_sha256_manifest_entries_extracts_valid_pairs_and_skips_comments() {
+    let hash_a = "A".repeat(64);
+    let hash_b = "b".repeat(64);
+    let manifest = format!(
+        "# Orbit release checksums\n\n\
+         {hash_a}  dist/orbit-native-1.2.0-windows-x64-setup.exe\n\
+         not-a-hash  broken.exe\n\
+         {hash_b} *orbit-1.2.0-linux-x64\n\
+         only-one-token\n"
+    );
+
+    let entries = parse_sha256_manifest_entries(&manifest);
+    assert_eq!(
+        entries,
+        vec![
+            (
+                "orbit-native-1.2.0-windows-x64-setup.exe".to_string(),
+                "a".repeat(64)
+            ),
+            ("orbit-1.2.0-linux-x64".to_string(), hash_b),
+        ]
+    );
+}
+
+#[test]
 fn compute_file_sha256_matches_known_vector() {
     let dir = std::env::temp_dir().join(format!("orbit_sha_test_{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).expect("create dir");
@@ -682,4 +707,277 @@ async fn fetch_release_notes_falls_back_to_none_on_404_or_empty_body() {
         .await
         .expect("404 returns Ok(None)");
     assert_eq!(missing, None);
+}
+
+#[derive(Clone)]
+struct MockHttpRoute {
+    method: Option<String>,
+    path: String,
+    status: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+async fn spawn_mock_http_routes(routes: Vec<MockHttpRoute>) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let routes = std::sync::Arc::new(routes);
+
+    tokio::spawn(async move {
+        for _ in 0..16 {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let routes = routes.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let mut parts = req
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .split_whitespace();
+                let method = parts.next().unwrap_or("GET");
+                let path = parts.next().unwrap_or("/");
+
+                if let Some(route) = routes.iter().find(|r| {
+                    r.path == path
+                        && r.method
+                            .as_deref()
+                            .is_none_or(|m| m.eq_ignore_ascii_case(method))
+                }) {
+                    let mut header = format!("HTTP/1.1 {}\r\n", route.status);
+                    for (k, v) in &route.headers {
+                        header.push_str(&format!("{k}: {v}\r\n"));
+                    }
+                    header.push_str(&format!(
+                        "Content-Length: {}\r\nConnection: close\r\n\r\n",
+                        route.body.len()
+                    ));
+                    let _ = socket.write_all(header.as_bytes()).await;
+                    if !method.eq_ignore_ascii_case("HEAD") {
+                        let _ = socket.write_all(&route.body).await;
+                    }
+                } else {
+                    let _ = socket
+                        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .await;
+                }
+            });
+        }
+    });
+
+    format!("http://{addr}")
+}
+
+#[test]
+fn parse_release_tag_from_location_handles_absolute_relative_and_query_urls() {
+    assert_eq!(
+        parse_release_tag_from_location("https://github.com/vantoan1511/orbit/releases/tag/v1.2.0"),
+        Some("v1.2.0".to_string())
+    );
+    assert_eq!(
+        parse_release_tag_from_location("/vantoan1511/orbit/releases/tag/v1.2.3/"),
+        Some("v1.2.3".to_string())
+    );
+    assert_eq!(
+        parse_release_tag_from_location(
+            "https://github.com/vantoan1511/orbit/releases/tag/v1.2.0?utm_source=test#top"
+        ),
+        Some("v1.2.0".to_string())
+    );
+    assert_eq!(
+        parse_release_tag_from_location("https://github.com/vantoan1511/orbit/releases"),
+        None
+    );
+    assert_eq!(
+        parse_release_tag_from_location("https://github.com/vantoan1511/orbit/releases/tag/"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn check_for_update_uses_web_redirect_and_sha256sums_even_when_api_returns_403() {
+    let sha = "a".repeat(64);
+    let sums = format!(
+        "{sha}  orbit-native-1.2.0-windows-x64-setup.exe\n{sha}  orbit-1.2.0-linux-x64\n"
+    );
+
+    let web_base = spawn_mock_http_routes(vec![
+        MockHttpRoute {
+            method: Some("HEAD".to_string()),
+            path: "/vantoan1511/orbit/releases/latest".to_string(),
+            status: "302 Found".to_string(),
+            headers: vec![(
+                "Location".to_string(),
+                "https://github.com/vantoan1511/orbit/releases/tag/v1.2.0".to_string(),
+            )],
+            body: Vec::new(),
+        },
+        MockHttpRoute {
+            method: Some("GET".to_string()),
+            path: "/vantoan1511/orbit/releases/download/v1.2.0/SHA256SUMS.txt".to_string(),
+            status: "200 OK".to_string(),
+            headers: Vec::new(),
+            body: sums.into_bytes(),
+        },
+    ])
+    .await;
+
+    let api_base = spawn_mock_http_routes(vec![MockHttpRoute {
+        method: None,
+        path: "/repos/vantoan1511/orbit/releases/latest".to_string(),
+        status: "403 Forbidden".to_string(),
+        headers: Vec::new(),
+        body: b"rate limit exceeded".to_vec(),
+    }])
+    .await;
+
+    let (candidate, has_update) = check_for_update_with_endpoints(
+        "1.0.0",
+        Platform::WindowsX64,
+        &web_base,
+        &api_base,
+    )
+    .await
+    .expect("web discovery succeeds despite API 403")
+    .expect("update candidate present");
+
+    assert!(has_update);
+    assert_eq!(candidate.version, "1.2.0");
+    assert_eq!(candidate.tag_name, "v1.2.0");
+    assert_eq!(candidate.asset_name, "orbit-native-1.2.0-windows-x64-setup.exe");
+    assert!(is_trusted_update_url(&candidate.download_url));
+    assert_eq!(
+        candidate.download_url,
+        "https://github.com/vantoan1511/orbit/releases/download/v1.2.0/orbit-native-1.2.0-windows-x64-setup.exe"
+    );
+    assert_eq!(
+        candidate.checksum_url.as_deref(),
+        Some("https://github.com/vantoan1511/orbit/releases/download/v1.2.0/SHA256SUMS.txt")
+    );
+}
+
+#[tokio::test]
+async fn check_for_update_short_circuits_up_to_date_after_redirect() {
+    let web_base = spawn_mock_http_routes(vec![MockHttpRoute {
+        method: Some("HEAD".to_string()),
+        path: "/vantoan1511/orbit/releases/latest".to_string(),
+        status: "302 Found".to_string(),
+        headers: vec![(
+            "Location".to_string(),
+            "https://github.com/vantoan1511/orbit/releases/tag/v1.0.0".to_string(),
+        )],
+        body: Vec::new(),
+    }])
+    .await;
+
+    let api_base = spawn_mock_http_routes(vec![MockHttpRoute {
+        method: None,
+        path: "/repos/vantoan1511/orbit/releases/latest".to_string(),
+        status: "403 Forbidden".to_string(),
+        headers: Vec::new(),
+        body: b"rate limit exceeded".to_vec(),
+    }])
+    .await;
+
+    let res = check_for_update_with_endpoints(
+        "1.0.0",
+        Platform::WindowsX64,
+        &web_base,
+        &api_base,
+    )
+    .await
+    .expect("up to date short-circuits cleanly");
+    assert_eq!(res, None);
+}
+
+#[tokio::test]
+async fn check_for_update_falls_back_to_api_when_sha256sums_missing() {
+    let web_base = spawn_mock_http_routes(vec![MockHttpRoute {
+        method: Some("HEAD".to_string()),
+        path: "/vantoan1511/orbit/releases/latest".to_string(),
+        status: "302 Found".to_string(),
+        headers: vec![(
+            "Location".to_string(),
+            "https://github.com/vantoan1511/orbit/releases/tag/v1.2.0".to_string(),
+        )],
+        body: Vec::new(),
+    }])
+    .await;
+
+    let api_json = serde_json::json!({
+        "tag_name": "v1.2.0",
+        "body": "API fallback release",
+        "assets": [
+            {
+                "name": "orbit-native-1.2.0-windows-x64-setup.exe",
+                "browser_download_url": "https://github.com/vantoan1511/orbit/releases/download/v1.2.0/orbit-native-1.2.0-windows-x64-setup.exe",
+                "size": 2048
+            }
+        ]
+    })
+    .to_string();
+
+    let api_base = spawn_mock_http_routes(vec![MockHttpRoute {
+        method: Some("GET".to_string()),
+        path: "/repos/vantoan1511/orbit/releases/latest".to_string(),
+        status: "200 OK".to_string(),
+        headers: Vec::new(),
+        body: api_json.into_bytes(),
+    }])
+    .await;
+
+    let (candidate, has_update) = check_for_update_with_endpoints(
+        "1.0.0",
+        Platform::WindowsX64,
+        &web_base,
+        &api_base,
+    )
+    .await
+    .expect("falls back to API")
+    .expect("candidate from API");
+
+    assert!(has_update);
+    assert_eq!(candidate.version, "1.2.0");
+    assert_eq!(candidate.asset_name, "orbit-native-1.2.0-windows-x64-setup.exe");
+}
+
+#[tokio::test]
+async fn check_for_update_returns_http_error_when_web_and_api_both_fail_with_403() {
+    let web_base = spawn_mock_http_routes(vec![MockHttpRoute {
+        method: None,
+        path: "/vantoan1511/orbit/releases/latest".to_string(),
+        status: "503 Service Unavailable".to_string(),
+        headers: Vec::new(),
+        body: Vec::new(),
+    }])
+    .await;
+
+    let api_base = spawn_mock_http_routes(vec![MockHttpRoute {
+        method: None,
+        path: "/repos/vantoan1511/orbit/releases/latest".to_string(),
+        status: "403 Forbidden".to_string(),
+        headers: Vec::new(),
+        body: b"API rate limit exceeded".to_vec(),
+    }])
+    .await;
+
+    let err = check_for_update_with_endpoints(
+        "1.0.0",
+        Platform::WindowsX64,
+        &web_base,
+        &api_base,
+    )
+    .await
+    .expect_err("must return error when both web and API fail");
+
+    match err {
+        UpdaterError::Http(msg) => assert!(msg.contains("403"), "expected 403 in error: {msg}"),
+        other => panic!("expected UpdaterError::Http, got {other:?}"),
+    }
 }

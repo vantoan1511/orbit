@@ -1009,7 +1009,10 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::PortForwardStopped { .. }
         | ClusterBridgeEvent::PortForwardsCleared { .. }
         | ClusterBridgeEvent::PortForwardFailed { .. }
-        | ClusterBridgeEvent::AppUpdateReady(_)
+        | ClusterBridgeEvent::AppUpdateDownloading { .. }
+        | ClusterBridgeEvent::AppUpdateReady { .. }
+        | ClusterBridgeEvent::AppUpdateUpToDate { .. }
+        | ClusterBridgeEvent::AppUpdateCheckFailed { .. }
         | ClusterBridgeEvent::AppUpdateApplied
         | ClusterBridgeEvent::AppUpdateApplyFailed { .. }
         | ClusterBridgeEvent::ReleaseNotesLoaded { .. }
@@ -2250,6 +2253,33 @@ pub fn notification_from_bridge_event(
         ClusterBridgeEvent::SettingsSaveFailed { message, .. } => Some((
             NotificationSeverity::Error,
             "Settings Save Failed".to_string(),
+            message.clone(),
+        )),
+        ClusterBridgeEvent::AppUpdateUpToDate {
+            current_version,
+            manual: true,
+        } => Some((
+            NotificationSeverity::Info,
+            "Up to Date".to_string(),
+            format!("Orbit v{current_version} is the latest version."),
+        )),
+        ClusterBridgeEvent::AppUpdateReady {
+            staged,
+            manual: true,
+        } => Some((
+            NotificationSeverity::Info,
+            "Update Ready".to_string(),
+            format!(
+                "Orbit v{} has been downloaded and is ready to install.",
+                staged.version
+            ),
+        )),
+        ClusterBridgeEvent::AppUpdateCheckFailed {
+            message,
+            manual: true,
+        } => Some((
+            NotificationSeverity::Error,
+            "Update Check Failed".to_string(),
             message.clone(),
         )),
         ClusterBridgeEvent::AppUpdateApplyFailed {

@@ -278,6 +278,7 @@ pub enum ClusterBridgeCommand {
     },
     CheckAppUpdate {
         current_version: String,
+        manual: bool,
     },
     ApplyStagedUpdate {
         staged: orbit_core::updater::StagedUpdate,
@@ -1075,7 +1076,21 @@ pub enum ClusterBridgeEvent {
         generation: u64,
         payload: ResourceWatchPayload,
     },
-    AppUpdateReady(orbit_core::updater::StagedUpdate),
+    AppUpdateDownloading {
+        version: String,
+    },
+    AppUpdateReady {
+        staged: orbit_core::updater::StagedUpdate,
+        manual: bool,
+    },
+    AppUpdateUpToDate {
+        current_version: String,
+        manual: bool,
+    },
+    AppUpdateCheckFailed {
+        message: String,
+        manual: bool,
+    },
     AppUpdateApplied,
     AppUpdateApplyFailed {
         message: String,

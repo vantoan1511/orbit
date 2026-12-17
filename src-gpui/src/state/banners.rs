@@ -246,16 +246,64 @@ pub struct WorkspaceBanner {
     pub persistence: BannerPersistence,
 }
 
-/// Tracks the verified, staged app update and whether it is currently being applied.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum AppUpdateCheckStatus {
+    #[default]
+    Idle,
+    Checking,
+    Downloading(String),
+    UpToDate,
+    Failed(String),
+}
+
+/// Tracks the verified, staged app update, check lifecycle, and whether it is currently being applied.
 #[derive(Debug, Clone, Default)]
 pub struct AppUpdateState {
     staged: Option<StagedUpdate>,
     applying: bool,
+    check_status: AppUpdateCheckStatus,
 }
 
 impl AppUpdateState {
+    pub fn check_status(&self) -> &AppUpdateCheckStatus {
+        &self.check_status
+    }
+
+    pub fn is_checking(&self) -> bool {
+        matches!(
+            self.check_status,
+            AppUpdateCheckStatus::Checking | AppUpdateCheckStatus::Downloading(_)
+        )
+    }
+
+    /// Transitions to `Checking` if no check, download, or apply is currently in flight.
+    pub fn begin_check(&mut self) -> bool {
+        if self.applying || self.is_checking() {
+            return false;
+        }
+        self.check_status = AppUpdateCheckStatus::Checking;
+        true
+    }
+
+    pub fn set_downloading(&mut self, version: String) {
+        self.check_status = AppUpdateCheckStatus::Downloading(version);
+    }
+
+    pub fn set_up_to_date(&mut self) {
+        self.check_status = AppUpdateCheckStatus::UpToDate;
+    }
+
+    pub fn set_check_failed(&mut self, message: String) {
+        self.check_status = AppUpdateCheckStatus::Failed(message);
+    }
+
+    pub fn reset_check_status(&mut self) {
+        self.check_status = AppUpdateCheckStatus::Idle;
+    }
+
     pub fn set_staged(&mut self, staged: StagedUpdate) {
         self.staged = Some(staged);
+        self.check_status = AppUpdateCheckStatus::Idle;
     }
 
     pub fn staged_version(&self) -> Option<&str> {
