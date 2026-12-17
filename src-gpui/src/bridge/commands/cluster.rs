@@ -281,6 +281,16 @@ pub(super) async fn handle(
                 event_tx,
             );
         }
+        ClusterBridgeCommand::SaveMonoFontFamily { font_family } => {
+            let mut guard = manager.write().await;
+            guard.config.update_mono_font_family(&font_family);
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::MonoFontFamily,
+                "monospace font family",
+                event_tx,
+            );
+        }
         ClusterBridgeCommand::SaveNotificationPreferences { preferences } => {
             let mut guard = manager.write().await;
             guard.config.update_notification_preferences(preferences);

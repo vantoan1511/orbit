@@ -633,10 +633,13 @@ fn test_gpui_settings_rollback_on_save_failed_restores_mode_experience_and_shows
                         .is_pending(SettingsSaveTarget::AutoCheckUpdates)
                 );
 
-                shell.apply_settings_bridge_event(&ClusterBridgeEvent::SettingsSaveFailed {
-                    target: SettingsSaveTarget::AutoCheckUpdates,
-                    message: "read-only config".to_string(),
-                });
+                shell.apply_settings_bridge_event(
+                    &ClusterBridgeEvent::SettingsSaveFailed {
+                        target: SettingsSaveTarget::AutoCheckUpdates,
+                        message: "read-only config".to_string(),
+                    },
+                    cx,
+                );
                 assert_eq!(shell.settings.auto_check_updates, initial_auto_updates);
                 assert!(
                     !shell
@@ -654,10 +657,13 @@ fn test_gpui_settings_rollback_on_save_failed_restores_mode_experience_and_shows
                         .is_pending(SettingsSaveTarget::ThemePreset)
                 );
 
-                shell.apply_settings_bridge_event(&ClusterBridgeEvent::SettingsSaveFailed {
-                    target: SettingsSaveTarget::ThemePreset,
-                    message: "disk full".to_string(),
-                });
+                shell.apply_settings_bridge_event(
+                    &ClusterBridgeEvent::SettingsSaveFailed {
+                        target: SettingsSaveTarget::ThemePreset,
+                        message: "disk full".to_string(),
+                    },
+                    cx,
+                );
                 assert_eq!(shell.pending_theme_rollback, Some(ThemePreset::Midnight));
                 assert_eq!(shell.action_toast.drain_pending().len(), 1);
             });
@@ -855,4 +861,21 @@ fn test_optimistic_settings_tracks_and_rolls_back_all_targets() {
     assert_eq!(state.rollback_keyboard_shortcuts(), Some(prev_shortcuts));
 
     assert!(!state.has_any_pending());
+}
+
+#[test]
+fn test_optimistic_settings_mono_font_family_coalescing_and_rollback() {
+    let mut state = OptimisticSettingsState::default();
+
+    state.begin_mono_font_family("".to_string());
+    state.begin_mono_font_family("JetBrains Mono".to_string());
+    assert!(state.is_pending(SettingsSaveTarget::MonoFontFamily));
+
+    // First settlement decrements in-flight count without rolling back yet
+    assert_eq!(state.rollback_mono_font_family(), None);
+    assert!(state.is_pending(SettingsSaveTarget::MonoFontFamily));
+
+    // Final settlement restores the initial confirmed value
+    assert_eq!(state.rollback_mono_font_family(), Some(String::new()));
+    assert!(!state.is_pending(SettingsSaveTarget::MonoFontFamily));
 }

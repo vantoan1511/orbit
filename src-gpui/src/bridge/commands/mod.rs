@@ -49,6 +49,7 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::SaveLaunchOnStartup { .. }
         | ClusterBridgeCommand::SaveCloseToTray { .. }
         | ClusterBridgeCommand::SaveDefaultTerminalShell { .. }
+        | ClusterBridgeCommand::SaveMonoFontFamily { .. }
         | ClusterBridgeCommand::SaveNotificationPreferences { .. }
         | ClusterBridgeCommand::SaveProxySettings { .. }
         | ClusterBridgeCommand::SaveKeyboardShortcuts { .. }

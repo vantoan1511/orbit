@@ -28,6 +28,8 @@ pub fn sync_kit_theme(orbit: &OrbitTheme, cx: &mut App) {
         // Must go through `KitTheme::update` so `kit.tokens` (used by gpui-component
         // widget backgrounds) and `gpui_base::Theme` are reconciled with `kit.colors`.
         KitTheme::update(cx, |kit| {
+            kit.font_family = orbit.typography.ui_family.clone();
+            kit.mono_font_family = orbit.typography.mono_family.clone();
             project_orbit_colors(orbit, &mut kit.colors);
         });
     }
@@ -239,6 +241,25 @@ mod tests {
                 assert_eq!(kit.tokens.popover.color, Hsla::from(orbit.surface.overlay_bg));
                 assert_eq!(kit.tokens.button_primary.color, Hsla::from(orbit.accent.accent));
             }
+        });
+    }
+
+    #[gpui::test]
+    fn test_sync_kit_theme_projects_typography_fonts(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui::init(cx);
+
+            let default_orbit = OrbitTheme::from_preset(ThemePreset::Midnight);
+            sync_kit_theme(&default_orbit, cx);
+            let kit = KitTheme::global(cx);
+            assert_eq!(kit.font_family.as_ref(), "Inter");
+            assert_eq!(kit.mono_font_family.as_ref(), "Geist Mono");
+
+            let custom_orbit = default_orbit.with_mono_font_family(Some("JetBrains Mono"));
+            sync_kit_theme(&custom_orbit, cx);
+            let kit = KitTheme::global(cx);
+            assert_eq!(kit.font_family.as_ref(), "Inter");
+            assert_eq!(kit.mono_font_family.as_ref(), "JetBrains Mono");
         });
     }
 }

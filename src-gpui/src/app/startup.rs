@@ -7,6 +7,7 @@ pub enum StartupPhase {
     LoadStartupConfig,
     GpuiInit,
     RegisterLucideFont,
+    RegisterBundledFonts,
     OpenWindow,
     OrbitShellNew,
     FirstFrame,
@@ -18,6 +19,7 @@ impl StartupPhase {
             Self::LoadStartupConfig => "load_startup_config",
             Self::GpuiInit => "gpui_init",
             Self::RegisterLucideFont => "register_lucide_font",
+            Self::RegisterBundledFonts => "register_bundled_fonts",
             Self::OpenWindow => "open_window",
             Self::OrbitShellNew => "orbit_shell_new",
             Self::FirstFrame => "first_frame",
@@ -52,7 +54,7 @@ impl StartupTimer {
         Self {
             started_at: now,
             last_mark: now,
-            samples: Vec::with_capacity(6),
+            samples: Vec::with_capacity(7),
             first_frame_recorded: false,
             print_stderr,
         }

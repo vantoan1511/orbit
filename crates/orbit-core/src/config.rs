@@ -180,6 +180,19 @@ impl Configuration {
                 last_updated_at: None,
             },
             Configuration {
+                key: "monoFontFamily".to_string(),
+                name: "Monospace Font Family".to_string(),
+                description: "Optional monospace font family override for Logs, YAML, Terminal, and technical columns (empty uses bundled Geist Mono).".to_string(),
+                datatype: "string".to_string(),
+                default_value: Some(serde_json::json!("")),
+                value: None,
+                is_confidential: false,
+                cardinality: "0..1".to_string(),
+                enable: true,
+                created_at: Some(created.clone()),
+                last_updated_at: None,
+            },
+            Configuration {
                 key: "keyboardShortcuts".to_string(),
                 name: "Keyboard Shortcuts".to_string(),
                 description: "Custom keyboard shortcut keybindings for rapid workspace navigation and actions.".to_string(),
@@ -527,6 +540,9 @@ impl OrbitConfig {
                                 "max_log_files" => {
                                     normalized.insert("maxLogFiles".to_string(), v);
                                 }
+                                "mono_font_family" => {
+                                    normalized.insert("monoFontFamily".to_string(), v);
+                                }
                                 _ => {
                                     normalized.insert(k, v);
                                 }
@@ -594,6 +610,16 @@ impl OrbitConfig {
     pub fn default_terminal_shell(&self) -> Option<String> {
         self.values
             .get("defaultTerminalShell")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+    }
+
+    /// Returns the configured monospace font family override, if set and non-empty.
+    pub fn mono_font_family(&self) -> Option<String> {
+        self.values
+            .get("monoFontFamily")
             .and_then(|v| v.as_str())
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
@@ -870,6 +896,19 @@ impl OrbitConfig {
         }
     }
 
+    /// Updates `monoFontFamily`, trimming whitespace and omitting an empty value.
+    pub fn update_mono_font_family(&mut self, font_family: &str) {
+        let trimmed = font_family.trim();
+        if trimmed.is_empty() {
+            self.values.remove("monoFontFamily");
+        } else {
+            self.values.insert(
+                "monoFontFamily".to_string(),
+                serde_json::Value::String(trimmed.to_string()),
+            );
+        }
+    }
+
     /// Updates `notificationPreferences`, omitting the all-enabled default.
     pub fn update_notification_preferences(&mut self, prefs: NotificationPreferences) {
         if prefs == NotificationPreferences::default() {
@@ -916,12 +955,13 @@ impl OrbitConfig {
         }
     }
 
-    /// Resets `themePreset`, `themeMode`, `uiStyle`, and `accentColor` back to system defaults.
+    /// Resets `themePreset`, `themeMode`, `uiStyle`, `accentColor`, and `monoFontFamily` back to system defaults.
     pub fn reset_appearance_preferences(&mut self) {
         self.values.remove("themePreset");
         self.values.remove("themeMode");
         self.values.remove("uiStyle");
         self.values.remove("accentColor");
+        self.values.remove("monoFontFamily");
     }
 
     /// Returns configured semantic colors. Defaults to default preset.
@@ -2895,5 +2935,66 @@ mod tests {
 
         config.set_last_seen_version_in_memory("");
         assert_eq!(config.last_seen_version(), Some("0.20.3".to_string()));
+    }
+
+    #[test]
+    fn test_mono_font_family_defaults_update_and_omit_empty() {
+        let mut config = OrbitConfig::default();
+        assert_eq!(config.mono_font_family(), None);
+        assert!(Configuration::system_definitions()
+            .iter()
+            .any(|d| d.key == "monoFontFamily" && d.datatype == "string" && d.cardinality == "0..1"));
+
+        config.update_mono_font_family("  JetBrains Mono  ");
+        assert_eq!(
+            config.mono_font_family(),
+            Some("JetBrains Mono".to_string())
+        );
+        assert_eq!(
+            config.values.get("monoFontFamily"),
+            Some(&serde_json::json!("JetBrains Mono"))
+        );
+
+        config.update_mono_font_family("   ");
+        assert_eq!(config.mono_font_family(), None);
+        assert!(!config.values.contains_key("monoFontFamily"));
+    }
+
+    #[test]
+    fn test_load_normalizes_mono_font_family_snake_case_alias() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "orbit_config_mono_font_alias_{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&temp_dir).expect("create temp config dir");
+        std::fs::write(
+            temp_dir.join("config.json"),
+            r#"{"mono_font_family": "JetBrains Mono"}"#,
+        )
+        .expect("write config.json");
+
+        let loaded = OrbitConfig::load_from_dir(&temp_dir);
+        assert_eq!(
+            loaded.mono_font_family(),
+            Some("JetBrains Mono".to_string())
+        );
+        assert!(!loaded.values.contains_key("mono_font_family"));
+        assert_eq!(
+            loaded.values.get("monoFontFamily"),
+            Some(&serde_json::json!("JetBrains Mono"))
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_reset_appearance_preferences_clears_mono_font_family() {
+        let mut config = OrbitConfig::default();
+        config.update_mono_font_family("Fira Code");
+        assert_eq!(config.mono_font_family(), Some("Fira Code".to_string()));
+
+        config.reset_appearance_preferences();
+        assert_eq!(config.mono_font_family(), None);
+        assert!(!config.values.contains_key("monoFontFamily"));
     }
 }

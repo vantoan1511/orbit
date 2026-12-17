@@ -30,6 +30,7 @@ pub enum SettingsSaveTarget {
     LaunchOnStartup,
     CloseToTray,
     DefaultTerminalShell,
+    MonoFontFamily,
     NotificationPreferences,
     ProxySettings,
     KeyboardShortcuts,
@@ -180,6 +181,7 @@ pub struct OptimisticSettingsState {
     previous_launch_on_startup: Option<bool>,
     previous_close_to_tray: Option<bool>,
     previous_default_terminal_shell: Option<String>,
+    previous_mono_font_family: Option<String>,
     previous_notification_preferences: Option<NotificationPreferences>,
     previous_proxy_settings: Option<ProxySettings>,
     previous_keyboard_shortcuts: Option<HashMap<String, String>>,
@@ -236,6 +238,13 @@ impl OptimisticSettingsState {
         self.begin_target(SettingsSaveTarget::DefaultTerminalShell);
     }
 
+    pub fn begin_mono_font_family(&mut self, previous: String) {
+        if self.previous_mono_font_family.is_none() {
+            self.previous_mono_font_family = Some(previous);
+        }
+        self.begin_target(SettingsSaveTarget::MonoFontFamily);
+    }
+
     pub fn begin_notification_preferences(&mut self, previous: NotificationPreferences) {
         if self.previous_notification_preferences.is_none() {
             self.previous_notification_preferences = Some(previous);
@@ -288,6 +297,9 @@ impl OptimisticSettingsState {
                 SettingsSaveTarget::CloseToTray => self.previous_close_to_tray = None,
                 SettingsSaveTarget::DefaultTerminalShell => {
                     self.previous_default_terminal_shell = None;
+                }
+                SettingsSaveTarget::MonoFontFamily => {
+                    self.previous_mono_font_family = None;
                 }
                 SettingsSaveTarget::NotificationPreferences => {
                     self.previous_notification_preferences = None;
@@ -357,6 +369,14 @@ impl OptimisticSettingsState {
         }
     }
 
+    pub fn rollback_mono_font_family(&mut self) -> Option<String> {
+        if self.settle_target(SettingsSaveTarget::MonoFontFamily) {
+            self.previous_mono_font_family.take()
+        } else {
+            None
+        }
+    }
+
     pub fn rollback_notification_preferences(&mut self) -> Option<NotificationPreferences> {
         if self.settle_target(SettingsSaveTarget::NotificationPreferences) {
             self.previous_notification_preferences.take()
@@ -403,6 +423,7 @@ impl OptimisticSettingsState {
         self.previous_launch_on_startup = None;
         self.previous_close_to_tray = None;
         self.previous_default_terminal_shell = None;
+        self.previous_mono_font_family = None;
         self.previous_notification_preferences = None;
         self.previous_proxy_settings = None;
         self.previous_keyboard_shortcuts = None;

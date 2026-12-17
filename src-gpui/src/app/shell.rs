@@ -60,6 +60,7 @@ pub struct OrbitShell {
     pub(crate) command_tx: mpsc::UnboundedSender<ClusterBridgeCommand>,
     pub(crate) bridge_thread: std::sync::Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
     pub(crate) settings: OrbitSettingsState,
+    pub(crate) installed_font_names: Vec<String>,
     pub(crate) resolved_system_is_dark: bool,
     pub(crate) settings_open: bool,
     pub(crate) settings_error: Option<String>,
@@ -219,7 +220,7 @@ impl OrbitShell {
                             summary.pure_watch_batch = false;
                             summary.should_notify = true;
 
-                            shell.apply_settings_bridge_event(&event);
+                            shell.apply_settings_bridge_event(&event, cx);
                             match &event {
                                 ClusterBridgeEvent::AppUpdateDownloading { version } => {
                                     shell.app_update.set_downloading(version.clone());
@@ -888,6 +889,7 @@ impl OrbitShell {
             command_tx,
             bridge_thread: std::sync::Arc::new(std::sync::Mutex::new(None)),
             settings: OrbitSettingsState::from_config(config),
+            installed_font_names: cx.text_system().all_font_names(),
             resolved_system_is_dark,
             settings_open: false,
             settings_error: None,
@@ -999,7 +1001,11 @@ impl OrbitShell {
         }
     }
 
-    pub(crate) fn apply_settings_bridge_event(&mut self, event: &ClusterBridgeEvent) {
+    pub(crate) fn apply_settings_bridge_event(
+        &mut self,
+        event: &ClusterBridgeEvent,
+        cx: &mut Context<Self>,
+    ) {
         match event {
             ClusterBridgeEvent::SettingsSaved { target } => {
                 self.optimistic_settings.confirm(*target);
@@ -1054,6 +1060,12 @@ impl OrbitShell {
                             .rollback_default_terminal_shell()
                         {
                             self.settings.default_terminal_shell = prev;
+                        }
+                    }
+                    SettingsSaveTarget::MonoFontFamily => {
+                        if let Some(prev) = self.optimistic_settings.rollback_mono_font_family() {
+                            self.settings.mono_font_family = prev.clone();
+                            Self::apply_mono_font_theme(&prev, cx);
                         }
                     }
                     SettingsSaveTarget::NotificationPreferences => {

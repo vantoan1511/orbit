@@ -263,6 +263,9 @@ pub enum ClusterBridgeCommand {
     SaveDefaultTerminalShell {
         shell: String,
     },
+    SaveMonoFontFamily {
+        font_family: String,
+    },
     SaveNotificationPreferences {
         preferences: orbit_core::config::NotificationPreferences,
     },
@@ -474,6 +477,7 @@ impl ClusterBridgeCommand {
             | Self::SaveLaunchOnStartup { .. }
             | Self::SaveCloseToTray { .. }
             | Self::SaveDefaultTerminalShell { .. }
+            | Self::SaveMonoFontFamily { .. }
             | Self::SaveNotificationPreferences { .. }
             | Self::SaveProxySettings { .. }
             | Self::SaveKeyboardShortcuts { .. }
