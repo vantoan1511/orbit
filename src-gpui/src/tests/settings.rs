@@ -15,8 +15,8 @@ impl gpui::Render for SettingsDialogHarness {
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
         div()
-            .w(px(860.0))
-            .h(px(620.0))
+            .w(px(1280.0))
+            .h(px(820.0))
             .child(render_settings_dialog_content(
                 self.shell.read(cx),
                 self.shell.clone(),
@@ -56,7 +56,7 @@ impl gpui::Render for AppearancePageHarness {
                 &StyleRefinement::default(),
             )]);
 
-        div().w(px(820.0)).h(px(560.0)).child(settings)
+        div().w(px(1280.0)).h(px(820.0)).child(settings)
     }
 }
 
@@ -856,4 +856,12 @@ fn test_appearance_mono_font_virtual_list_picker_opens_and_selects_font(
         )),
         "Expected SaveMonoFontFamily('JetBrains Mono') command after clicking virtualized option"
     );
+}
+
+#[test]
+fn test_settings_dialog_height_scales_with_viewport() {
+    assert!((settings_dialog_height_px(1040.0) - 852.8).abs() < 0.01);
+    assert!((settings_dialog_height_px(800.0) - 656.0).abs() < 0.01);
+    assert_eq!(settings_dialog_height_px(1440.0), 920.0);
+    assert_eq!(settings_dialog_height_px(600.0), 504.0);
 }
