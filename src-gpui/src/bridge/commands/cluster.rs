@@ -333,8 +333,11 @@ pub(super) async fn handle(
                 });
             }
         }
-        ClusterBridgeCommand::CheckAppUpdate { current_version } => {
-            app_update::spawn_check_and_download(current_version, event_tx.clone());
+        ClusterBridgeCommand::CheckAppUpdate {
+            current_version,
+            manual,
+        } => {
+            app_update::spawn_check_and_download(current_version, manual, event_tx.clone());
         }
         ClusterBridgeCommand::ApplyStagedUpdate { staged } => {
             app_update::spawn_apply(staged, event_tx.clone());

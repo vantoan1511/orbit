@@ -1,6 +1,6 @@
 use gpui::assets::IconName;
 use gpui::component::{
-    Sizable as _, WindowExt as _,
+    Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     setting::{SettingField, SettingGroup, SettingItem, SettingPage},
 };
@@ -8,6 +8,7 @@ use gpui::{Entity, StyleRefinement, div, prelude::*};
 use orbit_core::config::OrbitConfig;
 
 use crate::OrbitShell;
+use crate::state::AppUpdateCheckStatus;
 use crate::theme::OrbitTheme;
 
 pub(super) fn build_about_page(
@@ -89,11 +90,25 @@ pub(super) fn build_about_page(
 
                             let status_label = if update_state.is_applying() {
                                 "Applying update...".to_string()
-                            } else if let Some(ver) = update_state.staged_version() {
-                                format!("Ready: v{ver}")
                             } else {
-                                "Up to date".to_string()
+                                match update_state.check_status() {
+                                    AppUpdateCheckStatus::Checking => "Checking...".to_string(),
+                                    AppUpdateCheckStatus::Downloading(ver) => {
+                                        format!("Downloading v{ver}...")
+                                    }
+                                    AppUpdateCheckStatus::Failed(_)
+                                        if update_state.staged_version().is_none() =>
+                                    {
+                                        "Check failed".to_string()
+                                    }
+                                    _ => match update_state.staged_version() {
+                                        Some(ver) => format!("Ready: v{ver}"),
+                                        None => "Up to date".to_string(),
+                                    },
+                                }
                             };
+                            let is_checking = update_state.is_checking();
+                            let is_busy = is_checking || update_state.is_applying();
 
                             div()
                                 .flex()
@@ -102,9 +117,15 @@ pub(super) fn build_about_page(
                                 .child(super::render_mono_value(theme, status_label))
                                 .child(
                                     Button::new("settings-check-updates-btn")
-                                        .label("Check for Updates")
+                                        .label(if is_checking {
+                                            "Checking..."
+                                        } else {
+                                            "Check for Updates"
+                                        })
                                         .ghost()
                                         .xsmall()
+                                        .loading(is_checking)
+                                        .disabled(is_busy)
                                         .on_click(move |_, _, cx| {
                                             shell_check.update(cx, |shell, cx| {
                                                 shell.trigger_app_update_check(cx);

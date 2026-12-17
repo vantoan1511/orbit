@@ -4,6 +4,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
 use super::checksum::{compute_file_sha256, parse_sha256_for_asset};
+use super::discovery::USER_AGENT;
 use super::types::{
     DownloadProgress, StagedUpdate, UpdateCandidate, UpdaterError, VerificationMode,
     is_trusted_update_url,
@@ -66,8 +67,13 @@ async fn stage_and_verify_part(
     final_path: &Path,
     progress_tx: Option<mpsc::Sender<DownloadProgress>>,
 ) -> Result<StagedUpdate, UpdaterError> {
+    let client = reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .build()
+        .map_err(|err| UpdaterError::Http(err.to_string()))?;
+
     let (downloaded, expected_total) =
-        stream_to_part_file(candidate, part_path, progress_tx).await?;
+        stream_to_part_file(&client, candidate, part_path, progress_tx).await?;
 
     if let Some(expected) = expected_total
         && downloaded != expected
@@ -84,6 +90,7 @@ async fn stage_and_verify_part(
         .map_err(|err| UpdaterError::Io(format!("SHA-256 task join error: {err}")))??;
 
     let verification_mode = verify_checksum_if_present(
+        &client,
         candidate.checksum_url.as_deref(),
         &candidate.asset_name,
         &actual_sha256,
@@ -105,11 +112,14 @@ async fn stage_and_verify_part(
 }
 
 async fn stream_to_part_file(
+    client: &reqwest::Client,
     candidate: &UpdateCandidate,
     part_path: &Path,
     progress_tx: Option<mpsc::Sender<DownloadProgress>>,
 ) -> Result<(u64, Option<u64>), UpdaterError> {
-    let mut response = reqwest::get(&candidate.download_url)
+    let mut response = client
+        .get(&candidate.download_url)
+        .send()
         .await
         .map_err(|err| UpdaterError::Http(err.to_string()))?;
 
@@ -158,6 +168,7 @@ async fn stream_to_part_file(
 }
 
 async fn verify_checksum_if_present(
+    client: &reqwest::Client,
     checksum_url: Option<&str>,
     asset_name: &str,
     actual_sha256: &str,
@@ -166,7 +177,9 @@ async fn verify_checksum_if_present(
         return Ok(VerificationMode::TrustedHttpsContentLength);
     };
 
-    let resp = reqwest::get(url)
+    let resp = client
+        .get(url)
+        .send()
         .await
         .map_err(|err| UpdaterError::Http(format!("Failed to fetch checksum: {err}")))?;
     if !resp.status().is_success() {

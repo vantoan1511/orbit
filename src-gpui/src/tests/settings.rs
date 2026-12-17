@@ -491,19 +491,22 @@ fn test_settings_about_page_shows_version_and_dispatches_update_check(
         let shell_entity = view.read(cx).shell.clone();
         shell_entity.update(cx, |shell, cx| {
             shell.trigger_app_update_check(cx);
+            assert!(shell.app_update.is_checking());
+            // A second rapid click while a check is in flight must be ignored.
+            shell.trigger_app_update_check(cx);
         });
     });
 
-    let mut seen_check = false;
+    let mut manual_check_count = 0usize;
     while let Ok(cmd) = command_rx.try_recv() {
         if matches!(
             cmd,
-            crate::state::ClusterBridgeCommand::CheckAppUpdate { .. }
+            crate::state::ClusterBridgeCommand::CheckAppUpdate { manual: true, .. }
         ) {
-            seen_check = true;
+            manual_check_count += 1;
         }
     }
-    assert!(seen_check);
+    assert_eq!(manual_check_count, 1);
 }
 
 #[gpui::test]

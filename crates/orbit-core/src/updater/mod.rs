@@ -9,11 +9,12 @@ pub use apply::{
     apply_binary_update, apply_update, cleanup_stale_update_artifacts, default_staging_dir,
     relaunch,
 };
-pub use checksum::{compute_file_sha256, parse_sha256_for_asset};
+pub use checksum::{compute_file_sha256, parse_sha256_for_asset, parse_sha256_manifest_entries};
 pub use discovery::{
     aggregate_release_notes, check_for_update, check_for_update_with_base_url,
-    evaluate_github_release, fetch_release_notes_for_version,
-    fetch_release_notes_for_version_with_base_url, find_checksum_asset, select_platform_asset,
+    check_for_update_with_endpoints, evaluate_github_release, fetch_release_notes_for_version,
+    fetch_release_notes_for_version_with_base_url, find_checksum_asset,
+    parse_release_tag_from_location, select_platform_asset,
 };
 pub use download::{download_and_verify, resolve_staging_paths};
 pub use launcher::{

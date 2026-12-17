@@ -4,14 +4,27 @@ use crate::releases::{
     ORBIT_GITHUB_REPO, UpdateBridgeDecision, evaluate_bridge_policy, prepend_bridge_notice,
 };
 
+use super::checksum::parse_sha256_manifest_entries;
 use super::types::{
-    GithubReleaseAsset, GithubReleaseItem, Platform, UpdateArtifactKind, UpdateCandidate,
-    UpdaterError,
+    GithubReleaseAsset, GithubReleaseItem, Platform, TRUSTED_DOWNLOAD_PREFIX, UpdateArtifactKind,
+    UpdateCandidate, UpdaterError,
 };
 
+const GITHUB_WEB_BASE_URL: &str = "https://github.com";
 const GITHUB_API_BASE_URL: &str = "https://api.github.com";
 const RELEASE_CHECK_TIMEOUT_SECS: u64 = 5;
-const USER_AGENT: &str = "orbit-engine";
+pub(crate) const USER_AGENT: &str = "orbit-engine";
+
+/// Extracts the release tag from a GitHub `/releases/latest` `Location` header
+/// (supports absolute URLs, relative paths, trailing slashes, and query/fragment suffixes).
+pub fn parse_release_tag_from_location(location: &str) -> Option<String> {
+    let without_suffix = location.split(['?', '#']).next()?.trim_end_matches('/');
+    let (_, tag) = without_suffix.rsplit_once("/releases/tag/")?;
+    if tag.is_empty() || tag.contains('/') {
+        return None;
+    }
+    Some(tag.to_string())
+}
 
 fn is_ignored_auxiliary_asset(name: &str) -> bool {
     name.ends_with(".sha256")
@@ -187,42 +200,194 @@ pub fn aggregate_release_notes(
     Some(combined_notes)
 }
 
-async fn fetch_release_item_by_url(
+async fn fetch_release_item_by_url_strict(
     client: &reqwest::Client,
     url: &str,
-) -> Option<GithubReleaseItem> {
-    let resp = match client
+) -> Result<GithubReleaseItem, UpdaterError> {
+    let resp = client
         .get(url)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .send()
         .await
-    {
-        Ok(r) => r,
-        Err(err) => {
+        .map_err(|err| {
             tracing::warn!(error = %err, url = %url, "Failed to connect to GitHub releases API");
-            return None;
-        }
-    };
+            UpdaterError::Http(format!("Failed to connect to GitHub releases API: {err}"))
+        })?;
 
     let status = resp.status();
     if status == reqwest::StatusCode::FORBIDDEN
         || status == reqwest::StatusCode::TOO_MANY_REQUESTS
     {
-        tracing::warn!(status = %status, url = %url, "GitHub releases API rate limited; skipping update check");
-        return None;
+        tracing::warn!(status = %status, url = %url, "GitHub releases API rate limited");
+        return Err(UpdaterError::Http(format!(
+            "GitHub API rate limit exceeded (HTTP {status})"
+        )));
     }
     if !status.is_success() {
         tracing::warn!(status = %status, url = %url, "GitHub releases API returned non-success status");
+        return Err(UpdaterError::Http(format!(
+            "GitHub releases API returned HTTP {status}"
+        )));
+    }
+
+    resp.json::<GithubReleaseItem>().await.map_err(|err| {
+        tracing::warn!(error = %err, url = %url, "Failed to parse GitHub release JSON");
+        UpdaterError::Http(format!("Failed to parse GitHub release JSON: {err}"))
+    })
+}
+
+async fn resolve_latest_tag_via_web_redirect(web_base_url: &str) -> Option<String> {
+    let no_redirect_client = reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(Duration::from_secs(RELEASE_CHECK_TIMEOUT_SECS))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()?;
+
+    let latest_url = format!(
+        "{}/{ORBIT_GITHUB_REPO}/releases/latest",
+        web_base_url.trim_end_matches('/')
+    );
+    let mut resp = no_redirect_client.head(&latest_url).send().await.ok()?;
+    if resp.status() == reqwest::StatusCode::METHOD_NOT_ALLOWED {
+        resp = no_redirect_client.get(&latest_url).send().await.ok()?;
+    }
+
+    if !resp.status().is_redirection() {
+        tracing::warn!(
+            status = %resp.status(),
+            url = %latest_url,
+            "GitHub web latest release redirect probe did not return a redirect"
+        );
         return None;
     }
 
-    match resp.json::<GithubReleaseItem>().await {
-        Ok(item) => Some(item),
-        Err(err) => {
-            tracing::warn!(error = %err, url = %url, "Failed to parse GitHub release JSON");
-            None
-        }
+    let location = resp.headers().get(reqwest::header::LOCATION)?.to_str().ok()?;
+    parse_release_tag_from_location(location)
+}
+
+async fn try_web_release_discovery(
+    client: &reqwest::Client,
+    current_version: &str,
+    platform: Platform,
+    web_base_url: &str,
+    api_base_url: &str,
+) -> Option<Option<(UpdateCandidate, bool)>> {
+    let latest_tag = resolve_latest_tag_via_web_redirect(web_base_url).await?;
+    let (effective_tag, is_bridge_redirect) = match evaluate_bridge_policy(current_version, &latest_tag) {
+        Some(UpdateBridgeDecision::RequireBridge { bridge_tag }) => (bridge_tag.to_string(), true),
+        _ => (latest_tag, false),
+    };
+
+    let target_sem = semver::Version::parse(effective_tag.trim_start_matches('v')).ok()?;
+    let current_sem = semver::Version::parse(current_version.trim_start_matches('v')).ok()?;
+    if target_sem <= current_sem {
+        return Some(None);
     }
+
+    let sums_url = format!(
+        "{}/{ORBIT_GITHUB_REPO}/releases/download/{effective_tag}/SHA256SUMS.txt",
+        web_base_url.trim_end_matches('/')
+    );
+    let resp = client.get(&sums_url).send().await.ok()?;
+    if !resp.status().is_success() {
+        tracing::warn!(
+            status = %resp.status(),
+            url = %sums_url,
+            "SHA256SUMS.txt not available via web discovery; falling back to GitHub API"
+        );
+        return None;
+    }
+    let body = resp.text().await.ok()?;
+    let entries = parse_sha256_manifest_entries(&body);
+    if entries.is_empty() {
+        return None;
+    }
+
+    let mut assets: Vec<GithubReleaseAsset> = entries
+        .into_iter()
+        .map(|(name, _)| GithubReleaseAsset {
+            browser_download_url: format!("{TRUSTED_DOWNLOAD_PREFIX}{effective_tag}/{name}"),
+            name,
+            size: None,
+        })
+        .collect();
+    assets.push(GithubReleaseAsset {
+        name: "SHA256SUMS.txt".to_string(),
+        browser_download_url: format!("{TRUSTED_DOWNLOAD_PREFIX}{effective_tag}/SHA256SUMS.txt"),
+        size: None,
+    });
+
+    let release = GithubReleaseItem {
+        tag_name: Some(effective_tag),
+        body: None,
+        draft: false,
+        prerelease: false,
+        assets,
+    };
+
+    let (mut candidate, has_update) = evaluate_github_release(&release, current_version, platform)?;
+    if has_update
+        && let Some(notes) = fetch_aggregated_release_notes(
+            client,
+            api_base_url.trim_end_matches('/'),
+            &candidate.version,
+            current_version,
+        )
+        .await
+    {
+        candidate.release_notes = Some(notes);
+    }
+
+    if is_bridge_redirect && has_update {
+        candidate.release_notes = Some(prepend_bridge_notice(candidate.release_notes.take()));
+    }
+
+    Some(Some((candidate, has_update)))
+}
+
+async fn check_for_update_via_api(
+    client: &reqwest::Client,
+    current_version: &str,
+    platform: Platform,
+    api_base_url: &str,
+) -> Result<Option<(UpdateCandidate, bool)>, UpdaterError> {
+    let base = api_base_url.trim_end_matches('/');
+    let latest_url = format!("{base}/repos/{ORBIT_GITHUB_REPO}/releases/latest");
+    let latest_release = fetch_release_item_by_url_strict(client, &latest_url).await?;
+
+    let decision = latest_release
+        .tag_name
+        .as_deref()
+        .and_then(|tag| evaluate_bridge_policy(current_version, tag));
+
+    let (release, is_bridge_redirect) = match decision {
+        Some(UpdateBridgeDecision::RequireBridge { bridge_tag }) => {
+            let bridge_url = format!("{base}/repos/{ORBIT_GITHUB_REPO}/releases/tags/{bridge_tag}");
+            let bridge_release = fetch_release_item_by_url_strict(client, &bridge_url).await?;
+            (bridge_release, true)
+        }
+        _ => (latest_release, false),
+    };
+
+    let Some((mut candidate, has_update)) =
+        evaluate_github_release(&release, current_version, platform)
+    else {
+        return Ok(None);
+    };
+
+    if has_update
+        && let Some(notes) =
+            fetch_aggregated_release_notes(client, base, &candidate.version, current_version).await
+    {
+        candidate.release_notes = Some(notes);
+    }
+
+    if is_bridge_redirect && has_update {
+        candidate.release_notes = Some(prepend_bridge_notice(candidate.release_notes.take()));
+    }
+
+    Ok(Some((candidate, has_update)))
 }
 
 async fn fetch_aggregated_release_notes(
@@ -249,8 +414,33 @@ async fn fetch_aggregated_release_notes(
     aggregate_release_notes(&releases, target_version, current_version)
 }
 
+/// Checks for an update using GitHub web redirect + `SHA256SUMS.txt` as primary discovery
+/// (unauthenticated, immune to `api.github.com` 60 req/hr rate limits), falling back to
+/// `api_base_url` if web discovery fails or lacks a matching platform asset.
+pub async fn check_for_update_with_endpoints(
+    current_version: &str,
+    platform: Platform,
+    web_base_url: &str,
+    api_base_url: &str,
+) -> Result<Option<(UpdateCandidate, bool)>, UpdaterError> {
+    let client = reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(Duration::from_secs(RELEASE_CHECK_TIMEOUT_SECS))
+        .build()
+        .map_err(|err| UpdaterError::Http(err.to_string()))?;
+
+    if let Some(web_result) =
+        try_web_release_discovery(&client, current_version, platform, web_base_url, api_base_url)
+            .await
+    {
+        return Ok(web_result);
+    }
+
+    check_for_update_via_api(&client, current_version, platform, api_base_url).await
+}
+
 /// Checks for an update against `api_base_url` (injectable for tests), enforcing the
-/// mandatory `v0.20.9` bridge policy and gracefully returning `Ok(None)` on rate limits or network errors.
+/// mandatory `v0.20.9` bridge policy and propagating HTTP/rate-limit errors.
 pub async fn check_for_update_with_base_url(
     current_version: &str,
     platform: Platform,
@@ -262,56 +452,23 @@ pub async fn check_for_update_with_base_url(
         .build()
         .map_err(|err| UpdaterError::Http(err.to_string()))?;
 
-    let base = api_base_url.trim_end_matches('/');
-    let latest_url = format!("{base}/repos/{ORBIT_GITHUB_REPO}/releases/latest");
-    let Some(latest_release) = fetch_release_item_by_url(&client, &latest_url).await else {
-        return Ok(None);
-    };
-
-    let decision = latest_release
-        .tag_name
-        .as_deref()
-        .and_then(|tag| evaluate_bridge_policy(current_version, tag));
-
-    let (release, is_bridge_redirect) = match decision {
-        Some(UpdateBridgeDecision::RequireBridge { bridge_tag }) => {
-            let bridge_url = format!("{base}/repos/{ORBIT_GITHUB_REPO}/releases/tags/{bridge_tag}");
-            let Some(bridge_release) = fetch_release_item_by_url(&client, &bridge_url).await else {
-                return Ok(None);
-            };
-            (bridge_release, true)
-        }
-        _ => (latest_release, false),
-    };
-
-    let Some((mut candidate, has_update)) =
-        evaluate_github_release(&release, current_version, platform)
-    else {
-        return Ok(None);
-    };
-
-    if has_update
-        && let Some(notes) =
-            fetch_aggregated_release_notes(&client, base, &candidate.version, current_version).await
-    {
-        candidate.release_notes = Some(notes);
-    }
-
-    if is_bridge_redirect && has_update {
-        candidate.release_notes = Some(prepend_bridge_notice(candidate.release_notes.take()));
-    }
-
-    Ok(Some((candidate, has_update)))
+    check_for_update_via_api(&client, current_version, platform, api_base_url).await
 }
 
-/// Checks GitHub Releases API for an Orbit update matching the current OS/architecture.
+/// Checks GitHub Releases for an Orbit update matching the current OS/architecture.
 pub async fn check_for_update(
     current_version: &str,
 ) -> Result<Option<(UpdateCandidate, bool)>, UpdaterError> {
     let Some(platform) = Platform::current() else {
         return Ok(None);
     };
-    check_for_update_with_base_url(current_version, platform, GITHUB_API_BASE_URL).await
+    check_for_update_with_endpoints(
+        current_version,
+        platform,
+        GITHUB_WEB_BASE_URL,
+        GITHUB_API_BASE_URL,
+    )
+    .await
 }
 
 /// Fetches GitHub release notes for `current_version` against `api_base_url` (injectable for tests).
@@ -352,7 +509,7 @@ pub async fn fetch_release_notes_for_version_with_base_url(
     }
 
     let tag_url = format!("{base}/repos/{ORBIT_GITHUB_REPO}/releases/tags/v{current_norm}");
-    let Some(release) = fetch_release_item_by_url(&client, &tag_url).await else {
+    let Ok(release) = fetch_release_item_by_url_strict(&client, &tag_url).await else {
         return Ok(None);
     };
 

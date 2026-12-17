@@ -175,6 +175,111 @@ fn app_update_apply_failed_event_maps_to_notification() {
     assert!(msg.contains("restart Orbit manually"));
 }
 
+#[test]
+fn app_update_state_deduplicates_concurrent_checks_and_transitions_cleanly() {
+    let mut update = AppUpdateState::default();
+    assert_eq!(update.check_status(), &AppUpdateCheckStatus::Idle);
+    assert!(!update.is_checking());
+
+    assert!(update.begin_check());
+    assert_eq!(update.check_status(), &AppUpdateCheckStatus::Checking);
+    assert!(update.is_checking());
+    assert!(!update.begin_check());
+
+    update.set_downloading("1.2.0".to_string());
+    assert_eq!(
+        update.check_status(),
+        &AppUpdateCheckStatus::Downloading("1.2.0".to_string())
+    );
+    assert!(update.is_checking());
+    assert!(!update.begin_check());
+
+    update.set_staged(staged_update("1.2.0"));
+    assert_eq!(update.staged_version(), Some("1.2.0"));
+    assert_eq!(update.check_status(), &AppUpdateCheckStatus::Idle);
+    assert!(!update.is_checking());
+
+    assert!(update.begin_apply().is_some());
+    assert!(!update.begin_check());
+
+    update.apply_failed(false);
+    assert!(update.begin_check());
+    update.set_up_to_date();
+    assert_eq!(update.check_status(), &AppUpdateCheckStatus::UpToDate);
+    assert!(!update.is_checking());
+
+    assert!(update.begin_check());
+    update.set_check_failed("HTTP 403 Forbidden".to_string());
+    assert_eq!(
+        update.check_status(),
+        &AppUpdateCheckStatus::Failed("HTTP 403 Forbidden".to_string())
+    );
+    assert!(!update.is_checking());
+
+    // Retry is permitted after a failed check.
+    assert!(update.begin_check());
+    assert_eq!(update.check_status(), &AppUpdateCheckStatus::Checking);
+}
+
+#[test]
+fn app_update_check_events_emit_notifications_only_for_manual_checks() {
+    let auto_up_to_date = crate::state::ClusterBridgeEvent::AppUpdateUpToDate {
+        current_version: "1.0.2".to_string(),
+        manual: false,
+    };
+    assert!(
+        crate::shell::coordinator::notification_from_bridge_event(&auto_up_to_date).is_none()
+    );
+
+    let manual_up_to_date = crate::state::ClusterBridgeEvent::AppUpdateUpToDate {
+        current_version: "1.0.2".to_string(),
+        manual: true,
+    };
+    let (severity, title, msg) =
+        crate::shell::coordinator::notification_from_bridge_event(&manual_up_to_date)
+            .expect("manual up-to-date produces Info toast");
+    assert_eq!(severity, crate::components::NotificationSeverity::Info);
+    assert_eq!(title, "Up to Date");
+    assert_eq!(msg, "Orbit v1.0.2 is the latest version.");
+
+    let auto_ready = crate::state::ClusterBridgeEvent::AppUpdateReady {
+        staged: staged_update("1.2.0"),
+        manual: false,
+    };
+    assert!(crate::shell::coordinator::notification_from_bridge_event(&auto_ready).is_none());
+
+    let manual_ready = crate::state::ClusterBridgeEvent::AppUpdateReady {
+        staged: staged_update("1.2.0"),
+        manual: true,
+    };
+    let (severity, title, msg) =
+        crate::shell::coordinator::notification_from_bridge_event(&manual_ready)
+            .expect("manual ready produces Info toast");
+    assert_eq!(severity, crate::components::NotificationSeverity::Info);
+    assert_eq!(title, "Update Ready");
+    assert_eq!(
+        msg,
+        "Orbit v1.2.0 has been downloaded and is ready to install."
+    );
+
+    let auto_failed = crate::state::ClusterBridgeEvent::AppUpdateCheckFailed {
+        message: "rate limited".to_string(),
+        manual: false,
+    };
+    assert!(crate::shell::coordinator::notification_from_bridge_event(&auto_failed).is_none());
+
+    let manual_failed = crate::state::ClusterBridgeEvent::AppUpdateCheckFailed {
+        message: "rate limited".to_string(),
+        manual: true,
+    };
+    let (severity, title, msg) =
+        crate::shell::coordinator::notification_from_bridge_event(&manual_failed)
+            .expect("manual failure produces Error toast");
+    assert_eq!(severity, crate::components::NotificationSeverity::Error);
+    assert_eq!(title, "Update Check Failed");
+    assert_eq!(msg, "rate limited");
+}
+
 fn sample_migration_marker(legacy_store_found: bool) -> orbit_core::migration::MigrationMarker {
     orbit_core::migration::MigrationMarker {
         schema_version: orbit_core::migration::CURRENT_MIGRATION_SCHEMA_VERSION,
