@@ -20,6 +20,11 @@ use gpui::{
 use crate::OrbitShell;
 use crate::theme::{OrbitTheme, apply_text_step};
 
+pub(crate) fn settings_dialog_height_px(viewport_height: f32) -> f32 {
+    let max_fit = (viewport_height - 96.0).max(360.0);
+    (viewport_height * 0.82).clamp(560.0, 920.0).min(max_fit)
+}
+
 pub fn render_settings_dialog_content(
     shell: &OrbitShell,
     shell_entity: Entity<OrbitShell>,
@@ -49,15 +54,16 @@ pub fn render_settings_dialog_content(
         about::build_about_page(shell, shell_entity, &page_header_style),
     ];
 
+    let dialog_height = settings_dialog_height_px(f32::from(window.viewport_size().height));
     let settings = Settings::new("orbit-settings")
-        .sidebar_width(px(220.0))
+        .sidebar_width(px(240.0))
         .with_group_variant(GroupBoxVariant::Outline)
         .pages(pages);
 
     let container = div()
         .id("orbit-settings-dialog-content")
         .relative()
-        .h(px(560.0))
+        .h(px(dialog_height))
         .w_full()
         .flex()
         .flex_col()

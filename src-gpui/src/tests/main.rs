@@ -10247,7 +10247,7 @@ fn test_dialog_layout_spec_includes_settings() {
     assert_eq!(
         dialog_layout_spec(ActiveShellDialog::Settings),
         ShellDialogLayoutSpec {
-            width_px: 820.0,
+            width_px: 1280.0,
             centered: true,
             margin_top_px: None,
         }

@@ -72,7 +72,7 @@ pub fn dialog_layout_spec(kind: ActiveShellDialog) -> ShellDialogLayoutSpec {
             margin_top_px: Some(72.0),
         },
         ActiveShellDialog::Settings => ShellDialogLayoutSpec {
-            width_px: 820.0,
+            width_px: 1280.0,
             centered: true,
             margin_top_px: None,
         },
