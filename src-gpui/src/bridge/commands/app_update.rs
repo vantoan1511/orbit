@@ -24,6 +24,9 @@ fn apply_and_relaunch(staged: &StagedUpdate) -> Result<(), (UpdaterError, bool)>
     })?;
     match apply_update(staged, &current_exe, &ShellInstallerLauncher).map_err(|err| (err, false))? {
         ApplyOutcome::BinaryReplaced { target_exe, .. } => {
+            // Intentionally release before relaunch (even if relaunch fails) so the replaced
+            // binary can become primary immediately or be started manually by the user.
+            crate::single_instance::release_active_guard();
             relaunch(&target_exe).map_err(|err| (err, true))
         }
         ApplyOutcome::InstallerLaunched { .. } => Ok(()),

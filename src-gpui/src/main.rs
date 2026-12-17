@@ -8,6 +8,7 @@ pub mod components;
 pub mod icons;
 pub mod navigation;
 mod shell;
+pub mod single_instance;
 mod state;
 pub mod theme;
 pub mod tray;
@@ -24,6 +25,27 @@ use gpui::{App, WindowAppearance, prelude::*};
 use crate::theme::OrbitTheme;
 
 fn main() -> std::process::ExitCode {
+    let hidden_launch = crate::tray::is_hidden_launch(std::env::args());
+    let single_instance_rx = match crate::single_instance::acquire_default(
+        crate::single_instance::should_signal_existing_instance(hidden_launch),
+    ) {
+        Ok(crate::single_instance::SingleInstanceOutcome::Primary {
+            guard,
+            activation_rx,
+        }) => {
+            crate::single_instance::install_active_guard(guard);
+            Some(activation_rx)
+        }
+        Ok(crate::single_instance::SingleInstanceOutcome::Secondary { .. }) => {
+            return std::process::ExitCode::SUCCESS;
+        }
+        Ok(crate::single_instance::SingleInstanceOutcome::Bypassed) => None,
+        Err(err) => {
+            eprintln!("Warning: Single-instance guard unavailable: {err}");
+            None
+        }
+    };
+
     if let Ok(current_exe) = std::env::current_exe() {
         orbit_core::updater::cleanup_stale_update_artifacts(&current_exe);
     }
@@ -38,7 +60,6 @@ fn main() -> std::process::ExitCode {
         eprintln!("Failed to initialize Orbit file logger: {err}");
     }
     let initial_autostart_status = orbit_core::autostart::reconcile_on_startup(&config);
-    let hidden_launch = crate::tray::is_hidden_launch(std::env::args());
 
     let open_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let open_failed_for_run = std::sync::Arc::clone(&open_failed);
@@ -132,6 +153,16 @@ fn main() -> std::process::ExitCode {
                 })
             }) {
                 Ok((window_handle, _shell_entity)) => {
+                    if let Some(mut activation_rx) = single_instance_rx {
+                        cx.spawn(async move |cx| {
+                            while activation_rx.recv().await.is_some() {
+                                let _ = window_handle.update(cx, |_, window, cx| {
+                                    crate::tray::restore_window_from_tray(window, cx);
+                                });
+                            }
+                        })
+                        .detach();
+                    }
                     if let Some(mut rx) = tray_rx {
                         let force_quit_for_tray = std::sync::Arc::clone(&force_quit_flag);
                         cx.spawn(async move |cx| {
@@ -167,6 +198,7 @@ fn main() -> std::process::ExitCode {
             }
         });
 
+    crate::single_instance::release_active_guard();
     gpui_exit_code_for_window_open(open_failed.load(std::sync::atomic::Ordering::SeqCst))
 }
 
