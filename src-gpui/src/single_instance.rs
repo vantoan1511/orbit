@@ -237,7 +237,7 @@ mod platform {
     use std::io::{ErrorKind, Read, Write};
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::{UnixListener, UnixStream};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread::JoinHandle;
@@ -293,14 +293,15 @@ mod platform {
         }
         let user = std::env::var("USER")
             .or_else(|_| std::env::var("LOGNAME"))
+            .ok()
             .map(|u| sanitize_segment(&u))
             .filter(|u| !u.is_empty())
-            .unwrap_or_else(|_| "user".to_string());
+            .unwrap_or_else(|| "user".to_string());
         std::env::temp_dir().join(format!("{sanitized}-{user}.sock"))
     }
 
     fn bind_or_probe(
-        socket_path: &PathBuf,
+        socket_path: &Path,
         signal_existing_instance: bool,
     ) -> Result<Result<UnixListener, SingleInstanceOutcome>, String> {
         for _ in 0..MAX_BIND_ATTEMPTS {
