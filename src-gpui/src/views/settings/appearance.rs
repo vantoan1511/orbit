@@ -1,12 +1,18 @@
+use std::rc::Rc;
+
 use gpui::assets::IconName;
 use gpui::component::{
-    Icon, Sizable as _, Size,
+    Disableable as _, Icon, Sizable as _, Size, VirtualListScrollHandle,
+    button::Button,
     group_box::GroupBoxVariant,
-    setting::{SettingField, SettingGroup, SettingItem, SettingPage},
+    popover::Popover,
+    scroll::Scrollbar,
+    setting::{RenderOptions, SettingField, SettingGroup, SettingItem, SettingPage},
+    v_virtual_list,
 };
 use gpui::{
-    AnyElement, App, Axis, CursorStyle, Entity, FontWeight, MouseButton, SharedString,
-    StyleRefinement, Window, div, prelude::*, px,
+    Anchor, AnyElement, App, Axis, CursorStyle, Entity, FontWeight, MouseButton, ScrollStrategy,
+    SharedString, StyleRefinement, Window, div, prelude::*, px, size,
 };
 
 use crate::OrbitShell;
@@ -15,23 +21,32 @@ use crate::theme::{
     build_mono_font_dropdown_options, resolve_preset_palette,
 };
 
+const MONO_FONT_ROW_HEIGHT: f32 = 28.0;
+const MONO_FONT_LIST_WIDTH: f32 = 240.0;
+const MONO_FONT_LIST_MAX_HEIGHT: f32 = 260.0;
+
 pub(super) fn build_appearance_page(
     shell_entity: Entity<OrbitShell>,
     installed_font_names: &[String],
     current_mono_override: &str,
+    mono_font_scroll_handle: &VirtualListScrollHandle,
     window: &Window,
     page_header_style: &StyleRefinement,
 ) -> SettingPage {
     let window_handle = window.window_handle();
     let shell_for_grid = shell_entity.clone();
     let shell_for_reset = shell_entity.clone();
-    let shell_mono_dropdown_get = shell_entity.clone();
-    let shell_mono_dropdown_set = shell_entity.clone();
+    let shell_for_mono_picker = shell_entity.clone();
+    let shell_for_mono_reset = shell_entity.clone();
     let shell_mono_input_get = shell_entity.clone();
     let shell_mono_input_set = shell_entity;
 
-    let mono_font_options =
-        build_mono_font_dropdown_options(installed_font_names, current_mono_override);
+    let mono_font_options = Rc::new(build_mono_font_dropdown_options(
+        installed_font_names,
+        current_mono_override,
+    ));
+    let selected_mono_value = normalized_mono_font_value(current_mono_override);
+    let mono_scroll_handle = mono_font_scroll_handle.clone();
 
     SettingPage::new("Appearance")
         .icon(IconName::Palette)
@@ -85,26 +100,26 @@ pub(super) fn build_appearance_page(
                 .item(
                     SettingItem::new(
                         "Monospace Font",
-                        SettingField::scrollable_dropdown(
-                            mono_font_options,
-                            move |cx| {
-                                let raw = &shell_mono_dropdown_get.read(cx).settings.mono_font_family;
-                                let trimmed = raw.trim();
-                                if trimmed.is_empty()
-                                    || trimmed.eq_ignore_ascii_case(DEFAULT_MONO_FONT_FAMILY)
-                                {
-                                    SharedString::from("")
-                                } else {
-                                    SharedString::from(trimmed.to_string())
-                                }
+                        SettingField::render(move |options, _window, _cx| {
+                            render_mono_font_picker(
+                                options,
+                                shell_for_mono_picker.clone(),
+                                mono_font_options.clone(),
+                                selected_mono_value.clone(),
+                                mono_scroll_handle.clone(),
+                            )
+                        })
+                        .on_reset(
+                            |cx: &App| {
+                                OrbitTheme::get(cx).typography.mono_family.as_ref()
+                                    != DEFAULT_MONO_FONT_FAMILY
                             },
-                            move |val: SharedString, cx| {
-                                shell_mono_dropdown_set.update(cx, |shell, cx| {
-                                    shell.set_mono_font_family(val.to_string(), cx);
+                            move |_window: &mut Window, cx: &mut App| {
+                                shell_for_mono_reset.update(cx, |shell, cx| {
+                                    shell.set_mono_font_family(String::new(), cx);
                                 });
                             },
-                        )
-                        .default_value(SharedString::from("")),
+                        ),
                     )
                     .description("Pick an installed font for Logs, YAML, and Terminal."),
                 )
@@ -135,6 +150,170 @@ pub(super) fn build_appearance_page(
                     ),
                 ),
         )
+}
+
+fn normalized_mono_font_value(raw: &str) -> SharedString {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(DEFAULT_MONO_FONT_FAMILY) {
+        SharedString::from("")
+    } else {
+        SharedString::from(trimmed.to_string())
+    }
+}
+
+fn render_mono_font_picker(
+    render_options: &RenderOptions,
+    shell_entity: Entity<OrbitShell>,
+    options: Rc<Vec<(SharedString, SharedString)>>,
+    selected_value: SharedString,
+    scroll_handle: VirtualListScrollHandle,
+) -> AnyElement {
+    let selected_label = options
+        .iter()
+        .find(|(value, _)| *value == selected_value)
+        .map(|(_, label)| label.clone())
+        .unwrap_or_else(|| selected_value.clone());
+
+    let trigger = Button::new("mono-font-dropdown-trigger")
+        .when(render_options.layout() == Axis::Vertical, |this| {
+            this.w_full()
+        })
+        .accessibility_label(format!("Monospace Font: {selected_label}"))
+        .label(selected_label)
+        .dropdown_caret(true)
+        .outline()
+        .disabled(render_options.is_disabled())
+        .with_size(render_options.size());
+
+    let options_for_open = options.clone();
+    let selected_for_open = selected_value;
+    let scroll_for_open = scroll_handle.clone();
+
+    Popover::new("mono-font-picker-popover")
+        .anchor(Anchor::TopRight)
+        .p_1()
+        .trigger(trigger)
+        .on_open_change(move |open, _window, _cx| {
+            if *open
+                && let Some(ix) = options_for_open
+                    .iter()
+                    .position(|(value, _)| *value == selected_for_open)
+            {
+                scroll_for_open.scroll_to_item(ix, ScrollStrategy::Center);
+            }
+        })
+        .content(move |_state, _window, cx| {
+            let list_height = px(
+                (options.len() as f32 * MONO_FONT_ROW_HEIGHT).min(MONO_FONT_LIST_MAX_HEIGHT),
+            );
+            let item_sizes = Rc::new(vec![
+                size(px(MONO_FONT_LIST_WIDTH), px(MONO_FONT_ROW_HEIGHT));
+                options.len()
+            ]);
+            let popover_entity = cx.entity();
+            let options_for_list = options.clone();
+            let shell_for_click = shell_entity.clone();
+            let scroll_for_list = scroll_handle.clone();
+
+            div()
+                .id("mono-font-virtual-list-container")
+                .relative()
+                .w(px(MONO_FONT_LIST_WIDTH))
+                .h(list_height)
+                .child(
+                    v_virtual_list(
+                        shell_entity.clone(),
+                        "mono-font-virtual-list",
+                        item_sizes,
+                        move |shell, visible_range, _window, cx| {
+                            let theme = OrbitTheme::get(cx);
+                            let active_value =
+                                normalized_mono_font_value(&shell.settings.mono_font_family);
+                            visible_range
+                                .map(|ix| {
+                                    let (value, label) = &options_for_list[ix];
+                                    render_mono_font_row(
+                                        ix,
+                                        value.clone(),
+                                        label.clone(),
+                                        *value == active_value,
+                                        shell_for_click.clone(),
+                                        popover_entity.clone(),
+                                        theme,
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                        },
+                    )
+                    .track_scroll(&scroll_for_list),
+                )
+                .child(Scrollbar::vertical(&scroll_for_list))
+        })
+        .into_any_element()
+}
+
+fn render_mono_font_row(
+    ix: usize,
+    value: SharedString,
+    label: SharedString,
+    is_selected: bool,
+    shell_entity: Entity<OrbitShell>,
+    popover_entity: Entity<gpui::component::popover::PopoverState>,
+    theme: &OrbitTheme,
+) -> AnyElement {
+    let hover_bg = theme.surface.bg_hover;
+    let selected_bg = theme.accent.selection;
+
+    let row = div()
+        .id(("mono-font-option", ix))
+        .w_full()
+        .h(px(MONO_FONT_ROW_HEIGHT))
+        .px_2()
+        .rounded(px(4.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .cursor(CursorStyle::PointingHand)
+        .when(is_selected, |el| el.bg(selected_bg))
+        .hover(move |s| s.bg(hover_bg))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            shell_entity.update(cx, |shell, cx| {
+                shell.set_mono_font_family(value.to_string(), cx);
+            });
+            popover_entity.update(cx, |state, cx| {
+                state.dismiss(window, cx);
+            });
+        })
+        .child(
+            apply_text_step(
+                div().flex_1().min_w(px(0.0)).truncate(),
+                theme.typography.size_sm,
+            )
+            .font_weight(if is_selected {
+                FontWeight::MEDIUM
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_color(theme.text.primary)
+            .child(label),
+        )
+        .when(is_selected, |el| {
+            el.child(
+                Icon::new(IconName::Check)
+                    .with_size(Size::XSmall)
+                    .text_color(theme.accent.accent),
+            )
+        });
+
+    #[cfg(test)]
+    let row = {
+        use gpui::test::TestSupportExt as _;
+        row.test_support()
+    };
+
+    row.into_any_element()
 }
 
 fn render_theme_preset_grid(

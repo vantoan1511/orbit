@@ -38,6 +38,7 @@ pub fn render_settings_dialog_content(
             shell_entity.clone(),
             &shell.installed_font_names,
             &shell.settings.mono_font_family,
+            &shell.mono_font_scroll_handle,
             window,
             &page_header_style,
         ),
