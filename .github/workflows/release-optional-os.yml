@@ -1,0 +1,333 @@
+name: Release Optional OS Artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach artifacts to (e.g. v1.0.1). Empty uses latest release (or Cargo.toml on dry_run)."
+        required: false
+        type: string
+      include_macos:
+        description: "Build and attach macOS (arm64 + x64) binaries"
+        required: false
+        default: true
+        type: boolean
+      include_linux:
+        description: "Build and attach Linux (x64) binary"
+        required: false
+        default: true
+        type: boolean
+      dry_run:
+        description: "Build artifacts without uploading to the GitHub Release"
+        required: false
+        default: false
+        type: boolean
+  workflow_run:
+    workflows: ["Release"]
+    types:
+      - completed
+
+concurrency:
+  group: release-optional-os-${{ inputs.tag || github.event.workflow_run.head_sha || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Prepare Optional OS Release Target
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.target.outputs.version }}
+      tag: ${{ steps.target.outputs.tag }}
+      checkout_ref: ${{ steps.target.outputs.checkout_ref }}
+      should_run: ${{ steps.target.outputs.should_run }}
+      run_macos: ${{ steps.target.outputs.run_macos }}
+      run_linux: ${{ steps.target.outputs.run_linux }}
+      dry_run: ${{ steps.target.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+      - name: Resolve Target Release & Platforms
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_INCLUDE_MACOS: ${{ inputs.include_macos }}
+          INPUT_INCLUDE_LINUX: ${{ inputs.include_linux }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
+            PUBLISH_CONCLUSION=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${WORKFLOW_RUN_ID}/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name == "Publish GitHub Release") | .conclusion][0] // ""')
+            if [[ "$PUBLISH_CONCLUSION" != "success" ]]; then
+              echo "Release run ${WORKFLOW_RUN_ID} did not publish a GitHub Release (conclusion=${PUBLISH_CONCLUSION:-not-found}). Skipping optional OS builds."
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            VERSION=$(python3 scripts/lib/release_helpers.py version Cargo.toml)
+            TAG="v${VERSION}"
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null
+            CHECKOUT_REF="refs/tags/${TAG}"
+            RUN_MACOS="true"
+            RUN_LINUX="true"
+            DRY_RUN="false"
+          else
+            DRY_RUN="${INPUT_DRY_RUN:-false}"
+            RUN_MACOS="${INPUT_INCLUDE_MACOS:-true}"
+            RUN_LINUX="${INPUT_INCLUDE_LINUX:-true}"
+            if [[ "$RUN_MACOS" != "true" && "$RUN_LINUX" != "true" ]]; then
+              echo "Neither macOS nor Linux selected. Nothing to build."
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            TRIMMED_TAG=$(echo "${INPUT_TAG:-}" | xargs)
+            if [[ -n "$TRIMMED_TAG" ]]; then
+              TAG="v${TRIMMED_TAG#v}"
+              VERSION="${TAG#v}"
+              CHECKOUT_REF="refs/tags/${TAG}"
+              if [[ "$DRY_RUN" != "true" ]]; then
+                gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null
+              fi
+            elif [[ "$DRY_RUN" == "true" ]]; then
+              VERSION=$(python3 scripts/lib/release_helpers.py version Cargo.toml)
+              TAG="v${VERSION}"
+              CHECKOUT_REF="${GITHUB_SHA}"
+            else
+              TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+              VERSION="${TAG#v}"
+              CHECKOUT_REF="refs/tags/${TAG}"
+            fi
+          fi
+
+          echo "Resolved target: tag=${TAG}, version=${VERSION}, ref=${CHECKOUT_REF}, macos=${RUN_MACOS}, linux=${RUN_LINUX}, dry_run=${DRY_RUN}"
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "checkout_ref=${CHECKOUT_REF}"
+            echo "should_run=true"
+            echo "run_macos=${RUN_MACOS}"
+            echo "run_linux=${RUN_LINUX}"
+            echo "dry_run=${DRY_RUN}"
+          } >> "$GITHUB_OUTPUT"
+
+  warm-deps-macos:
+    name: Warm Cargo Dependencies (macos-15)
+    needs: prepare
+    if: needs.prepare.outputs.should_run == 'true' && needs.prepare.outputs.run_macos == 'true'
+    runs-on: macos-15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo Dependencies
+        id: cache-cargo-deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-deps-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-deps-${{ runner.os }}-
+      - name: Fetch Cargo Dependencies
+        if: steps.cache-cargo-deps.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        run: cargo fetch --locked
+
+  build-macos:
+    name: Build (macos)
+    needs: [prepare, warm-deps-macos]
+    if: always() && !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.should_run == 'true' && needs.prepare.outputs.run_macos == 'true'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+      - name: Setup Rust Environment
+        uses: ./.github/actions/setup-rust-env
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          shared-key: release-macos
+      - name: Build Native GPUI Binary (macOS)
+        timeout-minutes: 45
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p dist
+          cargo build --release -p orbit-gpui --bin orbit --target aarch64-apple-darwin
+          cp target/aarch64-apple-darwin/release/orbit "dist/orbit-${VERSION}-macos-arm64"
+          cargo build --release -p orbit-gpui --bin orbit --target x86_64-apple-darwin
+          cp target/x86_64-apple-darwin/release/orbit "dist/orbit-${VERSION}-macos-x64"
+      - name: Show sccache stats
+        if: always()
+        continue-on-error: true
+        run: sccache --show-stats
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-macos
+          path: dist/*
+          retention-days: 1
+          if-no-files-found: error
+
+  warm-deps-linux:
+    name: Warm Cargo Dependencies (ubuntu-latest)
+    needs: prepare
+    if: needs.prepare.outputs.should_run == 'true' && needs.prepare.outputs.run_linux == 'true'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo Dependencies
+        id: cache-cargo-deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-deps-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-deps-${{ runner.os }}-
+      - name: Fetch Cargo Dependencies
+        if: steps.cache-cargo-deps.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        run: cargo fetch --locked
+
+  build-linux:
+    name: Build (linux-x64)
+    needs: [prepare, warm-deps-linux]
+    if: always() && !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.should_run == 'true' && needs.prepare.outputs.run_linux == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+      - name: Cache Linux APT Archives
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/apt-archives
+          key: apt-linux-gpui-deps-${{ runner.os }}-v1
+      - name: Install Linux GPUI System Dependencies
+        run: |
+          mkdir -p "$HOME/.cache/apt-archives/partial"
+          sudo apt-get update
+          sudo apt-get install -y \
+            -o Dir::Cache::archives="$HOME/.cache/apt-archives" \
+            -o APT::Keep-Downloaded-Packages=true \
+            pkg-config \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libvulkan-dev \
+            libfontconfig1-dev \
+            libssl-dev \
+            libasound2-dev \
+            libgtk-3-dev \
+            libxdo-dev \
+            libayatana-appindicator3-dev
+      - name: Setup Rust Environment
+        uses: ./.github/actions/setup-rust-env
+        with:
+          shared-key: release-linux-x64
+      - name: Build Native GPUI Binary (Linux)
+        timeout-minutes: 45
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          cargo build --release -p orbit-gpui --bin orbit
+          mkdir -p dist
+          cp target/release/orbit "dist/orbit-${VERSION}-linux-x64"
+      - name: Show sccache stats
+        if: always()
+        continue-on-error: true
+        run: sccache --show-stats
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-linux-x64
+          path: dist/*
+          retention-days: 1
+          if-no-files-found: error
+
+  attach-release:
+    name: Attach Optional OS Artifacts to Release
+    needs: [prepare, build-macos, build-linux]
+    if: >
+      always() &&
+      !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.should_run == 'true' &&
+      needs.prepare.outputs.dry_run != 'true' &&
+      (needs.build-macos.result == 'success' || needs.build-linux.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download macOS Build Artifacts
+        if: needs.build-macos.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: build-macos
+          path: optional-artifacts
+      - name: Download Linux Build Artifacts
+        if: needs.build-linux.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: build-linux-x64
+          path: optional-artifacts
+      - name: Merge SHA256SUMS.txt and Upload Artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          shopt -s nullglob
+          files=(optional-artifacts/*)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "No optional artifacts found to upload." >&2
+            exit 1
+          fi
+
+          mkdir -p existing-sums
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "SHA256SUMS.txt" --dir existing-sums || true
+
+          (cd optional-artifacts && sha256sum * > ../new-sums.txt && sha256sum -c ../new-sums.txt)
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          entries: dict[str, str] = {}
+          for path in (Path("existing-sums/SHA256SUMS.txt"), Path("new-sums.txt")):
+              if not path.is_file():
+                  continue
+              for raw in path.read_text(encoding="utf-8").splitlines():
+                  line = raw.strip()
+                  if not line:
+                      continue
+                  parts = line.split(None, 1)
+                  if len(parts) == 2:
+                      entries[parts[1].lstrip("*")] = line
+
+          Path("SHA256SUMS.txt").write_text("\n".join(entries.values()) + "\n", encoding="utf-8")
+          PY
+
+          cat SHA256SUMS.txt
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "${files[@]}" SHA256SUMS.txt --clobber

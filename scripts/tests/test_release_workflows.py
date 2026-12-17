@@ -9,13 +9,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 UPDATE_MANIFEST = REPO_ROOT / "update-manifest.json"
 CI_YML = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 RELEASE_YML = REPO_ROOT / ".github" / "workflows" / "release.yml"
+RELEASE_OPTIONAL_OS_YML = REPO_ROOT / ".github" / "workflows" / "release-optional-os.yml"
 WINGET_YML = REPO_ROOT / ".github" / "workflows" / "winget.yml"
 RUST_ACTION_YML = REPO_ROOT / ".github" / "actions" / "setup-rust-env" / "action.yml"
 
 
 class TestReleaseWorkflows(unittest.TestCase):
     def test_no_legacy_node_or_tauri_references(self) -> None:
-        for path in (CI_YML, RELEASE_YML, WINGET_YML, RUST_ACTION_YML):
+        for path in (CI_YML, RELEASE_YML, RELEASE_OPTIONAL_OS_YML, WINGET_YML, RUST_ACTION_YML):
             content = path.read_text(encoding="utf-8")
             for forbidden in ("package.json", "npm ", "src-tauri", "tauri:build"):
                 self.assertNotIn(
@@ -30,40 +31,46 @@ class TestReleaseWorkflows(unittest.TestCase):
             "orbit-native-",
             "-windows-x64-setup.exe",
             "-windows-x64-portable.exe",
-            "orbit-${VERSION}-macos-arm64",
-            "orbit-${VERSION}-macos-x64",
-            "-linux-x64",
             "SHA256SUMS.txt",
             "scripts/verify_installer_elevation.py",
             "scripts/lib/release_helpers.py",
         ):
             self.assertIn(expected, content, f"Missing '{expected}' in release.yml")
 
+        optional_content = RELEASE_OPTIONAL_OS_YML.read_text(encoding="utf-8")
+        for expected in (
+            "orbit-${VERSION}-macos-arm64",
+            "orbit-${VERSION}-macos-x64",
+            "-linux-x64",
+            "SHA256SUMS.txt",
+        ):
+            self.assertIn(expected, optional_content, f"Missing '{expected}' in release-optional-os.yml")
+
     def test_winget_workflow_uses_cargo_toml_and_native_installer_regex(self) -> None:
         content = WINGET_YML.read_text(encoding="utf-8")
         self.assertIn("Cargo.toml", content)
         self.assertIn(r"^orbit-native-.*-windows-x64-setup\.exe$", content)
 
-    def test_release_workflow_installs_linux_tray_system_dependencies(self) -> None:
-        content = RELEASE_YML.read_text(encoding="utf-8")
+    def test_optional_os_workflow_installs_linux_tray_system_dependencies(self) -> None:
+        content = RELEASE_OPTIONAL_OS_YML.read_text(encoding="utf-8")
         for expected in (
             "libgtk-3-dev",
             "libxdo-dev",
             "libayatana-appindicator3-dev",
         ):
-            self.assertIn(expected, content, f"Missing '{expected}' in release.yml")
+            self.assertIn(expected, content, f"Missing '{expected}' in release-optional-os.yml")
 
-    def test_release_workflow_uses_supported_macos_runner(self) -> None:
-        content = RELEASE_YML.read_text(encoding="utf-8")
-        self.assertNotIn("os: macos-14", content, "Retired macos-14 runner found in release.yml")
-        self.assertIn("os: macos-15", content, "Expected supported macos-15 runner in release.yml")
-        build_section = content.split("  build:", 1)[1].split("  package-windows:", 1)[0]
+    def test_optional_os_workflow_uses_supported_macos_runner(self) -> None:
+        content = RELEASE_OPTIONAL_OS_YML.read_text(encoding="utf-8")
+        self.assertNotIn("macos-14", content, "Retired macos-14 runner found in release-optional-os.yml")
+        self.assertIn("runs-on: macos-15", content, "Expected supported macos-15 runner in release-optional-os.yml")
+        build_macos_section = content.split("  build-macos:", 1)[1].split("  warm-deps-linux:", 1)[0]
         self.assertEqual(
-            build_section.count("os: macos-15"),
+            build_macos_section.count("runs-on: macos-15"),
             1,
-            "Expected a single macOS matrix entry to avoid competing for macos-15 runners",
+            "Expected a single macOS build job to avoid competing for macos-15 runners",
         )
-        self.assertIn("aarch64-apple-darwin,x86_64-apple-darwin", build_section)
+        self.assertIn("aarch64-apple-darwin,x86_64-apple-darwin", build_macos_section)
 
     def test_release_workflow_installs_windows_nsis_before_build(self) -> None:
         content = RELEASE_YML.read_text(encoding="utf-8")
@@ -140,26 +147,27 @@ class TestReleaseWorkflows(unittest.TestCase):
         ):
             self.assertIn(expected, content, f"Missing '{expected}' in release.yml")
 
-    def test_release_workflow_caches_per_os_cargo_deps_and_linux_apt(self) -> None:
+    def test_release_workflow_caches_windows_cargo_deps_and_optional_os_caches_linux_apt(self) -> None:
         content = RELEASE_YML.read_text(encoding="utf-8")
         self.assertIn("  warm-deps:", content, "Missing warm-deps job in release.yml")
         warm_section = content.split("  warm-deps:", 1)[1].split("  build:", 1)[0]
         for expected in (
-            "windows-latest",
-            "macos-15",
-            "ubuntu-latest",
+            "runs-on: windows-latest",
             "cargo-deps-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}",
             "cargo fetch --locked",
         ):
             self.assertIn(expected, warm_section, f"Missing '{expected}' in warm-deps job")
+        self.assertNotIn("macos-15", warm_section, "release.yml warm-deps must not depend on macOS runners")
+        self.assertNotIn("ubuntu-latest", warm_section, "release.yml warm-deps must not depend on Linux runners")
 
-        build_section = content.split("  build:", 1)[1].split("  package-windows:", 1)[0]
+        optional_content = RELEASE_OPTIONAL_OS_YML.read_text(encoding="utf-8")
+        build_linux_section = optional_content.split("  build-linux:", 1)[1].split("  attach-release:", 1)[0]
         for expected in (
             "~/.cache/apt-archives",
             'Dir::Cache::archives="$HOME/.cache/apt-archives"',
             "APT::Keep-Downloaded-Packages=true",
         ):
-            self.assertIn(expected, build_section, f"Missing '{expected}' in build job")
+            self.assertIn(expected, build_linux_section, f"Missing '{expected}' in build-linux job")
 
     def test_release_workflow_has_concurrency_guard_and_dry_run(self) -> None:
         content = RELEASE_YML.read_text(encoding="utf-8")
@@ -178,47 +186,24 @@ class TestReleaseWorkflows(unittest.TestCase):
         publish_section = content.split("  publish:", 1)[1]
         self.assertIn("contents: write", publish_section, "publish job must request contents: write")
 
-    def test_release_workflow_does_not_block_on_linux_or_macos_build_failures(self) -> None:
+    def test_release_workflow_requires_windows_only_and_decouples_optional_os(self) -> None:
         content = RELEASE_YML.read_text(encoding="utf-8")
 
         warm_section = content.split("  warm-deps:", 1)[1].split("  build:", 1)[0]
-        self.assertIn(
-            "continue-on-error: ${{ matrix.os != 'windows-latest' }}",
-            warm_section,
-            "warm-deps must tolerate non-Windows failures so Linux/macOS runner issues do not block release",
-        )
+        self.assertIn("runs-on: windows-latest", warm_section)
         self.assertIn("timeout-minutes:", warm_section, "warm-deps must bound hung dependency fetches")
+        self.assertNotIn("macos-15", warm_section)
+        self.assertNotIn("ubuntu-latest", warm_section)
 
         build_section = content.split("  build:", 1)[1].split("  package-windows:", 1)[0]
-        self.assertIn(
-            "continue-on-error: ${{ !matrix.required }}",
-            build_section,
-            "build job must set continue-on-error based on matrix.required",
-        )
-        self.assertEqual(
-            build_section.count("required: true"),
-            1,
-            "Only windows-x64 should be marked required: true in build matrix",
-        )
-        self.assertEqual(
-            build_section.count("required: false"),
-            2,
-            "Both macos and linux-x64 should be marked required: false in build matrix",
-        )
-        macos_step = build_section.split("Build Native GPUI Binary (macOS)", 1)[1].split(
-            "Build Native GPUI Binary (Linux)", 1
-        )[0]
-        linux_step = build_section.split("Build Native GPUI Binary (Linux)", 1)[1].split(
-            "Show sccache stats", 1
-        )[0]
-        self.assertIn("timeout-minutes:", macos_step, "macOS build step must define timeout-minutes")
-        self.assertIn("timeout-minutes:", linux_step, "Linux build step must define timeout-minutes")
+        self.assertIn("runs-on: windows-latest", build_section)
+        self.assertNotIn("macos-15", build_section, "release.yml build must only require Windows")
+        self.assertNotIn("ubuntu-latest", build_section, "release.yml build must only require Windows")
+        self.assertNotIn("linux-x64", build_section, "release.yml build must not include Linux target")
 
         verify_section = content.split("  verify-release:", 1)[1].split("  publish:", 1)[0]
-        self.assertIn("required_files=(", verify_section, "verify-release must separate required_files")
-        self.assertIn("optional_files=(", verify_section, "verify-release must separate optional_files")
+        self.assertIn("required_files=(", verify_section, "verify-release must verify required_files")
         required_block = verify_section.split("required_files=(", 1)[1].split(")", 1)[0]
-        optional_block = verify_section.split("optional_files=(", 1)[1].split(")", 1)[0]
         for artifact in (
             "orbit-${VERSION}-windows-x64-portable.exe",
             "orbit-native-${VERSION}-windows-x64-setup.exe",
@@ -231,13 +216,63 @@ class TestReleaseWorkflows(unittest.TestCase):
             "orbit-${VERSION}-macos-x64",
             "orbit-${VERSION}-linux-x64",
         ):
-            self.assertIn(artifact, optional_block, f"Optional artifact '{artifact}' missing from optional_files")
             self.assertNotIn(
                 artifact,
                 required_block,
-                f"Optional artifact '{artifact}' must not be in required_files",
+                f"Optional artifact '{artifact}' must not be required in release.yml",
             )
-        self.assertIn('sha256sum "${checksum_files[@]}" > SHA256SUMS.txt', verify_section)
+        self.assertIn('sha256sum "${required_files[@]}" > SHA256SUMS.txt', verify_section)
+
+    def test_optional_os_workflow_is_independent_and_rerunnable(self) -> None:
+        self.assertTrue(
+            RELEASE_OPTIONAL_OS_YML.is_file(),
+            "release-optional-os.yml must exist for optional macOS and Linux builds",
+        )
+        content = RELEASE_OPTIONAL_OS_YML.read_text(encoding="utf-8")
+
+        header_section = content.split("jobs:", 1)[0]
+        for expected in (
+            "workflow_dispatch:",
+            "tag:",
+            "include_macos:",
+            "include_linux:",
+            "dry_run:",
+            "workflow_run:",
+            'workflows: ["Release"]',
+            "concurrency:",
+            "cancel-in-progress: false",
+            "contents: read",
+        ):
+            self.assertIn(expected, header_section, f"Missing '{expected}' in release-optional-os.yml header")
+        self.assertNotIn("contents: write", header_section, "Top-level permissions must not grant contents: write")
+
+        for expected in (
+            "  prepare:",
+            "  warm-deps-macos:",
+            "  build-macos:",
+            "  warm-deps-linux:",
+            "  build-linux:",
+            "  attach-release:",
+            "Publish GitHub Release",
+            "gh release upload",
+            "--clobber",
+        ):
+            self.assertIn(expected, content, f"Missing '{expected}' in release-optional-os.yml")
+
+        build_macos_section = content.split("  build-macos:", 1)[1].split("  warm-deps-linux:", 1)[0]
+        self.assertIn("needs: [prepare, warm-deps-macos]", build_macos_section)
+        self.assertIn("always()", build_macos_section, "build-macos must still run if warm-deps-macos fails")
+        self.assertIn("timeout-minutes:", build_macos_section, "build-macos must define timeout-minutes")
+
+        build_linux_section = content.split("  build-linux:", 1)[1].split("  attach-release:", 1)[0]
+        self.assertIn("needs: [prepare, warm-deps-linux]", build_linux_section)
+        self.assertIn("always()", build_linux_section, "build-linux must still run if warm-deps-linux fails")
+        self.assertIn("timeout-minutes:", build_linux_section, "build-linux must define timeout-minutes")
+
+        attach_section = content.split("  attach-release:", 1)[1]
+        self.assertIn("contents: write", attach_section, "attach-release must request contents: write")
+        self.assertIn("needs: [prepare, build-macos, build-linux]", attach_section)
+        self.assertIn("always()", attach_section, "attach-release must upload whichever optional OS succeeded")
 
     def test_winget_workflow_skips_when_release_publish_job_skipped(self) -> None:
         content = WINGET_YML.read_text(encoding="utf-8")
