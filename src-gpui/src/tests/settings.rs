@@ -36,11 +36,12 @@ impl gpui::Render for AppearancePageHarness {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
-        let (installed_font_names, current_mono_override) = {
+        let (installed_font_names, current_mono_override, mono_font_scroll_handle) = {
             let shell = self.shell.read(cx);
             (
                 shell.installed_font_names.clone(),
                 shell.settings.mono_font_family.clone(),
+                shell.mono_font_scroll_handle.clone(),
             )
         };
         let settings = Settings::new("orbit-settings-appearance-test")
@@ -50,6 +51,7 @@ impl gpui::Render for AppearancePageHarness {
                 self.shell.clone(),
                 &installed_font_names,
                 &current_mono_override,
+                &mono_font_scroll_handle,
                 window,
                 &StyleRefinement::default(),
             )]);
@@ -768,4 +770,90 @@ fn test_settings_mono_font_family_live_apply_rollback_and_reset(cx: &mut gpui::T
             );
         });
     });
+}
+
+#[gpui::test]
+fn test_appearance_mono_font_virtual_list_picker_opens_and_selects_font(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::component::theme::Theme as KitTheme;
+    use gpui::test::TestWindowExt as _;
+
+    let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            let shell = cx.new(|cx| {
+                let mut shell =
+                    crate::OrbitShell::new_inner(&config, command_tx, None, window, cx);
+                let mut fonts = vec!["JetBrains Mono".to_string(), "Fira Code".to_string()];
+                for idx in 0..240 {
+                    fonts.push(format!("Synthetic Font {idx:03}"));
+                }
+                shell.installed_font_names = fonts;
+                shell
+            });
+            cx.new(|_| AppearancePageHarness { shell })
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("mono-font-dropdown-trigger", cx);
+            window.render_frame(cx);
+
+            // VirtualList renders only the visible slice (not all 240+ installed fonts).
+            assert!(
+                window.try_find(("mono-font-option", 0usize)).is_some(),
+                "Expected bundled Geist Mono option at index 0 to be rendered"
+            );
+            assert!(
+                window.try_find(("mono-font-option", 1usize)).is_some(),
+                "Expected prioritized JetBrains Mono option at index 1 to be rendered"
+            );
+            assert!(
+                window.try_find(("mono-font-option", 200usize)).is_none(),
+                "Off-screen font option should be virtualized out of the DOM"
+            );
+
+            window.click(("mono-font-option", 1usize), cx);
+            window.render_frame(cx);
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let shell_entity = view.read(cx).shell.clone();
+        assert_eq!(shell_entity.read(cx).settings.mono_font_family, "JetBrains Mono");
+        assert_eq!(
+            OrbitTheme::get(cx).typography.mono_family.as_ref(),
+            "JetBrains Mono"
+        );
+        assert_eq!(
+            KitTheme::global(cx).mono_font_family.as_ref(),
+            "JetBrains Mono"
+        );
+    });
+
+    let mut dispatched = Vec::new();
+    while let Ok(cmd) = command_rx.try_recv() {
+        dispatched.push(cmd);
+    }
+    assert!(
+        dispatched.iter().any(|cmd| matches!(
+            cmd,
+            crate::state::ClusterBridgeCommand::SaveMonoFontFamily { font_family }
+                if font_family == "JetBrains Mono"
+        )),
+        "Expected SaveMonoFontFamily('JetBrains Mono') command after clicking virtualized option"
+    );
 }
