@@ -11,8 +11,25 @@ use crate::state::{
     ClusterBridgeCommand, SettingsSaveTarget, apply_orbit_keybindings, detect_shortcut_conflict,
     normalize_shortcut_binding,
 };
+use crate::theme::{DEFAULT_MONO_FONT_FAMILY, OrbitTheme, kit_bridge::sync_kit_theme};
+
+fn canonical_mono_font_family(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(DEFAULT_MONO_FONT_FAMILY) {
+        String::new()
+    } else {
+        trimmed.to_string()
+    }
+}
 
 impl OrbitShell {
+    pub(crate) fn apply_mono_font_theme(font_family: &str, cx: &mut gpui::App) {
+        let trimmed = font_family.trim();
+        let updated =
+            OrbitTheme::get(cx).with_mono_font_family((!trimmed.is_empty()).then_some(trimmed));
+        sync_kit_theme(&updated, cx);
+        cx.set_global(updated);
+    }
     pub(crate) fn set_max_log_files(&mut self, value: usize, cx: &mut Context<Self>) {
         let clamped = value.clamp(MIN_MAX_LOG_FILES, MAX_MAX_LOG_FILES);
         if self.settings.max_log_files == clamped {
@@ -149,6 +166,31 @@ impl OrbitShell {
         let _ = self
             .command_tx
             .send(ClusterBridgeCommand::SaveDefaultTerminalShell { shell: trimmed });
+        cx.notify();
+    }
+
+    pub(crate) fn set_mono_font_family(&mut self, font_family: String, cx: &mut Context<Self>) {
+        let canonical = canonical_mono_font_family(&font_family);
+        let prev_canonical = canonical_mono_font_family(&self.settings.mono_font_family);
+        if prev_canonical == canonical {
+            // Preserve raw in-progress whitespace (e.g. typing "Berkeley Mono") without
+            // re-applying the theme or dispatching redundant disk saves.
+            if self.settings.mono_font_family != font_family {
+                self.settings.mono_font_family = font_family;
+                cx.notify();
+            }
+            return;
+        }
+        self.optimistic_settings
+            .begin_mono_font_family(prev_canonical);
+        self.settings.mono_font_family = font_family;
+        Self::apply_mono_font_theme(&canonical, cx);
+        self.settings_error = None;
+        let _ = self
+            .command_tx
+            .send(ClusterBridgeCommand::SaveMonoFontFamily {
+                font_family: canonical,
+            });
         cx.notify();
     }
 

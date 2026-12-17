@@ -2606,6 +2606,13 @@ async fn test_bridge_persists_all_settings_commands_to_config_json() {
             false,
         ),
         (
+            ClusterBridgeCommand::SaveMonoFontFamily {
+                font_family: "JetBrains Mono".to_string(),
+            },
+            SettingsSaveTarget::MonoFontFamily,
+            false,
+        ),
+        (
             ClusterBridgeCommand::SaveNotificationPreferences {
                 preferences: NotificationPreferences {
                     enable_toasts: true,
@@ -2685,6 +2692,30 @@ async fn test_bridge_persists_all_settings_commands_to_config_json() {
     assert_eq!(
         loaded.default_terminal_shell(),
         Some("/bin/zsh".to_string())
+    );
+    assert_eq!(
+        loaded.mono_font_family(),
+        Some("JetBrains Mono".to_string())
+    );
+
+    // Clearing monoFontFamily omits it from OrbitConfig
+    handle_bridge_command(
+        ClusterBridgeCommand::SaveMonoFontFamily {
+            font_family: String::new(),
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+    match event_rx.recv().await {
+        Some(ClusterBridgeEvent::SettingsSaved { target }) => {
+            assert_eq!(target, SettingsSaveTarget::MonoFontFamily);
+        }
+        other => panic!("Expected SettingsSaved(MonoFontFamily), got {other:?}"),
+    }
+    assert_eq!(
+        OrbitConfig::load_from_dir(&_guard.temp_dir).mono_font_family(),
+        None
     );
     assert!(!loaded.notification_preferences_typed().notify_on_success);
     assert!(loaded.proxy_settings_typed().enabled);

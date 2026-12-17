@@ -36,6 +36,8 @@ pub fn render_settings_dialog_content(
         general::build_general_page(shell_entity.clone(), &page_header_style),
         appearance::build_appearance_page(
             shell_entity.clone(),
+            &shell.installed_font_names,
+            &shell.settings.mono_font_family,
             window,
             &page_header_style,
         ),

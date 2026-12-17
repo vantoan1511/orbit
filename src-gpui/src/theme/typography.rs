@@ -2,6 +2,15 @@ use std::sync::Arc;
 
 use gpui::{Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Pixels, SharedString, Styled, px};
 
+use super::fonts::{DEFAULT_MONO_FONT_FAMILY, DEFAULT_UI_FONT_FAMILY};
+
+const DEFAULT_MONO_FALLBACKS: &[&str] = &[
+    "JetBrains Mono",
+    "Cascadia Code",
+    "Fira Code",
+    "Consolas",
+];
+
 /// Returns OpenType font features enabling tabular numerals (`tnum = 1`).
 pub fn tabular_features() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".to_string(), 1)]))
@@ -35,18 +44,18 @@ pub struct TypographyTokens {
 impl Default for TypographyTokens {
     fn default() -> Self {
         Self {
-            ui_family: SharedString::from("Inter"),
+            ui_family: SharedString::from(DEFAULT_UI_FONT_FAMILY),
             ui_fallbacks: FontFallbacks::from_fonts(vec![
                 "Manrope".to_string(),
                 ".SystemUIFont".to_string(),
             ]),
-            mono_family: SharedString::from("Geist Mono"),
-            mono_fallbacks: FontFallbacks::from_fonts(vec![
-                "JetBrains Mono".to_string(),
-                "Cascadia Code".to_string(),
-                "Fira Code".to_string(),
-                "Consolas".to_string(),
-            ]),
+            mono_family: SharedString::from(DEFAULT_MONO_FONT_FAMILY),
+            mono_fallbacks: FontFallbacks::from_fonts(
+                DEFAULT_MONO_FALLBACKS
+                    .iter()
+                    .map(|f| (*f).to_string())
+                    .collect(),
+            ),
             size_3xs: TypographyScaleStep {
                 font_size: px(10.0),
                 line_height: px(12.0),
@@ -84,6 +93,32 @@ impl Default for TypographyTokens {
 }
 
 impl TypographyTokens {
+    /// Builds typography tokens with an optional custom monospace font family.
+    /// When overridden, the bundled `Geist Mono` is placed first in `mono_fallbacks`
+    /// so an uninstalled or misspelled family never degrades to OS defaults.
+    pub fn with_mono_family(mono_family: Option<&str>) -> Self {
+        let Some(custom) = mono_family.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Self::default();
+        };
+        if custom.eq_ignore_ascii_case(DEFAULT_MONO_FONT_FAMILY) {
+            return Self::default();
+        }
+
+        let mut fallbacks = Vec::with_capacity(1 + DEFAULT_MONO_FALLBACKS.len());
+        fallbacks.push(DEFAULT_MONO_FONT_FAMILY.to_string());
+        for &fallback in DEFAULT_MONO_FALLBACKS {
+            if !fallback.eq_ignore_ascii_case(custom) {
+                fallbacks.push(fallback.to_string());
+            }
+        }
+
+        Self {
+            mono_family: SharedString::from(custom.to_string()),
+            mono_fallbacks: FontFallbacks::from_fonts(fallbacks),
+            ..Self::default()
+        }
+    }
+
     /// Standard UI font for prose, labels, and names (proportional numerals).
     pub fn ui_font(&self, weight: FontWeight) -> Font {
         Font {
@@ -197,5 +232,32 @@ mod tests {
 
         let ui = t.ui_font(FontWeight::MEDIUM);
         assert!(ui.features.tag_value_list().is_empty());
+    }
+
+    #[test]
+    fn test_typography_with_mono_family_override_and_fallback() {
+        let custom = TypographyTokens::with_mono_family(Some("  JetBrains Mono  "));
+        assert_eq!(custom.mono_family.as_ref(), "JetBrains Mono");
+        let font = custom.mono_font(FontWeight::NORMAL);
+        assert_eq!(font.family.as_ref(), "JetBrains Mono");
+        let fallbacks = font
+            .fallbacks
+            .as_ref()
+            .map(|f| f.fallback_list())
+            .unwrap_or_default();
+        assert_eq!(fallbacks.first().map(String::as_str), Some(DEFAULT_MONO_FONT_FAMILY));
+        assert!(!fallbacks.iter().any(|f| f == "JetBrains Mono"));
+        assert!(
+            font.features
+                .tag_value_list()
+                .iter()
+                .any(|(tag, val)| tag == "tnum" && *val == 1)
+        );
+
+        let default_empty = TypographyTokens::with_mono_family(Some("   "));
+        assert_eq!(default_empty.mono_family.as_ref(), DEFAULT_MONO_FONT_FAMILY);
+
+        let default_same = TypographyTokens::with_mono_family(Some(DEFAULT_MONO_FONT_FAMILY));
+        assert_eq!(default_same.mono_family.as_ref(), DEFAULT_MONO_FONT_FAMILY);
     }
 }

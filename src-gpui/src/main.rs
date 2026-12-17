@@ -75,6 +75,11 @@ fn main() -> std::process::ExitCode {
             }
             startup_timer.mark(StartupPhase::RegisterLucideFont);
 
+            if let Err(err) = crate::theme::register_bundled_fonts(cx) {
+                tracing::warn!(error = %err, "Failed to register bundled Inter and Geist Mono fonts");
+            }
+            startup_timer.mark(StartupPhase::RegisterBundledFonts);
+
             crate::state::apply_orbit_keybindings(&config.keyboard_shortcuts(), cx);
 
             let (tray_handle, tray_rx) = match crate::tray::OrbitTrayHandle::init() {

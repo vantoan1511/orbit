@@ -1198,7 +1198,7 @@ pub fn render_logs_view(
         .flex()
         .flex_col()
         .bg(theme.surface.bg_app)
-        .font_family(theme.typography.mono_family.clone())
+        .font(theme.typography.mono_font(FontWeight::NORMAL))
         .on_scroll(move |event, window, cx| {
             let delta = event.delta.pixel_delta(px(16.0));
             if delta.y > px(0.0) {

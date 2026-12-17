@@ -2,26 +2,36 @@ use gpui::assets::IconName;
 use gpui::component::{
     Icon, Sizable as _, Size,
     group_box::GroupBoxVariant,
-    setting::{SettingGroup, SettingItem, SettingPage},
+    setting::{SettingField, SettingGroup, SettingItem, SettingPage},
 };
 use gpui::{
-    AnyElement, App, CursorStyle, Entity, FontWeight, MouseButton, SharedString, StyleRefinement,
-    Window, div, prelude::*, px,
+    AnyElement, App, Axis, CursorStyle, Entity, FontWeight, MouseButton, SharedString,
+    StyleRefinement, Window, div, prelude::*, px,
 };
 
 use crate::OrbitShell;
 use crate::theme::{
-    OrbitTheme, ThemePreset, ThemePresetPalette, apply_text_step, resolve_preset_palette,
+    DEFAULT_MONO_FONT_FAMILY, OrbitTheme, ThemePreset, ThemePresetPalette, apply_text_step,
+    build_mono_font_dropdown_options, resolve_preset_palette,
 };
 
 pub(super) fn build_appearance_page(
     shell_entity: Entity<OrbitShell>,
+    installed_font_names: &[String],
+    current_mono_override: &str,
     window: &Window,
     page_header_style: &StyleRefinement,
 ) -> SettingPage {
     let window_handle = window.window_handle();
     let shell_for_grid = shell_entity.clone();
-    let shell_for_reset = shell_entity;
+    let shell_for_reset = shell_entity.clone();
+    let shell_mono_dropdown_get = shell_entity.clone();
+    let shell_mono_dropdown_set = shell_entity.clone();
+    let shell_mono_input_get = shell_entity.clone();
+    let shell_mono_input_set = shell_entity;
+
+    let mono_font_options =
+        build_mono_font_dropdown_options(installed_font_names, current_mono_override);
 
     SettingPage::new("Appearance")
         .icon(IconName::Palette)
@@ -65,6 +75,63 @@ pub(super) fn build_appearance_page(
                                 shell.select_theme_preset(ThemePreset::Midnight, window, cx);
                             });
                         },
+                    ),
+                ),
+        )
+        .group(
+            SettingGroup::new()
+                .title("Typography")
+                .variant(GroupBoxVariant::Normal)
+                .item(
+                    SettingItem::new(
+                        "Monospace Font",
+                        SettingField::scrollable_dropdown(
+                            mono_font_options,
+                            move |cx| {
+                                let raw = &shell_mono_dropdown_get.read(cx).settings.mono_font_family;
+                                let trimmed = raw.trim();
+                                if trimmed.is_empty()
+                                    || trimmed.eq_ignore_ascii_case(DEFAULT_MONO_FONT_FAMILY)
+                                {
+                                    SharedString::from("")
+                                } else {
+                                    SharedString::from(trimmed.to_string())
+                                }
+                            },
+                            move |val: SharedString, cx| {
+                                shell_mono_dropdown_set.update(cx, |shell, cx| {
+                                    shell.set_mono_font_family(val.to_string(), cx);
+                                });
+                            },
+                        )
+                        .default_value(SharedString::from("")),
+                    )
+                    .description("Pick an installed font for Logs, YAML, and Terminal."),
+                )
+                .item(
+                    SettingItem::new(
+                        "Custom Monospace Font Family",
+                        SettingField::input(
+                            move |cx| {
+                                SharedString::from(
+                                    shell_mono_input_get
+                                        .read(cx)
+                                        .settings
+                                        .mono_font_family
+                                        .clone(),
+                                )
+                            },
+                            move |val: SharedString, cx| {
+                                shell_mono_input_set.update(cx, |shell, cx| {
+                                    shell.set_mono_font_family(val.to_string(), cx);
+                                });
+                            },
+                        )
+                        .default_value(SharedString::from("")),
+                    )
+                    .layout(Axis::Vertical)
+                    .description(
+                        "Or enter any exact font family name (leave empty for default).",
                     ),
                 ),
         )

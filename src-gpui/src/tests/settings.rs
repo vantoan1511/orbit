@@ -34,13 +34,22 @@ impl gpui::Render for AppearancePageHarness {
     fn render(
         &mut self,
         window: &mut Window,
-        _cx: &mut gpui::Context<Self>,
+        cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
+        let (installed_font_names, current_mono_override) = {
+            let shell = self.shell.read(cx);
+            (
+                shell.installed_font_names.clone(),
+                shell.settings.mono_font_family.clone(),
+            )
+        };
         let settings = Settings::new("orbit-settings-appearance-test")
             .sidebar_width(px(220.0))
             .with_group_variant(GroupBoxVariant::Outline)
             .pages([appearance::build_appearance_page(
                 self.shell.clone(),
+                &installed_font_names,
+                &current_mono_override,
                 window,
                 &StyleRefinement::default(),
             )]);
@@ -563,6 +572,7 @@ async fn test_set_close_to_tray_syncs_atomic_flag_and_rolls_back_on_failure(
                     target: crate::state::SettingsSaveTarget::CloseToTray,
                     message: "disk full".to_string(),
                 },
+                cx,
             );
             assert_eq!(shell.settings.close_to_tray, initial);
             assert_eq!(
@@ -631,6 +641,131 @@ async fn test_settings_kubeconfig_add_and_shortcut_edit_flows(cx: &mut gpui::Tes
 
             shell.update_shortcut_binding("command_palette", "ctrl-alt-s", cx);
             assert!(shell.settings.shortcut_error.is_some());
+        });
+    });
+}
+
+#[gpui::test]
+fn test_settings_mono_font_family_live_apply_rollback_and_reset(cx: &mut gpui::TestAppContext) {
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::default(),
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            let shell =
+                cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
+            cx.new(|_| SettingsDialogHarness { shell })
+        })
+    });
+    let Ok((_window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let shell_entity = view.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            shell.set_mono_font_family("JetBrains Mono".to_string(), cx);
+            assert_eq!(shell.settings.mono_font_family, "JetBrains Mono");
+            assert_eq!(
+                OrbitTheme::get(cx).typography.mono_family.as_ref(),
+                "JetBrains Mono"
+            );
+            assert_eq!(
+                gpui::component::theme::Theme::global(cx)
+                    .mono_font_family
+                    .as_ref(),
+                "JetBrains Mono"
+            );
+        });
+    });
+
+    let mut saw_save_jetbrains = false;
+    while let Ok(cmd) = command_rx.try_recv() {
+        if matches!(
+            cmd,
+            crate::state::ClusterBridgeCommand::SaveMonoFontFamily { ref font_family }
+                if font_family == "JetBrains Mono"
+        ) {
+            saw_save_jetbrains = true;
+        }
+    }
+    assert!(saw_save_jetbrains);
+
+    // Confirm save, then apply a second override and simulate SettingsSaveFailed rollback
+    cx.update(|cx| {
+        let shell_entity = view.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            shell.apply_settings_bridge_event(
+                &crate::state::ClusterBridgeEvent::SettingsSaved {
+                    target: crate::state::SettingsSaveTarget::MonoFontFamily,
+                },
+                cx,
+            );
+            shell.set_mono_font_family("Fira Code".to_string(), cx);
+            assert_eq!(
+                OrbitTheme::get(cx).typography.mono_family.as_ref(),
+                "Fira Code"
+            );
+
+            shell.apply_settings_bridge_event(
+                &crate::state::ClusterBridgeEvent::SettingsSaveFailed {
+                    target: crate::state::SettingsSaveTarget::MonoFontFamily,
+                    message: "disk full".to_string(),
+                },
+                cx,
+            );
+            assert_eq!(shell.settings.mono_font_family, "JetBrains Mono");
+            assert_eq!(
+                OrbitTheme::get(cx).typography.mono_family.as_ref(),
+                "JetBrains Mono"
+            );
+            assert_eq!(
+                gpui::component::theme::Theme::global(cx)
+                    .mono_font_family
+                    .as_ref(),
+                "JetBrains Mono"
+            );
+
+            // Typing a trailing space while entering a multi-word font name must preserve
+            // the space in the input state without dispatching a redundant save.
+            shell.set_mono_font_family("JetBrains Mono ".to_string(), cx);
+            assert_eq!(shell.settings.mono_font_family, "JetBrains Mono ");
+
+            // Clearing (or typing bundled "Geist Mono") resets back to bundled Geist Mono
+            shell.set_mono_font_family("Geist Mono".to_string(), cx);
+            assert_eq!(
+                OrbitTheme::get(cx).typography.mono_family.as_ref(),
+                crate::theme::DEFAULT_MONO_FONT_FAMILY
+            );
+            assert_eq!(
+                gpui::component::theme::Theme::global(cx)
+                    .mono_font_family
+                    .as_ref(),
+                crate::theme::DEFAULT_MONO_FONT_FAMILY
+            );
+
+            shell.set_mono_font_family(String::new(), cx);
+            assert_eq!(shell.settings.mono_font_family, "");
+            assert_eq!(
+                OrbitTheme::get(cx).typography.mono_family.as_ref(),
+                crate::theme::DEFAULT_MONO_FONT_FAMILY
+            );
+            assert_eq!(
+                gpui::component::theme::Theme::global(cx)
+                    .mono_font_family
+                    .as_ref(),
+                crate::theme::DEFAULT_MONO_FONT_FAMILY
+            );
         });
     });
 }

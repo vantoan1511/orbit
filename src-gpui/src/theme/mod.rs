@@ -1,9 +1,15 @@
+pub mod fonts;
 pub mod kit_bridge;
 pub mod palettes;
 pub mod presets;
 pub mod titlebar;
 pub mod tokens;
 pub mod typography;
+
+pub use fonts::{
+    DEFAULT_MONO_FONT_FAMILY, DEFAULT_UI_FONT_FAMILY, build_mono_font_dropdown_options,
+    bundled_font_assets, register_bundled_fonts,
+};
 
 pub use palettes::{
     AccentTokens, BorderTokens, K8sResourceColors, NavSelectionTokens, SemanticShade,
@@ -115,7 +121,10 @@ impl OrbitTheme {
 
     pub fn with_preset(&self, preset: ThemePreset) -> Self {
         let use_semantic_override = self.semantic_pref != SemanticColorsPreference::default();
-        Self::from_preset_with_semantic(preset, self.semantic_pref.clone(), use_semantic_override)
+        let mut updated =
+            Self::from_preset_with_semantic(preset, self.semantic_pref.clone(), use_semantic_override);
+        updated.typography = self.typography.clone();
+        updated
     }
 
     pub fn from_config(config: &OrbitConfig, window_appearance: WindowAppearance) -> Self {
@@ -127,7 +136,16 @@ impl OrbitTheme {
         let semantic_pref = SemanticColorsPreference::from_json(&config.semantic_colors());
         let use_semantic_override = semantic_pref != SemanticColorsPreference::default();
 
-        Self::from_preset_with_semantic(preset, semantic_pref, use_semantic_override)
+        let mut theme =
+            Self::from_preset_with_semantic(preset, semantic_pref, use_semantic_override);
+        theme.typography = TypographyTokens::with_mono_family(config.mono_font_family().as_deref());
+        theme
+    }
+
+    pub fn with_mono_font_family(&self, mono_family: Option<&str>) -> Self {
+        let mut updated = self.clone();
+        updated.typography = TypographyTokens::with_mono_family(mono_family);
+        updated
     }
 
     pub fn get(cx: &App) -> &Self {
@@ -135,13 +153,15 @@ impl OrbitTheme {
     }
 
     pub fn with_mode(&self, mode: ThemeMode, window_appearance: WindowAppearance) -> Self {
-        Self::resolve(
+        let mut updated = Self::resolve(
             mode,
             self.style.ui_style,
             self.accent_id,
             self.semantic_pref.clone(),
             window_appearance,
-        )
+        );
+        updated.typography = self.typography.clone();
+        updated
     }
 
     pub fn with_accent_color(
@@ -149,13 +169,15 @@ impl OrbitTheme {
         accent_id: AccentColor,
         window_appearance: WindowAppearance,
     ) -> Self {
-        Self::resolve(
+        let mut updated = Self::resolve(
             self.mode,
             self.style.ui_style,
             accent_id,
             self.semantic_pref.clone(),
             window_appearance,
-        )
+        );
+        updated.typography = self.typography.clone();
+        updated
     }
 
     pub fn with_appearance(
@@ -165,23 +187,27 @@ impl OrbitTheme {
         accent_id: AccentColor,
         window_appearance: WindowAppearance,
     ) -> Self {
-        Self::resolve(
+        let mut updated = Self::resolve(
             mode,
             ui_style,
             accent_id,
             self.semantic_pref.clone(),
             window_appearance,
-        )
+        );
+        updated.typography = self.typography.clone();
+        updated
     }
 
     pub fn with_window_appearance(&self, window_appearance: WindowAppearance) -> Self {
-        Self::resolve(
+        let mut updated = Self::resolve(
             self.mode,
             self.style.ui_style,
             self.accent_id,
             self.semantic_pref.clone(),
             window_appearance,
-        )
+        );
+        updated.typography = self.typography.clone();
+        updated
     }
 
     pub fn k8s_color(&self, kind: K8sResourceKind) -> Rgba {
@@ -373,5 +399,27 @@ mod tests {
                 assert_ne!(nav.active_bg, theme.accent.soft);
             }
         }
+    }
+
+    #[test]
+    fn test_orbit_theme_from_config_applies_mono_font_and_preserves_across_preset_switch() {
+        let mut config = OrbitConfig::default();
+        config.update_mono_font_family("Fira Code");
+
+        let theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+        assert_eq!(theme.typography.mono_family.as_ref(), "Fira Code");
+
+        let dracula = theme.with_preset(ThemePreset::Dracula);
+        assert_eq!(dracula.preset, ThemePreset::Dracula);
+        assert_eq!(dracula.typography.mono_family.as_ref(), "Fira Code");
+
+        let light_window = dracula.with_window_appearance(WindowAppearance::Light);
+        assert_eq!(light_window.typography.mono_family.as_ref(), "Fira Code");
+
+        let reset_mono = light_window.with_mono_font_family(None);
+        assert_eq!(
+            reset_mono.typography.mono_family.as_ref(),
+            DEFAULT_MONO_FONT_FAMILY
+        );
     }
 }
