@@ -10391,6 +10391,185 @@ fn test_settings_dialog_dismiss_on_escape_and_close_restores_focus(
 }
 
 #[gpui::test]
+fn test_settings_whats_new_closes_dialog_and_allows_reopen(cx: &mut gpui::TestAppContext) {
+    use gpui::component::WindowExt as _;
+
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.open_settings_dialog(window, cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_dialog(cx));
+                view.update(cx, |shell, cx| {
+                    shell.close_settings_dialog(window, cx);
+                    shell.open_whats_new_tab(cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(!window.has_active_dialog(cx));
+                let shell = view.read(cx);
+                assert!(!shell.settings_open);
+                assert_eq!(shell.mounted_dialog, None);
+            })
+            .expect("window update");
+    });
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.open_settings_dialog(window, cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(
+                    window.has_active_dialog(cx),
+                    "Settings dialog should reopen after navigating to What's New"
+                );
+                let shell = view.read(cx);
+                assert!(shell.settings_open);
+                assert_eq!(shell.mounted_dialog, Some(ActiveShellDialog::Settings));
+            })
+            .expect("window update");
+    });
+}
+
+#[gpui::test]
+fn test_sync_window_dialog_self_heals_after_external_close_dialog(cx: &mut gpui::TestAppContext) {
+    use gpui::component::WindowExt as _;
+
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.open_settings_dialog(window, cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_dialog(cx));
+                // Simulate an external close_dialog bypass that does not invoke on_cancel/on_close.
+                window.close_dialog(cx);
+                assert!(!window.has_active_dialog(cx));
+                view.update(cx, |shell, cx| {
+                    shell.sync_window_dialog(window, cx);
+                    assert!(
+                        !shell.settings_open,
+                        "sync_window_dialog should clear settings_open after external close"
+                    );
+                    assert_eq!(
+                        shell.mounted_dialog, None,
+                        "sync_window_dialog should clear mounted_dialog after external close"
+                    );
+                });
+            })
+            .expect("window update");
+    });
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.open_settings_dialog(window, cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(
+                    window.has_active_dialog(cx),
+                    "Settings dialog should reopen after desync self-heal"
+                );
+                let shell = view.read(cx);
+                assert!(shell.settings_open);
+                assert_eq!(shell.mounted_dialog, Some(ActiveShellDialog::Settings));
+            })
+            .expect("window update");
+    });
+}
+
+#[gpui::test]
+fn test_sync_window_dialog_ignores_missing_window_dialog_while_mount_pending(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::component::WindowExt as _;
+
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.open_settings_dialog(window, cx);
+                    shell.sync_window_dialog(window, cx);
+                    // Before the deferred open runs, the window has no active dialog yet.
+                    assert!(!window.has_active_dialog(cx));
+                    shell.sync_window_dialog(window, cx);
+                    assert!(
+                        shell.settings_open,
+                        "Pending deferred dialog mount must not be cleared before flush"
+                    );
+                    assert_eq!(
+                        shell.mounted_dialog,
+                        Some(ActiveShellDialog::Settings),
+                        "Pending mounted_dialog must remain intact until deferred open runs"
+                    );
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(
+                    window.has_active_dialog(cx),
+                    "Deferred Settings dialog should mount cleanly after flush"
+                );
+                let shell = view.read(cx);
+                assert!(shell.settings_open);
+                assert_eq!(shell.mounted_dialog, Some(ActiveShellDialog::Settings));
+            })
+            .expect("window update");
+    });
+}
+
+#[gpui::test]
 fn test_sync_window_sheet_opens_swaps_and_closes_all_three_drawers(
     cx: &mut gpui::TestAppContext,
 ) {
