@@ -593,6 +593,25 @@ impl OrbitShell {
         }
     }
 
+    fn clear_desynced_dialog_state(&mut self, kind: ActiveShellDialog) {
+        match kind {
+            ActiveShellDialog::AddCluster => {
+                self.add_cluster.close();
+                self.add_cluster_inputs = None;
+                self.add_cluster_subscriptions.clear();
+            }
+            ActiveShellDialog::PortForward => self.close_port_forward_modal(),
+            ActiveShellDialog::PendingEditClose => self.pending_edit_close = None,
+            ActiveShellDialog::StopAllPortForwards => self.pending_stop_all_port_forwards = None,
+            ActiveShellDialog::SafeModeUnlock => self.safe_mode.close_modal(),
+            ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
+                self.workload_action_modal.close();
+            }
+            ActiveShellDialog::CommandPalette => self.command_palette.close(),
+            ActiveShellDialog::Settings => self.settings_open = false,
+        }
+    }
+
     pub(crate) fn sync_window_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if window.root::<gpui::base::Root>().is_none() {
             return;
@@ -600,12 +619,22 @@ impl OrbitShell {
 
         let desired = self.desired_active_dialog();
         if desired == self.mounted_dialog {
+            // Self-heal if a dialog was closed externally without invoking on_cancel/on_close.
+            if let Some(kind) = desired
+                && !self.dialog_mount_pending
+                && !window.has_active_dialog(cx)
+            {
+                self.mounted_dialog = None;
+                self.dialog_mount_pending = false;
+                self.clear_desynced_dialog_state(kind);
+            }
             return;
         }
 
         let had_previous = self.mounted_dialog.is_some();
         let Some(kind) = desired else {
             self.mounted_dialog = None;
+            self.dialog_mount_pending = false;
             window.defer(cx, |window, cx| {
                 if window.has_active_dialog(cx) {
                     window.close_dialog(cx);
@@ -615,13 +644,21 @@ impl OrbitShell {
         };
 
         self.mounted_dialog = Some(kind);
+        self.dialog_mount_pending = true;
         let shell_entity = cx.entity().clone();
         let host_focus = self.dialog_focus_handle.clone();
         let host_view =
             cx.new(|cx| ShellDialogHostView::new(shell_entity.clone(), kind, host_focus, cx));
 
         window.defer(cx, move |window, cx| {
-            if shell_entity.read(cx).mounted_dialog != Some(kind) {
+            let should_open = shell_entity.update(cx, |shell, _| {
+                if shell.mounted_dialog != Some(kind) {
+                    return false;
+                }
+                shell.dialog_mount_pending = false;
+                true
+            });
+            if !should_open {
                 return;
             }
             if had_previous && window.has_active_dialog(cx) {
@@ -683,6 +720,7 @@ fn configure_shell_alert_dialog(
                 }
                 shell.dismiss_dialog_state(kind, window, cx);
                 shell.mounted_dialog = None;
+                shell.dialog_mount_pending = false;
                 true
             })
         })
@@ -691,6 +729,7 @@ fn configure_shell_alert_dialog(
                 if shell.mounted_dialog == Some(kind) {
                     shell.dismiss_dialog_state(kind, window, cx);
                     shell.mounted_dialog = None;
+                    shell.dialog_mount_pending = false;
                 }
             });
         })
@@ -729,6 +768,7 @@ fn configure_shell_dialog(
                 }
                 shell.dismiss_dialog_state(kind, window, cx);
                 shell.mounted_dialog = None;
+                shell.dialog_mount_pending = false;
                 true
             })
         })
@@ -737,6 +777,7 @@ fn configure_shell_dialog(
                 if shell.mounted_dialog == Some(kind) {
                     shell.dismiss_dialog_state(kind, window, cx);
                     shell.mounted_dialog = None;
+                    shell.dialog_mount_pending = false;
                 }
             });
         })

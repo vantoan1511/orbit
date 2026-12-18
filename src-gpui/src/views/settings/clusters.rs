@@ -36,7 +36,7 @@ pub(super) fn build_clusters_page(
                                 .xsmall()
                                 .on_click(move |_, window, cx| {
                                     shell_btn.update(cx, |shell, cx| {
-                                        shell.settings_open = false;
+                                        shell.close_settings_dialog(window, cx);
                                         shell.open_add_cluster_modal(window, cx);
                                     });
                                 })

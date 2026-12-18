@@ -1,6 +1,6 @@
 use gpui::assets::IconName;
 use gpui::component::{
-    Disableable as _, Sizable as _, WindowExt as _,
+    Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     setting::{SettingField, SettingGroup, SettingItem, SettingPage},
 };
@@ -61,8 +61,8 @@ pub(super) fn build_about_page(
                                         .ghost()
                                         .xsmall()
                                         .on_click(move |_, window, cx| {
-                                            window.close_dialog(cx);
                                             shell_open.update(cx, |shell, cx| {
+                                                shell.close_settings_dialog(window, cx);
                                                 shell.open_whats_new_tab(cx);
                                             });
                                         }),
