@@ -729,6 +729,28 @@ fn test_search_everywhere_category_filter_and_tab_cycling() {
 }
 
 #[test]
+fn test_search_everywhere_category_filter_prev_cycling() {
+    let mut state = CommandPaletteState::default();
+    state.open();
+    assert_eq!(state.category_filter, None);
+
+    let expected = [
+        Some(CommandPaletteCategory::Action),
+        Some(CommandPaletteCategory::Namespace),
+        Some(CommandPaletteCategory::Cluster),
+        Some(CommandPaletteCategory::View),
+        Some(CommandPaletteCategory::Resource),
+        None,
+    ];
+    for prev in expected {
+        state.selected_index = 2;
+        state.cycle_category_filter_prev();
+        assert_eq!(state.category_filter, prev);
+        assert_eq!(state.selected_index, 0);
+    }
+}
+
+#[test]
 fn test_search_everywhere_ranks_resource_name_and_namespace_queries_and_caps_results() {
     let mut resources = populated_resources();
     for i in 0..250 {
