@@ -32,7 +32,8 @@ use orbit_core::kubernetes::services::{extract_endpoints_summary, map_service};
 use orbit_core::kubernetes::storage::{format_pv, format_pvc, format_storage_class};
 use orbit_core::kubernetes::watch_health::{WATCHER_GIVE_UP_AFTER, WatcherHealthTracker};
 use orbit_core::kubernetes::watchers::{
-    TypedWatcherContext, watch_resource_typed, watch_resource_typed_filtered,
+    TypedWatcherContext, WatchAction, WatchItem, WatchUpdate, watch_resource_typed,
+    watch_resource_typed_filtered,
 };
 use orbit_core::kubernetes::workloads::{
     map_daemonset, map_deployment, map_pod, map_replicaset, map_statefulset,
@@ -138,37 +139,22 @@ impl ResourceWatcherRegistry {
             return (tracker.clone(), tx.clone(), cancel_tx.subscribe());
         }
 
-        let (watch_tx, mut watch_rx) =
+        let (watch_tx, watch_rx) =
             mpsc::channel::<ResourceWatchPayload>(WATCH_CHANNEL_CAPACITY);
-        let (cluster_cancel_tx, mut cluster_cancel_rx) = watch::channel(false);
+        let (cluster_cancel_tx, cluster_cancel_rx) = watch::channel(false);
         let health_tracker =
             WatcherHealthTracker::new(WATCHER_GIVE_UP_AFTER, cluster_cancel_tx.clone());
 
         let fwd_event_tx = event_tx.clone();
         let fwd_cluster = cluster_id.to_string();
-        let forwarder_handle = tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    res = cluster_cancel_rx.changed() => {
-                        if res.is_err() || *cluster_cancel_rx.borrow() {
-                            break;
-                        }
-                    }
-                    maybe_payload = watch_rx.recv() => {
-                        let Some(payload) = maybe_payload else {
-                            break;
-                        };
-                        if fwd_event_tx.send(ClusterBridgeEvent::ResourceWatchUpdated {
-                            cluster_id: fwd_cluster.clone(),
-                            generation,
-                            payload,
-                        }).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        })
+        let forwarder_handle = tokio::spawn(forward_watch_payloads(
+            fwd_cluster,
+            generation,
+            watch_rx,
+            fwd_event_tx,
+            cluster_cancel_rx,
+            WATCH_BRIDGE_COALESCE_INTERVAL,
+        ))
         .abort_handle();
 
         let give_up_tracker = health_tracker.clone();
@@ -230,6 +216,255 @@ impl ResourceWatcherRegistry {
     pub fn is_active(&self, kind: WatchResourceKind) -> bool {
         self.watchers.contains_key(&kind)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum WatchPayloadSlot {
+    Namespaces,
+    Deployments,
+    StatefulSets,
+    DaemonSets,
+    ReplicaSets,
+    Jobs,
+    CronJobs,
+    Pods,
+    PodMetrics,
+    Services,
+    ServiceEndpoints,
+    Ingresses,
+    ConfigMaps,
+    Secrets,
+    PersistentVolumes,
+    PersistentVolumeClaims,
+    StorageClasses,
+    Hpas,
+    NetworkPolicies,
+    PodSecurity,
+    ResourceQuotas(&'static str),
+    AdmissionWebhooks(&'static str),
+    SecurityOverview(&'static str),
+    Nodes,
+    Events,
+}
+
+impl WatchPayloadSlot {
+    fn from_payload(payload: &ResourceWatchPayload) -> Self {
+        match payload {
+            ResourceWatchPayload::Namespaces(_) => Self::Namespaces,
+            ResourceWatchPayload::Deployments(_) => Self::Deployments,
+            ResourceWatchPayload::StatefulSets(_) => Self::StatefulSets,
+            ResourceWatchPayload::DaemonSets(_) => Self::DaemonSets,
+            ResourceWatchPayload::ReplicaSets(_) => Self::ReplicaSets,
+            ResourceWatchPayload::Jobs(_) => Self::Jobs,
+            ResourceWatchPayload::CronJobs(_) => Self::CronJobs,
+            ResourceWatchPayload::Pods(_) => Self::Pods,
+            ResourceWatchPayload::PodMetrics(_) => Self::PodMetrics,
+            ResourceWatchPayload::Services(_) => Self::Services,
+            ResourceWatchPayload::ServiceEndpoints(_) => Self::ServiceEndpoints,
+            ResourceWatchPayload::Ingresses(_) => Self::Ingresses,
+            ResourceWatchPayload::ConfigMaps(_) => Self::ConfigMaps,
+            ResourceWatchPayload::Secrets(_) => Self::Secrets,
+            ResourceWatchPayload::PersistentVolumes(_) => Self::PersistentVolumes,
+            ResourceWatchPayload::PersistentVolumeClaims(_) => Self::PersistentVolumeClaims,
+            ResourceWatchPayload::StorageClasses(_) => Self::StorageClasses,
+            ResourceWatchPayload::Hpas(_) => Self::Hpas,
+            ResourceWatchPayload::NetworkPolicies(_) => Self::NetworkPolicies,
+            ResourceWatchPayload::PodSecurity(_) => Self::PodSecurity,
+            ResourceWatchPayload::ResourceQuotas { prefix, .. } => Self::ResourceQuotas(prefix),
+            ResourceWatchPayload::AdmissionWebhooks { prefix, .. } => {
+                Self::AdmissionWebhooks(prefix)
+            }
+            ResourceWatchPayload::SecurityOverview { prefix, .. } => Self::SecurityOverview(prefix),
+            ResourceWatchPayload::Nodes(_) => Self::Nodes,
+            ResourceWatchPayload::Events(_) => Self::Events,
+        }
+    }
+}
+
+fn merge_watch_update<T>(existing: &mut WatchUpdate<T>, incoming: WatchUpdate<T>) {
+    match (existing, incoming) {
+        (target, WatchUpdate::Reset(snapshot)) => {
+            *target = WatchUpdate::Reset(snapshot);
+        }
+        (WatchUpdate::Reset(snapshot), WatchUpdate::Delta(deltas)) => {
+            let mut indices: HashMap<String, usize> = snapshot
+                .iter()
+                .enumerate()
+                .map(|(idx, (key, _))| (key.clone(), idx))
+                .collect();
+            let mut slots: Vec<Option<(String, T)>> = snapshot.drain(..).map(Some).collect();
+            for item in deltas {
+                match item.action {
+                    WatchAction::Applied => {
+                        if let Some(&idx) = indices.get(&item.key) {
+                            slots[idx] = Some((item.key, item.item));
+                        } else {
+                            indices.insert(item.key.clone(), slots.len());
+                            slots.push(Some((item.key, item.item)));
+                        }
+                    }
+                    WatchAction::Deleted => {
+                        if let Some(idx) = indices.remove(&item.key) {
+                            slots[idx] = None;
+                        }
+                    }
+                }
+            }
+            *snapshot = slots.into_iter().flatten().collect();
+        }
+        (WatchUpdate::Delta(existing_deltas), WatchUpdate::Delta(incoming_deltas)) => {
+            let mut indices: HashMap<String, usize> = existing_deltas
+                .iter()
+                .enumerate()
+                .map(|(idx, item)| (item.key.clone(), idx))
+                .collect();
+            for item in incoming_deltas {
+                coalesce_delta_item(existing_deltas, &mut indices, item);
+            }
+        }
+    }
+}
+
+fn coalesce_delta_item<T>(
+    deltas: &mut Vec<WatchItem<T>>,
+    indices: &mut HashMap<String, usize>,
+    item: WatchItem<T>,
+) {
+    if let Some(&idx) = indices.get(&item.key) {
+        deltas[idx] = item;
+    } else {
+        indices.insert(item.key.clone(), deltas.len());
+        deltas.push(item);
+    }
+}
+
+fn merge_watch_payload(existing: &mut ResourceWatchPayload, incoming: ResourceWatchPayload) {
+    use ResourceWatchPayload as P;
+    match (existing, incoming) {
+        (P::Namespaces(a), P::Namespaces(b)) => merge_watch_update(a, b),
+        (P::Deployments(a), P::Deployments(b)) => merge_watch_update(a, b),
+        (P::StatefulSets(a), P::StatefulSets(b)) => merge_watch_update(a, b),
+        (P::DaemonSets(a), P::DaemonSets(b)) => merge_watch_update(a, b),
+        (P::ReplicaSets(a), P::ReplicaSets(b)) => merge_watch_update(a, b),
+        (P::Jobs(a), P::Jobs(b)) => merge_watch_update(a, b),
+        (P::CronJobs(a), P::CronJobs(b)) => merge_watch_update(a, b),
+        (P::Pods(a), P::Pods(b)) => merge_watch_update(a, b),
+        (P::PodMetrics(a), P::PodMetrics(b)) => *a = b,
+        (P::Services(a), P::Services(b)) => merge_watch_update(a, b),
+        (P::ServiceEndpoints(a), P::ServiceEndpoints(b)) => merge_watch_update(a, b),
+        (P::Ingresses(a), P::Ingresses(b)) => merge_watch_update(a, b),
+        (P::ConfigMaps(a), P::ConfigMaps(b)) => merge_watch_update(a, b),
+        (P::Secrets(a), P::Secrets(b)) => merge_watch_update(a, b),
+        (P::PersistentVolumes(a), P::PersistentVolumes(b)) => merge_watch_update(a, b),
+        (P::PersistentVolumeClaims(a), P::PersistentVolumeClaims(b)) => merge_watch_update(a, b),
+        (P::StorageClasses(a), P::StorageClasses(b)) => merge_watch_update(a, b),
+        (P::Hpas(a), P::Hpas(b)) => merge_watch_update(a, b),
+        (P::NetworkPolicies(a), P::NetworkPolicies(b)) => merge_watch_update(a, b),
+        (P::PodSecurity(a), P::PodSecurity(b)) => merge_watch_update(a, b),
+        (P::ResourceQuotas { update: a, .. }, P::ResourceQuotas { update: b, .. }) => {
+            merge_watch_update(a, b);
+        }
+        (P::AdmissionWebhooks { update: a, .. }, P::AdmissionWebhooks { update: b, .. }) => {
+            merge_watch_update(a, b);
+        }
+        (P::SecurityOverview { update: a, .. }, P::SecurityOverview { update: b, .. }) => {
+            merge_watch_update(a, b);
+        }
+        (P::Nodes(a), P::Nodes(b)) => merge_watch_update(a, b),
+        (P::Events(a), P::Events(b)) => merge_watch_update(a, b),
+        (target, other) => *target = other,
+    }
+}
+
+#[derive(Default)]
+struct WatchPayloadCoalescer {
+    entries: Vec<(WatchPayloadSlot, ResourceWatchPayload)>,
+    indices: HashMap<WatchPayloadSlot, usize>,
+}
+
+impl WatchPayloadCoalescer {
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn push(&mut self, payload: ResourceWatchPayload) {
+        let slot = WatchPayloadSlot::from_payload(&payload);
+        if let Some(&idx) = self.indices.get(&slot) {
+            merge_watch_payload(&mut self.entries[idx].1, payload);
+        } else {
+            self.indices.insert(slot, self.entries.len());
+            self.entries.push((slot, payload));
+        }
+    }
+
+    fn flush_into(
+        &mut self,
+        cluster_id: &str,
+        generation: u64,
+        event_tx: &mpsc::UnboundedSender<ClusterBridgeEvent>,
+    ) -> bool {
+        if self.entries.is_empty() {
+            return true;
+        }
+        self.indices.clear();
+        for (_, payload) in self.entries.drain(..) {
+            if event_tx
+                .send(ClusterBridgeEvent::ResourceWatchUpdated {
+                    cluster_id: cluster_id.to_string(),
+                    generation,
+                    payload,
+                })
+                .is_err()
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+pub async fn forward_watch_payloads(
+    cluster_id: String,
+    generation: u64,
+    mut watch_rx: mpsc::Receiver<ResourceWatchPayload>,
+    event_tx: mpsc::UnboundedSender<ClusterBridgeEvent>,
+    mut cancel_rx: watch::Receiver<bool>,
+    coalesce_interval: Duration,
+) {
+    if *cancel_rx.borrow() {
+        return;
+    }
+
+    let mut coalescer = WatchPayloadCoalescer::default();
+    let mut flush_tick = tokio::time::interval_at(
+        tokio::time::Instant::now() + coalesce_interval,
+        coalesce_interval,
+    );
+    flush_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    loop {
+        tokio::select! {
+            biased;
+            res = cancel_rx.changed() => {
+                if res.is_err() || *cancel_rx.borrow() {
+                    return;
+                }
+            }
+            _ = flush_tick.tick(), if !coalescer.is_empty() => {
+                if !coalescer.flush_into(&cluster_id, generation, &event_tx) {
+                    return;
+                }
+            }
+            maybe_payload = watch_rx.recv() => {
+                let Some(payload) = maybe_payload else {
+                    break;
+                };
+                coalescer.push(payload);
+            }
+        }
+    }
+
+    let _ = coalescer.flush_into(&cluster_id, generation, &event_tx);
 }
 
 pub(super) fn spawn_cancel_relay(

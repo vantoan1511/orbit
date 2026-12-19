@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::{LogLineChunk, WatchResourceKind, WorkloadActionKind};
+use crate::state::{LogLineChunk, ResourceWatchPayload, WatchResourceKind, WorkloadActionKind};
 use kube::config::Kubeconfig;
 use orbit_core::config::OrbitConfig;
 use std::collections::HashMap;
@@ -2051,6 +2051,62 @@ async fn test_forward_log_stream_messages_flushes_immediately_at_max_batch_lines
 }
 
 #[tokio::test]
+async fn test_forward_log_stream_messages_bounds_burst_to_max_batch_lines() {
+    use orbit_core::kubernetes::logs::LogStreamMessage;
+
+    let (msg_tx, msg_rx) = mpsc::unbounded_channel();
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    let fwd = tokio::spawn(forward_log_stream_messages(
+        "ctx-burst".to_string(),
+        13,
+        msg_rx,
+        event_tx,
+    ));
+
+    // Send 50 messages x 25 lines = 1,250 lines (> LOG_BRIDGE_MAX_BATCH_LINES = 1,000).
+    for msg_idx in 0..50 {
+        let lines: Vec<String> = (0..25)
+            .map(|line_idx| format!("msg-{msg_idx}-line-{line_idx}"))
+            .collect();
+        let _ = msg_tx.send(LogStreamMessage::Lines {
+            pod: "pod-burst".to_string(),
+            container: "app".to_string(),
+            lines,
+        });
+    }
+
+    let first = tokio::time::timeout(Duration::from_millis(100), event_rx.recv())
+        .await
+        .expect("should flush immediately once multi-message burst reaches max batch lines")
+        .expect("expected first LogLinesBatch");
+
+    match first {
+        ClusterBridgeEvent::LogLinesBatch { chunks, .. } => {
+            let total: usize = chunks.iter().map(|c| c.lines.len()).sum();
+            assert_eq!(total, LOG_BRIDGE_MAX_BATCH_LINES);
+        }
+        other => panic!("expected LogLinesBatch, got {other:?}"),
+    }
+
+    drop(msg_tx);
+    let second = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out waiting for remaining lines")
+        .expect("expected second LogLinesBatch");
+
+    match second {
+        ClusterBridgeEvent::LogLinesBatch { chunks, .. } => {
+            let total: usize = chunks.iter().map(|c| c.lines.len()).sum();
+            assert_eq!(total, 250);
+        }
+        other => panic!("expected trailing LogLinesBatch, got {other:?}"),
+    }
+
+    let _ = fwd.await;
+}
+
+#[tokio::test]
 async fn test_forward_log_stream_messages_flushes_pending_before_error_and_ended() {
     use orbit_core::kubernetes::logs::LogStreamMessage;
 
@@ -3108,4 +3164,477 @@ users:
         }
         other => panic!("expected ContextsLoaded, got {other:?}"),
     }
+}
+
+fn sample_watch_pod(name: &str, namespace: &str, status: &str) -> orbit_core::kubernetes::models::PodInfo {
+    orbit_core::kubernetes::models::PodInfo {
+        name: name.to_string(),
+        namespace: namespace.to_string(),
+        status: status.to_string(),
+        age: "1m".to_string(),
+        cpu: None,
+        memory: None,
+        cpu_cores: None,
+        memory_bytes: None,
+        cpu_pct: None,
+        memory_pct: None,
+        node: None,
+        restarts: 0,
+        images: Vec::new(),
+        labels: Default::default(),
+        annotations: Default::default(),
+        ip: None,
+        node_ip: None,
+        controlled_by: None,
+        qos_class: None,
+        containers: Vec::new(),
+    }
+}
+
+fn sample_watch_policy(name: &str, kind: &str) -> orbit_core::kubernetes::models::PolicyInfo {
+    orbit_core::kubernetes::models::PolicyInfo {
+        uid: format!("uid-{name}"),
+        name: name.to_string(),
+        r#type: kind.to_string(),
+        scope: "Namespaced".to_string(),
+        namespace: "default".to_string(),
+        status: "Active".to_string(),
+        mode: "Enforce".to_string(),
+        violations: 0,
+        last_updated: "2026-01-01T00:00:00Z".to_string(),
+        description: String::new(),
+        rules: String::new(),
+        kind: kind.to_string(),
+    }
+}
+
+#[tokio::test]
+async fn test_forward_watch_payloads_coalesces_burst_deltas_per_window() {
+    use orbit_core::kubernetes::watchers::{WatchAction, WatchItem, WatchUpdate};
+
+    let (watch_tx, watch_rx) = mpsc::channel(WATCH_CHANNEL_CAPACITY);
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+
+    let fwd = tokio::spawn(forward_watch_payloads(
+        "ctx-a".to_string(),
+        3,
+        watch_rx,
+        event_tx,
+        cancel_rx,
+        Duration::from_millis(80),
+    ));
+
+    for i in 0..10 {
+        let pod = if i % 2 == 0 {
+            sample_watch_pod("pod-a", "default", &format!("Phase-{i}"))
+        } else {
+            sample_watch_pod("pod-b", "default", &format!("Phase-{i}"))
+        };
+        let key = format!("default/{}", pod.name);
+        watch_tx
+            .send(ResourceWatchPayload::Pods(WatchUpdate::Delta(vec![
+                WatchItem {
+                    key,
+                    action: WatchAction::Applied,
+                    item: pod,
+                },
+            ])))
+            .await
+            .expect("send delta");
+    }
+
+    let ev = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out waiting for coalesced pods batch")
+        .expect("expected ResourceWatchUpdated");
+
+    match ev {
+        ClusterBridgeEvent::ResourceWatchUpdated {
+            cluster_id,
+            generation,
+            payload: ResourceWatchPayload::Pods(WatchUpdate::Delta(items)),
+        } => {
+            assert_eq!(cluster_id, "ctx-a");
+            assert_eq!(generation, 3);
+            assert_eq!(items.len(), 2);
+            assert_eq!(items[0].key, "default/pod-a");
+            assert_eq!(items[0].item.status, "Phase-8");
+            assert_eq!(items[1].key, "default/pod-b");
+            assert_eq!(items[1].item.status, "Phase-9");
+        }
+        other => panic!("expected coalesced Pods Delta, got {other:?}"),
+    }
+
+    assert!(
+        tokio::time::timeout(Duration::from_millis(120), event_rx.recv())
+            .await
+            .is_err(),
+        "expected exactly one emitted event for the burst window"
+    );
+
+    drop(watch_tx);
+    let _ = fwd.await;
+}
+
+#[tokio::test]
+async fn test_forward_watch_payloads_reset_supersedes_pending_and_applies_later_delta() {
+    use orbit_core::kubernetes::watchers::{WatchAction, WatchItem, WatchUpdate};
+
+    let (watch_tx, watch_rx) = mpsc::channel(WATCH_CHANNEL_CAPACITY);
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+
+    let fwd = tokio::spawn(forward_watch_payloads(
+        "ctx-a".to_string(),
+        1,
+        watch_rx,
+        event_tx,
+        cancel_rx,
+        Duration::from_millis(80),
+    ));
+
+    // Pending delta before Reset must be superseded.
+    watch_tx
+        .send(ResourceWatchPayload::Pods(WatchUpdate::Delta(vec![
+            WatchItem {
+                key: "default/stale".to_string(),
+                action: WatchAction::Applied,
+                item: sample_watch_pod("stale", "default", "Pending"),
+            },
+        ])))
+        .await
+        .expect("send stale delta");
+
+    // Reset replaces snapshot.
+    watch_tx
+        .send(ResourceWatchPayload::Pods(WatchUpdate::Reset(vec![
+            (
+                "default/keep".to_string(),
+                sample_watch_pod("keep", "default", "Pending"),
+            ),
+            (
+                "default/drop-me".to_string(),
+                sample_watch_pod("drop-me", "default", "Running"),
+            ),
+        ])))
+        .await
+        .expect("send reset");
+
+    // Subsequent delta updates keep, adds new-pod, and deletes drop-me.
+    watch_tx
+        .send(ResourceWatchPayload::Pods(WatchUpdate::Delta(vec![
+            WatchItem {
+                key: "default/keep".to_string(),
+                action: WatchAction::Applied,
+                item: sample_watch_pod("keep", "default", "Running"),
+            },
+            WatchItem {
+                key: "default/drop-me".to_string(),
+                action: WatchAction::Deleted,
+                item: sample_watch_pod("drop-me", "default", "Terminating"),
+            },
+            WatchItem {
+                key: "default/new-pod".to_string(),
+                action: WatchAction::Applied,
+                item: sample_watch_pod("new-pod", "default", "Running"),
+            },
+        ])))
+        .await
+        .expect("send post-reset delta");
+
+    let ev = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out waiting for coalesced reset")
+        .expect("expected ResourceWatchUpdated");
+
+    match ev {
+        ClusterBridgeEvent::ResourceWatchUpdated {
+            payload: ResourceWatchPayload::Pods(WatchUpdate::Reset(snapshot)),
+            ..
+        } => {
+            let summary: Vec<(&str, &str)> = snapshot
+                .iter()
+                .map(|(k, p)| (k.as_str(), p.status.as_str()))
+                .collect();
+            assert_eq!(
+                summary,
+                vec![("default/keep", "Running"), ("default/new-pod", "Running")]
+            );
+        }
+        other => panic!("expected coalesced Pods Reset, got {other:?}"),
+    }
+
+    drop(watch_tx);
+    let _ = fwd.await;
+}
+
+#[tokio::test]
+async fn test_forward_watch_payloads_keeps_prefixed_slots_separate() {
+    use orbit_core::kubernetes::watchers::{WatchAction, WatchItem, WatchUpdate};
+
+    let (watch_tx, watch_rx) = mpsc::channel(WATCH_CHANNEL_CAPACITY);
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+
+    let fwd = tokio::spawn(forward_watch_payloads(
+        "ctx-a".to_string(),
+        2,
+        watch_rx,
+        event_tx,
+        cancel_rx,
+        Duration::from_millis(80),
+    ));
+
+    watch_tx
+        .send(ResourceWatchPayload::SecurityOverview {
+            prefix: "NetworkPolicy",
+            update: WatchUpdate::Delta(vec![WatchItem {
+                key: "NetworkPolicy:default/np-1".to_string(),
+                action: WatchAction::Applied,
+                item: sample_watch_policy("np-1", "NetworkPolicy"),
+            }]),
+        })
+        .await
+        .expect("send netpol");
+
+    watch_tx
+        .send(ResourceWatchPayload::SecurityOverview {
+            prefix: "ResourceQuota",
+            update: WatchUpdate::Delta(vec![WatchItem {
+                key: "ResourceQuota:default/rq-1".to_string(),
+                action: WatchAction::Applied,
+                item: sample_watch_policy("rq-1", "ResourceQuota"),
+            }]),
+        })
+        .await
+        .expect("send quota");
+
+    let ev1 = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out ev1")
+        .expect("expected ev1");
+    let ev2 = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out ev2")
+        .expect("expected ev2");
+
+    assert!(matches!(
+        ev1,
+        ClusterBridgeEvent::ResourceWatchUpdated {
+            payload: ResourceWatchPayload::SecurityOverview { prefix: "NetworkPolicy", .. },
+            ..
+        }
+    ));
+    assert!(matches!(
+        ev2,
+        ClusterBridgeEvent::ResourceWatchUpdated {
+            payload: ResourceWatchPayload::SecurityOverview { prefix: "ResourceQuota", .. },
+            ..
+        }
+    ));
+
+    drop(watch_tx);
+    let _ = fwd.await;
+}
+
+#[tokio::test]
+async fn test_forward_watch_payloads_flushes_pending_on_channel_close_and_drops_on_cancel() {
+    use orbit_core::kubernetes::watchers::{WatchAction, WatchItem, WatchUpdate};
+
+    // Case 1: channel close flushes pending payload immediately.
+    let (watch_tx, watch_rx) = mpsc::channel(WATCH_CHANNEL_CAPACITY);
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+
+    let fwd = tokio::spawn(forward_watch_payloads(
+        "ctx-a".to_string(),
+        4,
+        watch_rx,
+        event_tx,
+        cancel_rx,
+        Duration::from_secs(10),
+    ));
+
+    watch_tx
+        .send(ResourceWatchPayload::Pods(WatchUpdate::Delta(vec![
+            WatchItem {
+                key: "default/final".to_string(),
+                action: WatchAction::Applied,
+                item: sample_watch_pod("final", "default", "Succeeded"),
+            },
+        ])))
+        .await
+        .expect("send final");
+    drop(watch_tx);
+
+    let ev = tokio::time::timeout(Duration::from_millis(200), event_rx.recv())
+        .await
+        .expect("should flush pending payload on channel close")
+        .expect("expected payload");
+    assert!(matches!(
+        ev,
+        ClusterBridgeEvent::ResourceWatchUpdated {
+            payload: ResourceWatchPayload::Pods(WatchUpdate::Delta(ref items)),
+            ..
+        } if items.len() == 1 && items[0].key == "default/final"
+    ));
+    let _ = fwd.await;
+
+    // Case 2: cancel drops pending payload without emitting.
+    let (watch_tx, watch_rx) = mpsc::channel(WATCH_CHANNEL_CAPACITY);
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+
+    let fwd = tokio::spawn(forward_watch_payloads(
+        "ctx-a".to_string(),
+        5,
+        watch_rx,
+        event_tx,
+        cancel_rx,
+        Duration::from_secs(10),
+    ));
+
+    watch_tx
+        .send(ResourceWatchPayload::Pods(WatchUpdate::Delta(vec![
+            WatchItem {
+                key: "default/stale".to_string(),
+                action: WatchAction::Applied,
+                item: sample_watch_pod("stale", "default", "Pending"),
+            },
+        ])))
+        .await
+        .expect("send stale");
+    tokio::task::yield_now().await;
+    let _ = cancel_tx.send(true);
+    let _ = fwd.await;
+
+    assert!(
+        event_rx.try_recv().is_err(),
+        "cancelled session must drop pending payloads without emitting"
+    );
+}
+
+#[tokio::test]
+async fn test_forward_watch_payloads_coalesces_pod_metrics_latest_wins() {
+    use orbit_core::kubernetes::models::PodMetricItem;
+
+    let (watch_tx, watch_rx) = mpsc::channel(WATCH_CHANNEL_CAPACITY);
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+
+    let fwd = tokio::spawn(forward_watch_payloads(
+        "ctx-a".to_string(),
+        6,
+        watch_rx,
+        event_tx,
+        cancel_rx,
+        Duration::from_millis(80),
+    ));
+
+    watch_tx
+        .send(ResourceWatchPayload::PodMetrics(vec![PodMetricItem {
+            name: "pod-a".to_string(),
+            namespace: "default".to_string(),
+            cpu: "10m".to_string(),
+            memory: "32Mi".to_string(),
+            cpu_cores: Some(0.01),
+            memory_bytes: Some(32.0 * 1024.0 * 1024.0),
+        }]))
+        .await
+        .expect("send metrics 1");
+
+    watch_tx
+        .send(ResourceWatchPayload::PodMetrics(vec![PodMetricItem {
+            name: "pod-a".to_string(),
+            namespace: "default".to_string(),
+            cpu: "250m".to_string(),
+            memory: "128Mi".to_string(),
+            cpu_cores: Some(0.25),
+            memory_bytes: Some(128.0 * 1024.0 * 1024.0),
+        }]))
+        .await
+        .expect("send metrics 2");
+
+    let ev = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out waiting for coalesced metrics")
+        .expect("expected ResourceWatchUpdated");
+
+    match ev {
+        ClusterBridgeEvent::ResourceWatchUpdated {
+            payload: ResourceWatchPayload::PodMetrics(items),
+            ..
+        } => {
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].cpu, "250m");
+            assert_eq!(items[0].memory, "128Mi");
+        }
+        other => panic!("expected coalesced PodMetrics, got {other:?}"),
+    }
+
+    assert!(
+        tokio::time::timeout(Duration::from_millis(120), event_rx.recv())
+            .await
+            .is_err(),
+        "expected only latest PodMetrics batch to be emitted"
+    );
+
+    drop(watch_tx);
+    let _ = fwd.await;
+}
+
+#[tokio::test]
+async fn test_forward_watch_payloads_flushes_under_sustained_stream() {
+    use orbit_core::kubernetes::watchers::{WatchAction, WatchItem, WatchUpdate};
+
+    let (watch_tx, watch_rx) = mpsc::channel(WATCH_CHANNEL_CAPACITY);
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+
+    let fwd = tokio::spawn(forward_watch_payloads(
+        "ctx-sustained".to_string(),
+        7,
+        watch_rx,
+        event_tx,
+        cancel_rx,
+        Duration::from_millis(40),
+    ));
+
+    let producer_cancel = cancel_tx.subscribe();
+    let producer = tokio::spawn(async move {
+        let mut seq = 0u64;
+        loop {
+            if *producer_cancel.borrow() {
+                break;
+            }
+            let payload = ResourceWatchPayload::Pods(WatchUpdate::Delta(vec![WatchItem {
+                key: "default/hot-pod".to_string(),
+                action: WatchAction::Applied,
+                item: sample_watch_pod("hot-pod", "default", &format!("Phase-{seq}")),
+            }]));
+            if watch_tx.send(payload).await.is_err() {
+                break;
+            }
+            seq += 1;
+            tokio::task::yield_now().await;
+        }
+    });
+
+    let ev = tokio::time::timeout(Duration::from_millis(300), event_rx.recv())
+        .await
+        .expect("flush tick must not starve under sustained watch traffic")
+        .expect("expected coalesced event");
+    assert!(matches!(
+        ev,
+        ClusterBridgeEvent::ResourceWatchUpdated {
+            cluster_id,
+            generation: 7,
+            payload: ResourceWatchPayload::Pods(WatchUpdate::Delta(_)),
+        } if cluster_id == "ctx-sustained"
+    ));
+
+    let _ = cancel_tx.send(true);
+    let _ = producer.await;
+    let _ = fwd.await;
 }

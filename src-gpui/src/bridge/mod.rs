@@ -19,6 +19,7 @@ pub use tasks::*;
 pub use watchers::*;
 
 pub const WATCH_CHANNEL_CAPACITY: usize = 64;
+pub const WATCH_BRIDGE_COALESCE_INTERVAL: Duration = Duration::from_millis(150);
 const WATCHER_GIVE_UP_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 pub const LOG_BRIDGE_FLUSH_INTERVAL: Duration = Duration::from_millis(16);
 pub const LOG_BRIDGE_MAX_BATCH_LINES: usize = 1_000;
