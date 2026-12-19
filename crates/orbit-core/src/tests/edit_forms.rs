@@ -758,3 +758,65 @@ fn test_job_cronjob_pod_extract_apply_and_validation_errors() {
     }
     assert!(validate_edit_form(&env_pod2).is_some());
 }
+
+#[test]
+fn test_pod_spec_preserves_extended_resources_and_matches_containers_by_name() {
+    let deployment = json!({
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": { "name": "gpu-app", "namespace": "default" },
+        "spec": {
+            "replicas": 1,
+            "selector": { "matchLabels": { "app": "gpu-app" } },
+            "template": {
+                "metadata": { "labels": { "app": "gpu-app" } },
+                "spec": {
+                    "containers": [
+                        {
+                            "name": "app",
+                            "image": "nginx:1.25",
+                            "volumeMounts": [{ "name": "data", "mountPath": "/data" }]
+                        },
+                        {
+                            "name": "sidecar",
+                            "image": "busybox:1.36",
+                            "volumeMounts": [{ "name": "logs", "mountPath": "/logs" }],
+                            "resources": {
+                                "requests": { "cpu": "100m", "ephemeral-storage": "512Mi" },
+                                "limits": { "cpu": "1", "nvidia.com/gpu": "1", "ephemeral-storage": "2Gi" }
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    });
+
+    let mut form = extract_edit_form("Deployment", &deployment);
+    if let EditFormModel::Deployment(ref mut dep) = form {
+        dep.pod_spec.containers.remove(0);
+        dep.pod_spec.containers[0].resources.cpu_request.clear();
+        dep.pod_spec.containers[0].resources.cpu_limit.clear();
+    } else {
+        panic!("expected Deployment form");
+    }
+
+    let updated = apply_edit_form(&deployment, &form);
+    let containers = updated["spec"]["template"]["spec"]["containers"]
+        .as_array()
+        .expect("containers array");
+    assert_eq!(containers.len(), 1);
+    assert_eq!(containers[0]["name"], "sidecar");
+    assert_eq!(containers[0]["volumeMounts"][0]["mountPath"], "/logs");
+    assert_eq!(
+        containers[0]["resources"]["requests"]["ephemeral-storage"],
+        "512Mi"
+    );
+    assert!(containers[0]["resources"]["requests"].get("cpu").is_none());
+    assert_eq!(containers[0]["resources"]["limits"]["nvidia.com/gpu"], "1");
+    assert_eq!(
+        containers[0]["resources"]["limits"]["ephemeral-storage"],
+        "2Gi"
+    );
+    assert!(containers[0]["resources"]["limits"].get("cpu").is_none());
+}

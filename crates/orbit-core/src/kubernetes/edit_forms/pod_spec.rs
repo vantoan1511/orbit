@@ -347,19 +347,28 @@ pub(super) fn apply_container_resources(
     c_map: &mut Map<String, Value>,
     res: &ContainerResourcesValues,
 ) {
-    let mut requests = Map::new();
-    set_or_remove_trimmed_str(&mut requests, "cpu", &res.cpu_request);
-    set_or_remove_trimmed_str(&mut requests, "memory", &res.memory_request);
-
-    let mut limits = Map::new();
-    set_or_remove_trimmed_str(&mut limits, "cpu", &res.cpu_limit);
-    set_or_remove_trimmed_str(&mut limits, "memory", &res.memory_limit);
-
     let mut resources = c_map
         .get("resources")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+
+    let mut requests = resources
+        .get("requests")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    set_or_remove_trimmed_str(&mut requests, "cpu", &res.cpu_request);
+    set_or_remove_trimmed_str(&mut requests, "memory", &res.memory_request);
+
+    let mut limits = resources
+        .get("limits")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    set_or_remove_trimmed_str(&mut limits, "cpu", &res.cpu_limit);
+    set_or_remove_trimmed_str(&mut limits, "memory", &res.memory_limit);
+
     set_or_remove_map_field(&mut resources, "requests", requests);
     set_or_remove_map_field(&mut resources, "limits", limits);
 
@@ -446,12 +455,43 @@ pub fn apply_pod_spec_form(pod_spec: &mut Map<String, Value>, form: &PodSpecForm
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let mut consumed = vec![false; existing_containers.len()];
+    let mut matched_indices: Vec<Option<usize>> = vec![None; form.containers.len()];
+    let mut claimed_names = std::collections::HashSet::new();
+
+    for (form_idx, c) in form.containers.iter().enumerate() {
+        let name = c.name.trim();
+        if !name.is_empty() {
+            claimed_names.insert(name);
+            if let Some(ex_idx) = existing_containers.iter().enumerate().find_map(|(i, v)| {
+                (!consumed[i] && v.get("name").and_then(Value::as_str).map(str::trim) == Some(name))
+                    .then_some(i)
+            }) {
+                consumed[ex_idx] = true;
+                matched_indices[form_idx] = Some(ex_idx);
+            }
+        }
+    }
+
     let updated_containers: Vec<Value> = form
         .containers
         .iter()
         .enumerate()
         .map(|(idx, c)| {
-            let existing = existing_containers.get(idx).and_then(Value::as_object);
+            let existing_idx = matched_indices[idx].or_else(|| {
+                let candidate = existing_containers.get(idx)?;
+                let candidate_name = candidate
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or_default();
+                (!consumed[idx] && !claimed_names.contains(candidate_name)).then(|| {
+                    consumed[idx] = true;
+                    idx
+                })
+            });
+            let existing =
+                existing_idx.and_then(|i| existing_containers.get(i).and_then(Value::as_object));
             apply_container_form(existing, c)
         })
         .collect();

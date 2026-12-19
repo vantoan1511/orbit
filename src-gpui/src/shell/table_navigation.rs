@@ -577,7 +577,7 @@ impl OrbitShell {
                 })
                 .map(|ev| ResourceDrawerTarget::Event {
                     uid: ev.uid.clone(),
-                    name: ev.object_name.clone(),
+                    name: ev.name.clone(),
                     reason: ev.reason.clone(),
                     namespace: ev.namespace.clone(),
                 })

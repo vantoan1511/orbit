@@ -136,11 +136,42 @@ impl OrbitShell {
         }
     }
 
+    pub(crate) fn close_pod_terminals_for_cluster(
+        &mut self,
+        cluster_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let closed_ids = self.terminal.update(cx, |store, cx| {
+            let ids = store.state.close_pod_sessions_for_cluster(cluster_id);
+            store.emit_visibility_or_count_changed(cx);
+            ids
+        });
+        for session_id in closed_ids {
+            self.dispatch_command(ClusterBridgeCommand::CloseTerminal { session_id });
+        }
+    }
+
     pub(crate) fn send_terminal_input(&self, data: Vec<u8>, cx: &App) {
         if data.is_empty() {
             return;
         }
-        if let Some(session_id) = self.terminal.read(cx).state.active_session_id.clone() {
+        let target = {
+            let state = &self.terminal.read(cx).state;
+            let session_id = state.active_session_id.clone();
+            let pod_cluster_id = state.active_session().and_then(|s| match &s.kind {
+                crate::state::TerminalSessionKind::PodExec { cluster_id, .. } => {
+                    Some(cluster_id.clone())
+                }
+                crate::state::TerminalSessionKind::Local { .. } => None,
+            });
+            session_id.map(|id| (id, pod_cluster_id))
+        };
+        if let Some((session_id, pod_cluster_id)) = target {
+            if let Some(cluster_id) = pod_cluster_id
+                && self.is_cluster_write_locked(&cluster_id)
+            {
+                return;
+            }
             self.dispatch_command(ClusterBridgeCommand::SendTerminalInput { session_id, data });
         }
     }

@@ -1040,9 +1040,10 @@ pub fn apply_input_value_to_form(form: &mut EditFormModel, field_id: &str, value
     }
 
     if let Some(rest) = field_id.strip_prefix("list:") {
-        let mut parts = rest.split(':');
-        let Some(group) = parts.next() else { return };
-        let Some(idx) = parts.next().and_then(|s| s.parse::<usize>().ok()) else {
+        let Some((group, idx_str)) = rest.rsplit_once(':') else {
+            return;
+        };
+        let Ok(idx) = idx_str.parse::<usize>() else {
             return;
         };
         if let Some(items) = list_vec_mut(form, group)

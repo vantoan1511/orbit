@@ -50,10 +50,10 @@ pub fn map_service(s: &Service) -> models::ServiceInfo {
 
     let mut external_ip = "-".to_string();
     if let Some(sp) = spec {
-        if let Some(ext_ips) = &sp.external_ips {
-            if !ext_ips.is_empty() {
-                external_ip = ext_ips.join(", ");
-            }
+        if let Some(ext_ips) = &sp.external_ips
+            && !ext_ips.is_empty()
+        {
+            external_ip = ext_ips.join(", ");
         } else if service_type == "ExternalName" {
             if let Some(ext_name) = &sp.external_name {
                 external_ip = ext_name.clone();

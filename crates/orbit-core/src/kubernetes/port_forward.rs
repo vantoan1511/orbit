@@ -174,6 +174,7 @@ pub async fn start_port_forward_tunnel(
     manager: Arc<RwLock<KubeManager>>,
     request: PortForwardRequest,
     event_tx: mpsc::UnboundedSender<PortForwardLifecycleEvent>,
+    expected_cluster_id: Option<String>,
 ) {
     if request.name.trim().is_empty() {
         let _ = event_tx.send(PortForwardLifecycleEvent::Error {
@@ -209,6 +210,16 @@ pub async fn start_port_forward_tunnel(
             r_manager.active_context.clone(),
         )
     };
+    if let Some(ref expected) = expected_cluster_id
+        && active_context.as_deref() != Some(expected.as_str())
+    {
+        tracing::info!(
+            expected_cluster = %expected,
+            active_cluster = ?active_context,
+            "Skipping port forward start because active cluster changed"
+        );
+        return;
+    }
 
     let previous_task = {
         let mut w_manager = manager.write().await;
@@ -300,6 +311,13 @@ pub async fn start_port_forward_tunnel(
     let manager_clone = manager.clone();
 
     let mut w_manager = manager.write().await;
+    if let Some(ref expected) = expected_cluster_id
+        && w_manager.active_context.as_deref() != Some(expected.as_str())
+    {
+        drop(w_manager);
+        let _ = child.kill().await;
+        return;
+    }
     let join_handle = tokio::spawn(async move {
         let mut has_started = false;
 
@@ -575,7 +593,11 @@ pub async fn stop_port_forward_tunnel(
     }
     let task = {
         let mut w_manager = manager.write().await;
-        w_manager.port_forward_cancel.remove(id)
+        if cluster_id.is_none() || w_manager.active_context.as_deref() == cluster_id {
+            w_manager.port_forward_cancel.remove(id)
+        } else {
+            None
+        }
     };
     if let Some((cancel, join_handle)) = task {
         let _ = cancel.send(());
@@ -586,7 +608,10 @@ pub async fn stop_port_forward_tunnel(
 pub async fn stop_cluster_port_forwards(manager: &Arc<RwLock<KubeManager>>, cluster_id: &str) {
     tracing::info!(cluster_id = %cluster_id, "Stopping all port forwards for cluster");
     remove_persisted_port_forwards_for_cluster(cluster_id);
-    stop_all_active_port_forwards(manager).await;
+    let is_active = manager.read().await.active_context.as_deref() == Some(cluster_id);
+    if is_active {
+        stop_all_active_port_forwards(manager).await;
+    }
 }
 
 pub async fn stop_all_active_port_forwards(manager: &Arc<RwLock<KubeManager>>) {
@@ -640,6 +665,15 @@ pub async fn restore_cluster_port_forwards(
     local_ports.dedup();
     kill_orphaned_port_forward_processes(&local_ports).await;
 
+    let still_active = manager.read().await.active_context.as_deref() == Some(cluster_id.as_str());
+    if !still_active {
+        tracing::info!(
+            cluster_id = %cluster_id,
+            "Skipping port forward restore because active cluster changed"
+        );
+        return;
+    }
+
     for forward in pending_forwards {
         let request = PortForwardRequest {
             namespace: forward.namespace,
@@ -650,8 +684,15 @@ pub async fn restore_cluster_port_forwards(
         };
         let manager_clone = manager.clone();
         let event_tx_clone = event_tx.clone();
+        let expected_cluster = cluster_id.clone();
         tokio::spawn(async move {
-            start_port_forward_tunnel(manager_clone, request, event_tx_clone).await;
+            start_port_forward_tunnel(
+                manager_clone,
+                request,
+                event_tx_clone,
+                Some(expected_cluster),
+            )
+            .await;
         });
     }
 }
@@ -933,5 +974,32 @@ mod tests {
         );
         stop_all_active_port_forwards(&manager).await;
         drop(listener);
+    }
+
+    #[tokio::test]
+    async fn test_stop_cluster_port_forwards_does_not_cancel_other_active_cluster() {
+        let _guard = TestConfigDirGuard::new("port_forward_stop_cluster_isolation");
+        let mut mgr = KubeManager::new_empty(OrbitConfig::default());
+        mgr.active_context = Some("cluster-b".to_string());
+        let (tx, mut rx) = tokio::sync::oneshot::channel::<()>();
+        let handle = tokio::spawn(async move {
+            let _ = (&mut rx).await;
+        });
+        mgr.port_forward_cancel
+            .insert("pf-b".to_string(), (tx, handle));
+        let manager = Arc::new(RwLock::new(mgr));
+
+        stop_cluster_port_forwards(&manager, "cluster-a").await;
+        assert!(
+            manager.read().await.port_forward_cancel.contains_key("pf-b"),
+            "stopping cluster-a must not cancel cluster-b's active forward"
+        );
+        stop_port_forward_tunnel(&manager, Some("cluster-a"), "pf-b").await;
+        assert!(
+            manager.read().await.port_forward_cancel.contains_key("pf-b"),
+            "stopping cluster-a forward id must not cancel cluster-b's active forward"
+        );
+
+        stop_all_active_port_forwards(&manager).await;
     }
 }

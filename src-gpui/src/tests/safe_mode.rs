@@ -475,3 +475,94 @@ fn test_safe_mode_chrome_presentation_labels() {
         "Unlocked · 04:32"
     );
 }
+
+#[gpui::test]
+fn test_safe_mode_lock_closes_pod_exec_and_blocks_terminal_input(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, WindowAppearance};
+    use orbit_core::config::OrbitConfig;
+    use orbit_core::kubernetes::models::ClusterInfo;
+
+    use crate::theme::{AccentColor, OrbitTheme, SemanticColorsPreference, ThemeMode, UiStyle};
+
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::Flat,
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
+        })
+    });
+    let Ok((_window, shell_entity)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        shell_entity.update(cx, |shell, cx| {
+            shell.state.clusters = vec![ClusterInfo {
+                id: "prod".to_string(),
+                name: "prod".to_string(),
+                status: "healthy".to_string(),
+                alias: None,
+                tags: Vec::new(),
+                color: None,
+                description: None,
+                server_url: Some("https://127.0.0.1:6443".to_string()),
+                safe_mode: true,
+            }];
+            shell.state.active_cluster_id = Some("prod".to_string());
+            shell.safe_mode.unlock("prod".to_string(), SafeModeUnlockPreset::M5, Instant::now());
+            let pod_sess_1 = shell.terminal.update(cx, |store, _cx| {
+                store.state.create_pod_session(
+                    "prod".to_string(),
+                    "default".to_string(),
+                    "api-0".to_string(),
+                    Some("app".to_string()),
+                    80,
+                    24,
+                )
+            });
+
+            // Re-locking must close open PodExec sessions and emit CloseTerminal
+            shell.lock_safe_mode_now(cx);
+            assert!(matches!(
+                command_rx.try_recv(),
+                Ok(ClusterBridgeCommand::CloseTerminal { session_id }) if session_id == pod_sess_1
+            ));
+            assert!(shell.terminal.read(cx).state.sessions.is_empty());
+
+            // A PodExec session that exists while locked must reject SendTerminalInput
+            shell.terminal.update(cx, |store, _cx| {
+                store.state.create_pod_session(
+                    "prod".to_string(),
+                    "default".to_string(),
+                    "api-0".to_string(),
+                    Some("app".to_string()),
+                    80,
+                    24,
+                );
+            });
+            shell.send_terminal_input(b"id\n".to_vec(), cx);
+            assert!(command_rx.try_recv().is_err());
+
+            // Local shell input remains allowed while cluster is locked
+            let local_1 = shell.terminal.update(cx, |store, _cx| {
+                store.state.create_local_session(Some("bash".to_string()), 80, 24)
+            });
+            shell.send_terminal_input(b"ls\n".to_vec(), cx);
+            assert!(matches!(
+                command_rx.try_recv(),
+                Ok(ClusterBridgeCommand::SendTerminalInput { session_id, .. }) if session_id == local_1
+            ));
+        });
+    });
+}

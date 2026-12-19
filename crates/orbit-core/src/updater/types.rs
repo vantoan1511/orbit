@@ -123,6 +123,7 @@ impl std::error::Error for InstallerLaunchError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdaterError {
     UntrustedUrl(String),
+    InvalidVersion(String),
     BridgeRequired {
         current_version: String,
         target_version: String,
@@ -151,6 +152,7 @@ impl fmt::Display for UpdaterError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UntrustedUrl(url) => write!(f, "Untrusted update download URL rejected: {url}"),
+            Self::InvalidVersion(detail) => write!(f, "Invalid update version: {detail}"),
             Self::BridgeRequired {
                 current_version,
                 target_version,
@@ -217,14 +219,66 @@ pub struct GithubReleaseItem {
     pub assets: Vec<GithubReleaseAsset>,
 }
 
+fn parse_trusted_release_url(raw: &str) -> Option<(String, String)> {
+    if raw.contains('\\') {
+        return None;
+    }
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("%2e") || lower.contains("%2f") || lower.contains("%5c") {
+        return None;
+    }
+    let raw_path = raw.strip_prefix("https://github.com/")?;
+    if raw_path
+        .split('/')
+        .any(|segment| segment == "." || segment == "..")
+    {
+        return None;
+    }
+
+    let url = reqwest::Url::parse(raw).ok()?;
+    if url.scheme() != "https"
+        || url.host_str() != Some("github.com")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+
+    let segments: Vec<&str> = url.path_segments()?.collect();
+    let [owner, repo, releases, download, tag, asset] = segments.as_slice() else {
+        return None;
+    };
+    if *owner != "vantoan1511"
+        || *repo != "orbit"
+        || *releases != "releases"
+        || *download != "download"
+        || tag.is_empty()
+        || asset.is_empty()
+        || *tag == "."
+        || *tag == ".."
+        || *asset == "."
+        || *asset == ".."
+    {
+        return None;
+    }
+
+    Some(((*tag).to_string(), (*asset).to_string()))
+}
+
 /// Enforces trusted download origin for updater artifacts.
 /// Only permits official GitHub release asset URLs for Orbit.
 pub fn is_trusted_update_url(url: &str) -> bool {
-    url.starts_with(TRUSTED_DOWNLOAD_PREFIX)
+    parse_trusted_release_url(url).is_some()
 }
 
 /// Extracts the release tag segment from a trusted Orbit GitHub release download URL.
 pub fn extract_release_tag_from_url(url: &str) -> Option<&str> {
+    if !is_trusted_update_url(url) {
+        return None;
+    }
     url.strip_prefix(TRUSTED_DOWNLOAD_PREFIX)?
         .split('/')
         .next()
@@ -236,16 +290,19 @@ pub fn validate_update_target(
     current_version: &str,
     target_version: &str,
 ) -> Result<(), UpdaterError> {
-    if let Some(UpdateBridgeDecision::RequireBridge { bridge_tag }) =
-        evaluate_bridge_policy(current_version, target_version)
-    {
-        return Err(UpdaterError::BridgeRequired {
-            current_version: current_version.to_string(),
-            target_version: target_version.to_string(),
-            bridge_tag,
-        });
+    match evaluate_bridge_policy(current_version, target_version) {
+        Some(UpdateBridgeDecision::RequireBridge { bridge_tag }) => {
+            Err(UpdaterError::BridgeRequired {
+                current_version: current_version.to_string(),
+                target_version: target_version.to_string(),
+                bridge_tag,
+            })
+        }
+        Some(UpdateBridgeDecision::AllowDirect) => Ok(()),
+        None => Err(UpdaterError::InvalidVersion(format!(
+            "cannot compare current '{current_version}' with target '{target_version}'"
+        ))),
     }
-    Ok(())
 }
 
 /// Validates trusted download origin and mandatory bridge policy for both target version and URL tag.

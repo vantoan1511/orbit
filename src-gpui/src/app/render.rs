@@ -276,6 +276,7 @@ impl Render for OrbitShell {
                     },
                 );
                 if tab_handled {
+                    this.pending_dock_focus_tab = this.tabs.active_tab();
                     if this.sidebar.active_view != prev_view {
                         this.drawer.reset_for_context_change();
                     }

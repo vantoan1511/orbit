@@ -622,10 +622,14 @@ fn map_legacy_tab_to_view_id(
 
     let norm_route = route.trim().to_ascii_lowercase();
     let norm_path = path.trim().to_ascii_lowercase();
-    let norm_path = norm_path.trim_end_matches('/');
+    let norm_path = if norm_path.len() > 1 {
+        norm_path.trim_end_matches('/')
+    } else {
+        norm_path.as_str()
+    };
 
     match (norm_route.as_str(), norm_path) {
-        ("dashboard", _) | (_, "") => Some("core-overview"),
+        ("dashboard", _) | ("", "/") => Some("core-overview"),
         ("nodes", _) | (_, "/nodes") => Some("core-nodes"),
         ("namespaces", _) | (_, "/namespaces") => Some("core-namespaces"),
         ("events", _) | (_, "/events") => Some("core-events"),

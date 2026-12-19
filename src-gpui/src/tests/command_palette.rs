@@ -926,3 +926,24 @@ fn test_begin_search_everywhere_loads_dispatches_unloaded_collections_and_is_ide
     let second_cmds = resources.begin_search_everywhere_loads("prod-ctx");
     assert!(second_cmds.is_empty());
 }
+
+#[test]
+fn test_command_palette_up_and_down_clamp_out_of_bounds_selection() {
+    let mut state = CommandPaletteState {
+        is_open: true,
+        selected_index: 5,
+        ..Default::default()
+    };
+    assert_eq!(
+        state.handle_key_input("up", None, 2),
+        CommandPaletteKeyResult::Handled
+    );
+    assert_eq!(state.selected_index, 0);
+
+    state.selected_index = 5;
+    assert_eq!(
+        state.handle_key_input("down", None, 2),
+        CommandPaletteKeyResult::Handled
+    );
+    assert_eq!(state.selected_index, 0);
+}

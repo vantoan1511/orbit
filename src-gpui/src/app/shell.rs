@@ -293,6 +293,10 @@ impl OrbitShell {
                             if matches!(
                                 event,
                                 ClusterBridgeEvent::ClusterConnected { .. }
+                                    | ClusterBridgeEvent::ClusterAdded {
+                                        switch_outcome: Some(_),
+                                        ..
+                                    }
                                     | ClusterBridgeEvent::ClusterDisconnected { .. }
                                     | ClusterBridgeEvent::ClusterUnreachable { .. }
                             ) {
@@ -304,10 +308,7 @@ impl OrbitShell {
                                     shell.dispatch_command(cmd);
                                 }
                                 clear_all_edit_tabs_in_state(&mut shell.tabs, &mut shell.edit_tabs);
-                                shell.terminal.update(cx, |store, cx| {
-                                    store.state.close_pod_sessions_for_cluster(None);
-                                    store.emit_visibility_or_count_changed(cx);
-                                });
+                                shell.close_pod_terminals_for_cluster(None, cx);
                                 shell.pending_edit_close = None;
                                 shell.pending_stop_all_port_forwards = None;
                             }
@@ -343,7 +344,14 @@ impl OrbitShell {
                                 }
                             }
                             let is_cluster_connected =
-                                matches!(event, ClusterBridgeEvent::ClusterConnected { .. });
+                                matches!(&event, ClusterBridgeEvent::ClusterConnected { .. })
+                                    || matches!(
+                                        &event,
+                                        ClusterBridgeEvent::ClusterAdded {
+                                            switch_outcome: Some(outcome),
+                                            ..
+                                        } if outcome.healthy
+                                    );
                             let is_cluster_disconnected =
                                 matches!(event, ClusterBridgeEvent::ClusterDisconnected { .. });
                             for cmd in apply_cluster_event_with_tabs(
@@ -1089,6 +1097,10 @@ impl OrbitShell {
                     SettingsSaveTarget::KeyboardShortcuts => {
                         if let Some(prev) = self.optimistic_settings.rollback_keyboard_shortcuts() {
                             self.settings.keyboard_shortcuts = prev;
+                            crate::state::apply_orbit_keybindings(
+                                &self.settings.keyboard_shortcuts,
+                                cx,
+                            );
                         }
                     }
                     SettingsSaveTarget::ClusterCustomization

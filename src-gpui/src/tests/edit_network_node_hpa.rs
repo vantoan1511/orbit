@@ -259,3 +259,37 @@ fn test_hpa_input_specs_and_apply_input_value_round_trip() {
         other => panic!("expected HorizontalPodAutoscaler, got {other:?}"),
     }
 }
+
+#[test]
+fn test_apply_input_value_updates_container_command_and_args_lists() {
+    let deployment = json!({
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": { "name": "api", "namespace": "default" },
+        "spec": {
+            "replicas": 1,
+            "selector": { "matchLabels": { "app": "api" } },
+            "template": {
+                "metadata": { "labels": { "app": "api" } },
+                "spec": {
+                    "containers": [{
+                        "name": "app",
+                        "image": "alpine:latest",
+                        "command": ["/bin/sh"],
+                        "args": ["-c", "echo hi"]
+                    }]
+                }
+            }
+        }
+    });
+
+    let mut form = orbit_core::kubernetes::edit_forms::extract_edit_form("Deployment", &deployment);
+    apply_input_value_to_form(&mut form, "list:container:0:command:0", "/bin/bash".to_string());
+    apply_input_value_to_form(&mut form, "list:container:0:args:1", "echo bye".to_string());
+
+    let EditFormModel::Deployment(dep) = form else {
+        panic!("expected Deployment form");
+    };
+    assert_eq!(dep.pod_spec.containers[0].command, vec!["/bin/bash"]);
+    assert_eq!(dep.pod_spec.containers[0].args, vec!["-c", "echo bye"]);
+}

@@ -271,3 +271,45 @@ fn test_aggregate_services_with_endpoints_matches_namespace_and_name_across_120_
         assert!(svc.endpoints_list.is_empty());
     }
 }
+
+#[test]
+fn test_map_service_empty_external_ips_falls_through_to_lb_and_external_name() {
+    let lb_svc = Service {
+        metadata: ObjectMeta {
+            name: Some("lb-empty-ext".to_string()),
+            namespace: Some("default".to_string()),
+            ..Default::default()
+        },
+        spec: Some(ServiceSpec {
+            type_: Some("LoadBalancer".to_string()),
+            external_ips: Some(Vec::new()),
+            ..Default::default()
+        }),
+        status: Some(ServiceStatus {
+            load_balancer: Some(LoadBalancerStatus {
+                ingress: Some(vec![LoadBalancerIngress {
+                    ip: Some("203.0.113.10".to_string()),
+                    ..Default::default()
+                }]),
+            }),
+            ..Default::default()
+        }),
+    };
+    assert_eq!(map_service(&lb_svc).external_ip, "203.0.113.10");
+
+    let ext_svc = Service {
+        metadata: ObjectMeta {
+            name: Some("ext-empty-ips".to_string()),
+            namespace: Some("default".to_string()),
+            ..Default::default()
+        },
+        spec: Some(ServiceSpec {
+            type_: Some("ExternalName".to_string()),
+            external_ips: Some(Vec::new()),
+            external_name: Some("db.example.com".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert_eq!(map_service(&ext_svc).external_ip, "db.example.com");
+}

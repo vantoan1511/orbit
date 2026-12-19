@@ -289,6 +289,16 @@ impl HybridCache {
     }
 
     fn load_from_disk(&self, key: &CacheKey, now: i64) -> Option<serde_json::Value> {
+        let _disk = self.lock_disk();
+        {
+            let mut memory = self.lock_memory();
+            if let Some(entry) = memory.get(key) {
+                if entry.expires_at_unix_ms > now {
+                    return Some(entry.value.clone());
+                }
+                memory.remove(key);
+            }
+        }
         let path = self.path_for(key);
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
@@ -309,16 +319,24 @@ impl HybridCache {
             }
             Ok(_) => {
                 tracing::debug!(path = ?path, "discarding stale cache file");
-                remove_file_if_exists(&path);
+                if !self.lock_memory().contains_key(key) {
+                    remove_file_if_exists(&path);
+                }
                 return None;
             }
             Err(err) => {
                 tracing::debug!(path = ?path, error = %err, "discarding corrupt cache file");
-                remove_file_if_exists(&path);
+                if !self.lock_memory().contains_key(key) {
+                    remove_file_if_exists(&path);
+                }
                 return None;
             }
         };
-        self.lock_memory().insert(
+        let mut memory = self.lock_memory();
+        if let Some(entry) = memory.get(key) {
+            return (entry.expires_at_unix_ms > now).then(|| entry.value.clone());
+        }
+        memory.insert(
             key.clone(),
             MemEntry {
                 value: envelope.value.clone(),

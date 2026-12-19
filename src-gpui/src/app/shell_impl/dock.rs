@@ -539,7 +539,7 @@ impl OrbitShell {
                 cx.notify();
             }
             SplitOutcome::NeedsTabPicker => {
-                self.open_or_toggle_picker(false, window, cx);
+                self.open_picker_for_pending_split(window, cx);
             }
             SplitOutcome::Unavailable => {}
         }

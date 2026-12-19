@@ -17,12 +17,10 @@ pub const CRONJOB_MUTATION_TIMEOUT: Duration = Duration::from_secs(15);
 pub fn format_manual_job_name(cronjob_name: &str, suffix: &str) -> String {
     let suffix_len = suffix.len() + "-manual-".len();
     let max_base_len = 63usize.saturating_sub(suffix_len);
-    let mut base = cronjob_name;
-    if base.len() > max_base_len {
-        base = &base[..max_base_len];
-    }
-    let trimmed = base.trim_end_matches('-');
-    format!("{}-manual-{}", trimmed, suffix)
+    let base: String = cronjob_name.chars().take(max_base_len).collect();
+    let trimmed = base.trim_end_matches(['-', '.']);
+    let trimmed = if trimmed.is_empty() { "job" } else { trimmed };
+    format!("{trimmed}-manual-{suffix}")
 }
 
 pub fn build_job_from_cronjob(cronjob: &CronJob, job_name: String) -> Result<Job, String> {
@@ -768,5 +766,20 @@ mod tests {
 
         let missing_spec = CronJob::default();
         assert!(build_job_from_cronjob(&missing_spec, "x".to_string()).is_err());
+    }
+
+    #[test]
+    fn test_format_manual_job_name_handles_utf8_dots_and_empty_base() {
+        let dotted = format!("{}.x", "a".repeat(49));
+        let formatted = format_manual_job_name(&dotted, "abc12");
+        assert!(formatted.len() <= 63);
+        assert!(!formatted.contains(".-manual-"));
+        assert!(formatted.ends_with("-manual-abc12"));
+
+        let non_ascii = "é".repeat(40);
+        let non_ascii_name = format_manual_job_name(&non_ascii, "abcd");
+        assert!(non_ascii_name.ends_with("-manual-abcd"));
+
+        assert_eq!(format_manual_job_name("---...", "abc12"), "job-manual-abc12");
     }
 }
