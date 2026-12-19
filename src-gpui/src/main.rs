@@ -89,7 +89,14 @@ fn main() -> std::process::ExitCode {
                     (None, None)
                 }
             };
-            let tray_available = tray_handle.is_some();
+            let tray_available = tray_handle
+                .as_ref()
+                .is_some_and(crate::tray::OrbitTrayHandle::is_registered);
+            if tray_handle.is_some() && !tray_available {
+                tracing::warn!(
+                    "System tray icon was not registered by OS shell; showing main window and disabling close-to-tray"
+                );
+            }
             let close_to_tray_flag =
                 std::sync::Arc::new(std::sync::atomic::AtomicBool::new(config.close_to_tray()));
             let force_quit_flag =
@@ -105,7 +112,8 @@ fn main() -> std::process::ExitCode {
             let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
             let bounds = OrbitShell::default_window_bounds(cx);
             let mut options = OrbitShell::window_options_for_theme(bounds, &initial_theme);
-            let show_initially = !hidden_launch || !tray_available;
+            let show_initially =
+                crate::tray::should_show_window_initially(hidden_launch, tray_available);
             options.show = show_initially;
             options.focus = show_initially;
 
