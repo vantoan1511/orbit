@@ -1139,6 +1139,14 @@ pub fn render_logs_view(
                     callbacks.on_toggle_pause.clone(),
                 ))
                 .child(toolbar_pill_button(
+                    "logs-reconnect-btn",
+                    Icon::RefreshCw,
+                    SharedString::new_static("Reconnect"),
+                    false,
+                    theme,
+                    callbacks.on_reconnect.clone(),
+                ))
+                .child(toolbar_pill_button(
                     "logs-follow-toggle",
                     Icon::ArrowDownToLine,
                     SharedString::new_static("Follow"),
@@ -1193,33 +1201,19 @@ pub fn render_logs_view(
                 )),
         );
 
-    let status_banner =
-        status_banner_content(state.is_streaming, state.status_message.as_deref(), state.status_is_error)
-            .map(|(msg, is_error)| {
-                let alert = if is_error {
-                    Alert::error("logs-status-banner", msg)
-                } else {
-                    Alert::info("logs-status-banner", msg)
-                };
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .pr_2()
-                    .bg(theme.surface.bg_panel)
-                    .border_b_1()
-                    .border_color(theme.border.subtle)
-                    .child(div().flex_1().min_w_0().child(alert.banner().xsmall()))
-                    .child(toolbar_pill_button(
-                        "logs-reconnect-btn",
-                        Icon::RefreshCw,
-                        "Reconnect",
-                        false,
-                        theme,
-                        callbacks.on_reconnect.clone(),
-                    ))
-            });
+    let status_banner = status_banner_content(
+        state.is_streaming,
+        state.status_message.as_deref(),
+        state.status_is_error,
+    )
+    .map(|(msg, is_error)| {
+        let alert = if is_error {
+            Alert::error("logs-status-banner", msg)
+        } else {
+            Alert::info("logs-status-banner", msg)
+        };
+        alert.banner().xsmall()
+    });
 
     let scroll_handle = state.scroll_handle.clone();
     let on_scroll_wheel_up = callbacks.on_scroll_wheel_up.clone();

@@ -19,6 +19,7 @@ const LOG_BATCH_INTERVAL_MS: u64 = 100;
 const LOG_BATCH_MAX_LINES: usize = 500;
 pub const LOG_RECONNECT_INITIAL_BACKOFF_SECS: u64 = 1;
 pub const LOG_RECONNECT_MAX_BACKOFF_SECS: u64 = 15;
+pub const LOG_RECONNECT_STABLE_RESET_SECS: u64 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogStreamErrorKind {
@@ -409,7 +410,7 @@ pub async fn stream_pod_logs(
             }
         };
 
-        attempt = 0;
+        let stream_opened_at = std::time::Instant::now();
         fetched_watcher_limit_snapshot = false;
         let _ = tx.send(LogStreamMessage::Connected {
             pod: pod_name.clone(),
@@ -460,7 +461,7 @@ pub async fn stream_pod_logs(
             break;
         }
 
-        attempt = attempt.saturating_add(1);
+        attempt = next_reconnect_attempt(attempt, stream_opened_at.elapsed());
         let delay = reconnect_backoff_delay(attempt);
         let _ = tx.send(LogStreamMessage::Reconnecting {
             pod: pod_name.clone(),
@@ -487,6 +488,15 @@ pub fn reconnect_backoff_delay(attempt: u32) -> Duration {
         .saturating_mul(1_u64 << exp)
         .min(LOG_RECONNECT_MAX_BACKOFF_SECS);
     Duration::from_secs(secs)
+}
+
+#[must_use]
+pub fn next_reconnect_attempt(current_attempt: u32, stream_duration: Duration) -> u32 {
+    if stream_duration >= Duration::from_secs(LOG_RECONNECT_STABLE_RESET_SECS) {
+        1
+    } else {
+        current_attempt.saturating_add(1)
+    }
 }
 
 #[must_use]
@@ -854,5 +864,26 @@ mod tests {
             Some("2026-11-25T12:00:00Z".to_string())
         );
         assert_eq!(next_since_timestamp(None, "plain line"), None);
+    }
+
+    #[test]
+    fn test_next_reconnect_attempt_backs_off_on_immediate_eof_and_resets_after_stable_stream() {
+        let short = Duration::from_millis(50);
+        let stable = Duration::from_secs(LOG_RECONNECT_STABLE_RESET_SECS);
+
+        let a1 = next_reconnect_attempt(0, short);
+        let a2 = next_reconnect_attempt(a1, short);
+        let a3 = next_reconnect_attempt(a2, short);
+        let a4 = next_reconnect_attempt(a3, short);
+        let a5 = next_reconnect_attempt(a4, short);
+
+        assert_eq!((a1, a2, a3, a4, a5), (1, 2, 3, 4, 5));
+        assert_eq!(reconnect_backoff_delay(a1), Duration::from_secs(1));
+        assert_eq!(reconnect_backoff_delay(a2), Duration::from_secs(2));
+        assert_eq!(reconnect_backoff_delay(a3), Duration::from_secs(4));
+        assert_eq!(reconnect_backoff_delay(a4), Duration::from_secs(8));
+        assert_eq!(reconnect_backoff_delay(a5), Duration::from_secs(15));
+
+        assert_eq!(next_reconnect_attempt(a5, stable), 1);
     }
 }
