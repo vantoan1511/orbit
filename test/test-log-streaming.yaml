@@ -1,0 +1,119 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: orbit-test
+---
+# 1. Steady log emitter — test live streaming, timestamps, and manual Reconnect.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: log-stream-steady
+  namespace: orbit-test
+  labels:
+    app: log-stream-steady
+    purpose: log-streaming-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: log-stream-steady
+  template:
+    metadata:
+      labels:
+        app: log-stream-steady
+        purpose: log-streaming-test
+    spec:
+      containers:
+        - name: emitter
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              i=0
+              while true; do
+                i=$((i + 1))
+                ts=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+                case $((i % 10)) in
+                  0) level="ERROR" ;;
+                  5) level="WARN" ;;
+                  *) level="INFO" ;;
+                esac
+                echo "$ts [$level] log-stream-steady seq=$i heartbeat ok"
+                sleep 1
+              done
+---
+# 2. Flaky restarting pod — emits logs for ~10s then exits 1 to trigger
+#    stream drops, exponential-backoff reconnects, and recovery on restart.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: log-stream-flaky
+  namespace: orbit-test
+  labels:
+    app: log-stream-flaky
+    purpose: log-streaming-test
+spec:
+  restartPolicy: Always
+  containers:
+    - name: flaky
+      image: busybox:1.36
+      command:
+        - sh
+        - -c
+        - |
+          echo "$(date -u +"%Y-%m-%dT%H:%M:%SZ") [INFO] log-stream-flaky starting up"
+          i=0
+          while [ "$i" -lt 10 ]; do
+            i=$((i + 1))
+            echo "$(date -u +"%Y-%m-%dT%H:%M:%SZ") [INFO] log-stream-flaky tick=$i/10"
+            sleep 1
+          done
+          echo "$(date -u +"%Y-%m-%dT%H:%M:%SZ") [ERROR] log-stream-flaky simulated crash (exit 1)"
+          exit 1
+---
+# 3. Multi-container emitter — test container switching and concurrent streams.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: log-stream-multi
+  namespace: orbit-test
+  labels:
+    app: log-stream-multi
+    purpose: log-streaming-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: log-stream-multi
+  template:
+    metadata:
+      labels:
+        app: log-stream-multi
+        purpose: log-streaming-test
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              i=0
+              while true; do
+                i=$((i + 1))
+                echo "$(date -u +"%Y-%m-%dT%H:%M:%SZ") [INFO] app request=$i status=200"
+                sleep 2
+              done
+        - name: sidecar
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              i=0
+              while true; do
+                i=$((i + 1))
+                echo "$(date -u +"%Y-%m-%dT%H:%M:%SZ") [INFO] sidecar sync=$i ok"
+                sleep 3
+              done
