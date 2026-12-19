@@ -1050,6 +1050,10 @@ pub enum ClusterBridgeEvent {
         message: String,
         is_error: bool,
     },
+    LogStreamConnected {
+        cluster_id: String,
+        stream_id: u64,
+    },
     LogStreamEnded {
         cluster_id: String,
         stream_id: u64,

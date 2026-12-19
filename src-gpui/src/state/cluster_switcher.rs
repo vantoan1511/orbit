@@ -249,6 +249,7 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::LogLinesReceived { .. }
             | ClusterBridgeEvent::LogLinesBatch { .. }
             | ClusterBridgeEvent::LogStreamStatus { .. }
+            | ClusterBridgeEvent::LogStreamConnected { .. }
             | ClusterBridgeEvent::LogStreamEnded { .. } => {}
             ClusterBridgeEvent::ClusterAdded {
                 clusters,

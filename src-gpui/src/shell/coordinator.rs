@@ -1003,6 +1003,7 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::LogLinesReceived { .. }
         | ClusterBridgeEvent::LogLinesBatch { .. }
         | ClusterBridgeEvent::LogStreamStatus { .. }
+        | ClusterBridgeEvent::LogStreamConnected { .. }
         | ClusterBridgeEvent::LogStreamEnded { .. }
         | ClusterBridgeEvent::PortForwardsLoaded { .. }
         | ClusterBridgeEvent::PortForwardStarted { .. }
@@ -1804,6 +1805,25 @@ pub fn apply_log_bridge_event(
             {
                 state.status_message = Some(message.clone());
                 state.status_is_error = *is_error;
+                return LogBridgeApplyOutcome {
+                    updated_target: Some(target.clone()),
+                    is_streaming_lines: false,
+                };
+            }
+        }
+        ClusterBridgeEvent::LogStreamConnected {
+            cluster_id,
+            stream_id,
+        } => {
+            if active_cluster_id != Some(cluster_id.as_str()) {
+                return LogBridgeApplyOutcome::default();
+            }
+            if let Some((target, state)) =
+                log_tabs.iter_mut().find(|(_, s)| s.stream_id == *stream_id)
+            {
+                state.status_message = None;
+                state.status_is_error = false;
+                state.is_streaming = true;
                 return LogBridgeApplyOutcome {
                     updated_target: Some(target.clone()),
                     is_streaming_lines: false,

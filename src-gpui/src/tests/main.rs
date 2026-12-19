@@ -5918,6 +5918,50 @@ fn test_apply_log_bridge_events_updates_tab_state_and_ignores_stale_stream_id() 
 }
 
 #[test]
+fn test_apply_log_bridge_event_connected_clears_error_banner() {
+    let mut tabs = WorkspaceTabsState::new();
+    tabs.activate_cluster("prod");
+    let mut log_tabs = HashMap::new();
+    let mut next_id = 10_u64;
+    let _ = open_logs_tab_in_state(
+        &mut tabs,
+        &mut log_tabs,
+        &mut next_id,
+        Some("prod"),
+        "Pod",
+        "default",
+        "web-0",
+    );
+
+    let target = LogsTabTarget {
+        kind: "Pod".to_string(),
+        namespace: "default".to_string(),
+        name: "web-0".to_string(),
+    };
+
+    if let Some(state) = log_tabs.get_mut(&target) {
+        state.status_message = Some("reconnecting in 2s...".to_string());
+        state.status_is_error = true;
+        state.is_streaming = false;
+    }
+
+    let outcome = apply_log_bridge_event(
+        &mut log_tabs,
+        Some("prod"),
+        &ClusterBridgeEvent::LogStreamConnected {
+            cluster_id: "prod".to_string(),
+            stream_id: 10,
+        },
+    );
+
+    assert_eq!(outcome.updated_target, Some(target.clone()));
+    let state = &log_tabs[&target];
+    assert_eq!(state.status_message, None);
+    assert!(!state.status_is_error);
+    assert!(state.is_streaming);
+}
+
+#[test]
 fn test_apply_log_bridge_event_handles_log_lines_batch_and_returns_target() {
     use crate::state::LogLineChunk;
 
