@@ -3,7 +3,7 @@ use std::sync::Arc;
 use orbit_core::kubernetes::batch::{fetch_cronjobs, fetch_jobs};
 use orbit_core::kubernetes::manager::KubeManager;
 use orbit_core::kubernetes::namespaces::fetch_namespaces;
-use orbit_core::kubernetes::overview::fetch_cluster_overview;
+use orbit_core::kubernetes::overview::{fetch_cluster_overview, fetch_cluster_telemetry};
 use orbit_core::kubernetes::workloads::{
     fetch_daemonsets, fetch_deployments, fetch_pods, fetch_replicasets, fetch_statefulsets,
 };
@@ -43,6 +43,33 @@ pub(super) async fn handle(
                 });
             } else {
                 let _ = event_tx.send(ClusterBridgeEvent::OverviewLoadFailed {
+                    cluster_id: cluster_id.clone(),
+                    generation,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                });
+            }
+        }
+        ClusterBridgeCommand::LoadOverviewTelemetry {
+            cluster_id,
+            generation,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    let telemetry = fetch_cluster_telemetry(&client).await;
+                    let _ = tx.send(ClusterBridgeEvent::OverviewTelemetryLoaded {
+                        cluster_id,
+                        generation,
+                        telemetry,
+                    });
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::OverviewTelemetryLoadFailed {
                     cluster_id: cluster_id.clone(),
                     generation,
                     message: format!("No active Kubernetes client for cluster '{cluster_id}'"),

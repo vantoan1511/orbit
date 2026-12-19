@@ -85,7 +85,7 @@ pub use resource_drawer::{
     CopiedCallback, DEFAULT_DRAWER_WIDTH, DRAWER_MIN_WORKSPACE_MARGIN, MAX_DRAWER_WIDTH,
     MIN_DRAWER_WIDTH, ResourceDrawerProps, ResourceDrawerState, ResourceDrawerTabDef,
     ResourceDrawerTabId, ResourceDrawerTarget, clamp_drawer_width, effective_drawer_width,
-    render_resource_drawer,
+    render_resource_drawer, resource_drawer_target_for_event,
 };
 pub use resource_kind::{
     ResourceKindMeta, parse_k8s_resource_kind, render_resource_kind_badge,

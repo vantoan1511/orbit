@@ -230,6 +230,39 @@ impl OrbitShell {
                         shell.refresh_workspace(cx);
                     });
                 };
+                let drawer_entity = cx.entity().clone();
+                let on_open_drawer = std::rc::Rc::new(
+                    move |target: crate::components::ResourceDrawerTarget,
+                          tab: crate::components::ResourceDrawerTabId,
+                          _window: &mut Window,
+                          cx: &mut App| {
+                        drawer_entity.update(cx, |shell, cx| {
+                            shell.open_resource_drawer(target, tab, cx);
+                        });
+                    },
+                );
+                let metric_entity = cx.entity().clone();
+                let on_set_consumer_metric = std::rc::Rc::new(
+                    move |metric: crate::state::TopConsumerMetric,
+                          _window: &mut Window,
+                          cx: &mut App| {
+                        metric_entity.update(cx, |shell, cx| {
+                            shell.resources.overview.set_telemetry_metric(metric);
+                            cx.notify();
+                        });
+                    },
+                );
+                let scope_entity = cx.entity().clone();
+                let on_set_consumer_scope = std::rc::Rc::new(
+                    move |scope: crate::state::TopConsumerScope,
+                          _window: &mut Window,
+                          cx: &mut App| {
+                        scope_entity.update(cx, |shell, cx| {
+                            shell.resources.overview.set_telemetry_scope(scope);
+                            cx.notify();
+                        });
+                    },
+                );
 
                 views::overview::render_overview_view(
                     cluster_id,
@@ -241,6 +274,9 @@ impl OrbitShell {
                     theme,
                     on_navigate,
                     on_refresh,
+                    on_open_drawer,
+                    on_set_consumer_metric,
+                    on_set_consumer_scope,
                 )
             }
         }
