@@ -826,6 +826,7 @@ pub struct LogViewerCallbacks {
     pub on_line_mouse_down: LogLineSelectCallback,
     pub on_line_mouse_move: LogLineHoverCallback,
     pub on_scroll_wheel_up: LogActionCallback,
+    pub on_reconnect: LogActionCallback,
 }
 
 fn toolbar_pill_button(
@@ -879,6 +880,20 @@ fn toolbar_pill_button(
                 .child(label.into()),
         )
         .into_any_element()
+}
+
+fn status_banner_content(
+    is_streaming: bool,
+    status_message: Option<&str>,
+    status_is_error: bool,
+) -> Option<(String, bool)> {
+    if let Some(msg) = status_message {
+        return Some((msg.to_string(), status_is_error));
+    }
+    if !is_streaming {
+        return Some(("Log stream ended.".to_string(), false));
+    }
+    None
 }
 
 pub fn render_logs_view(
@@ -1178,14 +1193,33 @@ pub fn render_logs_view(
                 )),
         );
 
-    let status_banner = state.status_message.as_ref().map(|msg| {
-        let alert = if state.status_is_error {
-            Alert::error("logs-status-banner", msg.clone())
-        } else {
-            Alert::info("logs-status-banner", msg.clone())
-        };
-        alert.banner().xsmall()
-    });
+    let status_banner =
+        status_banner_content(state.is_streaming, state.status_message.as_deref(), state.status_is_error)
+            .map(|(msg, is_error)| {
+                let alert = if is_error {
+                    Alert::error("logs-status-banner", msg)
+                } else {
+                    Alert::info("logs-status-banner", msg)
+                };
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pr_2()
+                    .bg(theme.surface.bg_panel)
+                    .border_b_1()
+                    .border_color(theme.border.subtle)
+                    .child(div().flex_1().min_w_0().child(alert.banner().xsmall()))
+                    .child(toolbar_pill_button(
+                        "logs-reconnect-btn",
+                        Icon::RefreshCw,
+                        "Reconnect",
+                        false,
+                        theme,
+                        callbacks.on_reconnect.clone(),
+                    ))
+            });
 
     let scroll_handle = state.scroll_handle.clone();
     let on_scroll_wheel_up = callbacks.on_scroll_wheel_up.clone();

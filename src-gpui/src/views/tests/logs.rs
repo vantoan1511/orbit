@@ -500,3 +500,30 @@ fn has_multiple_containers_matches_available_containers() {
     assert!(state.has_multiple_containers());
     assert_eq!(state.available_containers().len(), 2);
 }
+
+#[test]
+fn test_logs_status_banner_shows_reconnect_state_helper() {
+    assert_eq!(status_banner_content(true, None, false), None);
+    assert_eq!(
+        status_banner_content(false, None, false),
+        Some(("Log stream ended.".to_string(), false))
+    );
+    assert_eq!(
+        status_banner_content(true, Some("reconnecting in 2s..."), false),
+        Some(("reconnecting in 2s...".to_string(), false))
+    );
+    assert_eq!(
+        status_banner_content(false, Some("forbidden"), true),
+        Some(("forbidden".to_string(), true))
+    );
+
+    let mut state = LogViewerState::new(sample_target(), 1);
+    state.status_message = Some("forbidden".to_string());
+    state.status_is_error = true;
+    state.is_streaming = false;
+    state.reset_for_restart(2);
+    assert_eq!(state.stream_id, 2);
+    assert_eq!(state.status_message, None);
+    assert!(!state.status_is_error);
+    assert!(state.is_streaming);
+}

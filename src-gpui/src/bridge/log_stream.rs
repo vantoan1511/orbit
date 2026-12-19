@@ -108,6 +108,35 @@ pub async fn forward_log_stream_messages(
                             is_error: true,
                         });
                     }
+                    LogStreamMessage::Reconnecting {
+                        attempt,
+                        delay_secs,
+                        reason,
+                        ..
+                    } => {
+                        flush_pending_log_chunks(
+                            &mut pending,
+                            &mut pending_lines,
+                            &event_tx,
+                            &cluster_id,
+                            stream_id,
+                        );
+                        let message = format!(
+                            "{reason} — reconnecting in {delay_secs}s (attempt {attempt})..."
+                        );
+                        let _ = event_tx.send(ClusterBridgeEvent::LogStreamStatus {
+                            cluster_id: cluster_id.clone(),
+                            stream_id,
+                            message,
+                            is_error: false,
+                        });
+                    }
+                    LogStreamMessage::Connected { .. } => {
+                        let _ = event_tx.send(ClusterBridgeEvent::LogStreamConnected {
+                            cluster_id: cluster_id.clone(),
+                            stream_id,
+                        });
+                    }
                     LogStreamMessage::Ended { .. } => {}
                 }
             }

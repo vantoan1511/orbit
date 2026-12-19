@@ -2108,6 +2108,73 @@ async fn test_forward_log_stream_messages_flushes_pending_before_error_and_ended
 }
 
 #[tokio::test]
+async fn test_forward_log_stream_emits_reconnecting_and_connected_events() {
+    use orbit_core::kubernetes::logs::LogStreamMessage;
+
+    let (msg_tx, msg_rx) = mpsc::unbounded_channel();
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    let fwd = tokio::spawn(forward_log_stream_messages(
+        "ctx-b".to_string(),
+        12,
+        msg_rx,
+        event_tx,
+    ));
+
+    let _ = msg_tx.send(LogStreamMessage::Reconnecting {
+        pod: "pod-b".to_string(),
+        container: "app".to_string(),
+        attempt: 2,
+        delay_secs: 2,
+        reason: "Log stream ended".to_string(),
+    });
+    let _ = msg_tx.send(LogStreamMessage::Connected {
+        pod: "pod-b".to_string(),
+        container: "app".to_string(),
+    });
+    drop(msg_tx);
+
+    let ev1 = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out")
+        .expect("ev1");
+    assert!(matches!(
+        ev1,
+        ClusterBridgeEvent::LogStreamStatus {
+            cluster_id,
+            stream_id: 12,
+            message,
+            is_error: false,
+        } if cluster_id == "ctx-b" && message.contains("2s") && message.contains("attempt 2")
+    ));
+
+    let ev2 = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out")
+        .expect("ev2");
+    assert!(matches!(
+        ev2,
+        ClusterBridgeEvent::LogStreamConnected {
+            cluster_id,
+            stream_id: 12,
+        } if cluster_id == "ctx-b"
+    ));
+
+    let ev3 = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out")
+        .expect("ev3");
+    assert!(matches!(
+        ev3,
+        ClusterBridgeEvent::LogStreamEnded {
+            cluster_id,
+            stream_id: 12,
+        } if cluster_id == "ctx-b"
+    ));
+    let _ = fwd.await;
+}
+
+#[tokio::test]
 async fn test_create_resource_without_active_client_emits_create_failed() {
     let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();

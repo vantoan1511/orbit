@@ -311,6 +311,9 @@ impl OrbitShell {
                     cx.notify();
                 }
             }),
+            on_reconnect: make_cb(|shell, target, _w, cx| {
+                shell.restart_log_stream_for_tab(target, cx);
+            }),
         };
 
         if let Some(log_state) = self.log_tabs.get_mut(target) {

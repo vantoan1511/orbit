@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use futures_util::{AsyncBufReadExt, StreamExt};
 use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, ReplicaSet, StatefulSet};
 use k8s_openapi::api::batch::v1::Job;
@@ -10,10 +12,21 @@ use kube::{
 use tokio::sync::{mpsc, oneshot};
 
 const HTTP_STATUS_BAD_REQUEST: u16 = 400;
+const HTTP_STATUS_FORBIDDEN: u16 = 403;
+const HTTP_STATUS_NOT_FOUND: u16 = 404;
 const CONTAINER_WAITING_TO_START_SUBSTRING: &str = "waiting to start";
-const LOG_LINE_SYSTEM_PREFIX: &str = "[Orbit]";
 const LOG_BATCH_INTERVAL_MS: u64 = 100;
 const LOG_BATCH_MAX_LINES: usize = 500;
+pub const LOG_RECONNECT_INITIAL_BACKOFF_SECS: u64 = 1;
+pub const LOG_RECONNECT_MAX_BACKOFF_SECS: u64 = 15;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogStreamErrorKind {
+    NonRetryable,
+    ContainerWaiting,
+    FileWatcherLimit,
+    Transient,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkloadPodTarget {
@@ -39,6 +52,17 @@ pub enum LogStreamMessage {
     Error {
         pod: String,
         message: String,
+    },
+    Reconnecting {
+        pod: String,
+        container: String,
+        attempt: u32,
+        delay_secs: u64,
+        reason: String,
+    },
+    Connected {
+        pod: String,
+        container: String,
     },
     Ended {
         pod: String,
@@ -242,6 +266,52 @@ pub async fn resolve_workload_pods(
     Ok(targets)
 }
 
+fn build_log_params(
+    container: &Option<String>,
+    tail_lines: Option<i64>,
+    last_timestamp: Option<&str>,
+    follow: bool,
+) -> LogParams {
+    let since_time = last_timestamp
+        .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+        .map(|dt| dt.with_timezone(&chrono::Utc));
+    LogParams {
+        follow,
+        container: container.clone(),
+        since_time,
+        tail_lines: if since_time.is_some() {
+            None
+        } else {
+            tail_lines
+        },
+        timestamps: true,
+        ..Default::default()
+    }
+}
+
+async fn sleep_or_cancel(delay: Duration, cancel_rx: &mut oneshot::Receiver<()>) -> bool {
+    tokio::select! {
+        _ = &mut *cancel_rx => true,
+        _ = tokio::time::sleep(delay) => false,
+    }
+}
+
+fn flush_log_buffer(
+    buffer: &mut Vec<String>,
+    tx: &mpsc::UnboundedSender<LogStreamMessage>,
+    pod_name: &str,
+    container_label: &str,
+) {
+    if !buffer.is_empty() {
+        let chunk = std::mem::take(buffer);
+        let _ = tx.send(LogStreamMessage::Lines {
+            pod: pod_name.to_string(),
+            container: container_label.to_string(),
+            lines: chunk,
+        });
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn stream_pod_logs(
     client: Client,
@@ -254,99 +324,206 @@ pub async fn stream_pod_logs(
 ) {
     let container_label = container.clone().unwrap_or_default();
     let pods: Api<Pod> = Api::namespaced(client, &namespace);
-    let lp = LogParams {
-        follow: true,
-        container,
-        tail_lines,
-        timestamps: true,
-        ..Default::default()
-    };
-
-    let log_stream = match pods.log_stream(&pod_name, &lp).await {
-        Ok(s) => s,
-        Err(e) => {
-            if let Some(msg) = extract_waiting_container_message(&e) {
-                let _ = tx.send(LogStreamMessage::SystemNotice {
-                    pod: pod_name.clone(),
-                    container: container_label.clone(),
-                    message: format!("{LOG_LINE_SYSTEM_PREFIX} {msg}"),
-                });
-            } else {
-                tracing::error!(pod = %pod_name, error = %e, "Failed to open log stream");
-                let _ = tx.send(LogStreamMessage::Error {
-                    pod: pod_name.clone(),
-                    message: format!("Failed to stream logs for pod {pod_name}: {e}"),
-                });
-            }
-            let _ = tx.send(LogStreamMessage::Ended {
-                pod: pod_name,
-                container: container_label,
-            });
-            return;
-        }
-    };
-
-    let mut lines = log_stream.lines();
-    let mut buffer: Vec<String> = Vec::new();
-    let mut interval =
-        tokio::time::interval(std::time::Duration::from_millis(LOG_BATCH_INTERVAL_MS));
+    let mut attempt: u32 = 0;
+    let mut last_timestamp: Option<String> = None;
+    let mut fetched_watcher_limit_snapshot = false;
 
     loop {
-        tokio::select! {
-            _ = &mut cancel_rx => {
-                break;
-            }
-            _ = interval.tick() => {
-                if !buffer.is_empty() {
-                    let chunk = std::mem::take(&mut buffer);
-                    let _ = tx.send(LogStreamMessage::Lines {
-                        pod: pod_name.clone(),
-                        container: container_label.clone(),
-                        lines: chunk,
-                    });
-                }
-            }
-            res = lines.next() => {
-                match res {
-                    Some(Ok(line)) => {
-                        buffer.push(line);
-                        if buffer.len() >= LOG_BATCH_MAX_LINES {
-                            let chunk = std::mem::take(&mut buffer);
-                            let _ = tx.send(LogStreamMessage::Lines {
-                                pod: pod_name.clone(),
-                                container: container_label.clone(),
-                                lines: chunk,
-                            });
-                        }
-                    }
-                    Some(Err(e)) => {
-                        tracing::error!(pod = %pod_name, error = %e, "Error reading log stream");
+        let lp = build_log_params(&container, tail_lines, last_timestamp.as_deref(), true);
+        let log_stream = match pods.log_stream(&pod_name, &lp).await {
+            Ok(s) => s,
+            Err(e) => {
+                let kind = classify_log_stream_error(&e);
+                let reason = match kind {
+                    LogStreamErrorKind::NonRetryable => {
+                        tracing::error!(pod = %pod_name, error = %e, "Non-retryable log stream error");
                         let _ = tx.send(LogStreamMessage::Error {
                             pod: pod_name.clone(),
-                            message: format!("Error reading log stream for pod {pod_name}: {e}"),
+                            message: format!("Failed to stream logs for pod {pod_name}: {e}"),
                         });
                         break;
                     }
-                    None => {
-                        break;
+                    LogStreamErrorKind::FileWatcherLimit => {
+                        if !fetched_watcher_limit_snapshot {
+                            let snapshot_lp = build_log_params(
+                                &container,
+                                tail_lines,
+                                last_timestamp.as_deref(),
+                                false,
+                            );
+                            match pods.logs(&pod_name, &snapshot_lp).await {
+                                Ok(text) => {
+                                    let snap_lines: Vec<String> = text
+                                        .lines()
+                                        .filter(|l| !l.is_empty())
+                                        .map(|l| {
+                                            last_timestamp =
+                                                next_since_timestamp(last_timestamp.as_deref(), l);
+                                            l.to_string()
+                                        })
+                                        .collect();
+                                    if !snap_lines.is_empty() {
+                                        let _ = tx.send(LogStreamMessage::Lines {
+                                            pod: pod_name.clone(),
+                                            container: container_label.clone(),
+                                            lines: snap_lines,
+                                        });
+                                    }
+                                }
+                                Err(snap_err) => {
+                                    tracing::debug!(
+                                        pod = %pod_name,
+                                        error = %snap_err,
+                                        "Snapshot log fetch failed during file watcher limit"
+                                    );
+                                }
+                            }
+                            fetched_watcher_limit_snapshot = true;
+                        }
+                        "Container file watcher limit reached (showing latest snapshot)".to_string()
+                    }
+                    LogStreamErrorKind::ContainerWaiting => {
+                        extract_waiting_container_message(&e)
+                            .unwrap_or("Container is waiting to start")
+                            .to_string()
+                    }
+                    LogStreamErrorKind::Transient => {
+                        tracing::warn!(pod = %pod_name, error = %e, "Log stream open failed, will retry");
+                        format!("Failed to stream logs for pod {pod_name}: {e}")
+                    }
+                };
+
+                attempt = attempt.saturating_add(1);
+                let delay = reconnect_backoff_delay(attempt);
+                let _ = tx.send(LogStreamMessage::Reconnecting {
+                    pod: pod_name.clone(),
+                    container: container_label.clone(),
+                    attempt,
+                    delay_secs: delay.as_secs(),
+                    reason,
+                });
+                if sleep_or_cancel(delay, &mut cancel_rx).await {
+                    break;
+                }
+                continue;
+            }
+        };
+
+        attempt = 0;
+        fetched_watcher_limit_snapshot = false;
+        let _ = tx.send(LogStreamMessage::Connected {
+            pod: pod_name.clone(),
+            container: container_label.clone(),
+        });
+
+        let mut lines = log_stream.lines();
+        let mut buffer: Vec<String> = Vec::new();
+        let mut interval = tokio::time::interval(Duration::from_millis(LOG_BATCH_INTERVAL_MS));
+        let mut cancelled = false;
+        let disconnect_reason: String;
+
+        loop {
+            tokio::select! {
+                _ = &mut cancel_rx => {
+                    cancelled = true;
+                    disconnect_reason = String::new();
+                    break;
+                }
+                _ = interval.tick() => {
+                    flush_log_buffer(&mut buffer, &tx, &pod_name, &container_label);
+                }
+                res = lines.next() => {
+                    match res {
+                        Some(Ok(line)) => {
+                            last_timestamp = next_since_timestamp(last_timestamp.as_deref(), &line);
+                            buffer.push(line);
+                            if buffer.len() >= LOG_BATCH_MAX_LINES {
+                                flush_log_buffer(&mut buffer, &tx, &pod_name, &container_label);
+                            }
+                        }
+                        Some(Err(e)) => {
+                            tracing::warn!(pod = %pod_name, error = %e, "Error reading log stream, will retry");
+                            disconnect_reason = format!("Error reading log stream for pod {pod_name}: {e}");
+                            break;
+                        }
+                        None => {
+                            disconnect_reason = "Log stream ended".to_string();
+                            break;
+                        }
                     }
                 }
             }
         }
-    }
 
-    if !buffer.is_empty() {
-        let _ = tx.send(LogStreamMessage::Lines {
+        flush_log_buffer(&mut buffer, &tx, &pod_name, &container_label);
+        if cancelled {
+            break;
+        }
+
+        attempt = attempt.saturating_add(1);
+        let delay = reconnect_backoff_delay(attempt);
+        let _ = tx.send(LogStreamMessage::Reconnecting {
             pod: pod_name.clone(),
             container: container_label.clone(),
-            lines: buffer,
+            attempt,
+            delay_secs: delay.as_secs(),
+            reason: disconnect_reason,
         });
+        if sleep_or_cancel(delay, &mut cancel_rx).await {
+            break;
+        }
     }
 
     let _ = tx.send(LogStreamMessage::Ended {
         pod: pod_name,
         container: container_label,
     });
+}
+
+#[must_use]
+pub fn reconnect_backoff_delay(attempt: u32) -> Duration {
+    let exp = attempt.saturating_sub(1).min(31);
+    let secs = LOG_RECONNECT_INITIAL_BACKOFF_SECS
+        .saturating_mul(1_u64 << exp)
+        .min(LOG_RECONNECT_MAX_BACKOFF_SECS);
+    Duration::from_secs(secs)
+}
+
+#[must_use]
+pub fn is_fsnotify_or_file_limit_error(err: &kube::Error) -> bool {
+    let text = match err {
+        kube::Error::Api(api_err) => api_err.message.to_ascii_lowercase(),
+        _ => err.to_string().to_ascii_lowercase(),
+    };
+    text.contains("too many open files")
+        || text.contains("fsnotify")
+        || text.contains("inotify")
+        || text.contains("max_user_watches")
+        || text.contains("max_user_instances")
+}
+
+#[must_use]
+pub fn classify_log_stream_error(err: &kube::Error) -> LogStreamErrorKind {
+    if let kube::Error::Api(api_err) = err
+        && (api_err.code == HTTP_STATUS_FORBIDDEN || api_err.code == HTTP_STATUS_NOT_FOUND)
+    {
+        return LogStreamErrorKind::NonRetryable;
+    }
+    if extract_waiting_container_message(err).is_some() {
+        return LogStreamErrorKind::ContainerWaiting;
+    }
+    if is_fsnotify_or_file_limit_error(err) {
+        return LogStreamErrorKind::FileWatcherLimit;
+    }
+    LogStreamErrorKind::Transient
+}
+
+#[must_use]
+pub fn next_since_timestamp(prev: Option<&str>, line: &str) -> Option<String> {
+    match parse_k8s_log_line(line).0 {
+        Some(ts) => Some(ts.to_string()),
+        None => prev.map(str::to_string),
+    }
 }
 
 #[must_use]
@@ -580,5 +757,102 @@ mod tests {
             code: 404,
         });
         assert!(extract_waiting_container_message(&other).is_none());
+    }
+
+    #[test]
+    fn test_reconnect_backoff_delay_exponential_with_cap() {
+        use std::time::Duration;
+
+        assert_eq!(reconnect_backoff_delay(0), Duration::from_secs(1));
+        assert_eq!(reconnect_backoff_delay(1), Duration::from_secs(1));
+        assert_eq!(reconnect_backoff_delay(2), Duration::from_secs(2));
+        assert_eq!(reconnect_backoff_delay(3), Duration::from_secs(4));
+        assert_eq!(reconnect_backoff_delay(4), Duration::from_secs(8));
+        assert_eq!(reconnect_backoff_delay(5), Duration::from_secs(15));
+        assert_eq!(reconnect_backoff_delay(10), Duration::from_secs(15));
+    }
+
+    #[test]
+    fn test_classify_log_stream_error_handles_non_retryable_waiting_watcher_and_transient() {
+        let forbidden = kube::Error::Api(ErrorResponse {
+            status: "Failure".to_string(),
+            message: "pods \"p\" is forbidden".to_string(),
+            reason: "Forbidden".to_string(),
+            code: 403,
+        });
+        assert_eq!(
+            classify_log_stream_error(&forbidden),
+            LogStreamErrorKind::NonRetryable
+        );
+
+        let not_found = kube::Error::Api(ErrorResponse {
+            status: "Failure".to_string(),
+            message: "pods \"p\" not found".to_string(),
+            reason: "NotFound".to_string(),
+            code: 404,
+        });
+        assert_eq!(
+            classify_log_stream_error(&not_found),
+            LogStreamErrorKind::NonRetryable
+        );
+
+        let waiting = kube::Error::Api(ErrorResponse {
+            status: "Failure".to_string(),
+            message: "container \"app\" in pod \"p\" is waiting to start: ContainerCreating"
+                .to_string(),
+            reason: "BadRequest".to_string(),
+            code: 400,
+        });
+        assert_eq!(
+            classify_log_stream_error(&waiting),
+            LogStreamErrorKind::ContainerWaiting
+        );
+
+        let fsnotify = kube::Error::Api(ErrorResponse {
+            status: "Failure".to_string(),
+            message: "failed to create fsnotify watcher: too many open files".to_string(),
+            reason: "InternalError".to_string(),
+            code: 500,
+        });
+        assert_eq!(
+            classify_log_stream_error(&fsnotify),
+            LogStreamErrorKind::FileWatcherLimit
+        );
+
+        let inotify = kube::Error::Api(ErrorResponse {
+            status: "Failure".to_string(),
+            message: "inotify max_user_watches reached".to_string(),
+            reason: "InternalError".to_string(),
+            code: 500,
+        });
+        assert_eq!(
+            classify_log_stream_error(&inotify),
+            LogStreamErrorKind::FileWatcherLimit
+        );
+
+        let transient = kube::Error::Api(ErrorResponse {
+            status: "Failure".to_string(),
+            message: "connection reset".to_string(),
+            reason: "InternalError".to_string(),
+            code: 500,
+        });
+        assert_eq!(
+            classify_log_stream_error(&transient),
+            LogStreamErrorKind::Transient
+        );
+    }
+
+    #[test]
+    fn test_next_since_timestamp_updates_only_on_valid_rfc3339() {
+        let prev = Some("2026-11-25T12:00:00Z");
+        assert_eq!(
+            next_since_timestamp(prev, "2026-11-25T12:00:05.500Z next log line"),
+            Some("2026-11-25T12:00:05.500Z".to_string())
+        );
+        assert_eq!(
+            next_since_timestamp(prev, "plain line without timestamp"),
+            Some("2026-11-25T12:00:00Z".to_string())
+        );
+        assert_eq!(next_since_timestamp(None, "plain line"), None);
     }
 }
