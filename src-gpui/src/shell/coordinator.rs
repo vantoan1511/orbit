@@ -1158,6 +1158,8 @@ pub fn open_logs_tab_in_state(
         pod_filter: None,
         container_filter: None,
         tail_lines,
+        since_seconds: None,
+        previous: false,
         include_unavailable_pods,
     })
 }
@@ -1827,6 +1829,9 @@ pub fn apply_log_bridge_event(
             if let Some((target, state)) =
                 log_tabs.iter_mut().find(|(_, s)| s.stream_id == *stream_id)
             {
+                if state.status_is_error && !*is_error {
+                    return LogBridgeApplyOutcome::default();
+                }
                 state.status_message = Some(message.clone());
                 state.status_is_error = *is_error;
                 return LogBridgeApplyOutcome {

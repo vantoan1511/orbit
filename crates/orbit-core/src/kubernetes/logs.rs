@@ -21,11 +21,19 @@ pub const LOG_RECONNECT_INITIAL_BACKOFF_SECS: u64 = 1;
 pub const LOG_RECONNECT_MAX_BACKOFF_SECS: u64 = 15;
 pub const LOG_RECONNECT_STABLE_RESET_SECS: u64 = 5;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LogStreamOptions {
+    pub tail_lines: Option<i64>,
+    pub since_seconds: Option<i64>,
+    pub previous: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogStreamErrorKind {
     NonRetryable,
     ContainerWaiting,
     FileWatcherLimit,
+    PreviousContainerNotFound,
     Transient,
 }
 
@@ -64,6 +72,11 @@ pub enum LogStreamMessage {
     Connected {
         pod: String,
         container: String,
+    },
+    PreviousUnavailable {
+        pod: String,
+        container: String,
+        message: String,
     },
     Ended {
         pod: String,
@@ -269,22 +282,27 @@ pub async fn resolve_workload_pods(
 
 fn build_log_params(
     container: &Option<String>,
-    tail_lines: Option<i64>,
+    options: LogStreamOptions,
     last_timestamp: Option<&str>,
     follow: bool,
 ) -> LogParams {
     let since_time = last_timestamp
         .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
         .map(|dt| dt.with_timezone(&chrono::Utc));
+    let (since_seconds, tail_lines) = if since_time.is_some() {
+        (None, None)
+    } else if options.since_seconds.is_some() {
+        (options.since_seconds, None)
+    } else {
+        (None, options.tail_lines)
+    };
     LogParams {
-        follow,
+        follow: follow && !options.previous,
         container: container.clone(),
+        previous: options.previous,
         since_time,
-        tail_lines: if since_time.is_some() {
-            None
-        } else {
-            tail_lines
-        },
+        since_seconds,
+        tail_lines,
         timestamps: true,
         ..Default::default()
     }
@@ -313,24 +331,64 @@ fn flush_log_buffer(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn stream_pod_logs(
     client: Client,
     namespace: String,
     pod_name: String,
     container: Option<String>,
-    tail_lines: Option<i64>,
+    options: LogStreamOptions,
     tx: mpsc::UnboundedSender<LogStreamMessage>,
     mut cancel_rx: oneshot::Receiver<()>,
 ) {
     let container_label = container.clone().unwrap_or_default();
     let pods: Api<Pod> = Api::namespaced(client, &namespace);
+
+    if options.previous {
+        let lp = build_log_params(&container, options, None, false);
+        match pods.logs(&pod_name, &lp).await {
+            Ok(text) => {
+                let snap_lines: Vec<String> = text
+                    .lines()
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                if !snap_lines.is_empty() {
+                    let _ = tx.send(LogStreamMessage::Lines {
+                        pod: pod_name.clone(),
+                        container: container_label.clone(),
+                        lines: snap_lines,
+                    });
+                }
+            }
+            Err(e) if is_previous_container_not_found_error(&e) => {
+                let _ = tx.send(LogStreamMessage::PreviousUnavailable {
+                    pod: pod_name.clone(),
+                    container: container_label.clone(),
+                    message: format!(
+                        "No previous terminated container logs available for pod {pod_name}."
+                    ),
+                });
+            }
+            Err(e) => {
+                let _ = tx.send(LogStreamMessage::Error {
+                    pod: pod_name.clone(),
+                    message: format!("Failed to fetch previous logs for pod {pod_name}: {e}"),
+                });
+            }
+        }
+        let _ = tx.send(LogStreamMessage::Ended {
+            pod: pod_name,
+            container: container_label,
+        });
+        return;
+    }
+
     let mut attempt: u32 = 0;
     let mut last_timestamp: Option<String> = None;
     let mut fetched_watcher_limit_snapshot = false;
 
     loop {
-        let lp = build_log_params(&container, tail_lines, last_timestamp.as_deref(), true);
+        let lp = build_log_params(&container, options, last_timestamp.as_deref(), true);
         let log_stream = match pods.log_stream(&pod_name, &lp).await {
             Ok(s) => s,
             Err(e) => {
@@ -344,11 +402,21 @@ pub async fn stream_pod_logs(
                         });
                         break;
                     }
+                    LogStreamErrorKind::PreviousContainerNotFound => {
+                        let _ = tx.send(LogStreamMessage::PreviousUnavailable {
+                            pod: pod_name.clone(),
+                            container: container_label.clone(),
+                            message: format!(
+                                "No previous terminated container logs available for pod {pod_name}."
+                            ),
+                        });
+                        break;
+                    }
                     LogStreamErrorKind::FileWatcherLimit => {
                         if !fetched_watcher_limit_snapshot {
                             let snapshot_lp = build_log_params(
                                 &container,
-                                tail_lines,
+                                options,
                                 last_timestamp.as_deref(),
                                 false,
                             );
@@ -513,11 +581,25 @@ pub fn is_fsnotify_or_file_limit_error(err: &kube::Error) -> bool {
 }
 
 #[must_use]
+pub fn is_previous_container_not_found_error(err: &kube::Error) -> bool {
+    if let kube::Error::Api(api_err) = err
+        && api_err.code == HTTP_STATUS_BAD_REQUEST
+    {
+        let msg = api_err.message.to_ascii_lowercase();
+        return msg.contains("previous terminated container") && msg.contains("not found");
+    }
+    false
+}
+
+#[must_use]
 pub fn classify_log_stream_error(err: &kube::Error) -> LogStreamErrorKind {
     if let kube::Error::Api(api_err) = err
         && (api_err.code == HTTP_STATUS_FORBIDDEN || api_err.code == HTTP_STATUS_NOT_FOUND)
     {
         return LogStreamErrorKind::NonRetryable;
+    }
+    if is_previous_container_not_found_error(err) {
+        return LogStreamErrorKind::PreviousContainerNotFound;
     }
     if extract_waiting_container_message(err).is_some() {
         return LogStreamErrorKind::ContainerWaiting;
@@ -885,5 +967,97 @@ mod tests {
         assert_eq!(reconnect_backoff_delay(a5), Duration::from_secs(15));
 
         assert_eq!(next_reconnect_attempt(a5, stable), 1);
+    }
+
+    #[test]
+    fn test_is_previous_container_not_found_error() {
+        let missing_prev = kube::Error::Api(ErrorResponse {
+            status: "Failure".to_string(),
+            message: "previous terminated container \"app\" in pod \"p\" not found".to_string(),
+            reason: "BadRequest".to_string(),
+            code: 400,
+        });
+        assert!(is_previous_container_not_found_error(&missing_prev));
+
+        let not_found_404 = kube::Error::Api(ErrorResponse {
+            status: "Failure".to_string(),
+            message: "previous terminated container \"app\" in pod \"p\" not found".to_string(),
+            reason: "NotFound".to_string(),
+            code: 404,
+        });
+        assert!(!is_previous_container_not_found_error(&not_found_404));
+
+        let waiting = kube::Error::Api(ErrorResponse {
+            status: "Failure".to_string(),
+            message: "container \"app\" in pod \"p\" is waiting to start: ContainerCreating"
+                .to_string(),
+            reason: "BadRequest".to_string(),
+            code: 400,
+        });
+        assert!(!is_previous_container_not_found_error(&waiting));
+    }
+
+    #[test]
+    fn test_classify_log_stream_error_previous_not_found() {
+        let missing_prev = kube::Error::Api(ErrorResponse {
+            status: "Failure".to_string(),
+            message: "previous terminated container \"app\" in pod \"p\" not found".to_string(),
+            reason: "BadRequest".to_string(),
+            code: 400,
+        });
+        assert_eq!(
+            classify_log_stream_error(&missing_prev),
+            LogStreamErrorKind::PreviousContainerNotFound
+        );
+    }
+
+    #[test]
+    fn test_build_log_params_since_seconds_omits_tail_lines_and_respects_since_time() {
+        let container = Some("app".to_string());
+
+        let lp_since = build_log_params(
+            &container,
+            LogStreamOptions {
+                tail_lines: Some(50),
+                since_seconds: Some(900),
+                previous: false,
+            },
+            None,
+            true,
+        );
+        assert_eq!(lp_since.since_seconds, Some(900));
+        assert_eq!(lp_since.tail_lines, None);
+        assert_eq!(lp_since.since_time, None);
+        assert!(lp_since.follow);
+        assert!(!lp_since.previous);
+
+        let lp_prev = build_log_params(
+            &container,
+            LogStreamOptions {
+                tail_lines: Some(50),
+                since_seconds: None,
+                previous: true,
+            },
+            None,
+            true,
+        );
+        assert!(lp_prev.previous);
+        assert!(!lp_prev.follow);
+        assert_eq!(lp_prev.tail_lines, Some(50));
+        assert_eq!(lp_prev.since_seconds, None);
+
+        let lp_cursor = build_log_params(
+            &container,
+            LogStreamOptions {
+                tail_lines: Some(50),
+                since_seconds: Some(900),
+                previous: false,
+            },
+            Some("2026-12-19T12:00:00Z"),
+            true,
+        );
+        assert!(lp_cursor.since_time.is_some());
+        assert_eq!(lp_cursor.since_seconds, None);
+        assert_eq!(lp_cursor.tail_lines, None);
     }
 }

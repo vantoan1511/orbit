@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use orbit_core::kubernetes::logs::{
-    LogStreamMessage, resolve_workload_pods, select_streamable_pods, stream_pod_logs,
+    LogStreamMessage, LogStreamOptions, resolve_workload_pods, select_streamable_pods,
+    stream_pod_logs,
 };
 use orbit_core::kubernetes::manager::KubeManager;
 use orbit_core::kubernetes::port_forward::{
@@ -70,6 +71,8 @@ pub(super) async fn handle(
             pod_filter,
             container_filter,
             tail_lines,
+            since_seconds,
+            previous,
             include_unavailable_pods,
         } => {
             tracker.log_streams.stop(stream_id);
@@ -114,8 +117,11 @@ pub(super) async fn handle(
                     }
                 };
 
-            let (selected_pods, excluded_unavailable_count) =
-                select_streamable_pods(&pods, pod_filter.as_deref(), include_unavailable_pods);
+            let (selected_pods, excluded_unavailable_count) = select_streamable_pods(
+                &pods,
+                pod_filter.as_deref(),
+                include_unavailable_pods || previous,
+            );
 
             let _ = event_tx.send(ClusterBridgeEvent::LogTargetsResolved {
                 cluster_id: cluster_id.clone(),
@@ -149,6 +155,11 @@ pub(super) async fn handle(
             let normalized_container =
                 container_filter.filter(|c| !c.is_empty() && c != "All" && c != "all");
             let normalized_tail = (tail_lines > 0).then_some(tail_lines);
+            let options = LogStreamOptions {
+                tail_lines: normalized_tail,
+                since_seconds,
+                previous,
+            };
 
             let (msg_tx, msg_rx) = mpsc::unbounded_channel::<LogStreamMessage>();
             let mut cancel_txs = Vec::new();
@@ -177,7 +188,7 @@ pub(super) async fn handle(
                         namespace.clone(),
                         pod_target.name.clone(),
                         container,
-                        normalized_tail,
+                        options,
                         msg_tx.clone(),
                         cancel_rx,
                     ))

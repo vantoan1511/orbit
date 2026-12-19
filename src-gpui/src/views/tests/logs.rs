@@ -527,3 +527,136 @@ fn test_logs_status_banner_shows_reconnect_state_helper() {
     assert!(!state.status_is_error);
     assert!(state.is_streaming);
 }
+
+#[test]
+fn test_since_preset_cycles_and_maps_seconds() {
+    let p = LogSincePreset::All;
+    assert_eq!(p.label(), "All");
+    assert_eq!(p.since_seconds(), None);
+
+    let p = p.next();
+    assert_eq!(p, LogSincePreset::FiveMinutes);
+    assert_eq!(p.label(), "5m");
+    assert_eq!(p.since_seconds(), Some(300));
+
+    let p = p.next();
+    assert_eq!(p, LogSincePreset::FifteenMinutes);
+    assert_eq!(p.label(), "15m");
+    assert_eq!(p.since_seconds(), Some(900));
+
+    let p = p.next();
+    assert_eq!(p, LogSincePreset::OneHour);
+    assert_eq!(p.label(), "1h");
+    assert_eq!(p.since_seconds(), Some(3600));
+
+    let p = p.next();
+    assert_eq!(p, LogSincePreset::TwentyFourHours);
+    assert_eq!(p.label(), "24h");
+    assert_eq!(p.since_seconds(), Some(86400));
+
+    assert_eq!(p.next(), LogSincePreset::All);
+}
+
+#[test]
+fn test_severity_filter_error_warn_or_combination() {
+    let mut state = LogViewerState::new(sample_target(), 1);
+    state.push_lines(
+        "pod-1",
+        "app",
+        vec![
+            "INFO server started".to_string(),
+            "WARN slow query".to_string(),
+            "ERROR connection refused".to_string(),
+            "{\"level\":\"err\",\"msg\":\"timeout\"}".to_string(),
+            "WARNING disk usage high".to_string(),
+            "INFO override applied".to_string(),
+            "INFO request ok err_count=0 on_error=false warn_threshold=10".to_string(),
+        ],
+    );
+
+    assert_eq!(state.visible_indices(), vec![0, 1, 2, 3, 4, 5, 6]);
+
+    state.toggle_filter_error();
+    assert_eq!(state.visible_indices(), vec![2, 3]);
+
+    state.toggle_filter_warn();
+    assert_eq!(state.visible_indices(), vec![1, 2, 3, 4]);
+
+    state.toggle_filter_error();
+    assert_eq!(state.visible_indices(), vec![1, 4]);
+
+    state.toggle_filter_warn();
+    assert_eq!(state.visible_indices(), vec![0, 1, 2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn test_regex_filter_matches_and_invalid_pattern_sets_error() {
+    let mut state = LogViewerState::new(sample_target(), 1);
+    state.push_lines(
+        "pod-1",
+        "app",
+        vec![
+            "INFO starting".to_string(),
+            "ERROR connection refused".to_string(),
+            "INFO healthy".to_string(),
+            "WARN Request Timeout".to_string(),
+        ],
+    );
+
+    state.toggle_regex();
+    assert!(state.regex_enabled);
+    state.set_search_query("timeout|refused".to_string());
+    assert_eq!(state.regex_error, None);
+    assert_eq!(state.visible_indices(), vec![1, 3]);
+
+    state.set_search_query("[unclosed".to_string());
+    assert_eq!(state.regex_error.as_deref(), Some("Invalid regex"));
+    assert_eq!(state.visible_len(), 0);
+    assert!(state.visible_indices().is_empty());
+
+    state.toggle_regex();
+    assert!(!state.regex_enabled);
+    assert_eq!(state.regex_error, None);
+    assert_eq!(state.visible_len(), 0); // literal "[unclosed" matches nothing
+}
+
+#[test]
+fn test_severity_and_regex_combine_with_and() {
+    let mut state = LogViewerState::new(sample_target(), 1);
+    state.push_lines(
+        "pod-1",
+        "app",
+        vec![
+            "INFO timeout ignored".to_string(),
+            "WARN timeout retrying".to_string(),
+            "ERROR timeout fatal".to_string(),
+            "ERROR connection closed".to_string(),
+        ],
+    );
+
+    state.toggle_regex();
+    state.set_search_query("timeout|refused".to_string());
+    state.toggle_filter_error();
+    assert_eq!(state.visible_indices(), vec![2]);
+}
+
+#[test]
+fn test_toggle_previous_sets_and_clears_snapshot_status_on_restart() {
+    let mut state = LogViewerState::new(sample_target(), 1);
+    assert!(!state.previous_container);
+
+    state.toggle_previous();
+    assert!(state.previous_container);
+    state.reset_for_restart(2);
+    assert_eq!(
+        state.status_message.as_deref(),
+        Some("Showing previous terminated container logs (snapshot).")
+    );
+    assert!(!state.status_is_error);
+
+    state.toggle_previous();
+    assert!(!state.previous_container);
+    state.reset_for_restart(3);
+    assert_eq!(state.status_message, None);
+    assert!(!state.status_is_error);
+}
