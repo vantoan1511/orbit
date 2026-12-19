@@ -53,6 +53,11 @@ pub fn handle_window_close_request(
     action
 }
 
+/// Returns `true` when the main window should be shown at startup.
+pub fn should_show_window_initially(hidden_launch: bool, tray_available: bool) -> bool {
+    !hidden_launch || !tray_available
+}
+
 /// Returns `true` if process CLI arguments request a hidden/minimized startup.
 pub fn is_hidden_launch<I, S>(args: I) -> bool
 where
@@ -148,13 +153,25 @@ impl OrbitTrayHandle {
             rx,
         ))
     }
+
+    /// Returns `true` when the native tray icon is registered with the OS notification area.
+    #[cfg(target_os = "windows")]
+    pub fn is_registered(&self) -> bool {
+        // tray-icon swallows NIM_ADD failures on Windows; rect() queries Shell_NotifyIconGetRect.
+        self._tray_icon.rect().is_some()
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn is_registered(&self) -> bool {
+        true
+    }
 }
 
 /// Hides the main application window to the system tray.
 #[cfg(target_os = "windows")]
 pub fn hide_window_to_tray(window: &gpui::Window, _cx: &mut gpui::App) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindowAsync};
 
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
         return;
@@ -164,8 +181,9 @@ pub fn hide_window_to_tray(window: &gpui::Window, _cx: &mut gpui::App) {
     };
     let hwnd = win32.hwnd.get() as *mut core::ffi::c_void;
     // SAFETY: `hwnd` is a live Win32 HWND obtained from GPUI's `Window`.
+    // Use ShowWindowAsync so Win32 messages do not synchronously re-enter GPUI while App is borrowed.
     unsafe {
-        ShowWindow(hwnd, SW_HIDE);
+        ShowWindowAsync(hwnd, SW_HIDE);
     }
 }
 
@@ -179,7 +197,7 @@ pub fn hide_window_to_tray(_window: &gpui::Window, cx: &mut gpui::App) {
 pub fn restore_window_from_tray(window: &mut gpui::Window, _cx: &mut gpui::App) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        IsIconic, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+        IsIconic, SW_RESTORE, SW_SHOW, ShowWindowAsync,
     };
 
     if let Ok(handle) = HasWindowHandle::window_handle(window)
@@ -187,13 +205,14 @@ pub fn restore_window_from_tray(window: &mut gpui::Window, _cx: &mut gpui::App) 
     {
         let hwnd = win32.hwnd.get() as *mut core::ffi::c_void;
         // SAFETY: `hwnd` is a live Win32 HWND obtained from GPUI's `Window`.
+        // Use ShowWindowAsync so Win32 messages do not synchronously re-enter GPUI while App is borrowed.
         unsafe {
-            if IsIconic(hwnd) != 0 {
-                ShowWindow(hwnd, SW_RESTORE);
+            let cmd = if IsIconic(hwnd) != 0 {
+                SW_RESTORE
             } else {
-                ShowWindow(hwnd, SW_SHOW);
-            }
-            SetForegroundWindow(hwnd);
+                SW_SHOW
+            };
+            ShowWindowAsync(hwnd, cmd);
         }
     }
     window.activate_window();

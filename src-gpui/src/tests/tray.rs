@@ -55,3 +55,31 @@ fn test_embedded_tray_icon_decodes_valid_rgba() {
     assert!(width > 0 && height > 0);
     assert_eq!(rgba.len(), (width * height * 4) as usize);
 }
+
+#[test]
+fn test_should_show_window_initially_matrix() {
+    // Normal launch always shows the window regardless of tray state
+    assert!(should_show_window_initially(false, true));
+    assert!(should_show_window_initially(false, false));
+
+    // Hidden launch only stays hidden when the tray icon is actually registered
+    assert!(!should_show_window_initially(true, true));
+    assert!(should_show_window_initially(true, false));
+}
+
+#[test]
+fn test_win32_tray_show_hide_avoids_synchronous_app_borrow_reentrancy() {
+    let tray_src = include_str!("../tray.rs");
+    assert!(
+        tray_src.contains("ShowWindowAsync("),
+        "hide/restore must use ShowWindowAsync to avoid synchronous WndProc re-entrancy"
+    );
+    assert!(
+        !tray_src.contains("ShowWindow("),
+        "hide/restore must not call synchronous ShowWindow while GPUI borrows App"
+    );
+    assert!(
+        !tray_src.contains("SetForegroundWindow("),
+        "restore_window_from_tray must delegate foreground activation to window.activate_window()"
+    );
+}
