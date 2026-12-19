@@ -3,8 +3,11 @@ use std::collections::HashMap;
 use gpui::{App, KeyBinding};
 
 use crate::{
-    OpenCommandPalette, OpenSettings, SplitPaneDown, SplitPaneRight, ToggleSidebar, ToggleTerminal,
+    CommandPaletteNextCategory, CommandPalettePrevCategory, OpenCommandPalette, OpenSettings,
+    SplitPaneDown, SplitPaneRight, ToggleSidebar, ToggleTerminal,
 };
+
+pub const COMMAND_PALETTE_KEY_CONTEXT: &str = "CommandPalette";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShortcutCategory {
@@ -198,6 +201,17 @@ pub fn apply_orbit_keybindings(overrides: &HashMap<String, String>, cx: &mut App
             _ => {}
         }
     }
+
+    bindings.push(KeyBinding::new(
+        "tab",
+        CommandPaletteNextCategory,
+        Some(COMMAND_PALETTE_KEY_CONTEXT),
+    ));
+    bindings.push(KeyBinding::new(
+        "shift-tab",
+        CommandPalettePrevCategory,
+        Some(COMMAND_PALETTE_KEY_CONTEXT),
+    ));
 
     cx.bind_keys(bindings);
 }

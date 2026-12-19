@@ -13,8 +13,11 @@ use crate::components::{
     WorkloadActionDialogState, WorkloadActionModalKeyResult, focus_text_input,
     set_text_input_value,
 };
-use crate::state::AddClusterKeyResult;
-use crate::{OpenCommandPalette, OpenSettings, OrbitShell};
+use crate::state::{AddClusterKeyResult, COMMAND_PALETTE_KEY_CONTEXT};
+use crate::{
+    CommandPaletteNextCategory, CommandPalettePrevCategory, OpenCommandPalette, OpenSettings,
+    OrbitShell,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveShellDialog {
@@ -115,6 +118,8 @@ impl Render for ShellDialogHostView {
         let shell_for_key = self.shell.clone();
         let shell_for_capture = self.shell.clone();
         let shell_for_action = self.shell.clone();
+        let shell_for_next_cat = self.shell.clone();
+        let shell_for_prev_cat = self.shell.clone();
         let shell_for_settings = self.shell.clone();
         let kind = self.kind;
 
@@ -130,23 +135,34 @@ impl Render for ShellDialogHostView {
                 })
             })
             .when(kind == ActiveShellDialog::CommandPalette, |el| {
-                el.on_action(move |_: &OpenCommandPalette, window, cx| {
-                    shell_for_action.update(cx, |shell, cx| {
-                        shell.close_command_palette(window, cx);
-                    });
-                })
-                .capture_key_down(move |event: &KeyDownEvent, window, cx| {
-                    if event.keystroke.modifiers.control
-                        || event.keystroke.modifiers.alt
-                        || event.keystroke.modifiers.platform
-                    {
-                        return;
-                    }
-                    let key = event.keystroke.key.to_ascii_lowercase();
-                    shell_for_capture.update(cx, |shell, cx| {
-                        shell.handle_command_palette_dialog_key(&key, None, window, cx);
-                    });
-                })
+                el.key_context(COMMAND_PALETTE_KEY_CONTEXT)
+                    .on_action(move |_: &OpenCommandPalette, window, cx| {
+                        shell_for_action.update(cx, |shell, cx| {
+                            shell.close_command_palette(window, cx);
+                        });
+                    })
+                    .on_action(move |_: &CommandPaletteNextCategory, window, cx| {
+                        shell_for_next_cat.update(cx, |shell, cx| {
+                            shell.cycle_command_palette_category(false, window, cx);
+                        });
+                    })
+                    .on_action(move |_: &CommandPalettePrevCategory, window, cx| {
+                        shell_for_prev_cat.update(cx, |shell, cx| {
+                            shell.cycle_command_palette_category(true, window, cx);
+                        });
+                    })
+                    .capture_key_down(move |event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.modifiers.control
+                            || event.keystroke.modifiers.alt
+                            || event.keystroke.modifiers.platform
+                        {
+                            return;
+                        }
+                        let key = event.keystroke.key.to_ascii_lowercase();
+                        shell_for_capture.update(cx, |shell, cx| {
+                            shell.handle_command_palette_dialog_key(&key, None, window, cx);
+                        });
+                    })
             })
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 shell_for_key.update(cx, |shell, cx| {
@@ -498,6 +514,27 @@ impl OrbitShell {
         }
     }
 
+    pub(crate) fn cycle_command_palette_category(
+        &mut self,
+        reverse: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.command_palette.is_open {
+            return;
+        }
+        let live_query = self.command_palette_input.read(cx).value().to_string();
+        self.command_palette.set_query(live_query);
+        if reverse {
+            self.command_palette.cycle_category_filter_prev();
+        } else {
+            self.command_palette.cycle_category_filter();
+        }
+        self.ensure_search_everywhere_resources_loaded();
+        focus_text_input(&self.command_palette_input, window, cx);
+        cx.notify();
+    }
+
     fn handle_command_palette_dialog_key(
         &mut self,
         key: &str,
@@ -510,6 +547,12 @@ impl OrbitShell {
         }
         // Text editing, backspace, and Enter are handled natively by gpui-kit InputState.
         if !matches!(key, "up" | "down" | "tab") {
+            return;
+        }
+        if key == "tab" {
+            self.cycle_command_palette_category(false, window, cx);
+            window.prevent_default();
+            cx.stop_propagation();
             return;
         }
         // Sync live InputState value before navigating so rapid type + Down within one frame
@@ -525,10 +568,6 @@ impl OrbitShell {
         ) {
             window.prevent_default();
             cx.stop_propagation();
-            if key == "tab" {
-                self.ensure_search_everywhere_resources_loaded();
-                focus_text_input(&self.command_palette_input, window, cx);
-            }
             cx.notify();
         }
     }

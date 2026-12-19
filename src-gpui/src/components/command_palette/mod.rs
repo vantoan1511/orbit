@@ -163,6 +163,18 @@ impl CommandPaletteState {
         self.set_category_filter(next);
     }
 
+    pub fn cycle_category_filter_prev(&mut self) {
+        let prev = match self.category_filter {
+            None => CommandPaletteCategory::ALL.last().copied(),
+            Some(current) => CommandPaletteCategory::ALL
+                .iter()
+                .position(|&c| c == current)
+                .and_then(|idx| idx.checked_sub(1))
+                .and_then(|idx| CommandPaletteCategory::ALL.get(idx).copied()),
+        };
+        self.set_category_filter(prev);
+    }
+
     pub fn filter_items(&self, catalog: &[CommandPaletteItem]) -> Vec<CommandPaletteItem> {
         let trimmed = self.query.trim();
         if trimmed.is_empty() {

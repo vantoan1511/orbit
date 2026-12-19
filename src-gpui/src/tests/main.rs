@@ -9042,6 +9042,113 @@ fn test_command_palette_opens_in_gpui_kit_dialog_layer_and_dismisses_on_escape(
 }
 
 #[gpui::test]
+fn test_command_palette_dialog_tab_and_shift_tab_switch_categories(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::collections::HashMap;
+
+    use gpui::Focusable as _;
+    use crate::components::CommandPaletteCategory;
+    use crate::state::apply_orbit_keybindings;
+
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        apply_orbit_keybindings(&HashMap::new(), cx);
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.toggle_command_palette(window, cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                let mut key_p = gpui::Keystroke::parse("p").expect("keystroke");
+                key_p.key_char = Some("p".to_string());
+                window.dispatch_keystroke(key_p, cx);
+                window.dispatch_keystroke(gpui::Keystroke::parse("tab").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                let shell = view.read(cx);
+                assert_eq!(shell.command_palette.query, "p");
+                assert_eq!(
+                    shell.command_palette.category_filter,
+                    Some(CommandPaletteCategory::Resource)
+                );
+                assert!(
+                    shell
+                        .command_palette_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window),
+                    "command_palette_input should remain focused after Tab"
+                );
+                window.dispatch_keystroke(gpui::Keystroke::parse("tab").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                let shell = view.read(cx);
+                assert_eq!(shell.command_palette.query, "p");
+                assert_eq!(
+                    shell.command_palette.category_filter,
+                    Some(CommandPaletteCategory::View)
+                );
+                assert!(
+                    shell
+                        .command_palette_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window),
+                    "command_palette_input should remain focused after second Tab"
+                );
+                window.dispatch_keystroke(
+                    gpui::Keystroke::parse("shift-tab").expect("keystroke"),
+                    cx,
+                );
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                let shell = view.read(cx);
+                assert_eq!(shell.command_palette.query, "p");
+                assert_eq!(
+                    shell.command_palette.category_filter,
+                    Some(CommandPaletteCategory::Resource)
+                );
+                assert!(
+                    shell
+                        .command_palette_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window),
+                    "command_palette_input should remain focused after Shift-Tab"
+                );
+            })
+            .expect("window update");
+    });
+}
+
+#[gpui::test]
 fn test_add_cluster_port_forward_workload_and_confirm_modals_mount_in_dialog_layer(
     cx: &mut gpui::TestAppContext,
 ) {

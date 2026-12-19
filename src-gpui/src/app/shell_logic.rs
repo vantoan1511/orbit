@@ -73,6 +73,8 @@ gpui::actions!(
     orbit_shell,
     [
         OpenCommandPalette,
+        CommandPaletteNextCategory,
+        CommandPalettePrevCategory,
         ToggleSidebar,
         OpenSettings,
         ToggleTerminal,

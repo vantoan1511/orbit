@@ -66,3 +66,13 @@ fn test_shortcut_override_and_reset_falls_back_to_default() {
         Some("ctrl-k")
     );
 }
+
+#[test]
+fn test_command_palette_tab_bindings_not_in_user_definitions() {
+    assert_eq!(COMMAND_PALETTE_KEY_CONTEXT, "CommandPalette");
+    assert!(ORBIT_SHORTCUT_DEFINITIONS.iter().all(|def| {
+        def.default_binding != "tab"
+            && def.default_binding != "shift-tab"
+            && def.context != Some(COMMAND_PALETTE_KEY_CONTEXT)
+    }));
+}
