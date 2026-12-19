@@ -83,6 +83,9 @@ impl OrbitShell {
             if let Some(cmd) = self.resources.overview.begin_refresh() {
                 self.dispatch_command(cmd);
             }
+            if let Some(cmd) = self.resources.overview.begin_telemetry_load() {
+                self.dispatch_command(cmd);
+            }
             if self.sidebar.active_view == WorkspaceView::WorkloadsOverview
                 || self.resources.workloads_overview.cluster_id.is_some()
             {

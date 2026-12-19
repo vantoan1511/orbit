@@ -432,7 +432,7 @@ pub struct NamespaceInfo {
     pub created: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct EventInfo {
     pub uid: String,

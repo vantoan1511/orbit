@@ -376,6 +376,54 @@ fn test_cluster_overview_state_tracks_generation_clears_on_switch_and_ignores_st
     assert_eq!(overview.status, OverviewLoadStatus::Idle);
 }
 
+#[test]
+fn test_overview_telemetry_generation_guard_and_reset() {
+    use orbit_core::kubernetes::overview::{ClusterTelemetry, TelemetrySource};
+
+    let mut overview = ClusterOverviewState::default();
+    let _ = overview.begin_load_for_cluster("ctx-a");
+    let gen_after_load = overview.telemetry_generation;
+    assert_eq!(overview.telemetry_status, OverviewLoadStatus::Idle);
+
+    let cmd = overview
+        .begin_telemetry_load()
+        .expect("telemetry command for connected cluster");
+    assert_eq!(
+        cmd,
+        ClusterBridgeCommand::LoadOverviewTelemetry {
+            cluster_id: "ctx-a".to_string(),
+            generation: gen_after_load + 1,
+        }
+    );
+    assert_eq!(overview.telemetry_status, OverviewLoadStatus::Loading);
+
+    let telemetry = ClusterTelemetry {
+        source: TelemetrySource::LiveMetrics,
+        ..Default::default()
+    };
+    // Stale generation and wrong cluster must be ignored
+    assert!(!overview.apply_telemetry_loaded("ctx-a", gen_after_load, telemetry.clone()));
+    assert!(!overview.apply_telemetry_loaded("ctx-b", gen_after_load + 1, telemetry.clone()));
+    assert!(overview.telemetry.is_none());
+
+    assert!(overview.apply_telemetry_loaded("ctx-a", gen_after_load + 1, telemetry.clone()));
+    assert_eq!(overview.telemetry_status, OverviewLoadStatus::Loaded);
+    assert_eq!(overview.telemetry, Some(telemetry));
+
+    overview.set_telemetry_metric(TopConsumerMetric::Memory);
+    overview.set_telemetry_scope(TopConsumerScope::Nodes);
+    assert_eq!(overview.telemetry_metric, TopConsumerMetric::Memory);
+    assert_eq!(overview.telemetry_scope, TopConsumerScope::Nodes);
+
+    let next_gen = overview.telemetry_generation;
+    overview.reset_for_disconnected();
+    assert_eq!(overview.telemetry_generation, next_gen + 1);
+    assert_eq!(overview.telemetry_status, OverviewLoadStatus::Idle);
+    assert!(overview.telemetry.is_none());
+    assert!(overview.telemetry_error.is_none());
+    assert!(overview.begin_telemetry_load().is_none());
+}
+
 fn sample_namespace(name: &str, is_system: bool) -> NamespaceInfo {
     NamespaceInfo {
         name: name.to_string(),

@@ -63,6 +63,7 @@ pub async fn handle_bridge_command_with_tracker(
             let _ = cluster::handle(cmd, manager, event_tx, tracker).await;
         }
         cmd @ (ClusterBridgeCommand::LoadOverview { .. }
+        | ClusterBridgeCommand::LoadOverviewTelemetry { .. }
         | ClusterBridgeCommand::LoadWorkloadsOverview { .. }
         | ClusterBridgeCommand::LoadNamespaces { .. }
         | ClusterBridgeCommand::LoadDeployments { .. }

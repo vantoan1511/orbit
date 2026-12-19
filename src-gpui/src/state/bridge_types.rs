@@ -8,7 +8,7 @@ use orbit_core::kubernetes::models::{
     PodInfo, PolicyInfo, ReplicaSetInfo, SecretInfo, ServiceInfo, StatefulSetInfo,
     StorageClassInfo, UserProfileInfo,
 };
-use orbit_core::kubernetes::overview::ClusterOverviewSummary;
+use orbit_core::kubernetes::overview::{ClusterOverviewSummary, ClusterTelemetry};
 use orbit_core::kubernetes::port_forward::PersistedPortForward;
 use orbit_core::kubernetes::storage_overview::StorageOverviewSnapshot;
 use orbit_core::kubernetes::workloads_overview::WorkloadsOverviewSnapshot;
@@ -50,6 +50,10 @@ pub enum ClusterBridgeCommand {
     DisconnectCluster,
     RefreshClusters,
     LoadOverview {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadOverviewTelemetry {
         cluster_id: String,
         generation: u64,
     },
@@ -459,6 +463,7 @@ impl ClusterBridgeCommand {
             | Self::DisconnectCluster
             | Self::RefreshClusters
             | Self::LoadOverview { .. }
+            | Self::LoadOverviewTelemetry { .. }
             | Self::LoadWorkloadsOverview { .. }
             | Self::LoadNamespaces { .. }
             | Self::LoadDeployments { .. }
@@ -661,6 +666,16 @@ pub enum ClusterBridgeEvent {
         summary: ClusterOverviewSummary,
     },
     OverviewLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    OverviewTelemetryLoaded {
+        cluster_id: String,
+        generation: u64,
+        telemetry: ClusterTelemetry,
+    },
+    OverviewTelemetryLoadFailed {
         cluster_id: String,
         generation: u64,
         message: String,

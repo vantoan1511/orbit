@@ -186,6 +186,8 @@ impl ClusterSwitcherState {
             }
             ClusterBridgeEvent::OverviewLoaded { .. }
             | ClusterBridgeEvent::OverviewLoadFailed { .. }
+            | ClusterBridgeEvent::OverviewTelemetryLoaded { .. }
+            | ClusterBridgeEvent::OverviewTelemetryLoadFailed { .. }
             | ClusterBridgeEvent::NamespacesLoaded { .. }
             | ClusterBridgeEvent::NamespacesLoadFailed { .. }
             | ClusterBridgeEvent::WorkloadsOverviewLoaded { .. }

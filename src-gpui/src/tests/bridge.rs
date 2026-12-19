@@ -121,6 +121,39 @@ async fn test_handle_bridge_command_load_overview_without_active_client_emits_fa
 }
 
 #[tokio::test]
+async fn test_handle_bridge_command_load_overview_telemetry_without_active_client_emits_failure() {
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    handle_bridge_command(
+        ClusterBridgeCommand::LoadOverviewTelemetry {
+            cluster_id: "missing-ctx".to_string(),
+            generation: 9,
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+
+    let event = event_rx
+        .recv()
+        .await
+        .expect("Expected OverviewTelemetryLoadFailed event");
+    match event {
+        ClusterBridgeEvent::OverviewTelemetryLoadFailed {
+            cluster_id,
+            generation,
+            message,
+        } => {
+            assert_eq!(cluster_id, "missing-ctx");
+            assert_eq!(generation, 9);
+            assert!(!message.trim().is_empty());
+        }
+        other => panic!("Expected OverviewTelemetryLoadFailed, got {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn test_handle_bridge_command_load_namespaces_without_active_client_emits_failure() {
     let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();

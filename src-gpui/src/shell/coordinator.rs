@@ -448,6 +448,9 @@ pub fn apply_cluster_event_with_workspace(
             if let Some(id) = state.active_cluster_id.as_deref() {
                 resources.begin_watch_session();
                 commands.push(resources.overview.begin_load_for_cluster(id));
+                if let Some(cmd) = resources.overview.begin_telemetry_load() {
+                    commands.push(cmd);
+                }
                 commands.push(resources.namespaces.begin_load_for_cluster(id));
                 commands.push(resources.crds.begin_load_for_cluster(id, false));
                 resources.dynamic_resources.reset_for_disconnected();
@@ -524,6 +527,24 @@ pub fn apply_cluster_event_with_workspace(
             resources
                 .overview
                 .apply_failed(&cluster_id, generation, message);
+        }
+        ClusterBridgeEvent::OverviewTelemetryLoaded {
+            cluster_id,
+            generation,
+            telemetry,
+        } => {
+            resources
+                .overview
+                .apply_telemetry_loaded(&cluster_id, generation, telemetry);
+        }
+        ClusterBridgeEvent::OverviewTelemetryLoadFailed {
+            cluster_id,
+            generation,
+            message,
+        } => {
+            resources
+                .overview
+                .apply_telemetry_failed(&cluster_id, generation, message);
         }
         ClusterBridgeEvent::NamespacesLoaded {
             cluster_id,

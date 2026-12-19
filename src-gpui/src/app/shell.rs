@@ -476,6 +476,39 @@ impl OrbitShell {
                 manual: false,
             });
         }
+
+        const OVERVIEW_TELEMETRY_POLL_INTERVAL: std::time::Duration =
+            std::time::Duration::from_secs(15);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(OVERVIEW_TELEMETRY_POLL_INTERVAL)
+                    .await;
+                let keep_running = this
+                    .update(cx, |shell, _cx| {
+                        let connected = matches!(
+                            shell.state.connection_state,
+                            crate::state::ClusterConnectionState::Connected { .. }
+                        );
+                        let already_loading = shell.resources.overview.telemetry_status
+                            == crate::state::OverviewLoadStatus::Loading;
+                        if connected
+                            && !already_loading
+                            && shell.sidebar.active_view
+                                == crate::navigation::WorkspaceView::Overview
+                            && let Some(cmd) = shell.resources.overview.begin_telemetry_load()
+                        {
+                            shell.dispatch_command(cmd);
+                        }
+                    })
+                    .is_ok();
+                if !keep_running {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         shell
     }
 

@@ -810,6 +810,58 @@ pub fn render_resource_drawer(
     Some(container.into_any_element())
 }
 
+pub fn resource_drawer_target_for_event(
+    event: &orbit_core::kubernetes::models::EventInfo,
+) -> Option<ResourceDrawerTarget> {
+    let name = event.object_name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let ns = event.namespace.trim();
+    let namespaced = || (!ns.is_empty()).then(|| (name.to_string(), ns.to_string()));
+
+    match event.object_kind.as_str() {
+        "Node" => Some(ResourceDrawerTarget::Node {
+            name: name.to_string(),
+        }),
+        "PersistentVolume" => Some(ResourceDrawerTarget::PersistentVolume {
+            name: name.to_string(),
+        }),
+        "Namespace" => Some(ResourceDrawerTarget::Namespace {
+            name: name.to_string(),
+        }),
+        "StorageClass" => Some(ResourceDrawerTarget::StorageClass {
+            name: name.to_string(),
+        }),
+        "Pod" => namespaced().map(|(name, namespace)| ResourceDrawerTarget::Pod { name, namespace }),
+        "Deployment" => namespaced()
+            .map(|(name, namespace)| ResourceDrawerTarget::Deployment { name, namespace }),
+        "StatefulSet" => namespaced()
+            .map(|(name, namespace)| ResourceDrawerTarget::StatefulSet { name, namespace }),
+        "DaemonSet" => namespaced()
+            .map(|(name, namespace)| ResourceDrawerTarget::DaemonSet { name, namespace }),
+        "ReplicaSet" => namespaced()
+            .map(|(name, namespace)| ResourceDrawerTarget::ReplicaSet { name, namespace }),
+        "Job" => namespaced().map(|(name, namespace)| ResourceDrawerTarget::Job { name, namespace }),
+        "CronJob" => namespaced()
+            .map(|(name, namespace)| ResourceDrawerTarget::CronJob { name, namespace }),
+        "Service" => namespaced()
+            .map(|(name, namespace)| ResourceDrawerTarget::Service { name, namespace }),
+        "Ingress" => namespaced()
+            .map(|(name, namespace)| ResourceDrawerTarget::Ingress { name, namespace }),
+        "ConfigMap" => namespaced()
+            .map(|(name, namespace)| ResourceDrawerTarget::ConfigMap { name, namespace }),
+        "Secret" => namespaced()
+            .map(|(name, namespace)| ResourceDrawerTarget::Secret { name, namespace }),
+        "PersistentVolumeClaim" => namespaced().map(|(name, namespace)| {
+            ResourceDrawerTarget::PersistentVolumeClaim { name, namespace }
+        }),
+        "NetworkPolicy" => namespaced()
+            .map(|(name, namespace)| ResourceDrawerTarget::NetworkPolicy { name, namespace }),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1631,6 +1683,70 @@ mod tests {
         assert_eq!(
             effective_drawer_width(900.0, 1000.0),
             1000.0 - DRAWER_MIN_WORKSPACE_MARGIN
+        );
+    }
+
+    #[test]
+    fn test_resource_drawer_target_for_event_maps_supported_kinds_and_skips_unknown() {
+        use orbit_core::kubernetes::models::EventInfo;
+
+        let make_event = |kind: &str, name: &str, ns: &str| EventInfo {
+            uid: "u1".to_string(),
+            name: "ev-1".to_string(),
+            time: "1m".to_string(),
+            r#type: "Warning".to_string(),
+            reason: "Failed".to_string(),
+            object_name: name.to_string(),
+            object_kind: kind.to_string(),
+            message: "boom".to_string(),
+            namespace: ns.to_string(),
+            source: "kubelet".to_string(),
+            first_seen: String::new(),
+            last_seen: String::new(),
+            count: 1,
+            labels: Default::default(),
+            annotations: Default::default(),
+        };
+
+        assert_eq!(
+            resource_drawer_target_for_event(&make_event("Pod", "web-0", "prod")),
+            Some(ResourceDrawerTarget::Pod {
+                name: "web-0".to_string(),
+                namespace: "prod".to_string(),
+            })
+        );
+        assert_eq!(
+            resource_drawer_target_for_event(&make_event("Node", "worker-1", "")),
+            Some(ResourceDrawerTarget::Node {
+                name: "worker-1".to_string(),
+            })
+        );
+        assert_eq!(
+            resource_drawer_target_for_event(&make_event("PersistentVolume", "pv-1", "")),
+            Some(ResourceDrawerTarget::PersistentVolume {
+                name: "pv-1".to_string(),
+            })
+        );
+        assert_eq!(
+            resource_drawer_target_for_event(&make_event("Namespace", "prod", "")),
+            Some(ResourceDrawerTarget::Namespace {
+                name: "prod".to_string(),
+            })
+        );
+        assert_eq!(
+            resource_drawer_target_for_event(&make_event("StorageClass", "gp3", "")),
+            Some(ResourceDrawerTarget::StorageClass {
+                name: "gp3".to_string(),
+            })
+        );
+        // Missing namespace on namespaced kind -> None
+        assert!(resource_drawer_target_for_event(&make_event("Deployment", "api", "")).is_none());
+        // Empty object name -> None
+        assert!(resource_drawer_target_for_event(&make_event("Node", "", "")).is_none());
+        // Unknown kind -> None
+        assert!(
+            resource_drawer_target_for_event(&make_event("CustomFoo", "obj-1", "default"))
+                .is_none()
         );
     }
 }
