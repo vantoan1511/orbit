@@ -507,3 +507,83 @@ fn test_cluster_dock_workspace_split_and_per_cluster_isolation(cx: &mut gpui::Te
         })
         .expect("window update should succeed");
 }
+
+#[gpui::test]
+fn test_split_dock_pane_for_single_tab_preserves_pending_split_and_crd_namespace_view(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::shell::dock::{ClusterDockWorkspace, SplitDirection};
+    use crate::theme::OrbitTheme;
+    use crate::{OrbitShell, apply_theme};
+    use orbit_core::config::OrbitConfig;
+    use orbit_core::kubernetes::crds::{CrdScope, DynamicResourceSpec};
+
+    let window = cx.add_window(|window, cx| {
+        gpui::init(cx);
+        let config = OrbitConfig::default();
+        let theme = OrbitTheme::from_config(&config, gpui::WindowAppearance::Dark);
+        apply_theme(theme, window, cx);
+        OrbitShell::new_for_test(&config, window, cx)
+    });
+    window
+        .update(cx, |shell, window, cx| {
+            shell.state.active_cluster_id = Some("cluster-a".to_string());
+            shell.state.connection_state = crate::state::ClusterConnectionState::Connected {
+                cluster_id: "cluster-a".to_string(),
+                display_name: "cluster-a".to_string(),
+                k8s_version: None,
+            };
+            shell.tabs.activate_cluster("cluster-a");
+            shell
+                .tabs
+                .open_tab(WorkspaceTab::View(WorkspaceView::Overview));
+            let shell_weak = cx.entity().downgrade();
+            let dock_a = ClusterDockWorkspace::new(
+                "cluster-a",
+                &[WorkspaceTab::View(WorkspaceView::Overview)],
+                Some(&WorkspaceTab::View(WorkspaceView::Overview)),
+                shell_weak,
+                shell.resources_store.clone(),
+                shell.search_filter_store.clone(),
+                window,
+                cx,
+            );
+            shell.docks.insert("cluster-a".to_string(), dock_a);
+
+            shell.split_dock_pane_for_panel(None, SplitDirection::Right, window, cx);
+            assert!(shell.tabs.picker_open);
+            assert!(shell.docks["cluster-a"].pending_split.is_some());
+
+            let namespaced_spec = DynamicResourceSpec {
+                crd_name: "widgets.example.com".to_string(),
+                group: "example.com".to_string(),
+                version: "v1".to_string(),
+                kind: "Widget".to_string(),
+                plural: "widgets".to_string(),
+                scope: CrdScope::Namespaced,
+            };
+            shell.tabs.open_tab(WorkspaceTab::CustomResource(
+                crate::navigation::CustomResourceTabTarget {
+                    spec: namespaced_spec,
+                },
+            ));
+            assert_eq!(
+                shell.active_namespaced_view(),
+                Some(WorkspaceView::CustomResourceDefinitions)
+            );
+
+            let cluster_spec = DynamicResourceSpec {
+                crd_name: "clusterwidgets.example.com".to_string(),
+                group: "example.com".to_string(),
+                version: "v1".to_string(),
+                kind: "ClusterWidget".to_string(),
+                plural: "clusterwidgets".to_string(),
+                scope: CrdScope::Cluster,
+            };
+            shell.tabs.open_tab(WorkspaceTab::CustomResource(
+                crate::navigation::CustomResourceTabTarget { spec: cluster_spec },
+            ));
+            assert_eq!(shell.active_namespaced_view(), None);
+        })
+        .expect("window update should succeed");
+}

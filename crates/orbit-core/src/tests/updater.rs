@@ -981,3 +981,37 @@ async fn check_for_update_returns_http_error_when_web_and_api_both_fail_with_403
         other => panic!("expected UpdaterError::Http, got {other:?}"),
     }
 }
+
+#[test]
+fn trusted_update_url_and_request_reject_traversal_and_invalid_versions() {
+    for url in [
+        "https://github.com/vantoan1511/orbit/releases/download/../../../../attacker/evil/releases/download/v1.0.0/orbit.exe",
+        "https://github.com/vantoan1511/orbit/releases/download/v0.20.9/../../v1.0.0/orbit.exe",
+        "https://github.com/vantoan1511/orbit/releases/download/v1.0.0/./orbit.exe",
+        "https://github.com/vantoan1511/orbit/releases/download/v1.0.0%2f..%2f..%2fv1.0.0/orbit.exe",
+        "https://github.com/vantoan1511/orbit/releases/download/v1.0.0%2e/orbit.exe",
+        "https://github.com/vantoan1511/orbit/releases/download/v1.0.0\\..\\orbit.exe",
+        "https://github.com/vantoan1511/orbit/releases/download/v1.0.0/orbit.exe?foo=bar",
+        "https://github.com/vantoan1511/orbit/releases/download/v1.0.0/orbit.exe#frag",
+        "https://github.com/vantoan1511/orbit/releases/download/v1.0.0/extra/orbit.exe",
+        "https://user:pass@github.com/vantoan1511/orbit/releases/download/v1.0.0/orbit.exe",
+        "https://github.com:443/vantoan1511/orbit/releases/download/v1.0.0/orbit.exe",
+    ] {
+        assert!(!is_trusted_update_url(url), "expected rejected URL: {url}");
+        assert_eq!(extract_release_tag_from_url(url), None, "tag leaked for {url}");
+    }
+
+    assert!(matches!(
+        validate_update_request(
+            "0.20.3",
+            "0.20.9",
+            "https://github.com/vantoan1511/orbit/releases/download/v0.20.9/../../v1.0.0/orbit.exe",
+        ),
+        Err(UpdaterError::UntrustedUrl(_))
+    ));
+
+    assert!(matches!(
+        validate_update_target("0.20.3", "not-a-semver"),
+        Err(UpdaterError::InvalidVersion(_))
+    ));
+}

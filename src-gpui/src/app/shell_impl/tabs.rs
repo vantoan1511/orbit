@@ -236,6 +236,7 @@ impl OrbitShell {
         let version = self.whats_new.current_version().to_string();
         if !version.is_empty() {
             self.tabs.open_tab(WorkspaceTab::WhatsNew(version.clone()));
+            self.pending_dock_focus_tab = self.tabs.active_tab();
             if let Some(request_seq) = fetch_seq {
                 self.dispatch_command(ClusterBridgeCommand::FetchReleaseNotes {
                     request_seq,
@@ -271,6 +272,7 @@ impl OrbitShell {
             crate::navigation::CustomResourceTabTarget { spec: spec.clone() },
         );
         self.tabs.open_tab(tab);
+        self.pending_dock_focus_tab = self.tabs.active_tab();
         if let Some(cid) = self.active_cluster_id().map(str::to_string) {
             if self.resources.dynamic_resources.needs_load_for_spec(&cid, &spec) {
                 let cmd = self.resources.dynamic_resources.begin_load_for_spec(&cid, spec);
@@ -293,10 +295,12 @@ impl OrbitShell {
             namespace.map(str::to_string),
             name,
         );
+        let should_load = !self.edit_tabs.contains_key(&target);
         self.tabs
             .open_tab(crate::navigation::WorkspaceTab::Edit(target.clone()));
+        self.pending_dock_focus_tab = self.tabs.active_tab();
 
-        if let Some(cid) = cluster_id {
+        if should_load && let Some(cid) = cluster_id {
             let request_id = self.next_edit_request_id;
             self.next_edit_request_id = self.next_edit_request_id.wrapping_add(1);
             let mut entry = views::edit::EditTabEntry::new(target.clone(), request_id);
@@ -472,13 +476,24 @@ impl OrbitShell {
         let request_id = self.next_edit_request_id;
         self.next_edit_request_id = self.next_edit_request_id.saturating_add(1);
         entry.session.begin_reload(request_id);
-        self.dispatch_command(ClusterBridgeCommand::LoadResourceForEdit {
-            cluster_id,
-            request_id,
-            kind: target.kind.clone(),
-            namespace: target.namespace.clone(),
-            name: target.name.clone(),
-        });
+        let cmd = if let Some(spec) = target.dynamic_spec.clone() {
+            ClusterBridgeCommand::LoadDynamicResourceForEdit {
+                cluster_id,
+                request_id,
+                spec,
+                namespace: target.namespace.clone(),
+                name: target.name.clone(),
+            }
+        } else {
+            ClusterBridgeCommand::LoadResourceForEdit {
+                cluster_id,
+                request_id,
+                kind: target.kind.clone(),
+                namespace: target.namespace.clone(),
+                name: target.name.clone(),
+            }
+        };
+        self.dispatch_command(cmd);
         cx.notify();
     }
 

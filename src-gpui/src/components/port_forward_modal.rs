@@ -127,11 +127,11 @@ impl PortForwardModalState {
             })
             .cloned();
 
-        let (name, initial_port) = if let Some(res) = matching_resource {
+        let (namespace, name, initial_port) = if let Some(res) = matching_resource {
             let port = res.ports.first().copied().unwrap_or(8080);
-            (res.name, port)
+            (res.namespace, res.name, port)
         } else {
-            (String::new(), 8080)
+            (initial_namespace, String::new(), 8080)
         };
 
         Self {
@@ -141,7 +141,7 @@ impl PortForwardModalState {
                 available_namespaces,
                 available_resources,
             },
-            namespace: initial_namespace,
+            namespace,
             kind: initial_kind,
             name,
             local_port_input: initial_port.to_string(),
@@ -1289,5 +1289,24 @@ mod tests {
         assert!(src.contains("Alert::warning("));
         assert!(src.contains("\"pf-local-port-collision-alert\""));
         assert!(src.contains("Alert::error(\"pf-modal-error-alert\""));
+    }
+
+    #[test]
+    fn test_port_forward_modal_new_create_uses_matched_resource_namespace() {
+        let modal = PortForwardModalState::new_create(
+            "c1",
+            "Cluster 1",
+            vec!["argocd".to_string(), "default".to_string()],
+            vec![PortForwardResourceOption {
+                namespace: "default".to_string(),
+                kind: "Service".to_string(),
+                name: "kubernetes".to_string(),
+                ports: vec![443],
+            }],
+            Vec::new(),
+        );
+        assert_eq!(modal.namespace, "default");
+        assert_eq!(modal.name, "kubernetes");
+        assert_eq!(modal.remote_port_input, "443");
     }
 }

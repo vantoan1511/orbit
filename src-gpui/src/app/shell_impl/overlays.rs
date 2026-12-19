@@ -164,9 +164,15 @@ impl OrbitShell {
     }
 
     pub(crate) fn dismiss_overlays(&mut self) {
+        self.dismiss_overlays_internal(true);
+    }
+
+    fn dismiss_overlays_internal(&mut self, clear_pending_split: bool) {
         self.dismiss_context_menu();
         self.tabs.close_picker();
-        self.clear_pending_dock_split();
+        if clear_pending_split {
+            self.clear_pending_dock_split();
+        }
         self.command_palette.close();
         self.settings_open = false;
         self.state.dropdown_open = false;
@@ -395,8 +401,26 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_picker_with_options(toggle, true, window, cx);
+    }
+
+    pub(crate) fn open_picker_for_pending_split(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_picker_with_options(false, false, window, cx);
+    }
+
+    fn open_picker_with_options(
+        &mut self,
+        toggle: bool,
+        clear_pending_split: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let should_open = if toggle { !self.tabs.picker_open } else { true };
-        self.dismiss_overlays();
+        self.dismiss_overlays_internal(clear_pending_split);
         clear_text_input(&self.picker_search_input, window, cx);
         if should_open {
             self.tabs.open_picker();

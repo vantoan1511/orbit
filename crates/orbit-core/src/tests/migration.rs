@@ -826,3 +826,18 @@ fn test_read_migration_marker_roundtrips_and_handles_missing_or_corrupt() {
 
     assert_eq!(read_migration_marker(&config_dir), Some(expected));
 }
+
+#[test]
+fn test_map_legacy_tab_to_view_id_handles_route_only_and_empty_tabs() {
+    assert_eq!(map_legacy_tab_to_view_id("nodes", "", None), Some("core-nodes"));
+    assert_eq!(map_legacy_tab_to_view_id("nodes", "/", None), Some("core-nodes"));
+    assert_eq!(map_legacy_tab_to_view_id("settings", "/", None), Some("settings"));
+    let pods_query = serde_json::json!({ "tab": "pods" });
+    assert_eq!(
+        map_legacy_tab_to_view_id("workloads", "", pods_query.as_object()),
+        Some("workloads-pods")
+    );
+    assert_eq!(map_legacy_tab_to_view_id("", "/", None), Some("core-overview"));
+    assert_eq!(map_legacy_tab_to_view_id("dashboard", "", None), Some("core-overview"));
+    assert_eq!(map_legacy_tab_to_view_id("", "", None), None);
+}

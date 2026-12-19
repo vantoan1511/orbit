@@ -67,11 +67,18 @@ impl KubeManager {
         let config = OrbitConfig::load();
 
         let mut manager = Self::new_empty(config);
-        
-        // Try reading default kubeconfig
+        manager.reload_kubeconfigs();
+        manager
+    }
+
+    /// Re-reads the default kubeconfig and merges persisted custom kubeconfig paths.
+    pub fn reload_kubeconfigs(&mut self) {
+        self.kubeconfig = None;
+        self.kubeconfig_error = None;
+
         match Kubeconfig::read() {
             Ok(config) => {
-                manager.kubeconfig = Some(config);
+                self.kubeconfig = Some(config);
                 // Intentionally do not connect — user must explicitly select a cluster
             }
             Err(err) => {
@@ -90,22 +97,21 @@ impl KubeManager {
                         })
                         .unwrap_or(false);
                 if default_exists {
-                    manager.kubeconfig_error = Some(format!("Failed to load kubeconfig: {err}"));
-                }
-            }
-        }
-        
-        // Reload persisted custom kubeconfig files
-        for path in manager.config.custom_kubeconfig_paths() {
-            if let Err(e) = manager.merge_kubeconfig_from_path(&path) {
-                tracing::warn!(path = %path, error = %e, "Failed to load persisted kubeconfig");
-                if manager.kubeconfig_error.is_none() {
-                    manager.kubeconfig_error = Some(format!("Failed to load custom kubeconfig '{path}': {e}"));
+                    self.kubeconfig_error = Some(format!("Failed to load kubeconfig: {err}"));
                 }
             }
         }
 
-        manager
+        // Reload persisted custom kubeconfig files
+        for path in self.config.custom_kubeconfig_paths() {
+            if let Err(e) = self.merge_kubeconfig_from_path(&path) {
+                tracing::warn!(path = %path, error = %e, "Failed to load persisted kubeconfig");
+                if self.kubeconfig_error.is_none() {
+                    self.kubeconfig_error =
+                        Some(format!("Failed to load custom kubeconfig '{path}': {e}"));
+                }
+            }
+        }
     }
 
     pub fn get_clusters(&self) -> Vec<ClusterInfo> {
@@ -425,21 +431,92 @@ impl KubeManager {
             .map_err(|e| format!("Failed to read custom kubeconfig: {}", e))?;
             
         if let Some(ref mut current) = self.kubeconfig {
-            // Merge clusters, contexts, and auth infos (users)
-            for ctx in new_config.contexts {
-                if !current.contexts.iter().any(|c| c.name == ctx.name) {
-                    current.contexts.push(ctx);
-                }
+            let new_contexts: Vec<_> = new_config
+                .contexts
+                .into_iter()
+                .filter(|ctx| !current.contexts.iter().any(|c| c.name == ctx.name))
+                .collect();
+            if new_contexts.is_empty() {
+                return Ok(());
             }
-            for cl in new_config.clusters {
-                if !current.clusters.iter().any(|c| c.name == cl.name) {
-                    current.clusters.push(cl);
+
+            let referenced_clusters: std::collections::HashSet<&str> = new_contexts
+                .iter()
+                .filter_map(|ctx| ctx.context.as_ref().map(|inner| inner.cluster.as_str()))
+                .collect();
+            let referenced_users: std::collections::HashSet<&str> = new_contexts
+                .iter()
+                .filter_map(|ctx| {
+                    ctx.context
+                        .as_ref()
+                        .and_then(|inner| inner.user.as_deref())
+                })
+                .collect();
+
+            let mut cluster_remap = std::collections::HashMap::new();
+            for mut cl in new_config.clusters {
+                if !referenced_clusters.contains(cl.name.as_str()) {
+                    continue;
                 }
+                if let Some(existing) = current.clusters.iter().find(|c| c.name == cl.name) {
+                    if serde_json::to_value(&existing.cluster).ok()
+                        == serde_json::to_value(&cl.cluster).ok()
+                    {
+                        continue;
+                    }
+                    let old_name = cl.name.clone();
+                    let mut suffix = 2usize;
+                    let new_name = loop {
+                        let candidate = format!("{old_name}--{suffix}");
+                        if !current.clusters.iter().any(|c| c.name == candidate) {
+                            break candidate;
+                        }
+                        suffix += 1;
+                    };
+                    cl.name = new_name.clone();
+                    cluster_remap.insert(old_name, new_name);
+                }
+                current.clusters.push(cl);
             }
-            for user in new_config.auth_infos {
-                if !current.auth_infos.iter().any(|u| u.name == user.name) {
-                    current.auth_infos.push(user);
+
+            let mut user_remap = std::collections::HashMap::new();
+            for mut user in new_config.auth_infos {
+                if !referenced_users.contains(user.name.as_str()) {
+                    continue;
                 }
+                if let Some(existing) = current.auth_infos.iter().find(|u| u.name == user.name) {
+                    if serde_json::to_value(&existing.auth_info).ok()
+                        == serde_json::to_value(&user.auth_info).ok()
+                    {
+                        continue;
+                    }
+                    let old_name = user.name.clone();
+                    let mut suffix = 2usize;
+                    let new_name = loop {
+                        let candidate = format!("{old_name}--{suffix}");
+                        if !current.auth_infos.iter().any(|u| u.name == candidate) {
+                            break candidate;
+                        }
+                        suffix += 1;
+                    };
+                    user.name = new_name.clone();
+                    user_remap.insert(old_name, new_name);
+                }
+                current.auth_infos.push(user);
+            }
+
+            for mut ctx in new_contexts {
+                if let Some(ref mut inner) = ctx.context {
+                    if let Some(renamed) = cluster_remap.get(&inner.cluster) {
+                        inner.cluster = renamed.clone();
+                    }
+                    if let Some(ref user) = inner.user
+                        && let Some(renamed) = user_remap.get(user)
+                    {
+                        inner.user = Some(renamed.clone());
+                    }
+                }
+                current.contexts.push(ctx);
             }
         } else {
             self.kubeconfig = Some(new_config);
@@ -1141,6 +1218,122 @@ users:
     fn test_active_client_for_context_returns_none_when_disconnected_or_mismatched() {
         let manager = KubeManager::new_empty(OrbitConfig::default());
         assert!(manager.active_client_for_context("any-ctx").is_none());
+    }
+
+    #[test]
+    fn test_merge_kubeconfig_renames_colliding_cluster_and_user_definitions() {
+        let write_kc = |name: &str, yaml: &str| {
+            let path = std::env::temp_dir().join(format!(
+                "orbit_kc_merge_{name}_{}.yaml",
+                uuid::Uuid::new_v4()
+            ));
+            std::fs::write(&path, yaml).expect("write kubeconfig");
+            path
+        };
+
+        let prod_yaml = r#"
+apiVersion: v1
+kind: Config
+clusters:
+- name: kubernetes
+  cluster:
+    server: https://prod.example.com:6443
+contexts:
+- name: prod
+  context:
+    cluster: kubernetes
+    user: kubernetes-admin
+users:
+- name: kubernetes-admin
+  user:
+    token: prod-token
+"#;
+        let staging_yaml = r#"
+apiVersion: v1
+kind: Config
+clusters:
+- name: kubernetes
+  cluster:
+    server: https://staging.example.com:6443
+contexts:
+- name: staging
+  context:
+    cluster: kubernetes
+    user: kubernetes-admin
+users:
+- name: kubernetes-admin
+  user:
+    token: staging-token
+"#;
+        let identical_yaml = r#"
+apiVersion: v1
+kind: Config
+clusters:
+- name: kubernetes
+  cluster:
+    server: https://prod.example.com:6443
+contexts:
+- name: prod-alias
+  context:
+    cluster: kubernetes
+    user: kubernetes-admin
+users:
+- name: kubernetes-admin
+  user:
+    token: prod-token
+"#;
+
+        let staging_path = write_kc("staging", staging_yaml);
+        let identical_path = write_kc("identical", identical_yaml);
+        let prod_kc: Kubeconfig = serde_yaml_ng::from_str(prod_yaml).expect("parse prod kc");
+        let mut manager = KubeManager::new_from_kubeconfig(Some(prod_kc), OrbitConfig::default());
+
+        manager
+            .merge_kubeconfig_from_path(&staging_path.to_string_lossy())
+            .expect("merge staging");
+        manager
+            .merge_kubeconfig_from_path(&identical_path.to_string_lossy())
+            .expect("merge identical");
+
+        let clusters = manager.get_clusters();
+        let prod = clusters.iter().find(|c| c.name == "prod").expect("prod");
+        let staging = clusters
+            .iter()
+            .find(|c| c.name == "staging")
+            .expect("staging");
+        assert_eq!(
+            prod.server_url.as_deref(),
+            Some("https://prod.example.com:6443")
+        );
+        assert_eq!(
+            staging.server_url.as_deref(),
+            Some("https://staging.example.com:6443")
+        );
+
+        let kc = manager.kubeconfig.as_ref().expect("merged kubeconfig");
+        assert_eq!(kc.clusters.len(), 2, "identical cluster must be reused");
+        assert_eq!(kc.auth_infos.len(), 2, "identical user must be reused");
+
+        let staging_ctx = kc
+            .contexts
+            .iter()
+            .find(|c| c.name == "staging")
+            .and_then(|c| c.context.as_ref())
+            .expect("staging ctx");
+        assert_eq!(staging_ctx.cluster, "kubernetes--2");
+        assert_eq!(staging_ctx.user.as_deref(), Some("kubernetes-admin--2"));
+
+        let prod_alias_ctx = kc
+            .contexts
+            .iter()
+            .find(|c| c.name == "prod-alias")
+            .and_then(|c| c.context.as_ref())
+            .expect("prod-alias ctx");
+        assert_eq!(prod_alias_ctx.cluster, "kubernetes");
+        assert_eq!(prod_alias_ctx.user.as_deref(), Some("kubernetes-admin"));
+
+        let _ = std::fs::remove_file(staging_path);
+        let _ = std::fs::remove_file(identical_path);
     }
 }
 

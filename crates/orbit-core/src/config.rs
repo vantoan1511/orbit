@@ -476,10 +476,12 @@ impl OrbitConfig {
 
     /// Returns the path to the Orbit configuration directory (`~/.orbit` or `~/.orbit-dev`).
     pub fn config_dir() -> Option<PathBuf> {
-        if let Some(custom) = std::env::var_os("ORBIT_CONFIG_DIR") {
+        if let Some(custom) = std::env::var_os("ORBIT_CONFIG_DIR").filter(|v| !v.is_empty()) {
             return Some(PathBuf::from(custom));
         }
-        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+        let home = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))?;
         let mut path = PathBuf::from(home);
         path.push(Self::config_dir_name());
         Some(path)
@@ -531,22 +533,25 @@ impl OrbitConfig {
                 match serde_json::from_str::<HashMap<String, serde_json::Value>>(&content) {
                     Ok(raw_map) => {
                         let mut normalized = HashMap::new();
+                        let mut legacy_aliases = Vec::new();
                         for (k, v) in raw_map {
-                            // Normalize legacy aliases
                             match k.as_str() {
                                 "custom_kubeconfig_paths" => {
-                                    normalized.insert("customKubeconfigPaths".to_string(), v);
+                                    legacy_aliases.push(("customKubeconfigPaths", v));
                                 }
                                 "max_log_files" => {
-                                    normalized.insert("maxLogFiles".to_string(), v);
+                                    legacy_aliases.push(("maxLogFiles", v));
                                 }
                                 "mono_font_family" => {
-                                    normalized.insert("monoFontFamily".to_string(), v);
+                                    legacy_aliases.push(("monoFontFamily", v));
                                 }
                                 _ => {
                                     normalized.insert(k, v);
                                 }
                             }
+                        }
+                        for (canonical, v) in legacy_aliases {
+                            normalized.entry(canonical.to_string()).or_insert(v);
                         }
                         Self { values: normalized }
                     }
@@ -2996,5 +3001,73 @@ mod tests {
         config.reset_appearance_preferences();
         assert_eq!(config.mono_font_family(), None);
         assert!(!config.values.contains_key("monoFontFamily"));
+    }
+
+    #[test]
+    fn test_load_prefers_canonical_keys_over_legacy_aliases() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "orbit_config_canonical_precedence_{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&temp_dir).expect("create temp config dir");
+        std::fs::write(
+            temp_dir.join("config.json"),
+            r#"{
+                "maxLogFiles": 50,
+                "max_log_files": 5,
+                "customKubeconfigPaths": ["/canonical"],
+                "custom_kubeconfig_paths": ["/legacy"],
+                "monoFontFamily": "Geist Mono",
+                "mono_font_family": "Legacy Mono"
+            }"#,
+        )
+        .expect("write config.json");
+
+        for _ in 0..30 {
+            let loaded = OrbitConfig::load_from_dir(&temp_dir);
+            assert_eq!(loaded.max_log_files(), 50);
+            assert_eq!(loaded.custom_kubeconfig_paths(), vec!["/canonical".to_string()]);
+            assert_eq!(loaded.mono_font_family(), Some("Geist Mono".to_string()));
+        }
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_config_dir_skips_empty_env_vars() {
+        let _lock = TEST_CONFIG_DIR_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let orig_cfg = std::env::var_os("ORBIT_CONFIG_DIR");
+        let orig_home = std::env::var_os("HOME");
+        let orig_profile = std::env::var_os("USERPROFILE");
+
+        unsafe {
+            std::env::set_var("ORBIT_CONFIG_DIR", "");
+            std::env::set_var("HOME", "");
+            std::env::set_var("USERPROFILE", "C:\\Users\\alice");
+        }
+
+        let resolved = OrbitConfig::config_dir();
+
+        unsafe {
+            match orig_cfg {
+                Some(v) => std::env::set_var("ORBIT_CONFIG_DIR", v),
+                None => std::env::remove_var("ORBIT_CONFIG_DIR"),
+            }
+            match orig_home {
+                Some(v) => std::env::set_var("HOME", v),
+                None => std::env::remove_var("HOME"),
+            }
+            match orig_profile {
+                Some(v) => std::env::set_var("USERPROFILE", v),
+                None => std::env::remove_var("USERPROFILE"),
+            }
+        }
+
+        assert_eq!(
+            resolved,
+            Some(PathBuf::from("C:\\Users\\alice").join(OrbitConfig::config_dir_name()))
+        );
     }
 }

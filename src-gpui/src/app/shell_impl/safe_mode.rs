@@ -129,7 +129,10 @@ impl OrbitShell {
                     if !still_active {
                         return;
                     }
-                    if shell.safe_mode.expire_if_needed(Instant::now()).is_some() {
+                    if let Some(expired_cluster_id) =
+                        shell.safe_mode.expire_if_needed(Instant::now())
+                    {
+                        shell.close_pod_terminals_for_cluster(Some(&expired_cluster_id), cx);
                         shell.action_toast.show_info(
                             "Safe Mode Re-Locked",
                             format!("Production Safe Mode automatically re-locked for {cluster_name}."),
@@ -150,7 +153,15 @@ impl OrbitShell {
     }
 
     pub(crate) fn lock_safe_mode_now(&mut self, cx: &mut Context<Self>) {
+        let locked_cluster_id = self
+            .safe_mode
+            .active_unlock
+            .as_ref()
+            .map(|session| session.cluster_id.clone());
         if self.safe_mode.lock() {
+            if let Some(ref cid) = locked_cluster_id {
+                self.close_pod_terminals_for_cluster(Some(cid), cx);
+            }
             let cluster_name = self
                 .state
                 .active_cluster_id
@@ -194,6 +205,9 @@ impl OrbitShell {
 
         // Turning Safe Mode off clears any active unlock; turning it on always starts locked.
         self.safe_mode.lock_cluster(cluster_id);
+        if enabled {
+            self.close_pod_terminals_for_cluster(Some(cluster_id), cx);
+        }
         self.save_cluster_customization(cluster_id.to_string(), customization, cx);
     }
 

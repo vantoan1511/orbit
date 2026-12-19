@@ -2980,3 +2980,109 @@ async fn test_save_max_log_files_triggers_immediate_log_cleanup() {
     let summary = orbit_core::logger::inspect_log_retention(&logs_dir);
     assert_eq!(summary.total_files, 3);
 }
+
+#[tokio::test]
+async fn test_start_log_stream_rejects_mismatched_active_context() {
+    let cfg = kube::Config::from_custom_kubeconfig(
+        sample_kubeconfig(),
+        &kube::config::KubeConfigOptions {
+            context: Some("dev-ctx".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("kube config");
+    let client = kube::Client::try_from(cfg).expect("dummy client");
+    let mut mgr = KubeManager::new_empty(OrbitConfig::default());
+    mgr.active_context = Some("cluster-b".to_string());
+    mgr.active_context_healthy = true;
+    mgr.active_client = Some(client);
+
+    let manager = Arc::new(RwLock::new(mgr));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    handle_bridge_command(
+        ClusterBridgeCommand::StartLogStream {
+            cluster_id: "cluster-a".to_string(),
+            stream_id: 7,
+            namespace: "default".to_string(),
+            workload_kind: "Pod".to_string(),
+            workload_name: "web".to_string(),
+            pod_filter: None,
+            container_filter: None,
+            tail_lines: 100,
+            include_unavailable_pods: false,
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+
+    let first = event_rx.recv().await.expect("status event");
+    assert!(matches!(
+        first,
+        ClusterBridgeEvent::LogStreamStatus {
+            cluster_id,
+            stream_id: 7,
+            is_error: true,
+            ..
+        } if cluster_id == "cluster-a"
+    ));
+    let second = event_rx.recv().await.expect("ended event");
+    assert!(matches!(
+        second,
+        ClusterBridgeEvent::LogStreamEnded {
+            cluster_id,
+            stream_id: 7,
+        } if cluster_id == "cluster-a"
+    ));
+}
+
+#[tokio::test]
+async fn test_save_custom_kubeconfig_paths_reloads_clusters() {
+    let _cfg_guard = orbit_core::config::TestConfigDirGuard::new("bridge_reload_kubeconfigs");
+    let kc_path = _cfg_guard.temp_dir.join("extra.yaml");
+    std::fs::write(
+        &kc_path,
+        r#"
+apiVersion: v1
+kind: Config
+clusters:
+- name: extra-cluster
+  cluster:
+    server: https://extra.example.com:6443
+contexts:
+- name: extra-ctx
+  context:
+    cluster: extra-cluster
+    user: extra-user
+users:
+- name: extra-user
+  user: {}
+"#,
+    )
+    .expect("write extra kubeconfig");
+
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    handle_bridge_command(
+        ClusterBridgeCommand::SaveCustomKubeconfigPaths {
+            paths: vec![kc_path.to_string_lossy().to_string()],
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+
+    let _saved = event_rx.recv().await.expect("SettingsSaved");
+    let loaded = event_rx.recv().await.expect("ContextsLoaded");
+    match loaded {
+        ClusterBridgeEvent::ContextsLoaded { clusters, .. } => {
+            assert!(
+                clusters.iter().any(|c| c.name == "extra-ctx"),
+                "expected extra-ctx after reloading kubeconfigs, got {clusters:?}"
+            );
+        }
+        other => panic!("expected ContextsLoaded, got {other:?}"),
+    }
+}

@@ -76,7 +76,7 @@ pub(super) async fn handle(
 
             let client = {
                 let guard = manager.read().await;
-                guard.active_client.clone()
+                guard.active_client_for_context(&cluster_id)
             };
             let Some(client) = client else {
                 let _ = event_tx.send(ClusterBridgeEvent::LogStreamStatus {
@@ -250,7 +250,7 @@ pub(super) async fn handle(
                 return None;
             }
             let (pf_tx, pf_rx) = mpsc::unbounded_channel();
-            spawn_port_forward_event_forwarder(cluster_id, pf_rx, event_tx.clone());
+            spawn_port_forward_event_forwarder(cluster_id.clone(), pf_rx, event_tx.clone());
             let manager_clone = manager.clone();
             let request = PortForwardRequest {
                 namespace,
@@ -260,7 +260,7 @@ pub(super) async fn handle(
                 remote_port,
             };
             tokio::spawn(async move {
-                start_port_forward_tunnel(manager_clone, request, pf_tx).await;
+                start_port_forward_tunnel(manager_clone, request, pf_tx, Some(cluster_id)).await;
             });
         }
         ClusterBridgeCommand::StopPortForward { cluster_id, id } => {

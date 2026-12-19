@@ -63,7 +63,7 @@ impl OrbitShell {
         let control_hover = theme.surface.control_hover;
         let ns_pres = namespace_trigger_presentation(
             &self.resources.namespaces,
-            self.tabs.active_view(),
+            self.active_namespaced_view(),
             theme,
         );
         let ns_chevron = dropdown_chevron_icon(self.resources.namespaces.dropdown_open);

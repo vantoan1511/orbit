@@ -250,16 +250,18 @@ impl CommandPaletteState {
             }
             "down" => {
                 if filtered_len > 0 {
-                    self.selected_index = (self.selected_index + 1) % filtered_len;
+                    let current = self.selected_index.min(filtered_len - 1);
+                    self.selected_index = (current + 1) % filtered_len;
                 }
                 CommandPaletteKeyResult::Handled
             }
             "up" => {
                 if filtered_len > 0 {
-                    self.selected_index = if self.selected_index == 0 {
+                    let current = self.selected_index.min(filtered_len - 1);
+                    self.selected_index = if current == 0 {
                         filtered_len - 1
                     } else {
-                        self.selected_index - 1
+                        current - 1
                     };
                 }
                 CommandPaletteKeyResult::Handled

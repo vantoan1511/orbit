@@ -1042,12 +1042,12 @@ pub fn apply_port_forward_event(
             switch_outcome: Some(outcome),
             ..
         } => {
+            *modal = None;
             if outcome.healthy {
                 let cmd = port_forwards.begin_load_for_cluster(&outcome.context_name);
                 Some((vec![cmd], None))
             } else {
                 port_forwards.reset_for_disconnected();
-                *modal = None;
                 Some((Vec::new(), None))
             }
         }
@@ -1564,13 +1564,19 @@ pub fn apply_edit_bridge_event(
                     .apply_loaded(*request_id, raw_json.clone(), yaml.clone())
             });
             if !applied
-                && let Some(entry) = edit_tabs.values_mut().find(|entry| {
-                    entry.session.is_create() && entry.session.load_request_id == *request_id
-                })
+                && let Some(entry) = edit_tabs
+                    .values_mut()
+                    .find(|entry| entry.session.load_request_id == *request_id)
             {
-                entry
-                    .session
-                    .apply_cloned_loaded(*request_id, raw_json.clone());
+                if entry.session.is_create() {
+                    entry
+                        .session
+                        .apply_cloned_loaded(*request_id, raw_json.clone());
+                } else {
+                    entry
+                        .session
+                        .apply_loaded(*request_id, raw_json.clone(), yaml.clone());
+                }
             }
             Some((None, Vec::new()))
         }
@@ -1592,9 +1598,9 @@ pub fn apply_edit_bridge_event(
                     .apply_load_failed(*request_id, message.clone())
             });
             if !applied
-                && let Some(entry) = edit_tabs.values_mut().find(|entry| {
-                    entry.session.is_create() && entry.session.load_request_id == *request_id
-                })
+                && let Some(entry) = edit_tabs
+                    .values_mut()
+                    .find(|entry| entry.session.load_request_id == *request_id)
             {
                 entry
                     .session
@@ -1616,7 +1622,16 @@ pub fn apply_edit_bridge_event(
                 return None;
             }
             let target = EditTabTarget::new_edit(kind.clone(), namespace.clone(), name.clone());
-            if let Some(entry) = edit_tabs.get_mut(&target) {
+            let applied = edit_tabs.get_mut(&target).is_some_and(|entry| {
+                entry
+                    .session
+                    .apply_saved(*request_id, raw_json.clone(), yaml.clone())
+            });
+            if !applied
+                && let Some(entry) = edit_tabs
+                    .values_mut()
+                    .find(|entry| entry.session.save_request_id == Some(*request_id))
+            {
                 entry
                     .session
                     .apply_saved(*request_id, raw_json.clone(), yaml.clone());
@@ -1647,7 +1662,16 @@ pub fn apply_edit_bridge_event(
                 return None;
             }
             let target = EditTabTarget::new_edit(kind.clone(), namespace.clone(), name.clone());
-            if let Some(entry) = edit_tabs.get_mut(&target) {
+            let applied = edit_tabs.get_mut(&target).is_some_and(|entry| {
+                entry
+                    .session
+                    .apply_save_failed(*request_id, message.clone(), *is_conflict)
+            });
+            if !applied
+                && let Some(entry) = edit_tabs
+                    .values_mut()
+                    .find(|entry| entry.session.save_request_id == Some(*request_id))
+            {
                 entry
                     .session
                     .apply_save_failed(*request_id, message.clone(), *is_conflict);
@@ -1875,6 +1899,10 @@ pub fn apply_workload_action_event(
 ) -> Option<(u64, ActionToastKind, Vec<ClusterBridgeCommand>)> {
     match event {
         ClusterBridgeEvent::ClusterConnected { .. }
+        | ClusterBridgeEvent::ClusterAdded {
+            switch_outcome: Some(_),
+            ..
+        }
         | ClusterBridgeEvent::ClusterUnreachable { .. }
         | ClusterBridgeEvent::ConnectionError { .. }
         | ClusterBridgeEvent::ClusterDisconnected { .. } => {
@@ -1943,6 +1971,9 @@ pub fn apply_workload_action_event(
                     resources.rollback_optimistic_mutation(cluster_id, eff_kind, ns, &target.name);
                 } else {
                     resources.confirm_optimistic_mutation(cluster_id, eff_kind, ns, &target.name);
+                    if *action == crate::state::BulkWorkloadActionKind::Delete {
+                        drawer.close_if_deleted(eff_kind, ns, &target.name);
+                    }
                 }
             }
             clear_checked_rows_for_kind(resources, kind);

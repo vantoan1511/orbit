@@ -252,3 +252,52 @@ fn clear_removes_everything() {
     assert_eq!(cache.get::<Sample>(&key("b")), None);
     assert!(!root.0.exists());
 }
+
+#[test]
+fn load_from_disk_does_not_overwrite_concurrent_set_or_invalidate() {
+    let root = TempRoot::new();
+    let k = key("race");
+
+    for _ in 0..25 {
+        let seed = root.cache();
+        seed.set(&k, &"v1".to_string()).unwrap();
+
+        let cache = root.cache();
+        let reader_cache = cache.clone();
+        let reader_key = k.clone();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let reader_barrier = barrier.clone();
+
+        let reader = std::thread::spawn(move || {
+            reader_barrier.wait();
+            for _ in 0..20 {
+                let _ = reader_cache.get::<String>(&reader_key);
+            }
+        });
+
+        barrier.wait();
+        cache.set(&k, &"v2".to_string()).unwrap();
+        reader.join().unwrap();
+
+        assert_eq!(cache.get::<String>(&k), Some("v2".to_string()));
+        assert_eq!(root.cache().get::<String>(&k), Some("v2".to_string()));
+
+        let inv_cache = root.cache();
+        let r2 = inv_cache.clone();
+        let rk2 = k.clone();
+        let b2 = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let rb2 = b2.clone();
+        let reader2 = std::thread::spawn(move || {
+            rb2.wait();
+            for _ in 0..20 {
+                let _ = r2.get::<String>(&rk2);
+            }
+        });
+        b2.wait();
+        inv_cache.invalidate(&k).unwrap();
+        reader2.join().unwrap();
+
+        assert_eq!(inv_cache.get::<String>(&k), None);
+        assert_eq!(root.cache().get::<String>(&k), None);
+    }
+}

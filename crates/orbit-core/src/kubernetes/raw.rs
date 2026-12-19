@@ -1063,7 +1063,7 @@ pub fn format_event_yaml(event: &EventInfo) -> String {
         "apiVersion": "v1",
         "kind": "Event",
         "metadata": {
-            "name": event.uid,
+            "name": if event.name.is_empty() { &event.uid } else { &event.name },
             "namespace": event.namespace,
             "uid": event.uid,
             "labels": event.labels,
@@ -1196,12 +1196,18 @@ mod tests {
 
         let yaml = format_event_yaml(&event);
         assert!(yaml.contains("kind: Event"));
+        assert!(yaml.contains("name: web-abc.12345"));
+        assert!(yaml.contains("uid: evt-123"));
         assert!(yaml.contains("involvedObject:"));
         assert!(yaml.contains("reason: Scheduled"));
         assert!(yaml.contains("message: Successfully assigned default/web-abc to node-1"));
         assert!(yaml.contains("count: 1"));
         assert!(yaml.contains("labels:"));
         assert!(yaml.contains("app: web"));
+
+        let mut unnamed = event;
+        unnamed.name.clear();
+        assert!(format_event_yaml(&unnamed).contains("name: evt-123"));
     }
 
     #[tokio::test]

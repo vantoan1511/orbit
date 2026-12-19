@@ -24,10 +24,9 @@ pub(super) fn build_shortcuts_page(
 
     for category in ShortcutCategory::ALL {
         let mut group = SettingGroup::new().title(category.label());
-        for (idx, def) in ORBIT_SHORTCUT_DEFINITIONS
+        for def in ORBIT_SHORTCUT_DEFINITIONS
             .iter()
             .filter(|def| def.category == category)
-            .enumerate()
         {
             let id = def.id;
             let default_binding = def.default_binding;
@@ -71,7 +70,7 @@ pub(super) fn build_shortcuts_page(
                             .child(kbd_el)
                             .when(!is_editing, |el| {
                                 el.child(
-                                    Button::new(("edit-shortcut", idx))
+                                    Button::new(SharedString::from(format!("edit-shortcut-{id}")))
                                         .label("Edit")
                                         .ghost()
                                         .xsmall()
@@ -89,7 +88,7 @@ pub(super) fn build_shortcuts_page(
                             })
                             .when(is_editing, |el| {
                                 el.child(
-                                    Button::new(("save-shortcut", idx))
+                                    Button::new(SharedString::from(format!("save-shortcut-{id}")))
                                         .label("Save")
                                         .ghost()
                                         .xsmall()
@@ -104,7 +103,7 @@ pub(super) fn build_shortcuts_page(
                                         }),
                                 )
                                 .child(
-                                    Button::new(("cancel-shortcut", idx))
+                                    Button::new(SharedString::from(format!("cancel-shortcut-{id}")))
                                         .label("Cancel")
                                         .ghost()
                                         .xsmall()
@@ -119,7 +118,7 @@ pub(super) fn build_shortcuts_page(
                             })
                             .when(is_custom, |el| {
                                 el.child(
-                                    Button::new(("reset-shortcut", idx))
+                                    Button::new(SharedString::from(format!("reset-shortcut-{id}")))
                                         .label("Reset")
                                         .ghost()
                                         .xsmall()

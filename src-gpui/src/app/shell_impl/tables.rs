@@ -48,9 +48,19 @@ impl OrbitShell {
     }
 
     pub(crate) fn active_namespaced_view(&self) -> Option<WorkspaceView> {
-        self.tabs
-            .active_view()
-            .filter(|view| view.supports_namespace_filter())
+        match self.tabs.active_tab() {
+            Some(crate::navigation::WorkspaceTab::View(view))
+                if view.supports_namespace_filter() =>
+            {
+                Some(view)
+            }
+            Some(crate::navigation::WorkspaceTab::CustomResource(target))
+                if target.spec.scope == orbit_core::kubernetes::crds::CrdScope::Namespaced =>
+            {
+                Some(WorkspaceView::CustomResourceDefinitions)
+            }
+            _ => None,
+        }
     }
 
     pub(crate) fn reset_page_for_view(&mut self, view: WorkspaceView) {

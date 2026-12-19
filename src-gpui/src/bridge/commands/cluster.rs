@@ -219,6 +219,7 @@ pub(super) async fn handle(
                 "custom kubeconfig paths",
                 event_tx,
             ) {
+                guard.reload_kubeconfigs();
                 let clusters = guard.get_clusters();
                 let kubeconfig_error = guard.kubeconfig_load_error().map(ToString::to_string);
                 let _ = event_tx.send(ClusterBridgeEvent::ContextsLoaded {
@@ -385,9 +386,18 @@ pub(super) async fn handle(
             );
         }
         ClusterBridgeCommand::AddCluster(request) => {
-            let mut guard = manager.write().await;
-            match guard.register_kubeconfig(request).await {
+            let will_switch = request.switch_context;
+            let result = {
+                let mut guard = manager.write().await;
+                guard.register_kubeconfig(request).await
+            };
+            match result {
                 Ok(outcome) => {
+                    if will_switch && outcome.switch_outcome.is_some() {
+                        tracker.cancel_all();
+                        close_pod_terminals(tracker, event_tx);
+                        stop_all_active_port_forwards(manager).await;
+                    }
                     let _ = event_tx.send(ClusterBridgeEvent::ClusterAdded {
                         added_contexts: outcome.added_contexts,
                         clusters: outcome.clusters,
