@@ -137,6 +137,21 @@ pub async fn forward_log_stream_messages(
                             stream_id,
                         });
                     }
+                    LogStreamMessage::PreviousUnavailable { message, .. } => {
+                        flush_pending_log_chunks(
+                            &mut pending,
+                            &mut pending_lines,
+                            &event_tx,
+                            &cluster_id,
+                            stream_id,
+                        );
+                        let _ = event_tx.send(ClusterBridgeEvent::LogStreamStatus {
+                            cluster_id: cluster_id.clone(),
+                            stream_id,
+                            message,
+                            is_error: false,
+                        });
+                    }
                     LogStreamMessage::Ended { .. } => {}
                 }
             }

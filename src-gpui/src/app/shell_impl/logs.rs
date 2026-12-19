@@ -56,6 +56,8 @@ impl OrbitShell {
             pod_filter: log_state.selected_pod.clone(),
             container_filter: log_state.selected_container.clone(),
             tail_lines: log_state.tail_lines,
+            since_seconds: log_state.since_preset.since_seconds(),
+            previous: log_state.previous_container,
             include_unavailable_pods: log_state.include_unavailable_pods,
         };
         self.dispatch_command(ClusterBridgeCommand::StopLogStream {
@@ -184,6 +186,36 @@ impl OrbitShell {
                     s.include_unavailable_pods = !s.include_unavailable_pods;
                 }
                 shell.restart_log_stream_for_tab(target, cx);
+            }),
+            on_toggle_previous: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.toggle_previous();
+                }
+                shell.restart_log_stream_for_tab(target, cx);
+            }),
+            on_cycle_since_preset: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.cycle_since_preset();
+                }
+                shell.restart_log_stream_for_tab(target, cx);
+            }),
+            on_toggle_filter_error: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.toggle_filter_error();
+                }
+                cx.notify();
+            }),
+            on_toggle_filter_warn: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.toggle_filter_warn();
+                }
+                cx.notify();
+            }),
+            on_toggle_regex: make_cb(|shell, target, _w, cx| {
+                if let Some(s) = shell.log_tabs.get_mut(target) {
+                    s.toggle_regex();
+                }
+                cx.notify();
             }),
             on_cycle_tail_lines: make_cb(|shell, target, _w, cx| {
                 if let Some(s) = shell.log_tabs.get_mut(target) {

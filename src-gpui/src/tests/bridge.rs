@@ -1636,6 +1636,8 @@ async fn test_start_log_stream_without_active_client_emits_error_and_ended() {
             pod_filter: None,
             container_filter: None,
             tail_lines: 50,
+            since_seconds: None,
+            previous: false,
             include_unavailable_pods: false,
         },
         &manager,
@@ -2132,6 +2134,11 @@ async fn test_forward_log_stream_emits_reconnecting_and_connected_events() {
         pod: "pod-b".to_string(),
         container: "app".to_string(),
     });
+    let _ = msg_tx.send(LogStreamMessage::PreviousUnavailable {
+        pod: "pod-b".to_string(),
+        container: "app".to_string(),
+        message: "No previous terminated container logs available for this pod.".to_string(),
+    });
     drop(msg_tx);
 
     let ev1 = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
@@ -2158,6 +2165,20 @@ async fn test_forward_log_stream_emits_reconnecting_and_connected_events() {
             cluster_id,
             stream_id: 12,
         } if cluster_id == "ctx-b"
+    ));
+
+    let ev_prev = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+        .await
+        .expect("timed out")
+        .expect("ev_prev");
+    assert!(matches!(
+        ev_prev,
+        ClusterBridgeEvent::LogStreamStatus {
+            cluster_id,
+            stream_id: 12,
+            message,
+            is_error: false,
+        } if cluster_id == "ctx-b" && message.contains("No previous terminated container logs")
     ));
 
     let ev3 = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
@@ -3010,6 +3031,8 @@ async fn test_start_log_stream_rejects_mismatched_active_context() {
             pod_filter: None,
             container_filter: None,
             tail_lines: 100,
+            since_seconds: None,
+            previous: false,
             include_unavailable_pods: false,
         },
         &manager,

@@ -350,6 +350,8 @@ pub enum ClusterBridgeCommand {
         pod_filter: Option<String>,
         container_filter: Option<String>,
         tail_lines: i64,
+        since_seconds: Option<i64>,
+        previous: bool,
         include_unavailable_pods: bool,
     },
     StopLogStream {

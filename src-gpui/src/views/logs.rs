@@ -242,6 +242,82 @@ fn push_wrapped_visual_rows(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LogSincePreset {
+    #[default]
+    All,
+    FiveMinutes,
+    FifteenMinutes,
+    OneHour,
+    TwentyFourHours,
+}
+
+impl LogSincePreset {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::FiveMinutes => "5m",
+            Self::FifteenMinutes => "15m",
+            Self::OneHour => "1h",
+            Self::TwentyFourHours => "24h",
+        }
+    }
+
+    pub fn since_seconds(self) -> Option<i64> {
+        match self {
+            Self::All => None,
+            Self::FiveMinutes => Some(300),
+            Self::FifteenMinutes => Some(900),
+            Self::OneHour => Some(3600),
+            Self::TwentyFourHours => Some(86400),
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::All => Self::FiveMinutes,
+            Self::FiveMinutes => Self::FifteenMinutes,
+            Self::FifteenMinutes => Self::OneHour,
+            Self::OneHour => Self::TwentyFourHours,
+            Self::TwentyFourHours => Self::All,
+        }
+    }
+}
+
+fn contains_word_ignore_ascii_case(haystack: &str, word: &str) -> bool {
+    let h = haystack.as_bytes();
+    let w = word.as_bytes();
+    if w.is_empty() || w.len() > h.len() {
+        return false;
+    }
+    for start in 0..=(h.len() - w.len()) {
+        if !h[start..start + w.len()].eq_ignore_ascii_case(w) {
+            continue;
+        }
+        let before_ok = start == 0 || !(h[start - 1].is_ascii_alphanumeric() || h[start - 1] == b'_');
+        let after_idx = start + w.len();
+        let after_ok = after_idx == h.len() || !(h[after_idx].is_ascii_alphanumeric() || h[after_idx] == b'_');
+        if before_ok && after_ok {
+            return true;
+        }
+    }
+    false
+}
+
+fn entry_matches_severity(entry: &LogEntry, filter_error: bool, filter_warn: bool) -> bool {
+    if !filter_error && !filter_warn {
+        return true;
+    }
+    let msg = entry.message.as_ref();
+    let matches_err = filter_error
+        && (contains_word_ignore_ascii_case(msg, "error")
+            || contains_word_ignore_ascii_case(msg, "err"));
+    let matches_warn = filter_warn
+        && (contains_word_ignore_ascii_case(msg, "warn")
+            || contains_word_ignore_ascii_case(msg, "warning"));
+    matches_err || matches_warn
+}
+
 fn entry_matches_query(entry: &LogEntry, query: &str) -> bool {
     contains_ignore_ascii_case(&entry.message, query)
         || contains_ignore_ascii_case(&entry.pod, query)
@@ -250,6 +326,37 @@ fn entry_matches_query(entry: &LogEntry, query: &str) -> bool {
             .timestamp
             .as_deref()
             .is_some_and(|ts| contains_ignore_ascii_case(ts, query))
+}
+
+fn entry_matches_regex(entry: &LogEntry, re: &regex::Regex) -> bool {
+    re.is_match(&entry.message)
+        || re.is_match(&entry.pod)
+        || re.is_match(&entry.container)
+        || entry
+            .timestamp
+            .as_deref()
+            .is_some_and(|ts| re.is_match(ts))
+}
+
+fn entry_matches_filters(
+    entry: &LogEntry,
+    query: &str,
+    regex_enabled: bool,
+    compiled_regex: Option<&regex::Regex>,
+    filter_error: bool,
+    filter_warn: bool,
+) -> bool {
+    if !entry_matches_severity(entry, filter_error, filter_warn) {
+        return false;
+    }
+    if query.is_empty() {
+        return true;
+    }
+    if regex_enabled {
+        compiled_regex.is_some_and(|re| entry_matches_regex(entry, re))
+    } else {
+        entry_matches_query(entry, query)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -261,6 +368,13 @@ pub struct LogViewerState {
     pub is_following: bool,
     pub wrap_lines: bool,
     pub include_unavailable_pods: bool,
+    pub previous_container: bool,
+    pub since_preset: LogSincePreset,
+    pub filter_error: bool,
+    pub filter_warn: bool,
+    pub regex_enabled: bool,
+    compiled_regex: Option<regex::Regex>,
+    pub regex_error: Option<String>,
     pub tail_lines: i64,
     pub pods: Vec<WorkloadPodTarget>,
     pub selected_pod: Option<String>,
@@ -297,6 +411,13 @@ impl LogViewerState {
             is_following: true,
             wrap_lines: true,
             include_unavailable_pods: false,
+            previous_container: false,
+            since_preset: LogSincePreset::default(),
+            filter_error: false,
+            filter_warn: false,
+            regex_enabled: false,
+            compiled_regex: None,
+            regex_error: None,
             tail_lines: DEFAULT_LOG_TAIL_LINES,
             pods: Vec::new(),
             selected_pod: None,
@@ -335,7 +456,12 @@ impl LogViewerState {
         self.next_visible_seq = 0;
         Rc::make_mut(&mut self.filtered_seqs).clear();
         Rc::make_mut(&mut self.visual_rows).clear();
-        self.status_message = None;
+        if self.previous_container {
+            self.status_message =
+                Some("Showing previous terminated container logs (snapshot).".to_string());
+        } else {
+            self.status_message = None;
+        }
         self.status_is_error = false;
         self.active_match_pos = None;
         self.clear_selection();
@@ -395,9 +521,17 @@ impl LogViewerState {
         }
     }
 
+    pub fn has_active_filter(&self) -> bool {
+        !self.search_query.trim().is_empty() || self.filter_error || self.filter_warn
+    }
+
     fn append_entries_capped(&mut self, items: Vec<LogEntry>) {
         let query = self.search_query.trim();
-        let has_filter = !query.is_empty();
+        let has_filter = self.has_active_filter();
+        let regex_enabled = self.regex_enabled;
+        let compiled_regex = self.compiled_regex.as_ref();
+        let filter_error = self.filter_error;
+        let filter_warn = self.filter_warn;
         let wrap_lines = self.wrap_lines;
         let entries = Rc::make_mut(&mut self.entries);
         let filtered = Rc::make_mut(&mut self.filtered_seqs);
@@ -407,7 +541,14 @@ impl LogViewerState {
             let seq = self.next_seq;
             self.next_seq += 1;
             let is_visible = if has_filter {
-                if entry_matches_query(&entry, query) {
+                if entry_matches_filters(
+                    &entry,
+                    query,
+                    regex_enabled,
+                    compiled_regex,
+                    filter_error,
+                    filter_warn,
+                ) {
                     filtered.push_back(seq);
                     true
                 } else {
@@ -482,13 +623,64 @@ impl LogViewerState {
         self.rebuild_visual_rows();
     }
 
+    pub fn toggle_previous(&mut self) {
+        self.previous_container = !self.previous_container;
+    }
+
+    pub fn cycle_since_preset(&mut self) {
+        self.since_preset = self.since_preset.next();
+    }
+
+    pub fn toggle_filter_error(&mut self) {
+        self.filter_error = !self.filter_error;
+        self.apply_filter_change();
+    }
+
+    pub fn toggle_filter_warn(&mut self) {
+        self.filter_warn = !self.filter_warn;
+        self.apply_filter_change();
+    }
+
+    pub fn toggle_regex(&mut self) {
+        self.regex_enabled = !self.regex_enabled;
+        self.recompile_regex();
+        self.apply_filter_change();
+    }
+
     pub fn set_search_query(&mut self, query: String) {
         self.search_query = query;
+        self.recompile_regex();
+        self.apply_filter_change();
+    }
+
+    fn recompile_regex(&mut self) {
+        let query = self.search_query.trim();
+        if !self.regex_enabled || query.is_empty() {
+            self.compiled_regex = None;
+            self.regex_error = None;
+            return;
+        }
+        match regex::RegexBuilder::new(query)
+            .case_insensitive(true)
+            .build()
+        {
+            Ok(re) => {
+                self.compiled_regex = Some(re);
+                self.regex_error = None;
+            }
+            Err(_) => {
+                self.compiled_regex = None;
+                self.regex_error = Some("Invalid regex".to_string());
+            }
+        }
+    }
+
+    fn apply_filter_change(&mut self) {
         self.clear_selection();
         self.rebuild_filtered_seqs();
         self.rebuild_visual_rows();
         let visible_len = self.visible_len();
-        if self.search_query.trim().is_empty() || visible_len == 0 {
+        if !self.has_active_filter() || visible_len == 0 {
             self.active_match_pos = None;
         } else {
             self.active_match_pos = Some(0);
@@ -498,7 +690,7 @@ impl LogViewerState {
 
     fn rebuild_visual_rows(&mut self) {
         self.base_visible_seq = 0;
-        let has_filter = !self.search_query.trim().is_empty();
+        let has_filter = self.has_active_filter();
         let visible_count = if has_filter {
             self.filtered_seqs.len()
         } else {
@@ -551,20 +743,32 @@ impl LogViewerState {
 
     fn rebuild_filtered_seqs(&mut self) {
         let query = self.search_query.trim();
+        let has_filter = self.has_active_filter();
+        let regex_enabled = self.regex_enabled;
+        let compiled_regex = self.compiled_regex.as_ref();
+        let filter_error = self.filter_error;
+        let filter_warn = self.filter_warn;
         let filtered = Rc::make_mut(&mut self.filtered_seqs);
         filtered.clear();
-        if query.is_empty() {
+        if !has_filter {
             return;
         }
         for (idx, entry) in self.entries.iter().enumerate() {
-            if entry_matches_query(entry, query) {
+            if entry_matches_filters(
+                entry,
+                query,
+                regex_enabled,
+                compiled_regex,
+                filter_error,
+                filter_warn,
+            ) {
                 filtered.push_back(self.base_seq + idx as u64);
             }
         }
     }
 
     fn reconcile_match_pos(&mut self) {
-        if self.search_query.trim().is_empty() {
+        if !self.has_active_filter() {
             self.active_match_pos = None;
             return;
         }
@@ -577,7 +781,7 @@ impl LogViewerState {
     }
 
     pub fn visible_len(&self) -> usize {
-        if self.search_query.trim().is_empty() {
+        if !self.has_active_filter() {
             self.entries.len()
         } else {
             self.filtered_seqs.len()
@@ -585,7 +789,7 @@ impl LogViewerState {
     }
 
     pub fn visible_entry(&self, visible_idx: usize) -> Option<&LogEntry> {
-        if self.search_query.trim().is_empty() {
+        if !self.has_active_filter() {
             self.entries.get(visible_idx)
         } else {
             self.filtered_seqs
@@ -596,7 +800,7 @@ impl LogViewerState {
     }
 
     pub fn visible_indices(&self) -> Vec<usize> {
-        if self.search_query.trim().is_empty() {
+        if !self.has_active_filter() {
             return (0..self.entries.len()).collect();
         }
         self.filtered_seqs
@@ -607,7 +811,7 @@ impl LogViewerState {
 
     pub fn next_match(&mut self) {
         let len = self.visible_len();
-        if len == 0 || self.search_query.trim().is_empty() {
+        if len == 0 || !self.has_active_filter() {
             self.active_match_pos = None;
             return;
         }
@@ -621,7 +825,7 @@ impl LogViewerState {
 
     pub fn prev_match(&mut self) {
         let len = self.visible_len();
-        if len == 0 || self.search_query.trim().is_empty() {
+        if len == 0 || !self.has_active_filter() {
             self.active_match_pos = None;
             return;
         }
@@ -812,6 +1016,11 @@ pub struct LogViewerCallbacks {
     pub on_cycle_pod: LogActionCallback,
     pub on_cycle_container: LogActionCallback,
     pub on_toggle_include_unavailable: LogActionCallback,
+    pub on_toggle_previous: LogActionCallback,
+    pub on_cycle_since_preset: LogActionCallback,
+    pub on_toggle_filter_error: LogActionCallback,
+    pub on_toggle_filter_warn: LogActionCallback,
+    pub on_toggle_regex: LogActionCallback,
     pub on_cycle_tail_lines: LogActionCallback,
     pub on_focus_search: LogActionCallback,
     pub on_clear_search: LogActionCallback,
@@ -965,9 +1174,9 @@ pub fn render_logs_view(
 
     let copy_label = format_logs_copy_label(state.selected_range, visible_len);
 
-    let has_search_query = !state.search_query.is_empty();
+    let has_active_filter = state.has_active_filter();
 
-    let match_badge = if state.search_query.trim().is_empty() {
+    let match_badge = if !has_active_filter {
         None
     } else if visible_len == 0 {
         Some("0/0".to_string())
@@ -978,9 +1187,26 @@ pub fn render_logs_view(
 
     let on_prev_match = callbacks.on_prev_match.clone();
     let on_next_match = callbacks.on_next_match.clone();
+    let on_toggle_regex = callbacks.on_toggle_regex.clone();
     let on_export_json = callbacks.on_export.clone();
     let on_export_csv = callbacks.on_export.clone();
     let hover_bg = theme.surface.bg_hover;
+
+    let regex_bg = if state.regex_enabled {
+        theme.accent.soft
+    } else {
+        theme.surface.bg_card
+    };
+    let regex_border = if state.regex_enabled {
+        theme.accent.accent
+    } else {
+        theme.border.default
+    };
+    let regex_text = if state.regex_enabled {
+        theme.accent.accent
+    } else {
+        theme.text.secondary
+    };
 
     let search_box = div()
         .id("logs-search-box")
@@ -995,6 +1221,39 @@ pub fn render_logs_view(
                 theme,
             )),
         )
+        .child(
+            div()
+                .id("logs-regex-toggle")
+                .h(px(26.0))
+                .px_2()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme.style.radius_control)
+                .bg(regex_bg)
+                .border_1()
+                .border_color(regex_border)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    on_toggle_regex(window, cx);
+                })
+                .child(
+                    apply_text_step(div(), theme.typography.size_xs)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(regex_text)
+                        .child(".*"),
+                ),
+        )
+        .when_some(state.regex_error.clone(), |el, err_msg| {
+            el.child(
+                apply_text_step(div(), theme.typography.size_xs)
+                    .text_color(theme.semantic.danger.solid)
+                    .child(err_msg),
+            )
+        })
         .when_some(match_badge, |el, badge| {
             el.child(
                 apply_text_step(div(), theme.typography.size_xs)
@@ -1002,7 +1261,7 @@ pub fn render_logs_view(
                     .child(badge),
             )
         })
-        .when(has_search_query, |el| {
+        .when(has_active_filter, |el| {
             el.child(
                 div()
                     .id("logs-search-prev")
@@ -1035,6 +1294,51 @@ pub fn render_logs_view(
             )
         });
 
+    let severity_chip = |id: &'static str, label: &'static str, active: bool, is_error: bool, on_click: LogActionCallback| {
+        let (bg, border_col, text_col) = if active && is_error {
+            (
+                theme.semantic.danger.soft,
+                theme.semantic.danger.solid,
+                theme.semantic.danger.solid,
+            )
+        } else if active {
+            (
+                theme.semantic.warning.soft,
+                theme.semantic.warning.solid,
+                theme.semantic.warning.solid,
+            )
+        } else {
+            (
+                theme.surface.bg_card,
+                theme.border.default,
+                theme.text.secondary,
+            )
+        };
+        div()
+            .id(id)
+            .h(px(26.0))
+            .px_2()
+            .flex()
+            .items_center()
+            .rounded(theme.style.radius_control)
+            .bg(bg)
+            .border_1()
+            .border_color(border_col)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg))
+            .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                on_click(window, cx);
+            })
+            .child(
+                apply_text_step(div(), theme.typography.size_xs)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(text_col)
+                    .child(label),
+            )
+    };
+
     let toolbar = div()
         .id("logs-toolbar")
         .w_full()
@@ -1042,163 +1346,225 @@ pub fn render_logs_view(
         .py_2()
         .flex_shrink_0()
         .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_2()
+        .flex_col()
+        .gap_1p5()
         .bg(theme.surface.bg_panel)
         .border_b_1()
         .border_color(theme.border.default)
         .child(
             div()
+                .w_full()
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap_1p5()
+                .justify_between()
+                .gap_2()
                 .child(
                     div()
-                        .h(px(26.0))
-                        .px_2()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_1p5()
-                        .rounded(theme.style.radius_control)
-                        .bg(theme.surface.bg_card)
-                        .border_1()
-                        .border_color(theme.border.default)
-                        .child(render_icon(
-                            Icon::ScrollText,
-                            px(12.0),
-                            theme.text.secondary,
-                        ))
                         .child(
-                            apply_text_step(div(), theme.typography.size_xs)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text.primary)
-                                .child(format!("{}/{}", state.target.kind, state.target.name)),
+                            div()
+                                .h(px(26.0))
+                                .px_2()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .rounded(theme.style.radius_control)
+                                .bg(theme.surface.bg_card)
+                                .border_1()
+                                .border_color(theme.border.default)
+                                .child(render_icon(
+                                    Icon::ScrollText,
+                                    px(12.0),
+                                    theme.text.secondary,
+                                ))
+                                .child(
+                                    apply_text_step(div(), theme.typography.size_xs)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.text.primary)
+                                        .child(format!(
+                                            "{}/{}",
+                                            state.target.kind, state.target.name
+                                        )),
+                                )
+                                .child(
+                                    apply_text_step(div(), theme.typography.size_xs)
+                                        .text_color(theme.text.muted)
+                                        .child(state.target.namespace.clone()),
+                                ),
                         )
-                        .child(
-                            apply_text_step(div(), theme.typography.size_xs)
-                                .text_color(theme.text.muted)
-                                .child(state.target.namespace.clone()),
-                        ),
-                )
-                .when(state.pods.len() > 1 || state.selected_pod.is_some(), |el| {
-                    el.child(toolbar_pill_button(
-                        "logs-pod-filter",
-                        Icon::Box,
-                        pod_label,
-                        state.selected_pod.is_some(),
-                        theme,
-                        callbacks.on_cycle_pod.clone(),
-                    ))
-                })
-                .when(
-                    has_multiple_containers || state.selected_container.is_some(),
-                    |el| {
-                        el.child(toolbar_pill_button(
-                            "logs-container-filter",
-                            Icon::Layers,
-                            container_label,
-                            state.selected_container.is_some(),
+                        .when(state.pods.len() > 1 || state.selected_pod.is_some(), |el| {
+                            el.child(toolbar_pill_button(
+                                "logs-pod-filter",
+                                Icon::Box,
+                                pod_label,
+                                state.selected_pod.is_some(),
+                                theme,
+                                callbacks.on_cycle_pod.clone(),
+                            ))
+                        })
+                        .when(
+                            has_multiple_containers || state.selected_container.is_some(),
+                            |el| {
+                                el.child(toolbar_pill_button(
+                                    "logs-container-filter",
+                                    Icon::Layers,
+                                    container_label,
+                                    state.selected_container.is_some(),
+                                    theme,
+                                    callbacks.on_cycle_container.clone(),
+                                ))
+                            },
+                        )
+                        .child(toolbar_pill_button(
+                            "logs-include-unavailable",
+                            Icon::Eye,
+                            unavail_label,
+                            state.include_unavailable_pods,
                             theme,
-                            callbacks.on_cycle_container.clone(),
+                            callbacks.on_toggle_include_unavailable.clone(),
                         ))
-                    },
+                        .child(toolbar_pill_button(
+                            "logs-tail-lines",
+                            Icon::ListOrdered,
+                            format!("{} lines", state.tail_lines),
+                            false,
+                            theme,
+                            callbacks.on_cycle_tail_lines.clone(),
+                        )),
                 )
-                .child(toolbar_pill_button(
-                    "logs-include-unavailable",
-                    Icon::Eye,
-                    unavail_label,
-                    state.include_unavailable_pods,
-                    theme,
-                    callbacks.on_toggle_include_unavailable.clone(),
-                ))
-                .child(toolbar_pill_button(
-                    "logs-tail-lines",
-                    Icon::ListOrdered,
-                    format!("{} lines", state.tail_lines),
-                    false,
-                    theme,
-                    callbacks.on_cycle_tail_lines.clone(),
-                )),
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1p5()
+                        .child(toolbar_pill_button(
+                            "logs-pause-toggle",
+                            pause_icon,
+                            pause_label,
+                            state.is_paused,
+                            theme,
+                            callbacks.on_toggle_pause.clone(),
+                        ))
+                        .child(toolbar_pill_button(
+                            "logs-reconnect-btn",
+                            Icon::RefreshCw,
+                            SharedString::new_static("Reconnect"),
+                            false,
+                            theme,
+                            callbacks.on_reconnect.clone(),
+                        ))
+                        .child(toolbar_pill_button(
+                            "logs-follow-toggle",
+                            Icon::ArrowDownToLine,
+                            SharedString::new_static("Follow"),
+                            state.is_following,
+                            theme,
+                            callbacks.on_toggle_follow.clone(),
+                        ))
+                        .child(toolbar_pill_button(
+                            "logs-wrap-toggle",
+                            Icon::WrapText,
+                            wrap_label,
+                            state.wrap_lines,
+                            theme,
+                            callbacks.on_toggle_wrap.clone(),
+                        ))
+                        .child({
+                            if visible_len > 0 {
+                                let copy_value_fn = callbacks.copy_value_fn.clone();
+                                let on_copied = callbacks.on_copied.clone();
+                                Clipboard::new("logs-copy-btn")
+                                    .label(copy_label)
+                                    .tooltip("Copy log lines")
+                                    .with_size(Size::Small)
+                                    .value_fn(move |window, cx| copy_value_fn(window, cx))
+                                    .on_copied(move |copied, window, cx| {
+                                        on_copied(copied, window, cx)
+                                    })
+                                    .into_any_element()
+                            } else {
+                                Button::new("logs-copy-btn")
+                                    .icon(IconName::Copy)
+                                    .label(copy_label)
+                                    .ghost()
+                                    .with_size(Size::Small)
+                                    .disabled(true)
+                                    .into_any_element()
+                            }
+                        })
+                        .child(toolbar_pill_button(
+                            "logs-export-json",
+                            Icon::FileJson,
+                            SharedString::new_static("JSON"),
+                            false,
+                            theme,
+                            Rc::new(move |window, cx| {
+                                on_export_json(LogExportFormat::Json, window, cx)
+                            }),
+                        ))
+                        .child(toolbar_pill_button(
+                            "logs-export-csv",
+                            Icon::FileSpreadsheet,
+                            SharedString::new_static("CSV"),
+                            false,
+                            theme,
+                            Rc::new(move |window, cx| {
+                                on_export_csv(LogExportFormat::Csv, window, cx)
+                            }),
+                        )),
+                ),
         )
         .child(
             div()
+                .w_full()
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap_1p5()
-                .child(search_box)
-                .child(toolbar_pill_button(
-                    "logs-pause-toggle",
-                    pause_icon,
-                    pause_label,
-                    state.is_paused,
-                    theme,
-                    callbacks.on_toggle_pause.clone(),
-                ))
-                .child(toolbar_pill_button(
-                    "logs-reconnect-btn",
-                    Icon::RefreshCw,
-                    SharedString::new_static("Reconnect"),
-                    false,
-                    theme,
-                    callbacks.on_reconnect.clone(),
-                ))
-                .child(toolbar_pill_button(
-                    "logs-follow-toggle",
-                    Icon::ArrowDownToLine,
-                    SharedString::new_static("Follow"),
-                    state.is_following,
-                    theme,
-                    callbacks.on_toggle_follow.clone(),
-                ))
-                .child(toolbar_pill_button(
-                    "logs-wrap-toggle",
-                    Icon::WrapText,
-                    wrap_label,
-                    state.wrap_lines,
-                    theme,
-                    callbacks.on_toggle_wrap.clone(),
-                ))
-                .child({
-                    if visible_len > 0 {
-                        let copy_value_fn = callbacks.copy_value_fn.clone();
-                        let on_copied = callbacks.on_copied.clone();
-                        Clipboard::new("logs-copy-btn")
-                            .label(copy_label)
-                            .tooltip("Copy log lines")
-                            .with_size(Size::Small)
-                            .value_fn(move |window, cx| copy_value_fn(window, cx))
-                            .on_copied(move |copied, window, cx| on_copied(copied, window, cx))
-                            .into_any_element()
-                    } else {
-                        Button::new("logs-copy-btn")
-                            .icon(IconName::Copy)
-                            .label(copy_label)
-                            .ghost()
-                            .with_size(Size::Small)
-                            .disabled(true)
-                            .into_any_element()
-                    }
-                })
-                .child(toolbar_pill_button(
-                    "logs-export-json",
-                    Icon::FileJson,
-                    SharedString::new_static("JSON"),
-                    false,
-                    theme,
-                    Rc::new(move |window, cx| on_export_json(LogExportFormat::Json, window, cx)),
-                ))
-                .child(toolbar_pill_button(
-                    "logs-export-csv",
-                    Icon::FileSpreadsheet,
-                    SharedString::new_static("CSV"),
-                    false,
-                    theme,
-                    Rc::new(move |window, cx| on_export_csv(LogExportFormat::Csv, window, cx)),
-                )),
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1p5()
+                        .child(toolbar_pill_button(
+                            "logs-previous-toggle",
+                            Icon::History,
+                            SharedString::new_static("Previous"),
+                            state.previous_container,
+                            theme,
+                            callbacks.on_toggle_previous.clone(),
+                        ))
+                        .child(toolbar_pill_button(
+                            "logs-since-preset",
+                            Icon::Clock,
+                            state.since_preset.label(),
+                            state.since_preset != LogSincePreset::All,
+                            theme,
+                            callbacks.on_cycle_since_preset.clone(),
+                        ))
+                        .child(severity_chip(
+                            "logs-severity-error",
+                            "ERROR",
+                            state.filter_error,
+                            true,
+                            callbacks.on_toggle_filter_error.clone(),
+                        ))
+                        .child(severity_chip(
+                            "logs-severity-warn",
+                            "WARN",
+                            state.filter_warn,
+                            false,
+                            callbacks.on_toggle_filter_warn.clone(),
+                        )),
+                )
+                .child(search_box),
         );
 
     let status_banner = status_banner_content(
@@ -1235,10 +1601,14 @@ pub fn render_logs_view(
         });
 
     if row_count == 0 {
-        let empty_text = if state.is_streaming {
+        let empty_text = if has_active_filter
+            && (!state.entries.is_empty() || state.regex_error.is_some())
+        {
+            "No log lines match the current filter."
+        } else if state.is_streaming {
             "Waiting for log lines..."
-        } else if !state.search_query.trim().is_empty() {
-            "No log lines match the current search filter."
+        } else if has_active_filter {
+            "No log lines match the current filter."
         } else {
             "No log lines available."
         };
@@ -1261,7 +1631,7 @@ pub fn render_logs_view(
         let visual_snap = Rc::clone(&state.visual_rows);
         let base_seq = state.base_seq;
         let base_visible_seq = state.base_visible_seq;
-        let has_filter = !state.search_query.trim().is_empty();
+        let has_filter = has_active_filter;
         let wrap_lines = state.wrap_lines;
         let show_container = state.selected_container.is_some();
         let selected_range = state.selected_range;

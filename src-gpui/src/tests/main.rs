@@ -5815,6 +5815,8 @@ fn test_open_and_close_logs_tab_dispatches_start_and_stop_log_stream() {
         Some(ClusterBridgeCommand::StartLogStream {
             stream_id: 1,
             tail_lines: 50,
+            since_seconds: None,
+            previous: false,
             include_unavailable_pods: false,
             ..
         })
