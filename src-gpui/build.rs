@@ -23,11 +23,16 @@ fn main() {
 
     #[cfg(windows)]
     {
-        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
-            && let Err(err) = embed_windows_resources()
-        {
-            eprintln!("Failed to embed Windows resources for orbit binary: {err}");
-            std::process::exit(1);
+        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+            if let Err(err) = embed_windows_resources() {
+                eprintln!("Failed to embed Windows resources for orbit binary: {err}");
+                std::process::exit(1);
+            }
+            if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+                // Match the 8 MB default main-thread stack reserve on macOS/Linux;
+                // Windows defaults to 1 MB, which GPUI debug builds can overflow.
+                println!("cargo:rustc-link-arg-bin=orbit=/STACK:8388608");
+            }
         }
     }
 }
