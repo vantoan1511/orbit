@@ -131,8 +131,7 @@ pub async fn handle_bridge_command_with_tracker(
             let _ = streams::handle(cmd, manager, event_tx, tracker).await;
         }
         ClusterBridgeCommand::Shutdown => {
-            tracker.cancel_all();
-            tracker.terminals.close_all();
+            crate::bridge::shutdown_bridge_resources(manager, tracker).await;
         }
     }
 }

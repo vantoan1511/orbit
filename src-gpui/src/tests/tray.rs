@@ -83,3 +83,29 @@ fn test_win32_tray_show_hide_avoids_synchronous_app_borrow_reentrancy() {
         "restore_window_from_tray must delegate foreground activation to window.activate_window()"
     );
 }
+
+#[test]
+fn test_tray_quit_delegates_window_teardown_to_app_quit() {
+    let main_src = include_str!("../main.rs");
+    let start = main_src
+        .find("crate::tray::TrayCommand::QuitApplication => {")
+        .expect("QuitApplication match arm must exist in main.rs");
+    let after_start = &main_src[start..];
+    let end = after_start
+        .find("break;")
+        .expect("QuitApplication match arm must end with break;");
+    let quit_arm = &after_start[..end];
+
+    assert!(
+        quit_arm.contains("force_quit_for_tray"),
+        "QuitApplication must set force_quit_for_tray"
+    );
+    assert!(
+        quit_arm.contains("cx.quit()"),
+        "QuitApplication must call cx.quit()"
+    );
+    assert!(
+        !quit_arm.contains("window.remove_window()"),
+        "QuitApplication must not manually call window.remove_window() before cx.quit()"
+    );
+}

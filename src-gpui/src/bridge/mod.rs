@@ -22,6 +22,28 @@ pub const WATCH_CHANNEL_CAPACITY: usize = 64;
 const WATCHER_GIVE_UP_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 pub const LOG_BRIDGE_FLUSH_INTERVAL: Duration = Duration::from_millis(16);
 pub const LOG_BRIDGE_MAX_BATCH_LINES: usize = 1_000;
+const BRIDGE_PORT_FORWARD_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+const BRIDGE_RUNTIME_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+
+pub(crate) async fn shutdown_bridge_resources(
+    manager: &Arc<RwLock<KubeManager>>,
+    tracker: &mut BridgeTaskTracker,
+) {
+    tracker.cancel_all();
+    tracker.terminals.close_all();
+    if tokio::time::timeout(
+        BRIDGE_PORT_FORWARD_SHUTDOWN_TIMEOUT,
+        orbit_core::kubernetes::port_forward::stop_all_active_port_forwards(manager),
+    )
+    .await
+    .is_err()
+    {
+        tracing::warn!(
+            timeout_secs = BRIDGE_PORT_FORWARD_SHUTDOWN_TIMEOUT.as_secs(),
+            "Timed out stopping active port forwards during bridge shutdown"
+        );
+    }
+}
 pub struct ClusterBridge {
     pub command_tx: mpsc::UnboundedSender<ClusterBridgeCommand>,
     pub event_rx: mpsc::UnboundedReceiver<ClusterBridgeEvent>,
@@ -88,8 +110,6 @@ pub fn spawn_cluster_bridge_thread(
 
                 while let Some(cmd) = command_rx.recv().await {
                     if matches!(cmd, ClusterBridgeCommand::Shutdown) {
-                        tracker.cancel_all();
-                        tracker.terminals.close_all();
                         break;
                     }
                     handle_bridge_command_with_tracker(
@@ -100,7 +120,9 @@ pub fn spawn_cluster_bridge_thread(
                     )
                     .await;
                 }
+                shutdown_bridge_resources(&manager, &mut tracker).await;
             });
+            rt.shutdown_timeout(BRIDGE_RUNTIME_SHUTDOWN_TIMEOUT);
         });
 
     match spawn_res {

@@ -191,9 +191,6 @@ fn main() -> std::process::ExitCode {
                                     crate::tray::TrayCommand::QuitApplication => {
                                         force_quit_for_tray
                                             .store(true, std::sync::atomic::Ordering::SeqCst);
-                                        let _ = window_handle.update(cx, |_, window, _| {
-                                            window.remove_window();
-                                        });
                                         cx.update(|cx| cx.quit());
                                         break;
                                     }
