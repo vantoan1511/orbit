@@ -8,10 +8,7 @@ use orbit_core::kubernetes::overview::{
     ClusterTelemetry, ConsumerEntry, ResourceUtilization, TelemetrySource,
 };
 
-use crate::components::{
-    ResourceDrawerTabId, ResourceDrawerTarget, SemanticStatus, StatusBadgeVariant,
-    render_status_badge, resource_drawer_target_for_event,
-};
+use crate::components::{SemanticStatus, StatusBadgeVariant, render_status_badge};
 use crate::navigation::WorkspaceView;
 use crate::state::{
     ClusterOverviewState, OverviewLoadStatus, TopConsumerMetric, TopConsumerScope,
@@ -19,8 +16,6 @@ use crate::state::{
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::overview::NavigateCallback;
 
-pub type OpenDrawerCallback =
-    Rc<dyn Fn(ResourceDrawerTarget, ResourceDrawerTabId, &mut Window, &mut App)>;
 pub type SetMetricCallback = Rc<dyn Fn(TopConsumerMetric, &mut Window, &mut App)>;
 pub type SetScopeCallback = Rc<dyn Fn(TopConsumerScope, &mut Window, &mut App)>;
 
@@ -216,7 +211,6 @@ pub fn render_operational_row(
     overview: &ClusterOverviewState,
     theme: &OrbitTheme,
     on_navigate: NavigateCallback,
-    on_open_drawer: OpenDrawerCallback,
     on_set_metric: SetMetricCallback,
     on_set_scope: SetScopeCallback,
 ) -> AnyElement {
@@ -227,16 +221,10 @@ pub fn render_operational_row(
         .child(render_top_consumers_card(
             overview,
             theme,
-            Rc::clone(&on_open_drawer),
             on_set_metric,
             on_set_scope,
         ))
-        .child(render_warning_events_card(
-            overview,
-            theme,
-            on_navigate,
-            on_open_drawer,
-        ))
+        .child(render_warning_events_card(overview, theme, on_navigate))
         .into_any_element()
 }
 
@@ -281,7 +269,6 @@ fn render_toggle_pill(
 fn render_top_consumers_card(
     overview: &ClusterOverviewState,
     theme: &OrbitTheme,
-    on_open_drawer: OpenDrawerCallback,
     on_set_metric: SetMetricCallback,
     on_set_scope: SetScopeCallback,
 ) -> AnyElement {
@@ -403,7 +390,6 @@ fn render_top_consumers_card(
         .max()
         .unwrap_or(1)
         .max(1) as f32;
-    let hover_bg = theme.surface.bg_hover;
     let bar_color = match metric {
         TopConsumerMetric::Cpu => theme.accent.accent,
         TopConsumerMetric::Memory => theme.semantic.info.solid,
@@ -411,28 +397,17 @@ fn render_top_consumers_card(
 
     let mut list = div().flex().flex_col().gap_2();
     for (idx, entry) in entries.iter().enumerate() {
-        let open_cb = Rc::clone(&on_open_drawer);
-        let target = match scope {
-            TopConsumerScope::Pods => entry.namespace.clone().map(|ns| ResourceDrawerTarget::Pod {
-                name: entry.name.clone(),
-                namespace: ns,
-            }),
-            TopConsumerScope::Nodes => Some(ResourceDrawerTarget::Node {
-                name: entry.name.clone(),
-            }),
-        };
         let bar_pct = (entry.value_raw as f32 / max_raw) * 100.0;
         let subtitle = match scope {
             TopConsumerScope::Pods => entry.namespace.clone().unwrap_or_default(),
             TopConsumerScope::Nodes => format!("{}% of allocatable", entry.share_pct),
         };
 
-        let mut row = div()
+        let row = div()
             .id(SharedString::from(format!("overview-consumer-row-{idx}")))
             .px_2()
             .py_1p5()
             .rounded(theme.style.radius_control)
-            .hover(move |s| s.bg(hover_bg))
             .flex()
             .flex_col()
             .gap_1()
@@ -479,17 +454,6 @@ fn render_top_consumers_card(
                     .value(bar_pct),
             );
 
-        if let Some(drawer_target) = target {
-            row = row.cursor_pointer().on_click(move |_, window, cx| {
-                open_cb(
-                    drawer_target.clone(),
-                    ResourceDrawerTabId::Overview,
-                    window,
-                    cx,
-                );
-            });
-        }
-
         list = list.child(row);
     }
 
@@ -501,7 +465,6 @@ fn render_warning_events_card(
     overview: &ClusterOverviewState,
     theme: &OrbitTheme,
     on_navigate: NavigateCallback,
-    on_open_drawer: OpenDrawerCallback,
 ) -> AnyElement {
     let nav_all = Rc::clone(&on_navigate);
     let hover_bg = theme.surface.bg_hover;
@@ -571,9 +534,6 @@ fn render_warning_events_card(
 
     let mut list = div().flex().flex_col().gap_1p5();
     for (idx, event) in warnings.iter().enumerate() {
-        let open_cb = Rc::clone(&on_open_drawer);
-        let nav_cb = Rc::clone(&on_navigate);
-        let target = resource_drawer_target_for_event(event);
         let object_label = if event.object_name.is_empty() {
             event.object_kind.clone()
         } else {
@@ -585,20 +545,6 @@ fn render_warning_events_card(
             .px_2()
             .py_1p5()
             .rounded(theme.style.radius_control)
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
-            .on_click(move |_, window, cx| {
-                if let Some(ref drawer_target) = target {
-                    open_cb(
-                        drawer_target.clone(),
-                        ResourceDrawerTabId::Overview,
-                        window,
-                        cx,
-                    );
-                } else {
-                    nav_cb(WorkspaceView::Events, window, cx);
-                }
-            })
             .flex()
             .flex_col()
             .gap_0p5()
