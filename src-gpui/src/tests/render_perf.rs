@@ -401,3 +401,44 @@ fn test_log_viewer_10k_wrapped_lines_scroll_and_eviction_within_frame_budget() {
         "Log viewer 10k-line scroll average ({avg_scroll_ms:.3}ms) exceeded {FRAME_BUDGET_MS:.2}ms budget (eviction batch: {evict_ms:.2}ms)"
     );
 }
+
+#[test]
+fn test_pending_store_notifications_deduplicates_kinds_and_log_targets() {
+    use crate::app::PendingStoreNotifications;
+    use crate::navigation::LogsTabTarget;
+
+    let mut pending = PendingStoreNotifications::default();
+    assert!(pending.is_empty());
+
+    // Duplicate watch kinds collapse to one entry; namespaces_changed ORs sticky true.
+    pending.record_watch(WatchResourceKind::Pods, false);
+    pending.record_watch(WatchResourceKind::Pods, false);
+    pending.record_watch(WatchResourceKind::Namespaces, false);
+    pending.record_watch(WatchResourceKind::Namespaces, true);
+    pending.record_watch(WatchResourceKind::Namespaces, false);
+
+    assert_eq!(pending.watch_kinds.len(), 2);
+    assert_eq!(pending.watch_kinds.get(&WatchResourceKind::Pods), Some(&false));
+    assert_eq!(
+        pending.watch_kinds.get(&WatchResourceKind::Namespaces),
+        Some(&true)
+    );
+
+    let target_a = LogsTabTarget {
+        kind: "Pod".to_string(),
+        namespace: "default".to_string(),
+        name: "api-1".to_string(),
+    };
+    let target_b = LogsTabTarget {
+        kind: "Pod".to_string(),
+        namespace: "default".to_string(),
+        name: "worker-1".to_string(),
+    };
+
+    pending.record_log_target(target_a.clone());
+    pending.record_log_target(target_b.clone());
+    pending.record_log_target(target_a.clone());
+
+    assert_eq!(pending.log_targets, vec![target_a, target_b]);
+    assert!(!pending.is_empty());
+}

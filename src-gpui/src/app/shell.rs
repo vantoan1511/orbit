@@ -160,6 +160,7 @@ impl OrbitShell {
 
                 if this
                     .update(cx, |shell, cx| {
+                        let mut pending_notifications = PendingStoreNotifications::default();
                         for event in batch {
                             if let ClusterBridgeEvent::ResourceWatchUpdated {
                                 cluster_id,
@@ -181,9 +182,7 @@ impl OrbitShell {
                                 for cmd in follow_ups {
                                     shell.dispatch_command(cmd);
                                 }
-                                shell.resources_store.update(cx, |store, cx| {
-                                    store.emit_watch_updated(kind, namespaces_changed, cx);
-                                });
+                                pending_notifications.record_watch(kind, namespaces_changed);
                                 if namespaces_changed {
                                     summary.should_notify = true;
                                 }
@@ -201,9 +200,7 @@ impl OrbitShell {
                                     &event,
                                 );
                                 if let Some(target) = outcome.updated_target {
-                                    shell.resources_store.update(cx, |store, cx| {
-                                        store.emit_log_lines_updated(target, cx);
-                                    });
+                                    pending_notifications.record_log_target(target);
                                 }
                                 continue;
                             }
@@ -402,6 +399,18 @@ impl OrbitShell {
                                         .open_tab(crate::navigation::WorkspaceTab::WhatsNew(version));
                                 }
                             }
+                        }
+
+                        if !pending_notifications.is_empty() {
+                            shell.resources_store.update(cx, |store, cx| {
+                                for (kind, namespaces_changed) in pending_notifications.watch_kinds
+                                {
+                                    store.emit_watch_updated(kind, namespaces_changed, cx);
+                                }
+                                for target in pending_notifications.log_targets {
+                                    store.emit_log_lines_updated(target, cx);
+                                }
+                            });
                         }
 
                         if summary.should_notify {

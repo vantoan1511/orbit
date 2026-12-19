@@ -4,14 +4,14 @@ use orbit_core::kubernetes::models::ClusterInfo;
 use tokio::sync::mpsc;
 
 use crate::components::ContextMenuEntry;
-use crate::navigation::{self, ACTIVITY_BAR_WIDTH, SidebarLayoutState, WorkspaceView};
+use crate::navigation::{self, ACTIVITY_BAR_WIDTH, LogsTabTarget, SidebarLayoutState, WorkspaceView};
 #[cfg(test)]
 use crate::navigation::WorkspaceTab;
 #[cfg(test)]
 use crate::shell::coordinator::LogBridgeApplyOutcome;
 use crate::state::{
     ClusterBridgeEvent, ClusterConnectionState, ClusterSwitcherState, NamespaceFilterState,
-    NamespaceLoadStatus,
+    NamespaceLoadStatus, WatchResourceKind,
 };
 use crate::theme::{OrbitTheme, sync_native_titlebar_appearance};
 pub const MAX_EVENTS_PER_FRAME_BATCH: usize = 128;
@@ -21,6 +21,31 @@ pub const FRAME_PACING_INTERVAL: std::time::Duration = std::time::Duration::from
 pub struct BatchApplySummary {
     pub should_notify: bool,
     pub pure_watch_batch: bool,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PendingStoreNotifications {
+    pub watch_kinds: std::collections::BTreeMap<WatchResourceKind, bool>,
+    pub log_targets: Vec<LogsTabTarget>,
+}
+
+impl PendingStoreNotifications {
+    pub fn record_watch(&mut self, kind: WatchResourceKind, namespaces_changed: bool) {
+        self.watch_kinds
+            .entry(kind)
+            .and_modify(|flag| *flag |= namespaces_changed)
+            .or_insert(namespaces_changed);
+    }
+
+    pub fn record_log_target(&mut self, target: LogsTabTarget) {
+        if !self.log_targets.contains(&target) {
+            self.log_targets.push(target);
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.watch_kinds.is_empty() && self.log_targets.is_empty()
+    }
 }
 
 #[cfg(test)]
