@@ -13,8 +13,7 @@ use crate::navigation::WorkspaceView;
 use crate::state::{ClusterOverviewState, OverviewLoadStatus};
 use crate::theme::{K8sResourceKind, OrbitTheme, apply_text_step};
 use crate::views::overview_telemetry::{
-    OpenDrawerCallback, SetMetricCallback, SetScopeCallback, render_operational_row,
-    render_utilization_row,
+    SetMetricCallback, SetScopeCallback, render_operational_row, render_utilization_row,
 };
 use crate::views::{render_action_button, render_detail_row};
 
@@ -255,7 +254,6 @@ pub fn render_overview_view(
     theme: &OrbitTheme,
     on_navigate: NavigateCallback,
     on_refresh: impl Fn(&mut Window, &mut App) + 'static,
-    on_open_drawer: OpenDrawerCallback,
     on_set_consumer_metric: SetMetricCallback,
     on_set_consumer_scope: SetScopeCallback,
 ) -> AnyElement {
@@ -317,7 +315,6 @@ pub fn render_overview_view(
                 overview,
                 theme,
                 on_navigate,
-                on_open_drawer,
                 on_set_consumer_metric,
                 on_set_consumer_scope,
             ))
