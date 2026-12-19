@@ -236,6 +236,7 @@ pub async fn start_port_forward_tunnel(
     cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
+    cmd.kill_on_drop(true);
 
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -597,8 +598,12 @@ pub async fn stop_all_active_port_forwards(manager: &Arc<RwLock<KubeManager>>) {
             tasks_to_cancel.push(task);
         }
     }
+    let mut handles = Vec::with_capacity(tasks_to_cancel.len());
     for (cancel, join_handle) in tasks_to_cancel {
         let _ = cancel.send(());
+        handles.push(join_handle);
+    }
+    for join_handle in handles {
         let _ = join_handle.await;
     }
 }
@@ -791,6 +796,70 @@ mod tests {
 
         let r_manager = manager.read().await;
         assert!(r_manager.port_forward_cancel.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_stop_all_active_port_forwards_signals_all_concurrently_and_preserves_persisted() {
+        let _guard = TestConfigDirGuard::new("port_forward_concurrent_stop");
+        let pf = PersistedPortForward {
+            id: format_forward_id("default", "Pod", "api", 8080, 80),
+            cluster_id: "cluster-concurrent".to_string(),
+            namespace: "default".to_string(),
+            kind: "Pod".to_string(),
+            name: "api".to_string(),
+            local_port: 8080,
+            remote_port: 80,
+        };
+        add_persisted_port_forward(pf.clone());
+
+        let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let mut entries = Vec::new();
+        for idx in 0..2 {
+            let (tx, mut rx) = tokio::sync::oneshot::channel::<()>();
+            let barrier = Arc::clone(&barrier);
+            let handle = tokio::spawn(async move {
+                let _ = (&mut rx).await;
+                barrier.wait().await;
+            });
+            entries.push((format!("default/Pod/p{idx}:808{idx}:80"), (tx, handle)));
+        }
+
+        {
+            let mut w_manager = manager.write().await;
+            for (id, task) in entries {
+                w_manager.port_forward_cancel.insert(id, task);
+            }
+        }
+
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            stop_all_active_port_forwards(&manager),
+        )
+        .await;
+        assert!(
+            res.is_ok(),
+            "stop_all_active_port_forwards must cancel all active tunnels concurrently"
+        );
+
+        let r_manager = manager.read().await;
+        assert!(r_manager.port_forward_cancel.is_empty());
+        assert_eq!(get_persisted_for_cluster("cluster-concurrent"), vec![pf]);
+    }
+
+    #[test]
+    fn test_start_port_forward_tunnel_sets_kill_on_drop() {
+        let src = include_str!("port_forward.rs");
+        let start = src
+            .find("pub async fn start_port_forward_tunnel(")
+            .unwrap_or(0);
+        let after_start = &src[start..];
+        let end = after_start.find("cmd.spawn()").unwrap_or(0);
+        let fn_before_spawn = &after_start[..end];
+        assert!(
+            fn_before_spawn.contains("cmd.kill_on_drop(true);"),
+            "start_port_forward_tunnel must set cmd.kill_on_drop(true) before spawn"
+        );
     }
 
     #[test]

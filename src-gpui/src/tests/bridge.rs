@@ -2493,6 +2493,96 @@ async fn test_bridge_shutdown_closes_all_terminal_sessions() {
 }
 
 #[tokio::test]
+async fn test_bridge_shutdown_stops_active_port_forwards_and_preserves_persisted() {
+    use orbit_core::kubernetes::port_forward::{
+        PersistedPortForward, add_persisted_port_forward, format_forward_id,
+        get_persisted_for_cluster,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let _guard = orbit_core::config::TestConfigDirGuard::new("gpui_shutdown_port_forwards");
+    let pf = PersistedPortForward {
+        id: format_forward_id("default", "Pod", "web", 8080, 80),
+        cluster_id: "ctx-shutdown".to_string(),
+        namespace: "default".to_string(),
+        kind: "Pod".to_string(),
+        name: "web".to_string(),
+        local_port: 8080,
+        remote_port: 80,
+    };
+    add_persisted_port_forward(pf.clone());
+
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled_task = Arc::clone(&cancelled);
+    let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel::<()>();
+    let join_handle = tokio::spawn(async move {
+        let _ = (&mut cancel_rx).await;
+        cancelled_task.store(true, Ordering::SeqCst);
+    });
+    {
+        let mut w_manager = manager.write().await;
+        w_manager
+            .port_forward_cancel
+            .insert(pf.id.clone(), (cancel_tx, join_handle));
+    }
+
+    let (event_tx, _event_rx) = mpsc::unbounded_channel();
+    let mut tracker = BridgeTaskTracker::default();
+    handle_bridge_command_with_tracker(
+        ClusterBridgeCommand::Shutdown,
+        &manager,
+        &event_tx,
+        &mut tracker,
+    )
+    .await;
+
+    assert!(
+        cancelled.load(Ordering::SeqCst),
+        "Shutdown must signal active port forwards to stop"
+    );
+    assert!(
+        manager.read().await.port_forward_cancel.is_empty(),
+        "Shutdown must drain active port_forward_cancel map"
+    );
+    assert_eq!(
+        get_persisted_for_cluster("ctx-shutdown"),
+        vec![pf],
+        "Shutdown must preserve persisted port forwards for next launch"
+    );
+}
+
+#[test]
+fn test_spawn_cluster_bridge_thread_exits_cleanly_on_shutdown_and_channel_drop() {
+    fn assert_thread_exits_within(handle: std::thread::JoinHandle<()>, label: &str) {
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let res = handle.join();
+            let _ = done_tx.send(res);
+        });
+        let joined = done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap_or_else(|err| panic!("{label}: bridge thread did not exit within 5s: {err}"));
+        assert!(joined.is_ok(), "{label}: bridge thread panicked");
+    }
+
+    // Explicit Shutdown command
+    let (bridge, endpoints) = create_cluster_bridge_channels();
+    let handle = spawn_cluster_bridge_thread(endpoints).expect("bridge thread should spawn");
+    bridge
+        .command_tx
+        .send(ClusterBridgeCommand::Shutdown)
+        .expect("Shutdown command should send");
+    assert_thread_exits_within(handle, "explicit Shutdown");
+
+    // Channel drop without explicit Shutdown
+    let (bridge, endpoints) = create_cluster_bridge_channels();
+    let handle = spawn_cluster_bridge_thread(endpoints).expect("bridge thread should spawn");
+    drop(bridge.command_tx);
+    assert_thread_exits_within(handle, "command_tx drop");
+}
+
+#[tokio::test]
 async fn test_bridge_settings_commands_emit_settings_saved_and_failed_with_target() {
     use crate::state::SettingsSaveTarget;
 
