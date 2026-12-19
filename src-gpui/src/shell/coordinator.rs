@@ -992,6 +992,8 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::ResourceApplyFailed { .. }
         | ClusterBridgeEvent::ResourceCreated { .. }
         | ClusterBridgeEvent::ResourceCreateFailed { .. }
+        | ClusterBridgeEvent::DryRunPreviewReady { .. }
+        | ClusterBridgeEvent::DryRunPreviewFailed { .. }
         | ClusterBridgeEvent::AddClusterFailed { .. }
         | ClusterBridgeEvent::SettingsSaved { .. }
         | ClusterBridgeEvent::AutostartStatusUpdated { .. }

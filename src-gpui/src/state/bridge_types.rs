@@ -185,6 +185,14 @@ pub enum ClusterBridgeCommand {
         name: String,
         raw_json: serde_json::Value,
     },
+    DryRunApplyDynamicResource {
+        cluster_id: String,
+        request_id: u64,
+        spec: DynamicResourceSpec,
+        namespace: Option<String>,
+        name: String,
+        raw_json: serde_json::Value,
+    },
     DeleteDynamicResource {
         cluster_id: String,
         spec: DynamicResourceSpec,
@@ -214,6 +222,21 @@ pub enum ClusterBridgeCommand {
         raw_json: serde_json::Value,
     },
     CreateResource {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        raw_json: serde_json::Value,
+    },
+    DryRunApplyResource {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        name: String,
+        raw_json: serde_json::Value,
+    },
+    DryRunCreateResource {
         cluster_id: String,
         request_id: u64,
         kind: String,
@@ -467,6 +490,9 @@ impl ClusterBridgeCommand {
             | Self::LoadDynamicResourceForEdit { .. }
             | Self::LoadResourceYaml { .. }
             | Self::LoadResourceForEdit { .. }
+            | Self::DryRunApplyResource { .. }
+            | Self::DryRunCreateResource { .. }
+            | Self::DryRunApplyDynamicResource { .. }
             | Self::SaveNamespaceSelection { .. }
             | Self::SaveWorkspaceTabs { .. }
             | Self::SaveTableConfig { .. }
@@ -981,6 +1007,23 @@ pub enum ClusterBridgeEvent {
         kind: String,
         namespace: Option<String>,
         message: String,
+    },
+    DryRunPreviewReady {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        name: String,
+        diff: orbit_core::kubernetes::yaml_diff::YamlDiff,
+    },
+    DryRunPreviewFailed {
+        cluster_id: String,
+        request_id: u64,
+        kind: String,
+        namespace: Option<String>,
+        name: String,
+        message: String,
+        is_conflict: bool,
     },
     SettingsSaved {
         target: SettingsSaveTarget,

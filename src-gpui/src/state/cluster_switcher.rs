@@ -311,6 +311,8 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::ResourceApplyFailed { .. }
             | ClusterBridgeEvent::ResourceCreated { .. }
             | ClusterBridgeEvent::ResourceCreateFailed { .. }
+            | ClusterBridgeEvent::DryRunPreviewReady { .. }
+            | ClusterBridgeEvent::DryRunPreviewFailed { .. }
             | ClusterBridgeEvent::ResourceWatchUpdated { .. }
             | ClusterBridgeEvent::AppUpdateDownloading { .. }
             | ClusterBridgeEvent::AppUpdateReady { .. }

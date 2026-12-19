@@ -498,24 +498,15 @@ impl OrbitShell {
     }
 
     pub(crate) fn submit_edit_tab_save(&mut self, target: &EditTabTarget, cx: &mut Context<Self>) {
-        let verb = if target.is_create() {
-            "Create"
-        } else {
-            "Apply changes to"
-        };
-        if !self.guard_safe_mode_action(format!("{verb} {} \"{}\"", target.kind, target.name), cx) {
-            return;
-        }
         let Some(cluster_id) = self.active_cluster_id().map(str::to_string) else {
             return;
         };
-        let request_id = self.next_edit_request_id;
         let (payload, resolved_create_ns) = match self.edit_tabs.get_mut(target) {
             Some(entry) => {
                 if !entry.session.can_save() {
                     return;
                 }
-                match entry.session.begin_save(request_id) {
+                match entry.session.prepare_save_payload() {
                     Ok(raw_json) => (raw_json, entry.session.resolved_create_namespace()),
                     Err(_) => {
                         cx.notify();
@@ -525,9 +516,34 @@ impl OrbitShell {
             }
             None => return,
         };
+        let request_id = self.next_edit_request_id;
         self.next_edit_request_id = self.next_edit_request_id.saturating_add(1);
+        self.dry_run_diff_modal = Some(crate::components::DryRunDiffModalState::new(
+            request_id,
+            target.clone(),
+            payload.clone(),
+            resolved_create_ns.clone(),
+        ));
+        self.dispatch_dry_run_command(
+            cluster_id,
+            request_id,
+            target,
+            resolved_create_ns,
+            payload,
+        );
+        cx.notify();
+    }
+
+    fn dispatch_dry_run_command(
+        &mut self,
+        cluster_id: String,
+        request_id: u64,
+        target: &EditTabTarget,
+        resolved_create_ns: Option<String>,
+        payload: serde_json::Value,
+    ) {
         if target.is_create() {
-            self.dispatch_command(ClusterBridgeCommand::CreateResource {
+            self.dispatch_command(ClusterBridgeCommand::DryRunCreateResource {
                 cluster_id,
                 request_id,
                 kind: target.kind.clone(),
@@ -535,7 +551,7 @@ impl OrbitShell {
                 raw_json: payload,
             });
         } else if let Some(spec) = target.dynamic_spec.clone() {
-            self.dispatch_command(ClusterBridgeCommand::ApplyDynamicResource {
+            self.dispatch_command(ClusterBridgeCommand::DryRunApplyDynamicResource {
                 cluster_id,
                 request_id,
                 spec,
@@ -544,12 +560,134 @@ impl OrbitShell {
                 raw_json: payload,
             });
         } else {
-            self.dispatch_command(ClusterBridgeCommand::ApplyResource {
+            self.dispatch_command(ClusterBridgeCommand::DryRunApplyResource {
                 cluster_id,
                 request_id,
                 kind: target.kind.clone(),
                 namespace: target.namespace.clone(),
                 name: target.name.clone(),
+                raw_json: payload,
+            });
+        }
+    }
+
+    pub(crate) fn retry_dry_run_diff(&mut self, cx: &mut Context<Self>) {
+        let Some(cluster_id) = self.active_cluster_id().map(str::to_string) else {
+            return;
+        };
+        let request_id = self.next_edit_request_id;
+        self.next_edit_request_id = self.next_edit_request_id.saturating_add(1);
+        let (target, resolved_create_ns, payload) = match self.dry_run_diff_modal.as_mut() {
+            Some(modal) => {
+                modal.begin_retry(request_id);
+                (
+                    modal.target.clone(),
+                    modal.resolved_create_namespace.clone(),
+                    modal.payload.clone(),
+                )
+            }
+            None => return,
+        };
+        self.dispatch_dry_run_command(
+            cluster_id,
+            request_id,
+            &target,
+            resolved_create_ns,
+            payload,
+        );
+        cx.notify();
+    }
+
+    pub(crate) fn confirm_dry_run_apply(&mut self, cx: &mut Context<Self>) {
+        let Some((target, resolved_create_ns, display_name)) = self
+            .dry_run_diff_modal
+            .as_ref()
+            .filter(|m| m.can_apply())
+            .map(|m| {
+                let name = if m.target.name.trim().is_empty() {
+                    m.payload
+                        .get("metadata")
+                        .and_then(|meta| meta.get("name"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string()
+                } else {
+                    m.target.name.clone()
+                };
+                (
+                    m.target.clone(),
+                    m.resolved_create_namespace.clone(),
+                    name,
+                )
+            })
+        else {
+            return;
+        };
+        let verb = if target.is_create() {
+            "Create"
+        } else {
+            "Apply changes to"
+        };
+        let action_label = if display_name.is_empty() {
+            format!("{verb} {}", target.kind)
+        } else {
+            format!("{verb} {} \"{display_name}\"", target.kind)
+        };
+        if !self.guard_safe_mode_action(action_label, cx) {
+            return;
+        }
+        let Some(cluster_id) = self.active_cluster_id().map(str::to_string) else {
+            return;
+        };
+        let request_id = self.next_edit_request_id;
+        let payload = match self.edit_tabs.get_mut(&target) {
+            Some(entry) => {
+                if !entry.session.can_save() {
+                    self.dry_run_diff_modal = None;
+                    cx.notify();
+                    return;
+                }
+                match entry.session.begin_save(request_id) {
+                    Ok(raw_json) => raw_json,
+                    Err(_) => {
+                        self.dry_run_diff_modal = None;
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+            None => {
+                self.dry_run_diff_modal = None;
+                cx.notify();
+                return;
+            }
+        };
+        self.dry_run_diff_modal = None;
+        self.next_edit_request_id = self.next_edit_request_id.saturating_add(1);
+        if target.is_create() {
+            self.dispatch_command(ClusterBridgeCommand::CreateResource {
+                cluster_id,
+                request_id,
+                kind: target.kind,
+                namespace: resolved_create_ns,
+                raw_json: payload,
+            });
+        } else if let Some(spec) = target.dynamic_spec {
+            self.dispatch_command(ClusterBridgeCommand::ApplyDynamicResource {
+                cluster_id,
+                request_id,
+                spec,
+                namespace: target.namespace,
+                name: target.name,
+                raw_json: payload,
+            });
+        } else {
+            self.dispatch_command(ClusterBridgeCommand::ApplyResource {
+                cluster_id,
+                request_id,
+                kind: target.kind,
+                namespace: target.namespace,
+                name: target.name,
                 raw_json: payload,
             });
         }
@@ -812,6 +950,59 @@ impl OrbitShell {
             dialog,
             Self::confirm_stop_all_port_forwards,
             cx,
+        ))
+    }
+
+    pub(crate) fn render_dry_run_diff_modal_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = OrbitTheme::get(cx).clone();
+        let modal = self.dry_run_diff_modal.as_ref()?;
+        let shell_close = cx.entity().clone();
+        let shell_apply = cx.entity().clone();
+        let shell_retry = cx.entity().clone();
+        let shell_unified = cx.entity().clone();
+        let shell_sbs = cx.entity().clone();
+
+        let callbacks = crate::components::DryRunDiffModalCallbacks {
+            on_close: std::rc::Rc::new(move |window, app| {
+                shell_close.update(app, |shell, cx| {
+                    shell.dismiss_dialog_state(ActiveShellDialog::DryRunDiff, window, cx);
+                });
+            }),
+            on_apply: std::rc::Rc::new(move |_window, app| {
+                shell_apply.update(app, |shell, cx| {
+                    shell.confirm_dry_run_apply(cx);
+                });
+            }),
+            on_retry: std::rc::Rc::new(move |_window, app| {
+                shell_retry.update(app, |shell, cx| {
+                    shell.retry_dry_run_diff(cx);
+                });
+            }),
+            on_set_mode_unified: std::rc::Rc::new(move |_window, app| {
+                shell_unified.update(app, |shell, cx| {
+                    if let Some(m) = shell.dry_run_diff_modal.as_mut() {
+                        m.set_view_mode(crate::components::DryRunDiffViewMode::Unified);
+                        cx.notify();
+                    }
+                });
+            }),
+            on_set_mode_side_by_side: std::rc::Rc::new(move |_window, app| {
+                shell_sbs.update(app, |shell, cx| {
+                    if let Some(m) = shell.dry_run_diff_modal.as_mut() {
+                        m.set_view_mode(crate::components::DryRunDiffViewMode::SideBySide);
+                        cx.notify();
+                    }
+                });
+            }),
+        };
+
+        Some(crate::components::render_dry_run_diff_modal(
+            modal,
+            &theme,
+            &callbacks,
         ))
     }
 }

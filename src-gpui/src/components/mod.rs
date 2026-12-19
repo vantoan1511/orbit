@@ -5,6 +5,7 @@ pub mod command_palette;
 pub mod confirm_dialog;
 pub mod context_menu;
 pub mod data_table;
+pub mod dry_run_diff_modal;
 pub mod inline_edit;
 pub mod overview_charts;
 pub mod port_forward_modal;
@@ -33,6 +34,10 @@ pub use command_palette::{
 pub use confirm_dialog::{
     ConfirmDialogCallback, ConfirmDialogCallbacks, ConfirmDialogKeyResult, ConfirmDialogSpec,
     ConfirmDialogState, format_dialog_target, render_confirm_dialog,
+};
+pub use dry_run_diff_modal::{
+    DryRunDiffModalCallbacks, DryRunDiffModalState, DryRunDiffStatus, DryRunDiffViewMode,
+    render_dry_run_diff_modal,
 };
 pub use context_menu::{
     CONTEXT_MENU_OVERLAY_PRIORITY, CONTEXT_MENU_VIEWPORT_MARGIN, CONTEXT_MENU_WIDTH,
