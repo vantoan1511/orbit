@@ -36,4 +36,5 @@ pub mod kubernetes {
     pub mod watchers;
     pub mod workloads;
     pub mod workloads_overview;
+    pub mod yaml_diff;
 }

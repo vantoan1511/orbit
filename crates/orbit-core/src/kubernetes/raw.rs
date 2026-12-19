@@ -21,7 +21,9 @@ use kube::{
 };
 use serde_json::{json, Value};
 
+use crate::kubernetes::edit_forms::format_editable_resource_yaml;
 use crate::kubernetes::models::{EventInfo, ResourceApiScope};
+use crate::kubernetes::yaml_diff::{compute_yaml_diff, YamlDiff};
 
 pub const RESOURCE_YAML_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 pub const RESOURCE_APPLY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -303,6 +305,27 @@ pub async fn get_resource_raw(
     }
 }
 
+pub fn dry_run_post_params() -> PostParams {
+    PostParams {
+        dry_run: true,
+        ..Default::default()
+    }
+}
+
+pub fn compute_resource_dry_run_diff(
+    live: &Value,
+    proposed: &Value,
+    is_create: bool,
+) -> Result<YamlDiff, String> {
+    let proposed_yaml = format_editable_resource_yaml(proposed)?;
+    let live_yaml = if is_create {
+        String::new()
+    } else {
+        format_editable_resource_yaml(live)?
+    };
+    Ok(compute_yaml_diff(&live_yaml, &proposed_yaml, is_create))
+}
+
 pub fn is_conflict_error(error: &kube::Error) -> bool {
     matches!(error, kube::Error::Api(err) if err.code == 409)
 }
@@ -369,6 +392,7 @@ async fn replace_namespaced_raw<K>(
     kind: &str,
     name: &str,
     raw_json: Value,
+    post_params: &PostParams,
 ) -> Result<Value, kube::Error>
 where
     K: kube::Resource<Scope = k8s_openapi::NamespaceResourceScope, DynamicType = ()>
@@ -387,14 +411,13 @@ where
             400,
         )
     })?;
-    let updated = replace_with_conflict_retry(
-        &api,
-        name,
-        &PostParams::default(),
-        &mut parsed,
-        CONFLICT_RETRY_MAX_ATTEMPTS,
-    )
-    .await?;
+    let max_attempts = if post_params.dry_run {
+        1
+    } else {
+        CONFLICT_RETRY_MAX_ATTEMPTS
+    };
+    let updated = replace_with_conflict_retry(&api, name, post_params, &mut parsed, max_attempts)
+        .await?;
     to_json_val(&updated, kind)
 }
 
@@ -403,6 +426,7 @@ async fn replace_cluster_raw<K>(
     kind: &str,
     name: &str,
     raw_json: Value,
+    post_params: &PostParams,
 ) -> Result<Value, kube::Error>
 where
     K: kube::Resource<Scope = k8s_openapi::ClusterResourceScope, DynamicType = ()>
@@ -421,14 +445,13 @@ where
             400,
         )
     })?;
-    let updated = replace_with_conflict_retry(
-        &api,
-        name,
-        &PostParams::default(),
-        &mut parsed,
-        CONFLICT_RETRY_MAX_ATTEMPTS,
-    )
-    .await?;
+    let max_attempts = if post_params.dry_run {
+        1
+    } else {
+        CONFLICT_RETRY_MAX_ATTEMPTS
+    };
+    let updated = replace_with_conflict_retry(&api, name, post_params, &mut parsed, max_attempts)
+        .await?;
     to_json_val(&updated, kind)
 }
 
@@ -438,6 +461,18 @@ pub async fn apply_resource(
     kind: &str,
     name: &str,
     raw_json: Value,
+) -> Result<Value, kube::Error> {
+    apply_resource_with_params(client, namespace, kind, name, raw_json, &PostParams::default())
+        .await
+}
+
+async fn apply_resource_with_params(
+    client: &Client,
+    namespace: Option<&str>,
+    kind: &str,
+    name: &str,
+    raw_json: Value,
+    post_params: &PostParams,
 ) -> Result<Value, kube::Error> {
     let name = name.trim();
     if name.is_empty() {
@@ -484,8 +519,15 @@ pub async fn apply_resource(
 
     match resolved_kind.as_str() {
         "Pod" => {
-            replace_namespaced_raw::<Pod>(client, require_namespace()?, &resolved_kind, name, raw_json)
-                .await
+            replace_namespaced_raw::<Pod>(
+                client,
+                require_namespace()?,
+                &resolved_kind,
+                name,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "Deployment" => {
             replace_namespaced_raw::<Deployment>(
@@ -494,6 +536,7 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
@@ -504,6 +547,7 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
@@ -514,6 +558,7 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
@@ -524,12 +569,20 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
         "Job" => {
-            replace_namespaced_raw::<Job>(client, require_namespace()?, &resolved_kind, name, raw_json)
-                .await
+            replace_namespaced_raw::<Job>(
+                client,
+                require_namespace()?,
+                &resolved_kind,
+                name,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "CronJob" => {
             replace_namespaced_raw::<CronJob>(
@@ -538,6 +591,7 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
@@ -548,6 +602,7 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
@@ -558,6 +613,7 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
@@ -568,6 +624,7 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
@@ -578,6 +635,7 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
@@ -588,6 +646,7 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
@@ -598,6 +657,7 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
@@ -608,6 +668,7 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
@@ -618,6 +679,7 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
@@ -628,18 +690,36 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
-        "Node" => replace_cluster_raw::<Node>(client, &resolved_kind, name, raw_json).await,
+        "Node" => {
+            replace_cluster_raw::<Node>(client, &resolved_kind, name, raw_json, post_params).await
+        }
         "Namespace" => {
-            replace_cluster_raw::<Namespace>(client, &resolved_kind, name, raw_json).await
+            replace_cluster_raw::<Namespace>(client, &resolved_kind, name, raw_json, post_params)
+                .await
         }
         "PersistentVolume" => {
-            replace_cluster_raw::<PersistentVolume>(client, &resolved_kind, name, raw_json).await
+            replace_cluster_raw::<PersistentVolume>(
+                client,
+                &resolved_kind,
+                name,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "StorageClass" => {
-            replace_cluster_raw::<StorageClass>(client, &resolved_kind, name, raw_json).await
+            replace_cluster_raw::<StorageClass>(
+                client,
+                &resolved_kind,
+                name,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "ValidatingWebhookConfiguration" => {
             replace_cluster_raw::<ValidatingWebhookConfiguration>(
@@ -647,6 +727,7 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
@@ -656,6 +737,7 @@ pub async fn apply_resource(
                 &resolved_kind,
                 name,
                 raw_json,
+                post_params,
             )
             .await
         }
@@ -776,6 +858,7 @@ async fn create_namespaced_raw<K>(
     namespace: &str,
     kind: &str,
     raw_json: Value,
+    post_params: &PostParams,
 ) -> Result<Value, kube::Error>
 where
     K: kube::Resource<Scope = k8s_openapi::NamespaceResourceScope, DynamicType = ()>
@@ -793,7 +876,7 @@ where
             400,
         )
     })?;
-    let created = api.create(&PostParams::default(), &parsed).await?;
+    let created = api.create(post_params, &parsed).await?;
     to_json_val(&created, kind)
 }
 
@@ -801,6 +884,7 @@ async fn create_cluster_raw<K>(
     client: &Client,
     kind: &str,
     raw_json: Value,
+    post_params: &PostParams,
 ) -> Result<Value, kube::Error>
 where
     K: kube::Resource<Scope = k8s_openapi::ClusterResourceScope, DynamicType = ()>
@@ -818,7 +902,7 @@ where
             400,
         )
     })?;
-    let created = api.create(&PostParams::default(), &parsed).await?;
+    let created = api.create(post_params, &parsed).await?;
     to_json_val(&created, kind)
 }
 
@@ -826,7 +910,17 @@ pub async fn create_resource(
     client: &Client,
     namespace: Option<&str>,
     kind: &str,
+    raw_json: Value,
+) -> Result<Value, kube::Error> {
+    create_resource_with_params(client, namespace, kind, raw_json, &PostParams::default()).await
+}
+
+async fn create_resource_with_params(
+    client: &Client,
+    namespace: Option<&str>,
+    kind: &str,
     mut raw_json: Value,
+    post_params: &PostParams,
 ) -> Result<Value, kube::Error> {
     if !is_creatable_resource_kind(kind) {
         return Err(api_error(
@@ -888,31 +982,93 @@ pub async fn create_resource(
     };
 
     match kind {
-        "Pod" => create_namespaced_raw::<Pod>(client, require_namespace()?, kind, raw_json).await,
+        "Pod" => {
+            create_namespaced_raw::<Pod>(client, require_namespace()?, kind, raw_json, post_params)
+                .await
+        }
         "Deployment" => {
-            create_namespaced_raw::<Deployment>(client, require_namespace()?, kind, raw_json).await
+            create_namespaced_raw::<Deployment>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "StatefulSet" => {
-            create_namespaced_raw::<StatefulSet>(client, require_namespace()?, kind, raw_json).await
+            create_namespaced_raw::<StatefulSet>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "DaemonSet" => {
-            create_namespaced_raw::<DaemonSet>(client, require_namespace()?, kind, raw_json).await
+            create_namespaced_raw::<DaemonSet>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "ReplicaSet" => {
-            create_namespaced_raw::<ReplicaSet>(client, require_namespace()?, kind, raw_json).await
+            create_namespaced_raw::<ReplicaSet>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
         }
-        "Job" => create_namespaced_raw::<Job>(client, require_namespace()?, kind, raw_json).await,
+        "Job" => {
+            create_namespaced_raw::<Job>(client, require_namespace()?, kind, raw_json, post_params)
+                .await
+        }
         "CronJob" => {
-            create_namespaced_raw::<CronJob>(client, require_namespace()?, kind, raw_json).await
+            create_namespaced_raw::<CronJob>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "Service" => {
-            create_namespaced_raw::<Service>(client, require_namespace()?, kind, raw_json).await
+            create_namespaced_raw::<Service>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "ConfigMap" => {
-            create_namespaced_raw::<ConfigMap>(client, require_namespace()?, kind, raw_json).await
+            create_namespaced_raw::<ConfigMap>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "Secret" => {
-            create_namespaced_raw::<Secret>(client, require_namespace()?, kind, raw_json).await
+            create_namespaced_raw::<Secret>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "PersistentVolumeClaim" => {
             create_namespaced_raw::<PersistentVolumeClaim>(
@@ -920,15 +1076,29 @@ pub async fn create_resource(
                 require_namespace()?,
                 kind,
                 raw_json,
+                post_params,
             )
             .await
         }
         "NetworkPolicy" => {
-            create_namespaced_raw::<NetworkPolicy>(client, require_namespace()?, kind, raw_json)
-                .await
+            create_namespaced_raw::<NetworkPolicy>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "Ingress" => {
-            create_namespaced_raw::<Ingress>(client, require_namespace()?, kind, raw_json).await
+            create_namespaced_raw::<Ingress>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "HorizontalPodAutoscaler" => {
             create_namespaced_raw::<HorizontalPodAutoscaler>(
@@ -936,24 +1106,54 @@ pub async fn create_resource(
                 require_namespace()?,
                 kind,
                 raw_json,
+                post_params,
             )
             .await
         }
         "ResourceQuota" => {
-            create_namespaced_raw::<ResourceQuota>(client, require_namespace()?, kind, raw_json)
-                .await
+            create_namespaced_raw::<ResourceQuota>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "LimitRange" => {
-            create_namespaced_raw::<LimitRange>(client, require_namespace()?, kind, raw_json).await
+            create_namespaced_raw::<LimitRange>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
         }
-        "Namespace" => create_cluster_raw::<Namespace>(client, kind, raw_json).await,
-        "PersistentVolume" => create_cluster_raw::<PersistentVolume>(client, kind, raw_json).await,
-        "StorageClass" => create_cluster_raw::<StorageClass>(client, kind, raw_json).await,
+        "Namespace" => create_cluster_raw::<Namespace>(client, kind, raw_json, post_params).await,
+        "PersistentVolume" => {
+            create_cluster_raw::<PersistentVolume>(client, kind, raw_json, post_params).await
+        }
+        "StorageClass" => {
+            create_cluster_raw::<StorageClass>(client, kind, raw_json, post_params).await
+        }
         "ValidatingWebhookConfiguration" => {
-            create_cluster_raw::<ValidatingWebhookConfiguration>(client, kind, raw_json).await
+            create_cluster_raw::<ValidatingWebhookConfiguration>(
+                client,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         "MutatingWebhookConfiguration" => {
-            create_cluster_raw::<MutatingWebhookConfiguration>(client, kind, raw_json).await
+            create_cluster_raw::<MutatingWebhookConfiguration>(
+                client,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
         }
         _ => Err(api_error(
             "Failure",
@@ -1030,6 +1230,101 @@ pub async fn apply_resource_with_timeout(
 
     let yaml = format_raw_resource_yaml(&updated).map_err(|e| (e, false))?;
     Ok((updated, yaml))
+}
+
+pub async fn dry_run_apply_resource_with_timeout(
+    client: &Client,
+    namespace: Option<&str>,
+    kind: &str,
+    name: &str,
+    raw_json: Value,
+) -> Result<YamlDiff, (String, bool)> {
+    let trimmed_name = name.trim();
+    if trimmed_name.is_empty() {
+        return Err((format!("Resource name is required for {kind}"), false));
+    }
+    let resolved_kind = if kind == "Policy" {
+        raw_json
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or(kind)
+            .to_string()
+    } else {
+        kind.to_string()
+    };
+    if resolve_resource_scope(&resolved_kind).is_none() {
+        return Err((format!("Unsupported apply resource kind: {kind}"), false));
+    }
+
+    let dry_run_params = dry_run_post_params();
+    let dry_run_updated = tokio::time::timeout(
+        RESOURCE_APPLY_TIMEOUT,
+        apply_resource_with_params(client, namespace, kind, trimmed_name, raw_json, &dry_run_params),
+    )
+    .await
+    .map_err(|_| {
+        (
+            format!(
+                "Timed out after {}s running dry-run for {kind} '{trimmed_name}'",
+                RESOURCE_APPLY_TIMEOUT.as_secs()
+            ),
+            false,
+        )
+    })?
+    .map_err(|e| {
+        let is_conflict = is_conflict_error(&e);
+        (
+            format!("Server-side dry-run failed for {kind} '{trimmed_name}': {e}"),
+            is_conflict,
+        )
+    })?;
+
+    let live = tokio::time::timeout(
+        RESOURCE_YAML_FETCH_TIMEOUT,
+        get_resource_raw(client, namespace, &resolved_kind, trimmed_name),
+    )
+    .await
+    .map_err(|_| {
+        (
+            format!(
+                "Timed out after {}s fetching live {kind} '{trimmed_name}'",
+                RESOURCE_YAML_FETCH_TIMEOUT.as_secs()
+            ),
+            false,
+        )
+    })?
+    .map_err(|e| {
+        let is_conflict = is_conflict_error(&e);
+        (
+            format!("Failed to fetch live {kind} '{trimmed_name}': {e}"),
+            is_conflict,
+        )
+    })?;
+
+    compute_resource_dry_run_diff(&live, &dry_run_updated, false).map_err(|e| (e, false))
+}
+
+pub async fn dry_run_create_resource_with_timeout(
+    client: &Client,
+    namespace: Option<&str>,
+    kind: &str,
+    raw_json: Value,
+) -> Result<YamlDiff, String> {
+    let dry_run_params = dry_run_post_params();
+    let dry_run_created = tokio::time::timeout(
+        RESOURCE_APPLY_TIMEOUT,
+        create_resource_with_params(client, namespace, kind, raw_json, &dry_run_params),
+    )
+    .await
+    .map_err(|_| {
+        format!(
+            "Timed out after {}s running dry-run create for {kind}",
+            RESOURCE_APPLY_TIMEOUT.as_secs()
+        )
+    })?
+    .map_err(|e| format!("Server-side dry-run failed for {kind}: {e}"))?;
+
+    compute_resource_dry_run_diff(&Value::Null, &dry_run_created, true)
 }
 
 pub fn format_raw_resource_yaml(value: &Value) -> Result<String, String> {
@@ -1630,5 +1925,83 @@ mod tests {
         assert!(ann.get("pv.kubernetes.io/bind-completed").is_none());
         assert!(ann.get("pv.kubernetes.io/bound-by-controller").is_none());
         assert_eq!(ann.get("custom.io/keep").and_then(Value::as_str), Some("true"));
+    }
+
+    #[test]
+    fn test_dry_run_post_params_enables_dry_run() {
+        let params = dry_run_post_params();
+        assert!(params.dry_run);
+    }
+
+    #[test]
+    fn test_compute_resource_dry_run_diff_strips_volatile_fields() {
+        let live = json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {
+                "name": "nginx",
+                "namespace": "default",
+                "uid": "uid-1",
+                "resourceVersion": "100",
+                "generation": 1,
+                "creationTimestamp": "2026-01-01T00:00:00Z",
+                "managedFields": [{ "manager": "kubectl" }]
+            },
+            "spec": { "replicas": 2 },
+            "status": { "readyReplicas": 2 }
+        });
+        let proposed = json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {
+                "name": "nginx",
+                "namespace": "default",
+                "uid": "uid-2",
+                "resourceVersion": "101",
+                "generation": 2,
+                "creationTimestamp": "2026-01-02T00:00:00Z",
+                "managedFields": [{ "manager": "orbit" }]
+            },
+            "spec": { "replicas": 2 },
+            "status": { "readyReplicas": 1 }
+        });
+        let diff = compute_resource_dry_run_diff(&live, &proposed, false).expect("diff");
+        assert_eq!(diff.added_count, 0);
+        assert_eq!(diff.removed_count, 0);
+        assert!(!diff.is_create);
+
+        let create_diff = compute_resource_dry_run_diff(&Value::Null, &proposed, true).expect("create diff");
+        assert!(create_diff.is_create);
+        assert!(create_diff.added_count > 0);
+        assert_eq!(create_diff.removed_count, 0);
+    }
+
+    #[tokio::test]
+    async fn test_dry_run_apply_rejects_empty_name_and_unsupported_kind() {
+        let uri: http::Uri = "http://127.0.0.1:1".parse().expect("valid uri");
+        let config = kube::Config::new(uri);
+        let client = kube::Client::try_from(config).expect("valid dummy client");
+
+        let empty_name = dry_run_apply_resource_with_timeout(
+            &client,
+            Some("default"),
+            "ConfigMap",
+            "  ",
+            json!({ "apiVersion": "v1", "kind": "ConfigMap" }),
+        )
+        .await;
+        assert!(empty_name.is_err());
+        assert!(empty_name.unwrap_err().0.contains("name is required"));
+
+        let unsupported = dry_run_apply_resource_with_timeout(
+            &client,
+            Some("default"),
+            "UnknownKind",
+            "foo",
+            json!({ "kind": "UnknownKind" }),
+        )
+        .await;
+        assert!(unsupported.is_err());
+        assert!(unsupported.unwrap_err().0.contains("Unsupported"));
     }
 }

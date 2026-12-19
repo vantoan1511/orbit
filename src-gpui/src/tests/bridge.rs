@@ -594,6 +594,116 @@ async fn test_handle_bridge_command_apply_resource_without_client_emits_failure(
 }
 
 #[tokio::test]
+async fn test_handle_bridge_command_dry_run_without_client_emits_failure() {
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    handle_bridge_command(
+        ClusterBridgeCommand::DryRunApplyResource {
+            cluster_id: "missing-ctx".to_string(),
+            request_id: 21,
+            kind: "ConfigMap".to_string(),
+            namespace: Some("default".to_string()),
+            name: "app-cfg".to_string(),
+            raw_json: serde_json::json!({ "apiVersion": "v1", "kind": "ConfigMap" }),
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+
+    match event_rx.recv().await.expect("DryRunPreviewFailed") {
+        ClusterBridgeEvent::DryRunPreviewFailed {
+            cluster_id,
+            request_id,
+            kind,
+            namespace,
+            name,
+            message,
+            is_conflict,
+        } => {
+            assert_eq!(cluster_id, "missing-ctx");
+            assert_eq!(request_id, 21);
+            assert_eq!(kind, "ConfigMap");
+            assert_eq!(namespace.as_deref(), Some("default"));
+            assert_eq!(name, "app-cfg");
+            assert!(message.contains("missing-ctx"));
+            assert!(!is_conflict);
+        }
+        other => panic!("Expected DryRunPreviewFailed, got {other:?}"),
+    }
+
+    handle_bridge_command(
+        ClusterBridgeCommand::DryRunCreateResource {
+            cluster_id: "missing-ctx".to_string(),
+            request_id: 22,
+            kind: "ConfigMap".to_string(),
+            namespace: Some("default".to_string()),
+            raw_json: serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": { "name": "new-cfg" }
+            }),
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+
+    match event_rx.recv().await.expect("DryRunPreviewFailed") {
+        ClusterBridgeEvent::DryRunPreviewFailed {
+            request_id,
+            name,
+            is_conflict,
+            ..
+        } => {
+            assert_eq!(request_id, 22);
+            assert_eq!(name, "new-cfg");
+            assert!(!is_conflict);
+        }
+        other => panic!("Expected DryRunPreviewFailed, got {other:?}"),
+    }
+
+    let spec = orbit_core::kubernetes::crds::DynamicResourceSpec {
+        crd_name: "widgets.example.io".to_string(),
+        group: "example.io".to_string(),
+        version: "v1".to_string(),
+        kind: "Widget".to_string(),
+        plural: "widgets".to_string(),
+        scope: orbit_core::kubernetes::crds::CrdScope::Namespaced,
+    };
+    handle_bridge_command(
+        ClusterBridgeCommand::DryRunApplyDynamicResource {
+            cluster_id: "missing-ctx".to_string(),
+            request_id: 23,
+            spec,
+            namespace: Some("default".to_string()),
+            name: "w-1".to_string(),
+            raw_json: serde_json::json!({}),
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+
+    match event_rx.recv().await.expect("DryRunPreviewFailed") {
+        ClusterBridgeEvent::DryRunPreviewFailed {
+            request_id,
+            kind,
+            name,
+            is_conflict,
+            ..
+        } => {
+            assert_eq!(request_id, 23);
+            assert_eq!(kind, "Widget");
+            assert_eq!(name, "w-1");
+            assert!(!is_conflict);
+        }
+        other => panic!("Expected DryRunPreviewFailed, got {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn test_handle_bridge_command_load_services_without_client_emits_failure() {
     let manager = Arc::new(RwLock::new(KubeManager::new().await));
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();

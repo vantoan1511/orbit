@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use orbit_core::kubernetes::crds::{
-    apply_dynamic_resource, delete_dynamic_resource, discover_crds, fetch_dynamic_resource_yaml,
-    format_dynamic_yaml, get_dynamic_resource_raw, list_dynamic_resources,
+    apply_dynamic_resource, delete_dynamic_resource, discover_crds,
+    dry_run_apply_dynamic_resource, fetch_dynamic_resource_yaml, format_dynamic_yaml,
+    get_dynamic_resource_raw, list_dynamic_resources,
 };
 use orbit_core::kubernetes::manager::KubeManager;
 use tokio::sync::{RwLock, mpsc};
@@ -248,6 +249,67 @@ pub(super) async fn handle(
                     namespace,
                     name,
                     message: "No active Kubernetes client for this cluster".to_string(),
+                });
+            }
+            None
+        }
+        ClusterBridgeCommand::DryRunApplyDynamicResource {
+            cluster_id,
+            request_id,
+            spec,
+            namespace,
+            name,
+            raw_json,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+            let kind = spec.kind.clone();
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    match dry_run_apply_dynamic_resource(
+                        &client,
+                        &spec,
+                        namespace.as_deref(),
+                        &name,
+                        raw_json,
+                    )
+                    .await
+                    {
+                        Ok(diff) => {
+                            let _ = tx.send(ClusterBridgeEvent::DryRunPreviewReady {
+                                cluster_id,
+                                request_id,
+                                kind,
+                                namespace,
+                                name,
+                                diff,
+                            });
+                        }
+                        Err((message, is_conflict)) => {
+                            let _ = tx.send(ClusterBridgeEvent::DryRunPreviewFailed {
+                                cluster_id,
+                                request_id,
+                                kind,
+                                namespace,
+                                name,
+                                message,
+                                is_conflict,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::DryRunPreviewFailed {
+                    cluster_id,
+                    request_id,
+                    kind,
+                    namespace,
+                    name,
+                    message: "No active Kubernetes client for this cluster".to_string(),
+                    is_conflict: false,
                 });
             }
             None

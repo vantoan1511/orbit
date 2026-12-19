@@ -12,6 +12,8 @@ use serde_json::Value;
 
 use crate::kubernetes::delete::is_not_found_error;
 use crate::kubernetes::namespaces::format_age;
+use crate::kubernetes::raw::{compute_resource_dry_run_diff, dry_run_post_params, is_conflict_error};
+use crate::kubernetes::yaml_diff::YamlDiff;
 
 pub const CRD_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 pub const DYNAMIC_RESOURCE_APPLY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -686,6 +688,71 @@ pub async fn apply_dynamic_resource(
             DYNAMIC_RESOURCE_APPLY_TIMEOUT.as_secs()
         )),
     }
+}
+
+pub async fn dry_run_apply_dynamic_resource(
+    client: &Client,
+    spec: &DynamicResourceSpec,
+    namespace: Option<&str>,
+    name: &str,
+    mut raw_json: Value,
+) -> Result<YamlDiff, (String, bool)> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err((format!("Resource name is required for {}", spec.kind), false));
+    }
+    let api = dynamic_api_for_spec(client, spec, namespace)
+        .map_err(|e| (e.message().to_string(), false))?;
+
+    if let Value::Object(ref mut map) = raw_json {
+        map.entry("apiVersion".to_string())
+            .or_insert_with(|| Value::String(spec.api_version()));
+        map.entry("kind".to_string())
+            .or_insert_with(|| Value::String(spec.kind.clone()));
+    }
+
+    let obj: DynamicObject = serde_json::from_value(raw_json)
+        .map_err(|e| (format!("Invalid {} payload: {e}", spec.kind), false))?;
+
+    let dry_run_params = dry_run_post_params();
+    let dry_run_obj = tokio::time::timeout(
+        DYNAMIC_RESOURCE_APPLY_TIMEOUT,
+        api.replace(name, &dry_run_params, &obj),
+    )
+    .await
+    .map_err(|_| {
+        (
+            format!(
+                "Timed out running dry-run for {} '{name}' after {}s",
+                spec.kind,
+                DYNAMIC_RESOURCE_APPLY_TIMEOUT.as_secs()
+            ),
+            false,
+        )
+    })?
+    .map_err(|err| {
+        let is_conflict = is_conflict_error(&err);
+        let message = match err {
+            kube::Error::Api(api_err) => api_err.message,
+            other => other.to_string(),
+        };
+        (message, is_conflict)
+    })?;
+
+    let mut dry_run_val = serde_json::to_value(&dry_run_obj)
+        .map_err(|e| (format!("Failed to serialize dry-run {}: {e}", spec.kind), false))?;
+    if let Value::Object(ref mut map) = dry_run_val {
+        map.entry("apiVersion".to_string())
+            .or_insert_with(|| Value::String(spec.api_version()));
+        map.entry("kind".to_string())
+            .or_insert_with(|| Value::String(spec.kind.clone()));
+    }
+
+    let live = get_dynamic_resource_raw(client, spec, namespace, name)
+        .await
+        .map_err(|e| (e.message().to_string(), false))?;
+
+    compute_resource_dry_run_diff(&live, &dry_run_val, false).map_err(|e| (e, false))
 }
 
 pub async fn delete_dynamic_resource(

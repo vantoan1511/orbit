@@ -287,6 +287,130 @@ pub(super) async fn handle(
                 });
             }
         }
+        ClusterBridgeCommand::DryRunApplyResource {
+            cluster_id,
+            request_id,
+            kind,
+            namespace,
+            name,
+            raw_json,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    match orbit_core::kubernetes::raw::dry_run_apply_resource_with_timeout(
+                        &client,
+                        namespace.as_deref(),
+                        &kind,
+                        &name,
+                        raw_json,
+                    )
+                    .await
+                    {
+                        Ok(diff) => {
+                            let _ = tx.send(ClusterBridgeEvent::DryRunPreviewReady {
+                                cluster_id,
+                                request_id,
+                                kind,
+                                namespace,
+                                name,
+                                diff,
+                            });
+                        }
+                        Err((message, is_conflict)) => {
+                            let _ = tx.send(ClusterBridgeEvent::DryRunPreviewFailed {
+                                cluster_id,
+                                request_id,
+                                kind,
+                                namespace,
+                                name,
+                                message,
+                                is_conflict,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::DryRunPreviewFailed {
+                    cluster_id: cluster_id.clone(),
+                    request_id,
+                    kind,
+                    namespace,
+                    name,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                    is_conflict: false,
+                });
+            }
+        }
+        ClusterBridgeCommand::DryRunCreateResource {
+            cluster_id,
+            request_id,
+            kind,
+            namespace,
+            raw_json,
+        } => {
+            let name = raw_json
+                .get("metadata")
+                .and_then(|m| m.get("name"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    match orbit_core::kubernetes::raw::dry_run_create_resource_with_timeout(
+                        &client,
+                        namespace.as_deref(),
+                        &kind,
+                        raw_json,
+                    )
+                    .await
+                    {
+                        Ok(diff) => {
+                            let _ = tx.send(ClusterBridgeEvent::DryRunPreviewReady {
+                                cluster_id,
+                                request_id,
+                                kind,
+                                namespace,
+                                name,
+                                diff,
+                            });
+                        }
+                        Err(message) => {
+                            let _ = tx.send(ClusterBridgeEvent::DryRunPreviewFailed {
+                                cluster_id,
+                                request_id,
+                                kind,
+                                namespace,
+                                name,
+                                message,
+                                is_conflict: false,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::DryRunPreviewFailed {
+                    cluster_id: cluster_id.clone(),
+                    request_id,
+                    kind,
+                    namespace,
+                    name,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                    is_conflict: false,
+                });
+            }
+        }
         other => return Some(other),
     }
     None

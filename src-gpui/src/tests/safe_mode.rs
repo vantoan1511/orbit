@@ -209,6 +209,36 @@ fn test_cluster_bridge_command_mutation_classification() {
             cluster_id: "prod".to_string(),
             customization: Default::default(),
         },
+        ClusterBridgeCommand::DryRunApplyResource {
+            cluster_id: "prod".to_string(),
+            request_id: 10,
+            kind: "ConfigMap".to_string(),
+            namespace: Some("default".to_string()),
+            name: "cfg".to_string(),
+            raw_json: serde_json::json!({}),
+        },
+        ClusterBridgeCommand::DryRunCreateResource {
+            cluster_id: "prod".to_string(),
+            request_id: 11,
+            kind: "ConfigMap".to_string(),
+            namespace: Some("default".to_string()),
+            raw_json: serde_json::json!({}),
+        },
+        ClusterBridgeCommand::DryRunApplyDynamicResource {
+            cluster_id: "prod".to_string(),
+            request_id: 12,
+            spec: orbit_core::kubernetes::crds::DynamicResourceSpec {
+                crd_name: "widgets.example.io".to_string(),
+                group: "example.io".to_string(),
+                version: "v1".to_string(),
+                kind: "Widget".to_string(),
+                plural: "widgets".to_string(),
+                scope: orbit_core::kubernetes::crds::CrdScope::Namespaced,
+            },
+            namespace: Some("default".to_string()),
+            name: "w-1".to_string(),
+            raw_json: serde_json::json!({}),
+        },
         ClusterBridgeCommand::Shutdown,
     ];
 
@@ -216,6 +246,144 @@ fn test_cluster_bridge_command_mutation_classification() {
         assert!(!cmd.is_cluster_mutation(), "expected non-mutation: {cmd:?}");
         assert_eq!(cmd.mutation_cluster_id(), None);
     }
+}
+
+#[gpui::test]
+fn test_shell_dry_run_preview_allowed_under_safe_mode_and_apply_gated(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{AppContext as _, WindowAppearance};
+    use orbit_core::config::OrbitConfig;
+    use orbit_core::kubernetes::models::ClusterInfo;
+    use orbit_core::kubernetes::yaml_diff::compute_yaml_diff;
+
+    use crate::components::DryRunDiffStatus;
+    use crate::navigation::EditTabTarget;
+    use crate::theme::{AccentColor, OrbitTheme, SemanticColorsPreference, ThemeMode, UiStyle};
+    use crate::views::edit::{EditSessionState, EditTabEntry, EditTabStatus};
+
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::Flat,
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
+        })
+    });
+    let Ok((_window, shell_entity)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    let target = EditTabTarget::new_edit("ConfigMap", Some("default".to_string()), "app-cfg");
+    let raw = serde_json::json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": { "name": "app-cfg", "namespace": "default" },
+        "data": { "k": "v1" }
+    });
+    let yaml = orbit_core::kubernetes::raw::format_raw_resource_yaml(&raw).expect("yaml");
+
+    cx.update(|cx| {
+        shell_entity.update(cx, |shell, cx| {
+            shell.state.clusters = vec![ClusterInfo {
+                id: "prod".to_string(),
+                name: "prod".to_string(),
+                status: "healthy".to_string(),
+                alias: None,
+                tags: Vec::new(),
+                color: None,
+                description: None,
+                server_url: None,
+                safe_mode: true,
+            }];
+            shell.state.active_cluster_id = Some("prod".to_string());
+
+            let mut session = EditSessionState::new(target.clone(), 1);
+            assert!(session.apply_loaded(1, raw.clone(), yaml));
+            session.update_yaml_from_editor(
+                "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app-cfg\n  namespace: default\ndata:\n  k: v2\n".to_string(),
+            );
+            shell.edit_tabs.insert(
+                target.clone(),
+                EditTabEntry {
+                    session,
+                    entities: None,
+                },
+            );
+
+            // Preview runs even while Safe Mode is locked; session remains Ready (not Saving).
+            shell.submit_edit_tab_save(&target, cx);
+            assert_eq!(
+                shell
+                    .edit_tabs
+                    .get(&target)
+                    .map(|e| e.session.status.clone()),
+                Some(EditTabStatus::Ready)
+            );
+            let modal = shell.dry_run_diff_modal.as_ref().expect("modal opened");
+            assert!(modal.is_validating());
+            let req_id = modal.request_id;
+
+            // Stale event does not populate modal.
+            let diff = compute_yaml_diff("k: v1\n", "k: v2\n", false);
+            assert!(
+                !shell
+                    .dry_run_diff_modal
+                    .as_mut()
+                    .expect("modal")
+                    .apply_ready(req_id + 99, diff.clone())
+            );
+            assert!(shell.dry_run_diff_modal.as_ref().expect("modal").is_validating());
+
+            // Matching request_id transitions modal to Ready.
+            assert!(
+                shell
+                    .dry_run_diff_modal
+                    .as_mut()
+                    .expect("modal")
+                    .apply_ready(req_id, diff)
+            );
+            assert!(matches!(
+                shell.dry_run_diff_modal.as_ref().expect("modal").status,
+                DryRunDiffStatus::Ready(_)
+            ));
+
+            // Confirming apply while Safe Mode is locked opens unlock modal and does NOT mutate.
+            shell.confirm_dry_run_apply(cx);
+            assert!(shell.safe_mode.modal.is_some());
+            assert_eq!(
+                shell.desired_active_dialog(),
+                Some(crate::shell::dialog::ActiveShellDialog::SafeModeUnlock)
+            );
+            assert_eq!(
+                shell
+                    .edit_tabs
+                    .get(&target)
+                    .map(|e| e.session.status.clone()),
+                Some(EditTabStatus::Ready)
+            );
+        });
+    });
+
+    let cmd = command_rx.try_recv().expect("dry-run command dispatched");
+    assert!(matches!(
+        cmd,
+        ClusterBridgeCommand::DryRunApplyResource { .. }
+    ));
+    assert!(
+        command_rx.try_recv().is_err(),
+        "no mutating ApplyResource should have been dispatched under Safe Mode"
+    );
 }
 
 #[gpui::test]

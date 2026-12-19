@@ -462,7 +462,7 @@ impl EditSessionState {
         true
     }
 
-    pub fn begin_save(&mut self, save_request_id: u64) -> Result<Value, String> {
+    pub fn prepare_save_payload(&mut self) -> Result<Value, String> {
         if self.status != EditTabStatus::Ready {
             return Err("Resource is not ready to save.".to_string());
         }
@@ -534,6 +534,12 @@ impl EditSessionState {
             }
         };
 
+        self.inline_error = None;
+        Ok(payload)
+    }
+
+    pub fn begin_save(&mut self, save_request_id: u64) -> Result<Value, String> {
+        let payload = self.prepare_save_payload()?;
         self.status = EditTabStatus::Saving;
         self.save_request_id = Some(save_request_id);
         self.inline_error = None;

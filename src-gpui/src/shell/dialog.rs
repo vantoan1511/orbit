@@ -24,6 +24,7 @@ pub enum ActiveShellDialog {
     AddCluster,
     PortForward,
     PendingEditClose,
+    DryRunDiff,
     WorkloadScale,
     WorkloadConfirm,
     StopAllPortForwards,
@@ -57,6 +58,11 @@ pub fn dialog_layout_spec(kind: ActiveShellDialog) -> ShellDialogLayoutSpec {
         },
         ActiveShellDialog::PortForward => ShellDialogLayoutSpec {
             width_px: 460.0,
+            centered: true,
+            margin_top_px: None,
+        },
+        ActiveShellDialog::DryRunDiff => ShellDialogLayoutSpec {
+            width_px: 780.0,
             centered: true,
             margin_top_px: None,
         },
@@ -186,6 +192,8 @@ impl OrbitShell {
             Some(ActiveShellDialog::StopAllPortForwards)
         } else if self.safe_mode.modal.is_some() {
             Some(ActiveShellDialog::SafeModeUnlock)
+        } else if self.dry_run_diff_modal.is_some() {
+            Some(ActiveShellDialog::DryRunDiff)
         } else {
             match &self.workload_action_modal.dialog {
                 WorkloadActionDialogState::Scale(_) => Some(ActiveShellDialog::WorkloadScale),
@@ -226,6 +234,7 @@ impl OrbitShell {
                 }
             }
             ActiveShellDialog::SafeModeUnlock
+            | ActiveShellDialog::DryRunDiff
             | ActiveShellDialog::CommandPalette
             | ActiveShellDialog::Settings => true,
         }
@@ -246,6 +255,11 @@ impl OrbitShell {
             }
             ActiveShellDialog::PendingEditClose => {
                 self.pending_edit_close = None;
+                self.focus_handle.focus(window, cx);
+                cx.notify();
+            }
+            ActiveShellDialog::DryRunDiff => {
+                self.dry_run_diff_modal = None;
                 self.focus_handle.focus(window, cx);
                 cx.notify();
             }
@@ -278,6 +292,7 @@ impl OrbitShell {
             ActiveShellDialog::AddCluster => self.render_add_cluster_modal_overlay(cx),
             ActiveShellDialog::PortForward => self.render_port_forward_modal_overlay(cx),
             ActiveShellDialog::PendingEditClose => self.render_pending_edit_close_overlay(cx),
+            ActiveShellDialog::DryRunDiff => self.render_dry_run_diff_modal_overlay(cx),
             ActiveShellDialog::StopAllPortForwards => {
                 self.render_stop_all_port_forwards_overlay(cx)
             }
@@ -340,6 +355,7 @@ impl OrbitShell {
                 self.handle_workload_action_dialog_key(kind, &key, key_char, window, cx)
             }
             ActiveShellDialog::SafeModeUnlock
+            | ActiveShellDialog::DryRunDiff
             | ActiveShellDialog::CommandPalette
             | ActiveShellDialog::Settings => {
                 // CommandPalette navigation keys are intercepted in capture_key_down above
@@ -370,6 +386,22 @@ impl OrbitShell {
             ActiveShellDialog::SafeModeUnlock => {
                 self.confirm_safe_mode_unlock(cx);
                 self.focus_handle.focus(window, cx);
+            }
+            ActiveShellDialog::DryRunDiff => {
+                if self
+                    .dry_run_diff_modal
+                    .as_ref()
+                    .is_some_and(|m| m.can_apply())
+                {
+                    self.confirm_dry_run_apply(cx);
+                    self.focus_handle.focus(window, cx);
+                } else if self
+                    .dry_run_diff_modal
+                    .as_ref()
+                    .is_some_and(|m| matches!(m.status, crate::components::DryRunDiffStatus::Error { .. }))
+                {
+                    self.retry_dry_run_diff(cx);
+                }
             }
             ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
                 self.handle_workload_action_dialog_key(kind, "enter", None, window, cx)
@@ -625,6 +657,7 @@ impl OrbitShell {
                 focus_text_input(&self.scale_modal_input, window, cx);
             }
             ActiveShellDialog::AddCluster
+            | ActiveShellDialog::DryRunDiff
             | ActiveShellDialog::SafeModeUnlock
             | ActiveShellDialog::Settings => {
                 self.dialog_focus_handle.focus(window, cx);
@@ -641,6 +674,7 @@ impl OrbitShell {
             }
             ActiveShellDialog::PortForward => self.close_port_forward_modal(),
             ActiveShellDialog::PendingEditClose => self.pending_edit_close = None,
+            ActiveShellDialog::DryRunDiff => self.dry_run_diff_modal = None,
             ActiveShellDialog::StopAllPortForwards => self.pending_stop_all_port_forwards = None,
             ActiveShellDialog::SafeModeUnlock => self.safe_mode.close_modal(),
             ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {

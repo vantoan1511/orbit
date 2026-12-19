@@ -40,6 +40,7 @@ pub struct OrbitShell {
     pub(crate) next_edit_request_id: u64,
     pub(crate) pending_edit_close:
         Option<(views::edit::PendingCloseTabsAction, ConfirmDialogState)>,
+    pub(crate) dry_run_diff_modal: Option<crate::components::DryRunDiffModalState>,
     pub(crate) pending_stop_all_port_forwards: Option<ConfirmDialogState>,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) namespace_search_input: gpui::Entity<gpui::component::input::InputState>,
@@ -307,7 +308,40 @@ impl OrbitShell {
                                 clear_all_edit_tabs_in_state(&mut shell.tabs, &mut shell.edit_tabs);
                                 shell.close_pod_terminals_for_cluster(None, cx);
                                 shell.pending_edit_close = None;
+                                shell.dry_run_diff_modal = None;
                                 shell.pending_stop_all_port_forwards = None;
+                            }
+                            match &event {
+                                ClusterBridgeEvent::DryRunPreviewReady {
+                                    cluster_id,
+                                    request_id,
+                                    diff,
+                                    ..
+                                } if shell.state.active_cluster_id.as_deref()
+                                    == Some(cluster_id.as_str()) =>
+                                {
+                                    if let Some(modal) = shell.dry_run_diff_modal.as_mut() {
+                                        modal.apply_ready(*request_id, diff.clone());
+                                    }
+                                }
+                                ClusterBridgeEvent::DryRunPreviewFailed {
+                                    cluster_id,
+                                    request_id,
+                                    message,
+                                    is_conflict,
+                                    ..
+                                } if shell.state.active_cluster_id.as_deref()
+                                    == Some(cluster_id.as_str()) =>
+                                {
+                                    if let Some(modal) = shell.dry_run_diff_modal.as_mut() {
+                                        modal.apply_failed(
+                                            *request_id,
+                                            message.clone(),
+                                            *is_conflict,
+                                        );
+                                    }
+                                }
+                                _ => {}
                             }
                             apply_log_bridge_event(
                                 &mut shell.log_tabs,
@@ -876,6 +910,7 @@ impl OrbitShell {
             edit_tabs: HashMap::new(),
             next_edit_request_id: 1,
             pending_edit_close: None,
+            dry_run_diff_modal: None,
             pending_stop_all_port_forwards: None,
             focus_handle,
             namespace_search_input,

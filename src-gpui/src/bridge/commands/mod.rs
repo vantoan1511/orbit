@@ -97,13 +97,16 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::LoadDynamicResourceYaml { .. }
         | ClusterBridgeCommand::LoadDynamicResourceForEdit { .. }
         | ClusterBridgeCommand::ApplyDynamicResource { .. }
+        | ClusterBridgeCommand::DryRunApplyDynamicResource { .. }
         | ClusterBridgeCommand::DeleteDynamicResource { .. }) => {
             let _ = crds::handle(cmd, manager, event_tx, tracker).await;
         }
         cmd @ (ClusterBridgeCommand::LoadResourceYaml { .. }
         | ClusterBridgeCommand::LoadResourceForEdit { .. }
         | ClusterBridgeCommand::ApplyResource { .. }
-        | ClusterBridgeCommand::CreateResource { .. }) => {
+        | ClusterBridgeCommand::CreateResource { .. }
+        | ClusterBridgeCommand::DryRunApplyResource { .. }
+        | ClusterBridgeCommand::DryRunCreateResource { .. }) => {
             let _ = editing::handle(cmd, manager, event_tx, tracker).await;
         }
         cmd @ (ClusterBridgeCommand::ScaleWorkload { .. }
