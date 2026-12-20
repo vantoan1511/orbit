@@ -6802,7 +6802,7 @@ fn test_table_event_column_widths_changed_updates_and_persists_config(
 }
 
 #[gpui::test]
-fn test_table_event_select_row_updates_selected_key_and_opens_drawer(
+fn test_table_event_select_row_selects_without_opening_drawer_and_double_click_opens_drawer(
     cx: &mut gpui::TestAppContext,
 ) {
     let config = OrbitConfig::default();
@@ -6892,6 +6892,25 @@ fn test_table_event_select_row_updates_selected_key_and_opens_drawer(
             });
             table_entity.update(cx, |_, cx| {
                 cx.emit(gpui::component::table::TableEvent::SelectRow(0));
+            });
+        });
+    });
+
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let shell = view.read(cx);
+        assert_eq!(
+            shell.resources.pods.table.selected_row_key.as_deref(),
+            Some("default/nginx-abc")
+        );
+        assert!(!shell.drawer.is_open);
+    });
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, _, cx| {
+            table_entity.update(cx, |_, cx| {
+                cx.emit(gpui::component::table::TableEvent::DoubleClickedRow(0));
             });
         });
     });
@@ -7772,6 +7791,25 @@ fn test_kit_table_column_resize_release_persists_once_and_allows_immediate_sort_
             Some(crate::components::SortDirection::Asc)
         ))
     );
+    cx.update(|cx| {
+        let shell = view.read(cx);
+        assert_eq!(
+            shell.resources.pods.table.selected_row_key.as_deref(),
+            Some("default/nginx-abc")
+        );
+        assert!(!shell.drawer.is_open);
+    });
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, _, cx| {
+            table_entity.update(cx, |_, cx| {
+                cx.emit(gpui::component::table::TableEvent::DoubleClickedRow(0));
+            });
+        });
+    });
+
+    cx.run_until_parked();
+
     cx.update(|cx| {
         let shell = view.read(cx);
         assert_eq!(

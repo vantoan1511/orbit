@@ -691,7 +691,16 @@ impl OrbitShell {
                             cx.notify();
                         }
                     }
-                    TableEvent::SelectRow(local_ix) | TableEvent::DoubleClickedRow(local_ix) => {
+                    TableEvent::SelectRow(local_ix) => {
+                        let row_info = table_entity.read(cx).delegate().row_key_at(*local_ix);
+                        if let Some((_abs_row_ix, row_key)) = row_info
+                            && let Some((_, table)) = shell.table_mut_for_view(view)
+                        {
+                            table.selected_row_key = Some(row_key.to_string());
+                            cx.notify();
+                        }
+                    }
+                    TableEvent::DoubleClickedRow(local_ix) => {
                         let (row_info, on_row_click) = {
                             let state = table_entity.read(cx);
                             let delegate = state.delegate();

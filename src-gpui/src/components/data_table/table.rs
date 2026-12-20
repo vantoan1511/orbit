@@ -428,13 +428,15 @@ where
                                         cx.stop_propagation();
                                     })
                                     .on_click(move |event, window, cx| {
-                                        click_cb(
-                                            row_idx,
-                                            row_key_for_click.clone(),
-                                            event,
-                                            window,
-                                            cx,
-                                        );
+                                        if event.click_count() == 2 {
+                                            click_cb(
+                                                row_idx,
+                                                row_key_for_click.clone(),
+                                                event,
+                                                window,
+                                                cx,
+                                            );
+                                        }
                                     });
                             }
 
