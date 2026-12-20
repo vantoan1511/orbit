@@ -11,6 +11,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px,
 };
 use orbit_core::kubernetes::crds::DynamicResourceSpec;
+use orbit_core::kubernetes::rollouts::RolloutHistorySnapshot;
 
 use crate::components::resource_kind::render_resource_kind_badge;
 use crate::components::status_badge::{StatusBadgeVariant, render_status_badge_from_str};
@@ -26,9 +27,19 @@ pub const DRAWER_MIN_WORKSPACE_MARGIN: f32 = 240.0;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ResourceDrawerTabId {
     Overview,
+    RolloutHistory,
     Events,
     Yaml,
     Custom(SharedString),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RolloutHistoryLoadStatus {
+    #[default]
+    Idle,
+    Loading,
+    Loaded,
+    Error,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -331,6 +342,13 @@ impl ResourceDrawerTarget {
     pub fn supports_live_yaml(&self) -> bool {
         !matches!(self, Self::Event { .. })
     }
+
+    pub fn supports_rollout_history(&self) -> bool {
+        matches!(
+            self,
+            Self::Deployment { .. } | Self::StatefulSet { .. } | Self::DaemonSet { .. }
+        )
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -346,6 +364,11 @@ pub struct ResourceDrawerState {
     pub yaml_content: Option<String>,
     pub yaml_scroll_handle: UniformListScrollHandle,
     pub yaml_error: Option<String>,
+    pub rollout_cluster_id: Option<String>,
+    pub rollout_generation: u64,
+    pub rollout_status: RolloutHistoryLoadStatus,
+    pub rollout_snapshot: Option<RolloutHistorySnapshot>,
+    pub rollout_error: Option<String>,
     pub revealed_secret_keys: BTreeSet<String>,
 }
 
@@ -363,6 +386,11 @@ impl Default for ResourceDrawerState {
             yaml_content: None,
             yaml_scroll_handle: UniformListScrollHandle::new(),
             yaml_error: None,
+            rollout_cluster_id: None,
+            rollout_generation: 0,
+            rollout_status: RolloutHistoryLoadStatus::Idle,
+            rollout_snapshot: None,
+            rollout_error: None,
             revealed_secret_keys: BTreeSet::new(),
         }
     }
@@ -394,11 +422,18 @@ impl ResourceDrawerState {
             self.yaml_content = None;
             self.clear_yaml_cache();
             self.yaml_error = None;
+            self.rollout_cluster_id = cluster_id.map(str::to_string);
+            self.rollout_generation = self.rollout_generation.saturating_add(1);
+            self.rollout_status = RolloutHistoryLoadStatus::Idle;
+            self.rollout_snapshot = None;
+            self.rollout_error = None;
             self.revealed_secret_keys.clear();
         }
 
         if initial_tab == ResourceDrawerTabId::Yaml {
             self.ensure_yaml_loaded(cluster_id)
+        } else if initial_tab == ResourceDrawerTabId::RolloutHistory {
+            self.ensure_rollout_history_loaded(cluster_id)
         } else {
             None
         }
@@ -412,6 +447,8 @@ impl ResourceDrawerState {
         self.active_tab = tab.clone();
         if tab == ResourceDrawerTabId::Yaml {
             self.ensure_yaml_loaded(cluster_id)
+        } else if tab == ResourceDrawerTabId::RolloutHistory {
+            self.ensure_rollout_history_loaded(cluster_id)
         } else {
             None
         }
@@ -533,6 +570,110 @@ impl ResourceDrawerState {
         true
     }
 
+    fn ensure_rollout_history_loaded(
+        &mut self,
+        cluster_id: Option<&str>,
+    ) -> Option<ClusterBridgeCommand> {
+        let target = self.target.as_ref()?;
+        if !target.supports_rollout_history() {
+            return None;
+        }
+        let same_cluster = self.rollout_cluster_id.as_deref() == cluster_id;
+        if same_cluster
+            && matches!(
+                self.rollout_status,
+                RolloutHistoryLoadStatus::Loading | RolloutHistoryLoadStatus::Loaded
+            )
+        {
+            return None;
+        }
+        self.retry_rollout_history(cluster_id)
+    }
+
+    pub fn retry_rollout_history(
+        &mut self,
+        cluster_id: Option<&str>,
+    ) -> Option<ClusterBridgeCommand> {
+        let target = self.target.as_ref()?.clone();
+        if !target.supports_rollout_history() {
+            return None;
+        }
+        let Some(cid) = cluster_id.filter(|s| !s.trim().is_empty()) else {
+            self.rollout_status = RolloutHistoryLoadStatus::Error;
+            self.rollout_snapshot = None;
+            self.rollout_error = Some("No active cluster connected.".to_string());
+            return None;
+        };
+        let namespace = target.namespace()?;
+
+        self.rollout_cluster_id = Some(cid.to_string());
+        self.rollout_generation = self.rollout_generation.saturating_add(1);
+        self.rollout_status = RolloutHistoryLoadStatus::Loading;
+        self.rollout_error = None;
+
+        Some(ClusterBridgeCommand::LoadRolloutHistory {
+            cluster_id: cid.to_string(),
+            generation: self.rollout_generation,
+            kind: target.kind().to_string(),
+            namespace: namespace.to_string(),
+            name: target.name().to_string(),
+        })
+    }
+
+    fn matches_rollout_response(
+        &self,
+        cluster_id: &str,
+        generation: u64,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+    ) -> bool {
+        let Some(target) = self.target.as_ref() else {
+            return false;
+        };
+        self.is_open
+            && self.rollout_generation == generation
+            && self.rollout_cluster_id.as_deref() == Some(cluster_id)
+            && target.kind() == kind
+            && target.namespace() == Some(namespace)
+            && target.name() == name
+    }
+
+    pub fn apply_rollout_history_loaded(
+        &mut self,
+        cluster_id: &str,
+        generation: u64,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        snapshot: RolloutHistorySnapshot,
+    ) -> bool {
+        if !self.matches_rollout_response(cluster_id, generation, kind, namespace, name) {
+            return false;
+        }
+        self.rollout_status = RolloutHistoryLoadStatus::Loaded;
+        self.rollout_snapshot = Some(snapshot);
+        self.rollout_error = None;
+        true
+    }
+
+    pub fn apply_rollout_history_failed(
+        &mut self,
+        cluster_id: &str,
+        generation: u64,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        message: String,
+    ) -> bool {
+        if !self.matches_rollout_response(cluster_id, generation, kind, namespace, name) {
+            return false;
+        }
+        self.rollout_status = RolloutHistoryLoadStatus::Error;
+        self.rollout_error = Some(message);
+        true
+    }
+
     pub fn is_secret_key_revealed(&self, key: &str) -> bool {
         self.revealed_secret_keys.contains(key)
     }
@@ -547,6 +688,7 @@ impl ResourceDrawerState {
         self.is_open = false;
         self.is_resizing = false;
         self.yaml_generation = self.yaml_generation.saturating_add(1);
+        self.rollout_generation = self.rollout_generation.saturating_add(1);
         self.revealed_secret_keys.clear();
     }
 
@@ -574,6 +716,11 @@ impl ResourceDrawerState {
         self.yaml_content = None;
         self.clear_yaml_cache();
         self.yaml_error = None;
+        self.rollout_cluster_id = None;
+        self.rollout_generation = self.rollout_generation.saturating_add(1);
+        self.rollout_status = RolloutHistoryLoadStatus::Idle;
+        self.rollout_snapshot = None;
+        self.rollout_error = None;
         self.revealed_secret_keys.clear();
     }
 
@@ -1748,5 +1895,113 @@ mod tests {
             resource_drawer_target_for_event(&make_event("CustomFoo", "obj-1", "default"))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn test_drawer_rollout_history_load_and_stale_rejection() {
+        let mut state = ResourceDrawerState::default();
+        let target = ResourceDrawerTarget::Deployment {
+            name: "api".to_string(),
+            namespace: "prod".to_string(),
+        };
+        assert!(target.supports_rollout_history());
+
+        let cmd = state.open_or_switch(Some("c1"), target, ResourceDrawerTabId::RolloutHistory);
+        let generation = match cmd {
+            Some(ClusterBridgeCommand::LoadRolloutHistory {
+                cluster_id,
+                generation,
+                kind,
+                namespace,
+                name,
+            }) => {
+                assert_eq!(cluster_id, "c1");
+                assert_eq!(kind, "Deployment");
+                assert_eq!(namespace, "prod");
+                assert_eq!(name, "api");
+                generation
+            }
+            other => panic!("expected LoadRolloutHistory, got {other:?}"),
+        };
+        assert_eq!(state.rollout_status, RolloutHistoryLoadStatus::Loading);
+
+        let snap = RolloutHistorySnapshot {
+            kind: "Deployment".to_string(),
+            namespace: "prod".to_string(),
+            name: "api".to_string(),
+            current_revision: Some(2),
+            paused: false,
+            supports_pause: true,
+            current_template_yaml: String::new(),
+            revisions: Vec::new(),
+        };
+
+        assert!(!state.apply_rollout_history_loaded(
+            "c1",
+            generation.saturating_sub(1),
+            "Deployment",
+            "prod",
+            "api",
+            snap.clone(),
+        ));
+        assert!(!state.apply_rollout_history_loaded(
+            "other-cluster",
+            generation,
+            "Deployment",
+            "prod",
+            "api",
+            snap.clone(),
+        ));
+        assert!(state.apply_rollout_history_loaded(
+            "c1",
+            generation,
+            "Deployment",
+            "prod",
+            "api",
+            snap,
+        ));
+        assert_eq!(state.rollout_status, RolloutHistoryLoadStatus::Loaded);
+        assert!(state.rollout_snapshot.is_some());
+    }
+
+    #[test]
+    fn test_drawer_rollout_history_resets_on_target_switch() {
+        let mut state = ResourceDrawerState::default();
+        let dep_a = ResourceDrawerTarget::Deployment {
+            name: "api-a".to_string(),
+            namespace: "prod".to_string(),
+        };
+        let dep_b = ResourceDrawerTarget::Deployment {
+            name: "api-b".to_string(),
+            namespace: "prod".to_string(),
+        };
+
+        let _ = state.open_or_switch(Some("c1"), dep_a, ResourceDrawerTabId::RolloutHistory);
+        let gen_a = state.rollout_generation;
+        let _ = state.apply_rollout_history_loaded(
+            "c1",
+            gen_a,
+            "Deployment",
+            "prod",
+            "api-a",
+            RolloutHistorySnapshot {
+                kind: "Deployment".to_string(),
+                namespace: "prod".to_string(),
+                name: "api-a".to_string(),
+                current_revision: Some(1),
+                paused: true,
+                supports_pause: true,
+                current_template_yaml: String::new(),
+                revisions: Vec::new(),
+            },
+        );
+        assert!(state.rollout_snapshot.is_some());
+
+        let cmd_b = state.open_or_switch(Some("c1"), dep_b, ResourceDrawerTabId::Overview);
+        assert!(cmd_b.is_none());
+        assert!(state.rollout_generation > gen_a);
+        assert_eq!(state.rollout_status, RolloutHistoryLoadStatus::Idle);
+        assert!(state.rollout_snapshot.is_none());
+        assert!(state.rollout_error.is_none());
     }
 }

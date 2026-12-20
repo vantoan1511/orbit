@@ -417,6 +417,25 @@ impl OrbitShell {
                             Some(daemonset.namespace.clone()),
                             daemonset.name.clone(),
                         );
+                        let rollout_history = {
+                            let e = ctx_entity.clone();
+                            let ns = daemonset.namespace.clone();
+                            let n = daemonset.name.clone();
+                            move |_w: &mut Window, cx: &mut App| {
+                                let ns = ns.clone();
+                                let n = n.clone();
+                                e.update(cx, |shell, cx| {
+                                    shell.open_resource_drawer(
+                                        ResourceDrawerTarget::DaemonSet {
+                                            name: n,
+                                            namespace: ns,
+                                        },
+                                        ResourceDrawerTabId::RolloutHistory,
+                                        cx,
+                                    );
+                                });
+                            }
+                        };
                         let entries = views::daemonsets::build_daemonset_context_menu_entries(
                             daemonset,
                             copy_name,
@@ -425,6 +444,7 @@ impl OrbitShell {
                             refresh_cb,
                             view_details,
                             view_yaml,
+                            rollout_history,
                             edit_resource,
                             clone_resource,
                             view_logs,

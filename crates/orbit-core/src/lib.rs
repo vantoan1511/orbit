@@ -27,6 +27,7 @@ pub mod kubernetes {
     pub mod policies;
     pub mod port_forward;
     pub mod raw;
+    pub mod rollouts;
     pub mod secrets;
     pub mod services;
     pub mod storage;

@@ -241,6 +241,7 @@ pub fn build_statefulset_context_menu_entries(
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
     on_view_yaml: impl 'static + Fn(&mut Window, &mut App),
+    on_rollout_history: impl 'static + Fn(&mut Window, &mut App),
     on_edit: impl 'static + Fn(&mut Window, &mut App),
     on_clone: impl 'static + Fn(&mut Window, &mut App),
     on_view_logs: impl 'static + Fn(&mut Window, &mut App),
@@ -279,6 +280,11 @@ pub fn build_statefulset_context_menu_entries(
             ContextMenuItem::new("view-yaml", "View YAML")
                 .icon(Icon::FileCode)
                 .on_select(on_view_yaml),
+        ),
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("rollout-history", "Rollout History")
+                .icon(Icon::History)
+                .on_select(on_rollout_history),
         ),
         ContextMenuEntry::Item(
             ContextMenuItem::new("edit", "Edit")
@@ -840,6 +846,7 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
         );
         let ids: Vec<&str> = entries
             .iter()
@@ -857,6 +864,7 @@ mod tests {
                 "refresh",
                 "view-details",
                 "view-yaml",
+                "rollout-history",
                 "edit",
                 "clone",
                 "view-logs",
@@ -886,6 +894,7 @@ mod tests {
         ss_no_images.images.clear();
         let disabled_entries = build_statefulset_context_menu_entries(
             &ss_no_images,
+            |_, _| {},
             |_, _| {},
             |_, _| {},
             |_, _| {},

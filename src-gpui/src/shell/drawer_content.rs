@@ -491,11 +491,22 @@ impl OrbitShell {
                     &self.resources.events.events,
                     dep,
                 );
+                let rollout_badge = self
+                    .drawer
+                    .rollout_snapshot
+                    .as_ref()
+                    .filter(|s| s.kind == "Deployment" && s.namespace == dep.namespace && s.name == dep.name)
+                    .map(|s| SharedString::from(s.revisions.len().to_string()));
                 let tabs = vec![
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Overview,
                         label: SharedString::from("Overview"),
                         badge: None,
+                    },
+                    ResourceDrawerTabDef {
+                        id: ResourceDrawerTabId::RolloutHistory,
+                        label: SharedString::from("Rollouts"),
+                        badge: rollout_badge,
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
@@ -512,6 +523,14 @@ impl OrbitShell {
                     ResourceDrawerTabId::Overview => {
                         views::deployments::render_deployment_drawer_overview(dep, theme)
                     }
+                    ResourceDrawerTabId::RolloutHistory => self.render_rollout_history_drawer_tab(
+                        "Deployment",
+                        &dep.namespace,
+                        &dep.name,
+                        Some(dep.paused),
+                        theme,
+                        cx,
+                    ),
                     ResourceDrawerTabId::Events => {
                         views::deployments::render_deployment_drawer_events(
                             &self.resources.events.events,
@@ -527,12 +546,17 @@ impl OrbitShell {
                     ),
                     ResourceDrawerTabId::Custom(_) => div().into_any_element(),
                 };
+                let status_label = if dep.paused {
+                    "Paused".to_string()
+                } else {
+                    dep.status.clone()
+                };
                 Some((
                     SharedString::from(dep.name.clone()),
                     SharedString::from("Deployment"),
                     Some(SharedString::from(dep.namespace.clone())),
                     Some(SharedString::from(dep.age.clone())),
-                    Some(SharedString::from(dep.status.clone())),
+                    Some(SharedString::from(status_label)),
                     tabs,
                     body,
                 ))
@@ -548,11 +572,22 @@ impl OrbitShell {
                     &self.resources.events.events,
                     ss,
                 );
+                let rollout_badge = self
+                    .drawer
+                    .rollout_snapshot
+                    .as_ref()
+                    .filter(|s| s.kind == "StatefulSet" && s.namespace == ss.namespace && s.name == ss.name)
+                    .map(|s| SharedString::from(s.revisions.len().to_string()));
                 let tabs = vec![
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Overview,
                         label: SharedString::from("Overview"),
                         badge: None,
+                    },
+                    ResourceDrawerTabDef {
+                        id: ResourceDrawerTabId::RolloutHistory,
+                        label: SharedString::from("Rollouts"),
+                        badge: rollout_badge,
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
@@ -569,6 +604,14 @@ impl OrbitShell {
                     ResourceDrawerTabId::Overview => {
                         views::statefulsets::render_statefulset_drawer_overview(ss, theme)
                     }
+                    ResourceDrawerTabId::RolloutHistory => self.render_rollout_history_drawer_tab(
+                        "StatefulSet",
+                        &ss.namespace,
+                        &ss.name,
+                        None,
+                        theme,
+                        cx,
+                    ),
                     ResourceDrawerTabId::Events => {
                         views::statefulsets::render_statefulset_drawer_events(
                             &self.resources.events.events,
@@ -639,7 +682,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(rs.name.clone()),
@@ -662,11 +707,22 @@ impl OrbitShell {
                     &self.resources.events.events,
                     ds,
                 );
+                let rollout_badge = self
+                    .drawer
+                    .rollout_snapshot
+                    .as_ref()
+                    .filter(|s| s.kind == "DaemonSet" && s.namespace == ds.namespace && s.name == ds.name)
+                    .map(|s| SharedString::from(s.revisions.len().to_string()));
                 let tabs = vec![
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Overview,
                         label: SharedString::from("Overview"),
                         badge: None,
+                    },
+                    ResourceDrawerTabDef {
+                        id: ResourceDrawerTabId::RolloutHistory,
+                        label: SharedString::from("Rollouts"),
+                        badge: rollout_badge,
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
@@ -683,6 +739,14 @@ impl OrbitShell {
                     ResourceDrawerTabId::Overview => {
                         views::daemonsets::render_daemonset_drawer_overview(ds, theme)
                     }
+                    ResourceDrawerTabId::RolloutHistory => self.render_rollout_history_drawer_tab(
+                        "DaemonSet",
+                        &ds.namespace,
+                        &ds.name,
+                        None,
+                        theme,
+                        cx,
+                    ),
                     ResourceDrawerTabId::Events => {
                         views::daemonsets::render_daemonset_drawer_events(
                             &self.resources.events.events,
@@ -749,7 +813,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(job.name.clone()),
@@ -802,7 +868,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(cj.name.clone()),
@@ -857,7 +925,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(pod.name.clone()),
@@ -910,7 +980,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(hpa.name.clone()),
@@ -984,7 +1056,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(ing.name.clone()),
@@ -1040,7 +1114,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(svc.name.clone()),
@@ -1098,7 +1174,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(policy.name.clone()),
@@ -1196,7 +1274,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 let status_label = if cm.immutable { "Immutable" } else { "Mutable" };
                 Some((
@@ -1287,7 +1367,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 let status_label = if sec.immutable {
                     "Immutable"
@@ -1348,7 +1430,9 @@ impl OrbitShell {
                     ResourceDrawerTabId::Yaml => {
                         self.render_live_yaml_tab(pv.name.clone(), theme, cx)
                     }
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(pv.name.clone()),
@@ -1407,7 +1491,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(pvc.name.clone()),
@@ -1462,7 +1548,9 @@ impl OrbitShell {
                     ResourceDrawerTabId::Yaml => {
                         self.render_live_yaml_tab(format!("StorageClass/{}", sc.name), theme, cx)
                     }
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(sc.name.clone()),
@@ -1525,7 +1613,9 @@ impl OrbitShell {
                     ResourceDrawerTabId::Yaml => {
                         self.render_live_yaml_tab(node.name.clone(), theme, cx)
                     }
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(node.name.clone()),
@@ -1682,7 +1772,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(policy.name.clone()),
@@ -1741,7 +1833,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(policy.name.clone()),
@@ -1805,7 +1899,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 Some((
                     SharedString::from(policy.name.clone()),
@@ -1872,7 +1968,9 @@ impl OrbitShell {
                         theme,
                         cx,
                     ),
-                    ResourceDrawerTabId::Custom(_) => div().into_any_element(),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
                 };
                 let ns_opt = if policy.namespace.is_empty() || policy.namespace == "-" {
                     None
@@ -1997,6 +2095,82 @@ impl OrbitShell {
                 body,
             }),
             theme,
+        )
+    }
+
+    pub(super) fn render_rollout_history_drawer_tab(
+        &self,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        deployment_paused: Option<bool>,
+        theme: &OrbitTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let entity = cx.entity().clone();
+        let on_refresh: crate::components::RolloutVoidCallback = {
+            let e = entity.clone();
+            std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                e.update(cx, |shell, cx| {
+                    let cid = shell.state.active_cluster_id.clone();
+                    if let Some(cmd) = shell.drawer.retry_rollout_history(cid.as_deref()) {
+                        shell.dispatch_command(cmd);
+                    }
+                    cx.notify();
+                });
+            })
+        };
+
+        let on_toggle_pause = deployment_paused.map(|is_paused| {
+            let e = entity.clone();
+            let ns = namespace.to_string();
+            let n = name.to_string();
+            let cb: crate::components::RolloutVoidCallback =
+                std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                    let ns = ns.clone();
+                    let n = n.clone();
+                    e.update(cx, |shell, cx| {
+                        shell.toggle_deployment_paused(ns, n, !is_paused, cx);
+                    });
+                });
+            cb
+        });
+
+        let snapshot = self
+            .drawer
+            .rollout_snapshot
+            .as_ref()
+            .filter(|s| s.kind == kind && s.namespace == namespace && s.name == name);
+        let snapshot_for_cb = snapshot.cloned();
+
+        let on_rollback: crate::components::RolloutRevisionCallback = {
+            let e = entity.clone();
+            std::rc::Rc::new(
+                move |rev: &orbit_core::kubernetes::rollouts::RolloutRevisionInfo,
+                      _: &mut Window,
+                      cx: &mut App| {
+                    let Some(snap) = snapshot_for_cb.as_ref() else {
+                        return;
+                    };
+                    let snap = snap.clone();
+                    let target = rev.clone();
+                    e.update(cx, |shell, cx| {
+                        shell.open_rollback_diff_modal(&snap, target, cx);
+                    });
+                },
+            )
+        };
+
+        crate::components::render_rollout_history_tab(
+            self.drawer.rollout_status,
+            snapshot,
+            self.drawer.rollout_error.as_deref(),
+            theme,
+            crate::components::RolloutHistoryCallbacks {
+                on_refresh,
+                on_toggle_pause,
+                on_rollback,
+            },
         )
     }
 }

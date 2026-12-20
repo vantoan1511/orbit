@@ -153,7 +153,7 @@ fn line_colors(kind: DiffLineKind, theme: &OrbitTheme) -> (Rgba, Rgba, &'static 
     }
 }
 
-fn render_unified_diff(diff: &YamlDiff, theme: &OrbitTheme) -> AnyElement {
+pub(crate) fn render_unified_diff(diff: &YamlDiff, theme: &OrbitTheme) -> AnyElement {
     let mono = theme.typography.mono_family.clone();
     let mut container = div()
         .w_full()
@@ -259,7 +259,7 @@ fn render_side_by_side_cell(
         .into_any_element()
 }
 
-fn render_side_by_side_diff(diff: &YamlDiff, theme: &OrbitTheme) -> AnyElement {
+pub(crate) fn render_side_by_side_diff(diff: &YamlDiff, theme: &OrbitTheme) -> AnyElement {
     let rows = build_side_by_side_rows(diff);
     let mono = theme.typography.mono_family.clone();
     let mut container = div()
@@ -301,7 +301,7 @@ fn render_side_by_side_diff(diff: &YamlDiff, theme: &OrbitTheme) -> AnyElement {
     container.into_any_element()
 }
 
-fn render_mode_toggle(
+pub(crate) fn render_mode_toggle(
     mode: DryRunDiffViewMode,
     on_unified: ConfirmDialogCallback,
     on_side_by_side: ConfirmDialogCallback,

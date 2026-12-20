@@ -4,6 +4,9 @@ use orbit_core::kubernetes::batch::execute_trigger_cronjob;
 use orbit_core::kubernetes::delete::{execute_delete_resource, format_target_label};
 use orbit_core::kubernetes::manager::KubeManager;
 use orbit_core::kubernetes::models::ContainerImageInfo;
+use orbit_core::kubernetes::rollouts::{
+    execute_fetch_rollout_history, execute_rollback_workload, execute_set_deployment_paused,
+};
 use orbit_core::kubernetes::workloads::{
     execute_restart_pod, execute_restart_resource, execute_scale_resource,
     execute_update_images_resource,
@@ -494,6 +497,172 @@ pub(super) async fn handle(
                     first_error: Some(format!(
                         "No active Kubernetes client for cluster '{cluster_id}'"
                     )),
+                });
+            }
+        }
+        ClusterBridgeCommand::LoadRolloutHistory {
+            cluster_id,
+            generation,
+            kind,
+            namespace,
+            name,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    match execute_fetch_rollout_history(&client, &namespace, &kind, &name).await {
+                        Ok(snapshot) => {
+                            let _ = tx.send(ClusterBridgeEvent::RolloutHistoryLoaded {
+                                cluster_id,
+                                generation,
+                                kind,
+                                namespace,
+                                name,
+                                snapshot,
+                            });
+                        }
+                        Err(message) => {
+                            let _ = tx.send(ClusterBridgeEvent::RolloutHistoryLoadFailed {
+                                cluster_id,
+                                generation,
+                                kind,
+                                namespace,
+                                name,
+                                message,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::RolloutHistoryLoadFailed {
+                    cluster_id: cluster_id.clone(),
+                    generation,
+                    kind,
+                    namespace,
+                    name,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                });
+            }
+        }
+        ClusterBridgeCommand::SetDeploymentPaused {
+            cluster_id,
+            namespace,
+            name,
+            paused,
+        } => {
+            let action = if paused {
+                WorkloadActionKind::PauseRollout
+            } else {
+                WorkloadActionKind::ResumeRollout
+            };
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    match execute_set_deployment_paused(&client, &namespace, &name, paused).await {
+                        Ok(()) => {
+                            let verb = if paused { "Paused" } else { "Resumed" };
+                            let _ = tx.send(ClusterBridgeEvent::WorkloadActionSucceeded {
+                                cluster_id,
+                                action,
+                                kind: "Deployment".to_string(),
+                                namespace: namespace.clone(),
+                                name: name.clone(),
+                                message: format!("{verb} rollout for Deployment '{namespace}/{name}'."),
+                            });
+                        }
+                        Err(message) => {
+                            let _ = tx.send(ClusterBridgeEvent::WorkloadActionFailed {
+                                cluster_id,
+                                action,
+                                kind: "Deployment".to_string(),
+                                namespace,
+                                name,
+                                message,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::WorkloadActionFailed {
+                    cluster_id: cluster_id.clone(),
+                    action,
+                    kind: "Deployment".to_string(),
+                    namespace,
+                    name,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                });
+            }
+        }
+        ClusterBridgeCommand::RollbackWorkload {
+            cluster_id,
+            kind,
+            namespace,
+            name,
+            revision,
+            rollback_patch,
+            change_cause,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    match execute_rollback_workload(
+                        &client,
+                        &namespace,
+                        &kind,
+                        &name,
+                        revision,
+                        rollback_patch,
+                        change_cause,
+                    )
+                    .await
+                    {
+                        Ok(()) => {
+                            let _ = tx.send(ClusterBridgeEvent::WorkloadActionSucceeded {
+                                cluster_id,
+                                action: WorkloadActionKind::Rollback,
+                                kind: kind.clone(),
+                                namespace: namespace.clone(),
+                                name: name.clone(),
+                                message: format!(
+                                    "Rolled back {kind} '{namespace}/{name}' to revision #{revision}."
+                                ),
+                            });
+                        }
+                        Err(message) => {
+                            let _ = tx.send(ClusterBridgeEvent::WorkloadActionFailed {
+                                cluster_id,
+                                action: WorkloadActionKind::Rollback,
+                                kind,
+                                namespace,
+                                name,
+                                message,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::WorkloadActionFailed {
+                    cluster_id: cluster_id.clone(),
+                    action: WorkloadActionKind::Rollback,
+                    kind,
+                    namespace,
+                    name,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
                 });
             }
         }

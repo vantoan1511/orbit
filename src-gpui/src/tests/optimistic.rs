@@ -169,6 +169,7 @@ fn sample_deployment(namespace: &str, name: &str, desired: i32) -> orbit_core::k
         labels: std::collections::BTreeMap::new(),
         annotations: std::collections::BTreeMap::new(),
         ports: Vec::new(),
+        paused: false,
     }
 }
 

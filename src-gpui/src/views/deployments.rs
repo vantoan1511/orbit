@@ -277,14 +277,21 @@ pub fn build_deployment_context_menu_entries(
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
     on_view_yaml: impl 'static + Fn(&mut Window, &mut App),
+    on_rollout_history: impl 'static + Fn(&mut Window, &mut App),
     on_edit: impl 'static + Fn(&mut Window, &mut App),
     on_clone: impl 'static + Fn(&mut Window, &mut App),
     on_view_logs: impl 'static + Fn(&mut Window, &mut App),
     on_port_forward: impl 'static + Fn(&mut Window, &mut App),
     on_scale: impl 'static + Fn(&mut Window, &mut App),
     on_restart: impl 'static + Fn(&mut Window, &mut App),
+    on_pause_resume: impl 'static + Fn(&mut Window, &mut App),
     on_delete: impl 'static + Fn(&mut Window, &mut App),
 ) -> Vec<ContextMenuEntry> {
+    let (pause_label, pause_icon) = if deployment.paused {
+        ("Resume Rollout", Icon::Play)
+    } else {
+        ("Pause Rollout", Icon::Pause)
+    };
     vec![
         ContextMenuEntry::Item(
             ContextMenuItem::new("copy-name", "Copy Name")
@@ -317,6 +324,11 @@ pub fn build_deployment_context_menu_entries(
                 .on_select(on_view_yaml),
         ),
         ContextMenuEntry::Item(
+            ContextMenuItem::new("rollout-history", "Rollout History")
+                .icon(Icon::History)
+                .on_select(on_rollout_history),
+        ),
+        ContextMenuEntry::Item(
             ContextMenuItem::new("edit", "Edit")
                 .icon(Icon::Pencil)
                 .on_select(on_edit),
@@ -342,6 +354,11 @@ pub fn build_deployment_context_menu_entries(
             ContextMenuItem::new("restart", "Restart")
                 .icon(Icon::RotateCw)
                 .on_select(on_restart),
+        ),
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("pause-resume-rollout", pause_label)
+                .icon(pause_icon)
+                .on_select(on_pause_resume),
         ),
         ContextMenuEntry::Separator,
         ContextMenuEntry::Item(
@@ -805,6 +822,7 @@ mod tests {
             labels: Default::default(),
             annotations: Default::default(),
             ports: Vec::new(),
+            paused: false,
         }
     }
 
@@ -1142,6 +1160,8 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
+            |_, _| {},
         );
         let ids: Vec<&str> = entries
             .iter()
@@ -1159,15 +1179,22 @@ mod tests {
                 "refresh",
                 "view-details",
                 "view-yaml",
+                "rollout-history",
                 "edit",
                 "clone",
                 "view-logs",
                 "port-forward",
                 "scale",
                 "restart",
+                "pause-resume-rollout",
                 "delete-deployment",
             ]
         );
+        assert!(entries.iter().any(|e| matches!(
+            e,
+            ContextMenuEntry::Item(item)
+                if item.id.as_ref() == "pause-resume-rollout" && item.label.as_ref() == "Pause Rollout"
+        )));
         assert!(matches!(
             &entries[1],
             ContextMenuEntry::Item(item)
@@ -1186,6 +1213,7 @@ mod tests {
 
         let mut dep_no_images = dep;
         dep_no_images.images.clear();
+        dep_no_images.paused = true;
         let disabled_entries = build_deployment_context_menu_entries(
             &dep_no_images,
             |_, _| {},
@@ -1201,7 +1229,14 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
+            |_, _| {},
         );
+        assert!(disabled_entries.iter().any(|e| matches!(
+            e,
+            ContextMenuEntry::Item(item)
+                if item.id.as_ref() == "pause-resume-rollout" && item.label.as_ref() == "Resume Rollout"
+        )));
         assert!(matches!(
             &disabled_entries[1],
             ContextMenuEntry::Item(item)

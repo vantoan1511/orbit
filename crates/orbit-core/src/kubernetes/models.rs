@@ -158,6 +158,8 @@ pub struct DeploymentInfo {
     pub annotations: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub ports: Vec<i32>,
+    #[serde(default)]
+    pub paused: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

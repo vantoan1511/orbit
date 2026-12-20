@@ -81,6 +81,7 @@ fn sample_deployment(name: &str, namespace: &str) -> DeploymentInfo {
         labels: Default::default(),
         annotations: Default::default(),
         ports: vec![80],
+        paused: false,
     }
 }
 
