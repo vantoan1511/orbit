@@ -503,13 +503,17 @@ pub fn render_network_policy_drawer_overview(
 
 pub fn render_network_policy_drawer_events(
     events: &[&EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
+    on_refresh: Option<crate::views::DrawerVoidCallback>,
     theme: &OrbitTheme,
 ) -> AnyElement {
     render_drawer_events_list(
         events,
-        loading,
+        status,
+        error,
         "No recent events for this network policy.",
+        on_refresh,
         theme,
     )
 }

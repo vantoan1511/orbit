@@ -407,11 +407,26 @@ pub fn render_hpas_view(
         key: "status",
         default_value: "All",
         options: vec![
-            TableFilterChipOption { value: "All", label: "All" },
-            TableFilterChipOption { value: "Active", label: "Active" },
-            TableFilterChipOption { value: "ScalingLimited", label: "ScalingLimited" },
-            TableFilterChipOption { value: "Failed", label: "Failed" },
-            TableFilterChipOption { value: "Pending", label: "Pending" },
+            TableFilterChipOption {
+                value: "All",
+                label: "All",
+            },
+            TableFilterChipOption {
+                value: "Active",
+                label: "Active",
+            },
+            TableFilterChipOption {
+                value: "ScalingLimited",
+                label: "ScalingLimited",
+            },
+            TableFilterChipOption {
+                value: "Failed",
+                label: "Failed",
+            },
+            TableFilterChipOption {
+                value: "Pending",
+                label: "Pending",
+            },
         ],
     }];
 
@@ -605,10 +620,19 @@ pub fn render_hpa_drawer_overview(hpa: &HpaInfo, theme: &OrbitTheme) -> AnyEleme
 
 pub fn render_hpa_drawer_events(
     events: &[&EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
+    on_refresh: Option<crate::views::DrawerVoidCallback>,
     theme: &OrbitTheme,
 ) -> AnyElement {
-    render_drawer_events_list(events, loading, "No recent events for this HPA.", theme)
+    render_drawer_events_list(
+        events,
+        status,
+        error,
+        "No recent events for this HPA.",
+        on_refresh,
+        theme,
+    )
 }
 
 #[cfg(test)]

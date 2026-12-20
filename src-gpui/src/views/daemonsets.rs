@@ -418,9 +418,18 @@ pub fn render_daemonsets_view(
         key: "status",
         default_value: "All",
         options: vec![
-            TableFilterChipOption { value: "All", label: "All" },
-            TableFilterChipOption { value: "Running", label: "Running" },
-            TableFilterChipOption { value: "Progressing", label: "Progressing" },
+            TableFilterChipOption {
+                value: "All",
+                label: "All",
+            },
+            TableFilterChipOption {
+                value: "Running",
+                label: "Running",
+            },
+            TableFilterChipOption {
+                value: "Progressing",
+                label: "Progressing",
+            },
         ],
     }];
 
@@ -466,7 +475,9 @@ pub fn render_daemonsets_view(
                 move |idx, col, col_theme| {
                     cell_rows
                         .get(idx)
-                        .map(|ds| render_daemonset_cell(idx, ds, col, inline_edit.as_ref(), col_theme))
+                        .map(|ds| {
+                            render_daemonset_cell(idx, ds, col, inline_edit.as_ref(), col_theme)
+                        })
                         .unwrap_or_else(|| div().into_any_element())
                 },
             )
@@ -494,11 +505,12 @@ pub fn render_daemonsets_view(
         }
     };
 
-    let visible_error_banner = if daemonsets_presentation_mode(state) == DaemonSetsPresentationMode::Table {
-        error_banner
-    } else {
-        None
-    };
+    let visible_error_banner =
+        if daemonsets_presentation_mode(state) == DaemonSetsPresentationMode::Table {
+            error_banner
+        } else {
+            None
+        };
 
     render_resource_table_layout(header, None, visible_error_banner, body)
 }
@@ -578,24 +590,21 @@ pub fn render_daemonset_drawer_overview(
 
 pub fn render_daemonset_drawer_events(
     events: &[EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
+    on_refresh: Option<crate::views::DrawerVoidCallback>,
     daemonset: &DaemonSetInfo,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let matched = filter_events_for_daemonset(events, daemonset);
-    div()
-        .id("daemonset-drawer-events")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_4()
-        .child(crate::views::render_drawer_events_list(
-            &matched,
-            loading,
-            "No events found for this daemonset.",
-            theme,
-        ))
-        .into_any_element()
+    crate::views::render_drawer_events_list(
+        &matched,
+        status,
+        error,
+        "No events found for this daemonset.",
+        on_refresh,
+        theme,
+    )
 }
 
 #[cfg(test)]

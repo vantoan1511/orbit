@@ -673,8 +673,12 @@ pub fn render_drawer_containers_section(
             .small();
         for c in containers {
             list = list.child(
-                DescriptionItem::new(c.name.clone())
-                    .value(Tag::secondary().small().child(c.image.clone()).into_any_element()),
+                DescriptionItem::new(c.name.clone()).value(
+                    Tag::secondary()
+                        .small()
+                        .child(c.image.clone())
+                        .into_any_element(),
+                ),
             );
         }
         list.into_any_element()
@@ -695,14 +699,25 @@ pub fn render_drawer_containers_section(
     render_drawer_section("CONTAINERS & IMAGES", content, theme)
 }
 
+pub type DrawerVoidCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+
 pub fn render_drawer_events_list(
     events: &[&EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
     empty_message: &'static str,
+    on_refresh: Option<DrawerVoidCallback>,
     theme: &OrbitTheme,
 ) -> AnyElement {
-    if loading && events.is_empty() {
-        return div()
+    use crate::components::DrawerEventsLoadStatus;
+
+    let is_loading = matches!(
+        status,
+        DrawerEventsLoadStatus::Idle | DrawerEventsLoadStatus::Loading
+    );
+
+    let body = if is_loading && events.is_empty() {
+        div()
             .w_full()
             .p_6()
             .flex()
@@ -713,87 +728,167 @@ pub fn render_drawer_events_list(
             .child(
                 apply_text_step(div(), theme.typography.size_xs)
                     .text_color(theme.text.secondary)
-                    .child("Loading cluster events..."),
+                    .child("Loading events..."),
             )
-            .into_any_element();
-    }
-
-    if events.is_empty() {
-        return div()
-            .w_full()
-            .p_6()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                Empty::new().header(
-                    EmptyHeader::new()
-                        .description(EmptyDescription::new().child(empty_message)),
-                ),
-            )
-            .into_any_element();
-    }
-
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap_2p5()
-        .children(events.iter().map(|ev| {
+            .into_any_element()
+    } else if status == DrawerEventsLoadStatus::Error {
+        let mut container = div().w_full().flex().flex_col().gap_3().child(
             div()
                 .w_full()
                 .p_3()
-                .rounded(theme.style.radius_control)
-                .bg(theme.surface.bg_panel)
+                .rounded_md()
                 .border_1()
-                .border_color(theme.border.default)
+                .border_color(theme.semantic.danger.solid)
+                .bg(theme.semantic.danger.soft)
+                .text_xs()
+                .text_color(theme.semantic.danger.solid)
+                .child(format!(
+                    "Failed to load events: {}",
+                    error.unwrap_or("Unknown error.")
+                )),
+        );
+        if let Some(cb) = on_refresh {
+            container = container.child(
+                div().child(
+                    Button::new("drawer-events-retry-btn")
+                        .label("Retry")
+                        .small()
+                        .on_click(move |_, window, cx| {
+                            cb(window, cx);
+                        }),
+                ),
+            );
+        }
+        container.into_any_element()
+    } else {
+        let count_label = if events.len() == 1 {
+            "1 event".to_string()
+        } else {
+            format!("{} events", events.len())
+        };
+        let mut header = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                apply_text_step(div(), theme.typography.size_xs)
+                    .text_color(theme.text.muted)
+                    .child(count_label),
+            );
+        if let Some(cb) = on_refresh {
+            header = header.child(
+                Button::new("drawer-events-refresh-btn")
+                    .label(if is_loading {
+                        "Refreshing..."
+                    } else {
+                        "Refresh"
+                    })
+                    .small()
+                    .ghost()
+                    .disabled(is_loading)
+                    .on_click(move |_, window, cx| {
+                        cb(window, cx);
+                    }),
+            );
+        }
+
+        let content = if events.is_empty() {
+            div()
+                .w_full()
+                .p_6()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Empty::new().header(
+                    EmptyHeader::new().description(EmptyDescription::new().child(empty_message)),
+                ))
+                .into_any_element()
+        } else {
+            div()
+                .w_full()
                 .flex()
                 .flex_col()
-                .gap_1p5()
-                .child(
+                .gap_2p5()
+                .children(events.iter().map(|ev| {
                     div()
                         .w_full()
+                        .p_3()
+                        .rounded(theme.style.radius_control)
+                        .bg(theme.surface.bg_panel)
+                        .border_1()
+                        .border_color(theme.border.default)
                         .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
+                        .flex_col()
+                        .gap_1p5()
                         .child(
                             div()
+                                .w_full()
                                 .flex()
                                 .items_center()
+                                .justify_between()
                                 .gap_2()
-                                .child(render_status_badge_from_str(
-                                    &ev.r#type,
-                                    StatusBadgeVariant::Pill,
-                                    theme,
-                                ))
                                 .child(
-                                    apply_text_step(div(), theme.typography.size_xs)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.text.primary)
-                                        .child(ev.reason.clone()),
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(render_status_badge_from_str(
+                                            &ev.r#type,
+                                            StatusBadgeVariant::Pill,
+                                            theme,
+                                        ))
+                                        .child(
+                                            apply_text_step(div(), theme.typography.size_xs)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.text.primary)
+                                                .child(ev.reason.clone()),
+                                        ),
+                                )
+                                .child(
+                                    apply_text_step(div(), theme.typography.size_2xs)
+                                        .text_color(theme.text.muted)
+                                        .child(format!("{} (x{})", ev.time, ev.count)),
                                 ),
+                        )
+                        .child(
+                            apply_text_step(div(), theme.typography.size_xs)
+                                .text_color(theme.text.secondary)
+                                .child(ev.message.clone()),
                         )
                         .child(
                             apply_text_step(div(), theme.typography.size_2xs)
                                 .text_color(theme.text.muted)
-                                .child(format!("{} (x{})", ev.time, ev.count)),
-                        ),
-                )
-                .child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .text_color(theme.text.secondary)
-                        .child(ev.message.clone()),
-                )
-                .child(
-                    apply_text_step(div(), theme.typography.size_2xs)
-                        .text_color(theme.text.muted)
-                        .child(format!(
-                            "{}/{} · Source: {}",
-                            ev.object_kind, ev.object_name, ev.source
-                        )),
-                )
-        }))
+                                .child(format!(
+                                    "{}/{} · Source: {}",
+                                    ev.object_kind, ev.object_name, ev.source
+                                )),
+                        )
+                }))
+                .into_any_element()
+        };
+
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(header)
+            .child(content)
+            .into_any_element()
+    };
+
+    div()
+        .id("drawer-events-scroll")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .p_4()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(body)
         .into_any_element()
 }
 
@@ -1723,8 +1818,54 @@ mod tests {
                     ))
                     .child(render_drawer_containers_section(&containers, &[], &theme))
                     .child(render_drawer_containers_section(&[], &[], &theme))
-                    .child(render_drawer_events_list(&[], true, "No events", &theme))
-                    .child(render_drawer_events_list(&[], false, "No events", &theme))
+                    .child(render_drawer_events_list(
+                        &[],
+                        crate::components::DrawerEventsLoadStatus::Loading,
+                        None,
+                        "No events",
+                        None,
+                        &theme,
+                    ))
+                    .child(render_drawer_events_list(
+                        &[],
+                        crate::components::DrawerEventsLoadStatus::Loaded,
+                        None,
+                        "No events",
+                        Some(Rc::new(|_, _| {})),
+                        &theme,
+                    ))
+                    .child(render_drawer_events_list(
+                        &[],
+                        crate::components::DrawerEventsLoadStatus::Error,
+                        Some("Forbidden"),
+                        "No events",
+                        Some(Rc::new(|_, _| {})),
+                        &theme,
+                    ))
+                    .child(render_drawer_events_list(
+                        &[&EventInfo {
+                            uid: "ev-1".to_string(),
+                            name: "ev-1".to_string(),
+                            time: "2m".to_string(),
+                            r#type: "Warning".to_string(),
+                            reason: "BackOff".to_string(),
+                            object_name: "api-0".to_string(),
+                            object_kind: "Pod".to_string(),
+                            message: "Back-off restarting failed container".to_string(),
+                            namespace: "default".to_string(),
+                            source: "kubelet".to_string(),
+                            first_seen: String::new(),
+                            last_seen: String::new(),
+                            count: 4,
+                            labels: BTreeMap::new(),
+                            annotations: BTreeMap::new(),
+                        }],
+                        crate::components::DrawerEventsLoadStatus::Loaded,
+                        None,
+                        "No events",
+                        Some(Rc::new(|_, _| {})),
+                        &theme,
+                    ))
             }
         }
 

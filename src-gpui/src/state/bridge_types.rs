@@ -157,6 +157,12 @@ pub enum ClusterBridgeCommand {
         cluster_id: String,
         generation: u64,
     },
+    LoadResourceEvents {
+        cluster_id: String,
+        generation: u64,
+        namespace: Option<String>,
+        object_name: Option<String>,
+    },
     LoadCrds {
         cluster_id: String,
         generation: u64,
@@ -513,6 +519,7 @@ impl ClusterBridgeCommand {
             | Self::LoadAdmissionWebhooks { .. }
             | Self::LoadNodes { .. }
             | Self::LoadEvents { .. }
+            | Self::LoadResourceEvents { .. }
             | Self::LoadCrds { .. }
             | Self::LoadDynamicResources { .. }
             | Self::LoadDynamicResourceYaml { .. }
@@ -954,6 +961,16 @@ pub enum ClusterBridgeEvent {
         events: Vec<EventInfo>,
     },
     EventsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    ResourceEventsLoaded {
+        cluster_id: String,
+        generation: u64,
+        events: Vec<EventInfo>,
+    },
+    ResourceEventsLoadFailed {
         cluster_id: String,
         generation: u64,
         message: String,

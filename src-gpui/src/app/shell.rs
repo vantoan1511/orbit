@@ -377,6 +377,28 @@ impl OrbitShell {
                                         message.clone(),
                                     );
                                 }
+                                ClusterBridgeEvent::ResourceEventsLoaded {
+                                    cluster_id,
+                                    generation,
+                                    events,
+                                } => {
+                                    shell.drawer.apply_events_loaded(
+                                        cluster_id,
+                                        *generation,
+                                        events.clone(),
+                                    );
+                                }
+                                ClusterBridgeEvent::ResourceEventsLoadFailed {
+                                    cluster_id,
+                                    generation,
+                                    message,
+                                } => {
+                                    shell.drawer.apply_events_failed(
+                                        cluster_id,
+                                        *generation,
+                                        message.clone(),
+                                    );
+                                }
                                 ClusterBridgeEvent::WorkloadActionSucceeded {
                                     cluster_id,
                                     action:
@@ -495,29 +517,33 @@ impl OrbitShell {
                             if is_cluster_connected {
                                 shell.hydrate_exemplar_tables();
                                 if shell.migration_welcome.is_open() {
-                                    shell
-                                        .tabs
-                                        .open_tab(crate::navigation::WorkspaceTab::MigrationWelcome);
+                                    shell.tabs.open_tab(
+                                        crate::navigation::WorkspaceTab::MigrationWelcome,
+                                    );
                                 }
                                 if shell.whats_new.is_open() {
                                     let version = shell.whats_new.current_version().to_string();
                                     shell
                                         .tabs
-                                        .open_tab(crate::navigation::WorkspaceTab::WhatsNew(version));
+                                        .open_tab(crate::navigation::WorkspaceTab::WhatsNew(
+                                            version,
+                                        ));
                                 }
                             } else if is_cluster_disconnected {
                                 if shell.migration_welcome.is_open() {
                                     shell.tabs.activate_disconnected_session();
-                                    shell
-                                        .tabs
-                                        .open_tab(crate::navigation::WorkspaceTab::MigrationWelcome);
+                                    shell.tabs.open_tab(
+                                        crate::navigation::WorkspaceTab::MigrationWelcome,
+                                    );
                                 }
                                 if shell.whats_new.is_open() {
                                     let version = shell.whats_new.current_version().to_string();
                                     shell.tabs.activate_disconnected_session();
                                     shell
                                         .tabs
-                                        .open_tab(crate::navigation::WorkspaceTab::WhatsNew(version));
+                                        .open_tab(crate::navigation::WorkspaceTab::WhatsNew(
+                                            version,
+                                        ));
                                 }
                             }
                         }
@@ -1207,9 +1233,8 @@ impl OrbitShell {
                         }
                     }
                     SettingsSaveTarget::CustomKubeconfigPaths => {
-                        if let Some(prev) = self
-                            .optimistic_settings
-                            .rollback_custom_kubeconfig_paths()
+                        if let Some(prev) =
+                            self.optimistic_settings.rollback_custom_kubeconfig_paths()
                         {
                             self.settings.custom_kubeconfig_paths = prev;
                         }
@@ -1232,9 +1257,8 @@ impl OrbitShell {
                         }
                     }
                     SettingsSaveTarget::DefaultTerminalShell => {
-                        if let Some(prev) = self
-                            .optimistic_settings
-                            .rollback_default_terminal_shell()
+                        if let Some(prev) =
+                            self.optimistic_settings.rollback_default_terminal_shell()
                         {
                             self.settings.default_terminal_shell = prev;
                         }
@@ -1246,9 +1270,8 @@ impl OrbitShell {
                         }
                     }
                     SettingsSaveTarget::NotificationPreferences => {
-                        if let Some(prev) = self
-                            .optimistic_settings
-                            .rollback_notification_preferences()
+                        if let Some(prev) =
+                            self.optimistic_settings.rollback_notification_preferences()
                         {
                             self.settings.notification_preferences = prev.clone();
                             self.action_toast.set_notification_preferences(prev);

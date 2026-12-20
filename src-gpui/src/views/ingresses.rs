@@ -708,24 +708,21 @@ pub fn render_ingress_drawer_rules(ing: &IngressInfo, theme: &OrbitTheme) -> Any
 
 pub fn render_ingress_drawer_events(
     events: &[EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
+    on_refresh: Option<crate::views::DrawerVoidCallback>,
     ing: &IngressInfo,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let matched = filter_events_for_ingress(events, ing);
-    div()
-        .id("ingress-drawer-events")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_4()
-        .child(crate::views::render_drawer_events_list(
-            &matched,
-            loading,
-            "No events found for this ingress.",
-            theme,
-        ))
-        .into_any_element()
+    crate::views::render_drawer_events_list(
+        &matched,
+        status,
+        error,
+        "No events found for this ingress.",
+        on_refresh,
+        theme,
+    )
 }
 
 #[cfg(test)]

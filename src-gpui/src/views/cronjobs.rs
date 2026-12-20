@@ -394,9 +394,18 @@ pub fn render_cronjobs_view(
         key: "suspend",
         default_value: "All",
         options: vec![
-            TableFilterChipOption { value: "All", label: "All" },
-            TableFilterChipOption { value: "Active", label: "Active" },
-            TableFilterChipOption { value: "Suspended", label: "Suspended" },
+            TableFilterChipOption {
+                value: "All",
+                label: "All",
+            },
+            TableFilterChipOption {
+                value: "Active",
+                label: "Active",
+            },
+            TableFilterChipOption {
+                value: "Suspended",
+                label: "Suspended",
+            },
         ],
     }];
 
@@ -470,11 +479,12 @@ pub fn render_cronjobs_view(
         }
     };
 
-    let visible_error_banner = if cronjobs_presentation_mode(state) == CronJobsPresentationMode::Table {
-        error_banner
-    } else {
-        None
-    };
+    let visible_error_banner =
+        if cronjobs_presentation_mode(state) == CronJobsPresentationMode::Table {
+            error_banner
+        } else {
+            None
+        };
 
     render_resource_table_layout(header, None, visible_error_banner, body)
 }
@@ -562,24 +572,21 @@ pub fn render_cronjob_drawer_overview(cj: &CronJobInfo, theme: &OrbitTheme) -> A
 
 pub fn render_cronjob_drawer_events(
     events: &[EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
+    on_refresh: Option<crate::views::DrawerVoidCallback>,
     cj: &CronJobInfo,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let matched = filter_events_for_cronjob(events, cj);
-    div()
-        .id("cronjob-drawer-events")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_4()
-        .child(crate::views::render_drawer_events_list(
-            &matched,
-            loading,
-            "No events found for this cronjob.",
-            theme,
-        ))
-        .into_any_element()
+    crate::views::render_drawer_events_list(
+        &matched,
+        status,
+        error,
+        "No events found for this cronjob.",
+        on_refresh,
+        theme,
+    )
 }
 
 #[cfg(test)]
@@ -1041,7 +1048,8 @@ mod tests {
             search_query: "0 2 *".to_string(),
             ..Default::default()
         };
-        let by_sched = filter_and_sort_cronjobs_with_filters(&cronjobs, &namespaces, &filters, None);
+        let by_sched =
+            filter_and_sort_cronjobs_with_filters(&cronjobs, &namespaces, &filters, None);
         assert_eq!(by_sched.len(), 1);
         assert_eq!(by_sched[0].name, "nightly-backup");
 
