@@ -11,6 +11,8 @@ pub mod overview_charts;
 pub mod port_forward_modal;
 pub mod resource_drawer;
 pub mod resource_kind;
+pub mod rollback_diff_modal;
+pub mod rollout_history;
 pub mod shell_drawers;
 pub mod status_badge;
 pub mod tab_bar;
@@ -84,8 +86,15 @@ pub use port_forward_modal::{
 pub use resource_drawer::{
     CopiedCallback, DEFAULT_DRAWER_WIDTH, DRAWER_MIN_WORKSPACE_MARGIN, MAX_DRAWER_WIDTH,
     MIN_DRAWER_WIDTH, ResourceDrawerProps, ResourceDrawerState, ResourceDrawerTabDef,
-    ResourceDrawerTabId, ResourceDrawerTarget, clamp_drawer_width, effective_drawer_width,
-    render_resource_drawer, resource_drawer_target_for_event,
+    ResourceDrawerTabId, ResourceDrawerTarget, RolloutHistoryLoadStatus, clamp_drawer_width,
+    effective_drawer_width, render_resource_drawer, resource_drawer_target_for_event,
+};
+pub use rollback_diff_modal::{
+    RollbackDiffModalCallbacks, RollbackDiffModalState, render_rollback_diff_modal,
+};
+pub use rollout_history::{
+    RolloutHistoryCallbacks, RolloutRevisionCallback, RolloutVoidCallback,
+    render_rollout_history_tab,
 };
 pub use resource_kind::{
     ResourceKindMeta, parse_k8s_resource_kind, render_resource_kind_badge,

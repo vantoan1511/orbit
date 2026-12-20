@@ -800,6 +800,161 @@ impl OrbitShell {
             &callbacks,
         )
     }
+
+    pub(crate) fn toggle_deployment_paused(
+        &mut self,
+        namespace: String,
+        name: String,
+        paused: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cluster_id) = self.state.active_cluster_id.clone() else {
+            return;
+        };
+        let label = if paused {
+            "Pause Rollout"
+        } else {
+            "Resume Rollout"
+        };
+        if !self.guard_safe_mode_action(format!("{label} {namespace}/{name}"), cx) {
+            return;
+        }
+        self.dispatch_command(ClusterBridgeCommand::SetDeploymentPaused {
+            cluster_id,
+            namespace,
+            name,
+            paused,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn open_rollback_diff_modal(
+        &mut self,
+        snapshot: &orbit_core::kubernetes::rollouts::RolloutHistorySnapshot,
+        target: orbit_core::kubernetes::rollouts::RolloutRevisionInfo,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cluster_id) = self.state.active_cluster_id.clone() else {
+            return;
+        };
+        let action_label = format!(
+            "Rollback {} {}/{} to Rev #{}",
+            snapshot.kind, snapshot.namespace, snapshot.name, target.revision
+        );
+        if !self.guard_safe_mode_action(action_label, cx) {
+            return;
+        }
+        let diff = orbit_core::kubernetes::rollouts::compute_rollback_diff(
+            &snapshot.current_template_yaml,
+            &target.template_yaml,
+        );
+        self.rollback_diff_modal = Some(crate::components::RollbackDiffModalState {
+            cluster_id,
+            kind: snapshot.kind.clone(),
+            namespace: snapshot.namespace.clone(),
+            name: snapshot.name.clone(),
+            current_revision: snapshot.current_revision,
+            target_revision: target.revision,
+            source_name: target.source_name,
+            change_cause: target.change_cause,
+            rollback_patch: target.rollback_patch,
+            diff,
+            view_mode: crate::components::DryRunDiffViewMode::Unified,
+            submitting: false,
+            error: None,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn confirm_rollback_diff_modal(&mut self, cx: &mut Context<Self>) {
+        let Some(action_label) = self.rollback_diff_modal.as_ref().and_then(|modal| {
+            (!modal.submitting).then(|| {
+                format!(
+                    "Rollback {} {}/{} to Rev #{}",
+                    modal.kind, modal.namespace, modal.name, modal.target_revision
+                )
+            })
+        }) else {
+            return;
+        };
+        if !self.guard_safe_mode_action(action_label, cx) {
+            return;
+        }
+        let cmd = match self.rollback_diff_modal.as_mut() {
+            Some(modal) if !modal.submitting => {
+                modal.submitting = true;
+                modal.error = None;
+                ClusterBridgeCommand::RollbackWorkload {
+                    cluster_id: modal.cluster_id.clone(),
+                    kind: modal.kind.clone(),
+                    namespace: modal.namespace.clone(),
+                    name: modal.name.clone(),
+                    revision: modal.target_revision,
+                    rollback_patch: modal.rollback_patch.clone(),
+                    change_cause: modal.change_cause.clone(),
+                }
+            }
+            _ => return,
+        };
+        self.dispatch_command(cmd);
+        cx.notify();
+    }
+
+    pub(crate) fn render_rollback_diff_modal_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let modal = self.rollback_diff_modal.as_ref()?;
+        let theme = OrbitTheme::get(cx).clone();
+        let entity = cx.entity().clone();
+        let callbacks = crate::components::RollbackDiffModalCallbacks {
+            on_close: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |window, cx| {
+                    e.update(cx, |shell, cx| {
+                        shell.dismiss_dialog_state(
+                            crate::shell::dialog::ActiveShellDialog::RollbackDiff,
+                            window,
+                            cx,
+                        );
+                    });
+                })
+            },
+            on_confirm: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |_, cx| {
+                    e.update(cx, |shell, cx| {
+                        shell.confirm_rollback_diff_modal(cx);
+                    });
+                })
+            },
+            on_set_unified: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |_, cx| {
+                    e.update(cx, |shell, cx| {
+                        if let Some(m) = shell.rollback_diff_modal.as_mut() {
+                            m.set_view_mode(crate::components::DryRunDiffViewMode::Unified);
+                            cx.notify();
+                        }
+                    });
+                })
+            },
+            on_set_side_by_side: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |_, cx| {
+                    e.update(cx, |shell, cx| {
+                        if let Some(m) = shell.rollback_diff_modal.as_mut() {
+                            m.set_view_mode(crate::components::DryRunDiffViewMode::SideBySide);
+                            cx.notify();
+                        }
+                    });
+                })
+            },
+        };
+        Some(crate::components::render_rollback_diff_modal(
+            modal, &theme, &callbacks,
+        ))
+    }
 }
 
 #[cfg(test)]

@@ -30,7 +30,7 @@ fn bad_request_error(message: impl Into<String>) -> kube::Error {
     })
 }
 
-fn format_mutation_result<T>(
+pub(crate) fn format_mutation_result<T>(
     res: Result<Result<T, kube::Error>, tokio::time::error::Elapsed>,
     timeout_msg: &str,
 ) -> Result<T, String> {
@@ -651,6 +651,7 @@ pub fn map_deployment(d: &Deployment) -> models::DeploymentInfo {
         .and_then(|s| s.min_ready_seconds)
         .unwrap_or(0);
     let revision_history = d.spec.as_ref().and_then(|s| s.revision_history_limit);
+    let paused = d.spec.as_ref().and_then(|s| s.paused).unwrap_or(false);
 
     let labels = d.metadata.labels.clone().unwrap_or_default();
     let annotations = d.metadata.annotations.clone().unwrap_or_default();
@@ -673,6 +674,7 @@ pub fn map_deployment(d: &Deployment) -> models::DeploymentInfo {
         labels,
         annotations,
         ports,
+        paused,
     }
 }
 
@@ -991,6 +993,34 @@ mod tests {
     };
     use k8s_openapi::api::core::v1::{Container, ContainerPort, PodSpec, PodTemplateSpec};
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+
+    #[test]
+    fn test_map_deployment_populates_paused_flag() {
+        let active = Deployment {
+            metadata: ObjectMeta {
+                name: Some("api".to_string()),
+                namespace: Some("prod".to_string()),
+                ..Default::default()
+            },
+            spec: Some(DeploymentSpec::default()),
+            status: None,
+        };
+        assert!(!map_deployment(&active).paused);
+
+        let paused = Deployment {
+            metadata: ObjectMeta {
+                name: Some("api".to_string()),
+                namespace: Some("prod".to_string()),
+                ..Default::default()
+            },
+            spec: Some(DeploymentSpec {
+                paused: Some(true),
+                ..Default::default()
+            }),
+            status: None,
+        };
+        assert!(map_deployment(&paused).paused);
+    }
 
     #[test]
     fn test_map_deployment_status_and_replicas() {

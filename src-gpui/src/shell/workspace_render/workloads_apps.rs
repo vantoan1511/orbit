@@ -214,6 +214,38 @@ impl OrbitShell {
                             Some(deployment.namespace.clone()),
                             deployment.name.clone(),
                         );
+                        let rollout_history = {
+                            let e = ctx_entity.clone();
+                            let ns = deployment.namespace.clone();
+                            let n = deployment.name.clone();
+                            move |_w: &mut Window, cx: &mut App| {
+                                let ns = ns.clone();
+                                let n = n.clone();
+                                e.update(cx, |shell, cx| {
+                                    shell.open_resource_drawer(
+                                        ResourceDrawerTarget::Deployment {
+                                            name: n,
+                                            namespace: ns,
+                                        },
+                                        ResourceDrawerTabId::RolloutHistory,
+                                        cx,
+                                    );
+                                });
+                            }
+                        };
+                        let pause_resume = {
+                            let e = ctx_entity.clone();
+                            let ns = deployment.namespace.clone();
+                            let n = deployment.name.clone();
+                            let next_paused = !deployment.paused;
+                            move |_w: &mut Window, cx: &mut App| {
+                                let ns = ns.clone();
+                                let n = n.clone();
+                                e.update(cx, |shell, cx| {
+                                    shell.toggle_deployment_paused(ns, n, next_paused, cx);
+                                });
+                            }
+                        };
                         let entries = views::deployments::build_deployment_context_menu_entries(
                             deployment,
                             copy_name,
@@ -222,12 +254,14 @@ impl OrbitShell {
                             refresh_cb,
                             view_details,
                             view_yaml,
+                            rollout_history,
                             edit_resource,
                             clone_resource,
                             view_logs,
                             port_forward_action,
                             move |w, cx| scale_action(w, cx),
                             move |w, cx| restart_action(w, cx),
+                            pause_resume,
                             delete_action,
                         );
                         ctx_entity.update(cx, |shell, cx| {
@@ -477,6 +511,25 @@ impl OrbitShell {
                             Some(statefulset.namespace.clone()),
                             statefulset.name.clone(),
                         );
+                        let rollout_history = {
+                            let e = ctx_entity.clone();
+                            let ns = statefulset.namespace.clone();
+                            let n = statefulset.name.clone();
+                            move |_w: &mut Window, cx: &mut App| {
+                                let ns = ns.clone();
+                                let n = n.clone();
+                                e.update(cx, |shell, cx| {
+                                    shell.open_resource_drawer(
+                                        ResourceDrawerTarget::StatefulSet {
+                                            name: n,
+                                            namespace: ns,
+                                        },
+                                        ResourceDrawerTabId::RolloutHistory,
+                                        cx,
+                                    );
+                                });
+                            }
+                        };
                         let entries = views::statefulsets::build_statefulset_context_menu_entries(
                             statefulset,
                             copy_name,
@@ -485,6 +538,7 @@ impl OrbitShell {
                             refresh_cb,
                             view_details,
                             view_yaml,
+                            rollout_history,
                             edit_resource,
                             clone_resource,
                             view_logs,

@@ -41,6 +41,7 @@ pub struct OrbitShell {
     pub(crate) pending_edit_close:
         Option<(views::edit::PendingCloseTabsAction, ConfirmDialogState)>,
     pub(crate) dry_run_diff_modal: Option<crate::components::DryRunDiffModalState>,
+    pub(crate) rollback_diff_modal: Option<crate::components::RollbackDiffModalState>,
     pub(crate) pending_stop_all_port_forwards: Option<ConfirmDialogState>,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) namespace_search_input: gpui::Entity<gpui::component::input::InputState>,
@@ -309,6 +310,7 @@ impl OrbitShell {
                                 shell.close_pod_terminals_for_cluster(None, cx);
                                 shell.pending_edit_close = None;
                                 shell.dry_run_diff_modal = None;
+                                shell.rollback_diff_modal = None;
                                 shell.pending_stop_all_port_forwards = None;
                             }
                             match &event {
@@ -339,6 +341,91 @@ impl OrbitShell {
                                             message.clone(),
                                             *is_conflict,
                                         );
+                                    }
+                                }
+                                ClusterBridgeEvent::RolloutHistoryLoaded {
+                                    cluster_id,
+                                    generation,
+                                    kind,
+                                    namespace,
+                                    name,
+                                    snapshot,
+                                } => {
+                                    shell.drawer.apply_rollout_history_loaded(
+                                        cluster_id,
+                                        *generation,
+                                        kind,
+                                        namespace,
+                                        name,
+                                        snapshot.clone(),
+                                    );
+                                }
+                                ClusterBridgeEvent::RolloutHistoryLoadFailed {
+                                    cluster_id,
+                                    generation,
+                                    kind,
+                                    namespace,
+                                    name,
+                                    message,
+                                } => {
+                                    shell.drawer.apply_rollout_history_failed(
+                                        cluster_id,
+                                        *generation,
+                                        kind,
+                                        namespace,
+                                        name,
+                                        message.clone(),
+                                    );
+                                }
+                                ClusterBridgeEvent::WorkloadActionSucceeded {
+                                    cluster_id,
+                                    action:
+                                        crate::state::WorkloadActionKind::PauseRollout
+                                        | crate::state::WorkloadActionKind::ResumeRollout
+                                        | crate::state::WorkloadActionKind::Rollback,
+                                    kind,
+                                    namespace,
+                                    name,
+                                    ..
+                                } if shell.state.active_cluster_id.as_deref()
+                                    == Some(cluster_id.as_str()) =>
+                                {
+                                    if shell
+                                        .rollback_diff_modal
+                                        .as_ref()
+                                        .is_some_and(|m| m.matches_target(kind, namespace, name))
+                                    {
+                                        shell.rollback_diff_modal = None;
+                                    }
+                                    let drawer_matches = shell.drawer.is_open
+                                        && shell.drawer.target.as_ref().is_some_and(|t| {
+                                            t.kind() == kind
+                                                && t.namespace() == Some(namespace.as_str())
+                                                && t.name() == name
+                                        });
+                                    if drawer_matches
+                                        && let Some(cmd) = shell
+                                            .drawer
+                                            .retry_rollout_history(Some(cluster_id.as_str()))
+                                    {
+                                        shell.dispatch_command(cmd);
+                                    }
+                                }
+                                ClusterBridgeEvent::WorkloadActionFailed {
+                                    cluster_id,
+                                    action: crate::state::WorkloadActionKind::Rollback,
+                                    kind,
+                                    namespace,
+                                    name,
+                                    message,
+                                } if shell.state.active_cluster_id.as_deref()
+                                    == Some(cluster_id.as_str()) =>
+                                {
+                                    if let Some(modal) = shell.rollback_diff_modal.as_mut()
+                                        && modal.matches_target(kind, namespace, name)
+                                    {
+                                        modal.submitting = false;
+                                        modal.error = Some(message.clone());
                                     }
                                 }
                                 _ => {}
@@ -944,6 +1031,7 @@ impl OrbitShell {
             next_edit_request_id: 1,
             pending_edit_close: None,
             dry_run_diff_modal: None,
+            rollback_diff_modal: None,
             pending_stop_all_port_forwards: None,
             focus_handle,
             namespace_search_input,

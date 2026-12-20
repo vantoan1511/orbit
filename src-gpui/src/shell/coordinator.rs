@@ -1040,6 +1040,8 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::AppUpdateApplied
         | ClusterBridgeEvent::AppUpdateApplyFailed { .. }
         | ClusterBridgeEvent::ReleaseNotesLoaded { .. }
+        | ClusterBridgeEvent::RolloutHistoryLoaded { .. }
+        | ClusterBridgeEvent::RolloutHistoryLoadFailed { .. }
         | ClusterBridgeEvent::TerminalStarted { .. }
         | ClusterBridgeEvent::TerminalOutput { .. }
         | ClusterBridgeEvent::TerminalClosed { .. }
@@ -1963,6 +1965,9 @@ pub fn apply_workload_action_event(
                 WorkloadActionKind::RestartPod => "Restarted Pod".to_string(),
                 WorkloadActionKind::TriggerCronJob => "Triggered CronJob".to_string(),
                 WorkloadActionKind::Delete => format!("Deleted {kind}"),
+                WorkloadActionKind::PauseRollout => format!("Paused {kind} Rollout"),
+                WorkloadActionKind::ResumeRollout => format!("Resumed {kind} Rollout"),
+                WorkloadActionKind::Rollback => format!("Rolled Back {kind}"),
             };
             let toast_id = toast.show_success(title, message.clone());
             let refresh_commands = refresh_commands_for_kind(resources, kind);
@@ -2048,6 +2053,9 @@ pub fn apply_workload_action_event(
                 WorkloadActionKind::RestartPod => "Restart Pod Failed".to_string(),
                 WorkloadActionKind::TriggerCronJob => "Trigger CronJob Failed".to_string(),
                 WorkloadActionKind::Delete => format!("Delete {kind} Failed"),
+                WorkloadActionKind::PauseRollout => format!("Pause {kind} Rollout Failed"),
+                WorkloadActionKind::ResumeRollout => format!("Resume {kind} Rollout Failed"),
+                WorkloadActionKind::Rollback => format!("Rollback {kind} Failed"),
             };
             let toast_id = toast.show_error(title, message.clone());
             Some((toast_id, ActionToastKind::Error, Vec::new()))

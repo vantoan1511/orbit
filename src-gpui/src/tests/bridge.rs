@@ -3781,3 +3781,79 @@ async fn test_forward_watch_payloads_flushes_under_sustained_stream() {
     let _ = producer.await;
     let _ = fwd.await;
 }
+
+#[tokio::test]
+async fn test_rollout_bridge_commands_mutation_id_and_missing_client_errors() {
+    let load_cmd = ClusterBridgeCommand::LoadRolloutHistory {
+        cluster_id: "missing-ctx".to_string(),
+        generation: 3,
+        kind: "Deployment".to_string(),
+        namespace: "prod".to_string(),
+        name: "api".to_string(),
+    };
+    assert_eq!(load_cmd.mutation_cluster_id(), None);
+
+    let pause_cmd = ClusterBridgeCommand::SetDeploymentPaused {
+        cluster_id: "missing-ctx".to_string(),
+        namespace: "prod".to_string(),
+        name: "api".to_string(),
+        paused: true,
+    };
+    assert_eq!(pause_cmd.mutation_cluster_id(), Some("missing-ctx"));
+
+    let rollback_cmd = ClusterBridgeCommand::RollbackWorkload {
+        cluster_id: "missing-ctx".to_string(),
+        kind: "Deployment".to_string(),
+        namespace: "prod".to_string(),
+        name: "api".to_string(),
+        revision: 2,
+        rollback_patch: serde_json::json!({}),
+        change_cause: None,
+    };
+    assert_eq!(rollback_cmd.mutation_cluster_id(), Some("missing-ctx"));
+
+    let manager = Arc::new(RwLock::new(KubeManager::new().await));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    handle_bridge_command(load_cmd, &manager, &event_tx).await;
+    match event_rx.recv().await.expect("expected load failed event") {
+        ClusterBridgeEvent::RolloutHistoryLoadFailed {
+            cluster_id,
+            generation,
+            kind,
+            namespace,
+            name,
+            message,
+        } => {
+            assert_eq!(cluster_id, "missing-ctx");
+            assert_eq!(generation, 3);
+            assert_eq!(kind, "Deployment");
+            assert_eq!(namespace, "prod");
+            assert_eq!(name, "api");
+            assert!(message.contains("No active Kubernetes client"));
+        }
+        other => panic!("Expected RolloutHistoryLoadFailed, got {other:?}"),
+    }
+
+    handle_bridge_command(pause_cmd, &manager, &event_tx).await;
+    match event_rx.recv().await.expect("expected pause failed event") {
+        ClusterBridgeEvent::WorkloadActionFailed {
+            action, message, ..
+        } => {
+            assert_eq!(action, WorkloadActionKind::PauseRollout);
+            assert!(message.contains("No active Kubernetes client"));
+        }
+        other => panic!("Expected WorkloadActionFailed(PauseRollout), got {other:?}"),
+    }
+
+    handle_bridge_command(rollback_cmd, &manager, &event_tx).await;
+    match event_rx.recv().await.expect("expected rollback failed event") {
+        ClusterBridgeEvent::WorkloadActionFailed {
+            action, message, ..
+        } => {
+            assert_eq!(action, WorkloadActionKind::Rollback);
+            assert!(message.contains("No active Kubernetes client"));
+        }
+        other => panic!("Expected WorkloadActionFailed(Rollback), got {other:?}"),
+    }
+}

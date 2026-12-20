@@ -113,6 +113,9 @@ pub async fn handle_bridge_command_with_tracker(
         cmd @ (ClusterBridgeCommand::ScaleWorkload { .. }
         | ClusterBridgeCommand::UpdateWorkloadImage { .. }
         | ClusterBridgeCommand::RestartWorkload { .. }
+        | ClusterBridgeCommand::LoadRolloutHistory { .. }
+        | ClusterBridgeCommand::SetDeploymentPaused { .. }
+        | ClusterBridgeCommand::RollbackWorkload { .. }
         | ClusterBridgeCommand::RestartPod { .. }
         | ClusterBridgeCommand::TriggerCronJob { .. }
         | ClusterBridgeCommand::DeleteResource { .. }

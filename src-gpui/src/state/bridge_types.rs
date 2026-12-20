@@ -346,6 +346,28 @@ pub enum ClusterBridgeCommand {
         kind: String,
         name: String,
     },
+    LoadRolloutHistory {
+        cluster_id: String,
+        generation: u64,
+        kind: String,
+        namespace: String,
+        name: String,
+    },
+    SetDeploymentPaused {
+        cluster_id: String,
+        namespace: String,
+        name: String,
+        paused: bool,
+    },
+    RollbackWorkload {
+        cluster_id: String,
+        kind: String,
+        namespace: String,
+        name: String,
+        revision: i64,
+        rollback_patch: serde_json::Value,
+        change_cause: Option<String>,
+    },
     RestartPod {
         cluster_id: String,
         namespace: String,
@@ -450,6 +472,8 @@ impl ClusterBridgeCommand {
             | Self::ScaleWorkload { cluster_id, .. }
             | Self::UpdateWorkloadImage { cluster_id, .. }
             | Self::RestartWorkload { cluster_id, .. }
+            | Self::SetDeploymentPaused { cluster_id, .. }
+            | Self::RollbackWorkload { cluster_id, .. }
             | Self::RestartPod { cluster_id, .. }
             | Self::TriggerCronJob { cluster_id, .. }
             | Self::ExecuteBulkWorkloadAction { cluster_id, .. }
@@ -494,6 +518,7 @@ impl ClusterBridgeCommand {
             | Self::LoadDynamicResourceYaml { .. }
             | Self::LoadDynamicResourceForEdit { .. }
             | Self::LoadResourceYaml { .. }
+            | Self::LoadRolloutHistory { .. }
             | Self::LoadResourceForEdit { .. }
             | Self::DryRunApplyResource { .. }
             | Self::DryRunCreateResource { .. }
@@ -550,6 +575,9 @@ pub enum WorkloadActionKind {
     RestartPod,
     TriggerCronJob,
     Delete,
+    PauseRollout,
+    ResumeRollout,
+    Rollback,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1070,6 +1098,22 @@ pub enum ClusterBridgeEvent {
     WorkloadActionFailed {
         cluster_id: String,
         action: WorkloadActionKind,
+        kind: String,
+        namespace: String,
+        name: String,
+        message: String,
+    },
+    RolloutHistoryLoaded {
+        cluster_id: String,
+        generation: u64,
+        kind: String,
+        namespace: String,
+        name: String,
+        snapshot: orbit_core::kubernetes::rollouts::RolloutHistorySnapshot,
+    },
+    RolloutHistoryLoadFailed {
+        cluster_id: String,
+        generation: u64,
         kind: String,
         namespace: String,
         name: String,

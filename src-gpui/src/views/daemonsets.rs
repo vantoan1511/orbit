@@ -272,6 +272,7 @@ pub fn build_daemonset_context_menu_entries(
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
     on_view_yaml: impl 'static + Fn(&mut Window, &mut App),
+    on_rollout_history: impl 'static + Fn(&mut Window, &mut App),
     on_edit: impl 'static + Fn(&mut Window, &mut App),
     on_clone: impl 'static + Fn(&mut Window, &mut App),
     on_view_logs: impl 'static + Fn(&mut Window, &mut App),
@@ -308,6 +309,11 @@ pub fn build_daemonset_context_menu_entries(
             ContextMenuItem::new("view-yaml", "View YAML")
                 .icon(Icon::FileCode)
                 .on_select(on_view_yaml),
+        ),
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("rollout-history", "Rollout History")
+                .icon(Icon::History)
+                .on_select(on_rollout_history),
         ),
         ContextMenuEntry::Item(
             ContextMenuItem::new("edit", "Edit")
@@ -1051,11 +1057,12 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
         );
-        assert_eq!(entries.len(), 14);
+        assert_eq!(entries.len(), 15);
         assert!(matches!(entries[4], ContextMenuEntry::Separator));
-        assert!(matches!(entries[10], ContextMenuEntry::Separator));
-        assert!(matches!(entries[12], ContextMenuEntry::Separator));
+        assert!(matches!(entries[11], ContextMenuEntry::Separator));
+        assert!(matches!(entries[13], ContextMenuEntry::Separator));
 
         let item_meta: Vec<(&str, &str, bool, bool)> = entries
             .iter()
@@ -1079,6 +1086,7 @@ mod tests {
                 ("refresh", "Refresh", false, false),
                 ("view-details", "View Details", false, false),
                 ("view-yaml", "View YAML", false, false),
+                ("rollout-history", "Rollout History", false, false),
                 ("edit", "Edit", false, false),
                 ("clone", "Clone", false, false),
                 ("view-logs", "View Logs", false, false),
@@ -1091,6 +1099,7 @@ mod tests {
         ds_no_images.images.clear();
         let disabled_entries = build_daemonset_context_menu_entries(
             &ds_no_images,
+            |_, _| {},
             |_, _| {},
             |_, _| {},
             |_, _| {},

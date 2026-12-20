@@ -1299,6 +1299,7 @@ fn test_apply_cluster_event_handles_deployments_loaded_and_failed() {
         labels: Default::default(),
         annotations: Default::default(),
         ports: vec![],
+        paused: false,
     };
 
     // Stale generation ignored.
@@ -2003,9 +2004,12 @@ fn test_resource_row_context_menu_builders_include_actions_separators_and_danger
         labels: Default::default(),
         annotations: Default::default(),
         ports: Vec::new(),
+        paused: false,
     };
     let dep_entries = views::deployments::build_deployment_context_menu_entries(
         &deployment,
+        |_, _| {},
+        |_, _| {},
         |_, _| {},
         |_, _| {},
         |_, _| {},
@@ -5386,6 +5390,7 @@ fn test_workload_action_succeeded_closes_modal_shows_toast_and_queues_targeted_r
             labels: Default::default(),
             annotations: Default::default(),
             ports: Vec::new(),
+            paused: false,
         }];
 
     let scale_event = ClusterBridgeEvent::WorkloadActionSucceeded {
@@ -5520,6 +5525,7 @@ fn test_workload_action_failed_shows_error_and_clears_submitting_without_droppin
             labels: Default::default(),
             annotations: Default::default(),
             ports: Vec::new(),
+            paused: false,
         }];
 
     let failed_event = ClusterBridgeEvent::WorkloadActionFailed {
@@ -5583,6 +5589,7 @@ fn test_workload_action_update_image_toast_and_refresh() {
             labels: Default::default(),
             annotations: Default::default(),
             ports: Vec::new(),
+            paused: false,
         }];
 
     let ok_event = ClusterBridgeEvent::WorkloadActionSucceeded {
@@ -8408,6 +8415,7 @@ fn open_inline_edit_test_shell(
                     labels: Default::default(),
                     annotations: Default::default(),
                     ports: Vec::new(),
+                    paused: false,
                 }];
             shell.resources.daemonsets.daemonsets =
                 vec![orbit_core::kubernetes::models::DaemonSetInfo {
