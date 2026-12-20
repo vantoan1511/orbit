@@ -2,10 +2,10 @@ use gpui::component::Sizable as _;
 use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*};
 
 use crate::components::{
-    ResourceDrawerProps, ResourceDrawerTabDef, ResourceDrawerTabId, ResourceDrawerTarget,
-    YamlLoadStatus, YamlViewerProps, render_resource_drawer, render_yaml_viewer,
+    DrawerEventsLoadStatus, ResourceDrawerProps, ResourceDrawerTabDef, ResourceDrawerTabId,
+    ResourceDrawerTarget, YamlLoadStatus, YamlViewerProps, render_resource_drawer,
+    render_yaml_viewer,
 };
-use crate::state::EventsLoadStatus;
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
@@ -27,43 +27,14 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) {
         let cluster_id = self.active_cluster_id().map(str::to_string);
-        if matches!(
-            target,
-            ResourceDrawerTarget::Deployment { .. }
-                | ResourceDrawerTarget::StatefulSet { .. }
-                | ResourceDrawerTarget::DaemonSet { .. }
-                | ResourceDrawerTarget::ReplicaSet { .. }
-                | ResourceDrawerTarget::Job { .. }
-                | ResourceDrawerTarget::CronJob { .. }
-                | ResourceDrawerTarget::Pod { .. }
-                | ResourceDrawerTarget::Service { .. }
-                | ResourceDrawerTarget::Ingress { .. }
-                | ResourceDrawerTarget::ConfigMap { .. }
-                | ResourceDrawerTarget::Secret { .. }
-                | ResourceDrawerTarget::PersistentVolume { .. }
-                | ResourceDrawerTarget::PersistentVolumeClaim { .. }
-                | ResourceDrawerTarget::NetworkPolicy { .. }
-                | ResourceDrawerTarget::PodSecurity { .. }
-                | ResourceDrawerTarget::ResourceQuota { .. }
-                | ResourceDrawerTarget::LimitRange { .. }
-                | ResourceDrawerTarget::Hpa { .. }
-                | ResourceDrawerTarget::StorageClass { .. }
-                | ResourceDrawerTarget::AdmissionWebhook { .. }
-                | ResourceDrawerTarget::SecurityPolicy { .. }
-                | ResourceDrawerTarget::Node { .. }
-        ) {
-            if let Some(cid) = cluster_id.as_deref() {
-                if self.resources.events.needs_load_for_cluster(cid) {
-                    let cmd = self.resources.events.begin_load_for_cluster(cid);
-                    self.dispatch_command(cmd);
-                }
-            }
-        }
         self.active_shell_drawer.close();
         if let Some(cmd) = self
             .drawer
             .open_or_switch(cluster_id.as_deref(), target, initial_tab)
         {
+            self.dispatch_command(cmd);
+        }
+        if let Some(cmd) = self.drawer.ensure_events_loaded(cluster_id.as_deref()) {
             self.dispatch_command(cmd);
         }
         cx.notify();
@@ -83,6 +54,28 @@ impl OrbitShell {
             self.dispatch_command(cmd);
         }
         cx.notify();
+    }
+
+    fn retry_drawer_events(&mut self, cx: &mut Context<Self>) {
+        let cluster_id = self.active_cluster_id().map(str::to_string);
+        if let Some(cmd) = self.drawer.retry_events(cluster_id.as_deref()) {
+            self.dispatch_command(cmd);
+        }
+        cx.notify();
+    }
+
+    fn events_tab_badge(&self, count: usize) -> Option<SharedString> {
+        (self.drawer.events_status == DrawerEventsLoadStatus::Loaded)
+            .then(|| SharedString::from(count.to_string()))
+    }
+
+    fn drawer_events_refresh_callback(&self, cx: &mut Context<Self>) -> views::DrawerVoidCallback {
+        let entity = cx.entity().downgrade();
+        std::rc::Rc::new(move |_window, cx| {
+            let _ = entity.update(cx, |shell, cx| {
+                shell.retry_drawer_events(cx);
+            });
+        })
     }
 
     pub(crate) fn dismiss_resource_drawer(&mut self, cx: &mut Context<Self>) {
@@ -354,7 +347,6 @@ impl OrbitShell {
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> Option<DrawerTargetContent> {
-        let events_loading = self.resources.events.status == EventsLoadStatus::Loading;
         match target {
             ResourceDrawerTarget::Deployment { .. }
             | ResourceDrawerTarget::StatefulSet { .. }
@@ -364,19 +356,19 @@ impl OrbitShell {
             | ResourceDrawerTarget::CronJob { .. }
             | ResourceDrawerTarget::Pod { .. }
             | ResourceDrawerTarget::Hpa { .. } => {
-                self.build_workload_drawer_content(target, events_loading, theme, cx)
+                self.build_workload_drawer_content(target, theme, cx)
             }
             ResourceDrawerTarget::Ingress { .. }
             | ResourceDrawerTarget::Service { .. }
             | ResourceDrawerTarget::NetworkPolicy { .. } => {
-                self.build_network_drawer_content(target, events_loading, theme, cx)
+                self.build_network_drawer_content(target, theme, cx)
             }
             ResourceDrawerTarget::ConfigMap { .. }
             | ResourceDrawerTarget::Secret { .. }
             | ResourceDrawerTarget::PersistentVolume { .. }
             | ResourceDrawerTarget::PersistentVolumeClaim { .. }
             | ResourceDrawerTarget::StorageClass { .. } => {
-                self.build_config_storage_drawer_content(target, events_loading, theme, cx)
+                self.build_config_storage_drawer_content(target, theme, cx)
             }
             ResourceDrawerTarget::CustomResourceDefinition { name } => {
                 let crd = self.resources.crds.find_by_name(name)?;
@@ -467,7 +459,7 @@ impl OrbitShell {
             | ResourceDrawerTarget::LimitRange { .. }
             | ResourceDrawerTarget::AdmissionWebhook { .. }
             | ResourceDrawerTarget::SecurityPolicy { .. } => {
-                self.build_cluster_security_drawer_content(target, events_loading, theme, cx)
+                self.build_cluster_security_drawer_content(target, theme, cx)
             }
         }
     }
@@ -475,7 +467,6 @@ impl OrbitShell {
     fn build_workload_drawer_content(
         &self,
         target: &ResourceDrawerTarget,
-        events_loading: bool,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> Option<DrawerTargetContent> {
@@ -487,15 +478,15 @@ impl OrbitShell {
                     .deployments
                     .iter()
                     .find(|d| d.name == *name && d.namespace == *namespace)?;
-                let matched_events = views::deployments::filter_events_for_deployment(
-                    &self.resources.events.events,
-                    dep,
-                );
+                let matched_events =
+                    views::deployments::filter_events_for_deployment(&self.drawer.events, dep);
                 let rollout_badge = self
                     .drawer
                     .rollout_snapshot
                     .as_ref()
-                    .filter(|s| s.kind == "Deployment" && s.namespace == dep.namespace && s.name == dep.name)
+                    .filter(|s| {
+                        s.kind == "Deployment" && s.namespace == dep.namespace && s.name == dep.name
+                    })
                     .map(|s| SharedString::from(s.revisions.len().to_string()));
                 let tabs = vec![
                     ResourceDrawerTabDef {
@@ -511,7 +502,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -533,8 +524,10 @@ impl OrbitShell {
                     ),
                     ResourceDrawerTabId::Events => {
                         views::deployments::render_deployment_drawer_events(
-                            &self.resources.events.events,
-                            events_loading,
+                            &self.drawer.events,
+                            self.drawer.events_status,
+                            self.drawer.events_error.as_deref(),
+                            Some(self.drawer_events_refresh_callback(cx)),
                             dep,
                             theme,
                         )
@@ -568,15 +561,15 @@ impl OrbitShell {
                     .statefulsets
                     .iter()
                     .find(|s| s.name == *name && s.namespace == *namespace)?;
-                let matched_events = views::statefulsets::filter_events_for_statefulset(
-                    &self.resources.events.events,
-                    ss,
-                );
+                let matched_events =
+                    views::statefulsets::filter_events_for_statefulset(&self.drawer.events, ss);
                 let rollout_badge = self
                     .drawer
                     .rollout_snapshot
                     .as_ref()
-                    .filter(|s| s.kind == "StatefulSet" && s.namespace == ss.namespace && s.name == ss.name)
+                    .filter(|s| {
+                        s.kind == "StatefulSet" && s.namespace == ss.namespace && s.name == ss.name
+                    })
                     .map(|s| SharedString::from(s.revisions.len().to_string()));
                 let tabs = vec![
                     ResourceDrawerTabDef {
@@ -592,7 +585,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -614,8 +607,10 @@ impl OrbitShell {
                     ),
                     ResourceDrawerTabId::Events => {
                         views::statefulsets::render_statefulset_drawer_events(
-                            &self.resources.events.events,
-                            events_loading,
+                            &self.drawer.events,
+                            self.drawer.events_status,
+                            self.drawer.events_error.as_deref(),
+                            Some(self.drawer_events_refresh_callback(cx)),
                             ss,
                             theme,
                         )
@@ -644,10 +639,8 @@ impl OrbitShell {
                     .replicasets
                     .iter()
                     .find(|r| r.name == *name && r.namespace == *namespace)?;
-                let matched_events = views::replicasets::filter_events_for_replicaset(
-                    &self.resources.events.events,
-                    rs,
-                );
+                let matched_events =
+                    views::replicasets::filter_events_for_replicaset(&self.drawer.events, rs);
                 let tabs = vec![
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Overview,
@@ -657,7 +650,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -671,8 +664,10 @@ impl OrbitShell {
                     }
                     ResourceDrawerTabId::Events => {
                         views::replicasets::render_replicaset_drawer_events(
-                            &self.resources.events.events,
-                            events_loading,
+                            &self.drawer.events,
+                            self.drawer.events_status,
+                            self.drawer.events_error.as_deref(),
+                            Some(self.drawer_events_refresh_callback(cx)),
                             rs,
                             theme,
                         )
@@ -703,15 +698,15 @@ impl OrbitShell {
                     .daemonsets
                     .iter()
                     .find(|d| d.name == *name && d.namespace == *namespace)?;
-                let matched_events = views::daemonsets::filter_events_for_daemonset(
-                    &self.resources.events.events,
-                    ds,
-                );
+                let matched_events =
+                    views::daemonsets::filter_events_for_daemonset(&self.drawer.events, ds);
                 let rollout_badge = self
                     .drawer
                     .rollout_snapshot
                     .as_ref()
-                    .filter(|s| s.kind == "DaemonSet" && s.namespace == ds.namespace && s.name == ds.name)
+                    .filter(|s| {
+                        s.kind == "DaemonSet" && s.namespace == ds.namespace && s.name == ds.name
+                    })
                     .map(|s| SharedString::from(s.revisions.len().to_string()));
                 let tabs = vec![
                     ResourceDrawerTabDef {
@@ -727,7 +722,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -749,8 +744,10 @@ impl OrbitShell {
                     ),
                     ResourceDrawerTabId::Events => {
                         views::daemonsets::render_daemonset_drawer_events(
-                            &self.resources.events.events,
-                            events_loading,
+                            &self.drawer.events,
+                            self.drawer.events_status,
+                            self.drawer.events_error.as_deref(),
+                            Some(self.drawer_events_refresh_callback(cx)),
                             ds,
                             theme,
                         )
@@ -779,8 +776,7 @@ impl OrbitShell {
                     .jobs
                     .iter()
                     .find(|j| j.name == *name && j.namespace == *namespace)?;
-                let matched_events =
-                    views::jobs::filter_events_for_job(&self.resources.events.events, job);
+                let matched_events = views::jobs::filter_events_for_job(&self.drawer.events, job);
                 let tabs = vec![
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Overview,
@@ -790,7 +786,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -803,8 +799,10 @@ impl OrbitShell {
                         views::jobs::render_job_drawer_overview(job, theme)
                     }
                     ResourceDrawerTabId::Events => views::jobs::render_job_drawer_events(
-                        &self.resources.events.events,
-                        events_loading,
+                        &self.drawer.events,
+                        self.drawer.events_status,
+                        self.drawer.events_error.as_deref(),
+                        Some(self.drawer_events_refresh_callback(cx)),
                         job,
                         theme,
                     ),
@@ -835,7 +833,7 @@ impl OrbitShell {
                     .iter()
                     .find(|c| c.name == *name && c.namespace == *namespace)?;
                 let matched_events =
-                    views::cronjobs::filter_events_for_cronjob(&self.resources.events.events, cj);
+                    views::cronjobs::filter_events_for_cronjob(&self.drawer.events, cj);
                 let tabs = vec![
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Overview,
@@ -845,7 +843,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -858,8 +856,10 @@ impl OrbitShell {
                         views::cronjobs::render_cronjob_drawer_overview(cj, theme)
                     }
                     ResourceDrawerTabId::Events => views::cronjobs::render_cronjob_drawer_events(
-                        &self.resources.events.events,
-                        events_loading,
+                        &self.drawer.events,
+                        self.drawer.events_status,
+                        self.drawer.events_error.as_deref(),
+                        Some(self.drawer_events_refresh_callback(cx)),
                         cj,
                         theme,
                     ),
@@ -891,8 +891,7 @@ impl OrbitShell {
                     .pods
                     .iter()
                     .find(|p| p.name == *name && p.namespace == *namespace)?;
-                let matched_events =
-                    views::pods::filter_events_for_pod(&self.resources.events.events, pod);
+                let matched_events = views::pods::filter_events_for_pod(&self.drawer.events, pod);
                 let tabs = vec![
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Overview,
@@ -902,7 +901,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -915,8 +914,10 @@ impl OrbitShell {
                         views::pods::render_pod_drawer_overview(pod, theme)
                     }
                     ResourceDrawerTabId::Events => views::pods::render_pod_drawer_events(
-                        &self.resources.events.events,
-                        events_loading,
+                        &self.drawer.events,
+                        self.drawer.events_status,
+                        self.drawer.events_error.as_deref(),
+                        Some(self.drawer_events_refresh_callback(cx)),
                         pod,
                         theme,
                     ),
@@ -947,8 +948,7 @@ impl OrbitShell {
                     .hpas
                     .iter()
                     .find(|h| h.name == *name && h.namespace == *namespace)?;
-                let matched_events =
-                    views::hpas::filter_events_for_hpa(&self.resources.events.events, hpa);
+                let matched_events = views::hpas::filter_events_for_hpa(&self.drawer.events, hpa);
                 let tabs = vec![
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Overview,
@@ -958,7 +958,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -972,7 +972,9 @@ impl OrbitShell {
                     }
                     ResourceDrawerTabId::Events => views::hpas::render_hpa_drawer_events(
                         &matched_events,
-                        events_loading,
+                        self.drawer.events_status,
+                        self.drawer.events_error.as_deref(),
+                        Some(self.drawer_events_refresh_callback(cx)),
                         theme,
                     ),
                     ResourceDrawerTabId::Yaml => self.render_live_yaml_tab(
@@ -1001,7 +1003,6 @@ impl OrbitShell {
     fn build_network_drawer_content(
         &self,
         target: &ResourceDrawerTarget,
-        events_loading: bool,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> Option<DrawerTargetContent> {
@@ -1014,7 +1015,7 @@ impl OrbitShell {
                     .iter()
                     .find(|i| i.name == *name && i.namespace == *namespace)?;
                 let matched_events =
-                    views::ingresses::filter_events_for_ingress(&self.resources.events.events, ing);
+                    views::ingresses::filter_events_for_ingress(&self.drawer.events, ing);
                 let rules_tab_id = ResourceDrawerTabId::Custom(SharedString::from("rules"));
                 let tabs = vec![
                     ResourceDrawerTabDef {
@@ -1030,7 +1031,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -1046,8 +1047,10 @@ impl OrbitShell {
                         views::ingresses::render_ingress_drawer_rules(ing, theme)
                     }
                     ResourceDrawerTabId::Events => views::ingresses::render_ingress_drawer_events(
-                        &self.resources.events.events,
-                        events_loading,
+                        &self.drawer.events,
+                        self.drawer.events_status,
+                        self.drawer.events_error.as_deref(),
+                        Some(self.drawer_events_refresh_callback(cx)),
                         ing,
                         theme,
                     ),
@@ -1081,7 +1084,7 @@ impl OrbitShell {
                     .iter()
                     .find(|s| s.name == *name && s.namespace == *namespace)?;
                 let matched_events =
-                    views::services::filter_events_for_service(&self.resources.events.events, svc);
+                    views::services::filter_events_for_service(&self.drawer.events, svc);
                 let tabs = vec![
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Overview,
@@ -1091,7 +1094,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -1104,8 +1107,10 @@ impl OrbitShell {
                         views::services::render_service_drawer_overview(svc, theme)
                     }
                     ResourceDrawerTabId::Events => views::services::render_service_drawer_events(
-                        &self.resources.events.events,
-                        events_loading,
+                        &self.drawer.events,
+                        self.drawer.events_status,
+                        self.drawer.events_error.as_deref(),
+                        Some(self.drawer_events_refresh_callback(cx)),
                         svc,
                         theme,
                     ),
@@ -1136,7 +1141,7 @@ impl OrbitShell {
                     .iter()
                     .find(|p| p.name == *name && p.namespace == *namespace)?;
                 let matched_events = views::network_policies::filter_events_for_network_policy(
-                    &self.resources.events.events,
+                    &self.drawer.events,
                     policy,
                 );
                 let tabs = vec![
@@ -1148,7 +1153,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -1165,7 +1170,9 @@ impl OrbitShell {
                     ResourceDrawerTabId::Events => {
                         views::network_policies::render_network_policy_drawer_events(
                             &matched_events,
-                            events_loading,
+                            self.drawer.events_status,
+                            self.drawer.events_error.as_deref(),
+                            Some(self.drawer_events_refresh_callback(cx)),
                             theme,
                         )
                     }
@@ -1195,7 +1202,6 @@ impl OrbitShell {
     fn build_config_storage_drawer_content(
         &self,
         target: &ResourceDrawerTarget,
-        events_loading: bool,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> Option<DrawerTargetContent> {
@@ -1207,10 +1213,8 @@ impl OrbitShell {
                     .configmaps
                     .iter()
                     .find(|c| c.name == *name && c.namespace == *namespace)?;
-                let matched_events = views::configmaps::filter_events_for_configmap(
-                    &self.resources.events.events,
-                    cm,
-                );
+                let matched_events =
+                    views::configmaps::filter_events_for_configmap(&self.drawer.events, cm);
                 let tabs = vec![
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Overview,
@@ -1225,7 +1229,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -1263,8 +1267,10 @@ impl OrbitShell {
                     }
                     ResourceDrawerTabId::Events => {
                         views::configmaps::render_configmap_drawer_events(
-                            &self.resources.events.events,
-                            events_loading,
+                            &self.drawer.events,
+                            self.drawer.events_status,
+                            self.drawer.events_error.as_deref(),
+                            Some(self.drawer_events_refresh_callback(cx)),
                             cm,
                             theme,
                         )
@@ -1297,7 +1303,7 @@ impl OrbitShell {
                     .iter()
                     .find(|s| s.name == *name && s.namespace == *namespace)?;
                 let matched_events =
-                    views::secrets::filter_events_for_secret(&self.resources.events.events, sec);
+                    views::secrets::filter_events_for_secret(&self.drawer.events, sec);
                 let tabs = vec![
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Overview,
@@ -1312,7 +1318,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -1357,8 +1363,10 @@ impl OrbitShell {
                         )
                     }
                     ResourceDrawerTabId::Events => views::secrets::render_secret_drawer_events(
-                        &self.resources.events.events,
-                        events_loading,
+                        &self.drawer.events,
+                        self.drawer.events_status,
+                        self.drawer.events_error.as_deref(),
+                        Some(self.drawer_events_refresh_callback(cx)),
                         sec,
                         theme,
                     ),
@@ -1394,7 +1402,7 @@ impl OrbitShell {
                     .iter()
                     .find(|p| p.name == *name)?;
                 let matched_events = views::persistent_volumes::filter_events_for_persistent_volume(
-                    &self.resources.events.events,
+                    &self.drawer.events,
                     pv,
                 );
                 let tabs = vec![
@@ -1406,7 +1414,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -1423,7 +1431,9 @@ impl OrbitShell {
                     ResourceDrawerTabId::Events => {
                         views::persistent_volumes::render_persistent_volume_drawer_events(
                             &matched_events,
-                            events_loading,
+                            self.drawer.events_status,
+                            self.drawer.events_error.as_deref(),
+                            Some(self.drawer_events_refresh_callback(cx)),
                             theme,
                         )
                     }
@@ -1453,7 +1463,7 @@ impl OrbitShell {
                     .find(|p| p.name == *name && p.namespace == *namespace)?;
                 let matched_events =
                     views::persistent_volume_claims::filter_events_for_persistent_volume_claim(
-                        &self.resources.events.events,
+                        &self.drawer.events,
                         pvc,
                     );
                 let tabs = vec![
@@ -1465,7 +1475,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -1482,7 +1492,9 @@ impl OrbitShell {
                     ResourceDrawerTabId::Events => {
                         views::persistent_volume_claims::render_persistent_volume_claim_drawer_events(
                             &matched_events,
-                            events_loading,
+                            self.drawer.events_status,
+                        self.drawer.events_error.as_deref(),
+                        Some(self.drawer_events_refresh_callback(cx)),
                             theme,
                         )
                     }
@@ -1514,7 +1526,7 @@ impl OrbitShell {
                     .iter()
                     .find(|c| c.name == *name)?;
                 let matched_events = views::storage_classes::filter_events_for_storage_class(
-                    &self.resources.events.events,
+                    &self.drawer.events,
                     sc,
                 );
                 let tabs = vec![
@@ -1526,7 +1538,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -1541,7 +1553,9 @@ impl OrbitShell {
                     ResourceDrawerTabId::Events => {
                         views::storage_classes::render_storage_class_drawer_events(
                             &matched_events,
-                            events_loading,
+                            self.drawer.events_status,
+                            self.drawer.events_error.as_deref(),
+                            Some(self.drawer_events_refresh_callback(cx)),
                             theme,
                         )
                     }
@@ -1569,7 +1583,6 @@ impl OrbitShell {
     fn build_cluster_security_drawer_content(
         &self,
         target: &ResourceDrawerTarget,
-        events_loading: bool,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> Option<DrawerTargetContent> {
@@ -1582,7 +1595,7 @@ impl OrbitShell {
                     .iter()
                     .find(|n| n.name == *name)?;
                 let matched_events =
-                    views::nodes::filter_events_for_node(&self.resources.events.events, node);
+                    views::nodes::filter_events_for_node(&self.drawer.events, node);
                 let tabs = vec![
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Overview,
@@ -1592,7 +1605,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -1605,8 +1618,10 @@ impl OrbitShell {
                         views::nodes::render_node_drawer_overview(node, theme)
                     }
                     ResourceDrawerTabId::Events => views::nodes::render_node_drawer_events(
-                        &self.resources.events.events,
-                        events_loading,
+                        &self.drawer.events,
+                        self.drawer.events_status,
+                        self.drawer.events_error.as_deref(),
+                        Some(self.drawer_events_refresh_callback(cx)),
                         node,
                         theme,
                     ),
@@ -1736,7 +1751,7 @@ impl OrbitShell {
                     .iter()
                     .find(|p| p.name == *name && p.namespace == *namespace)?;
                 let matched_events = views::pod_security::filter_events_for_pod_security(
-                    &self.resources.events.events,
+                    &self.drawer.events,
                     policy,
                 );
                 let tabs = vec![
@@ -1748,7 +1763,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -1763,7 +1778,9 @@ impl OrbitShell {
                     ResourceDrawerTabId::Events => {
                         views::pod_security::render_pod_security_drawer_events(
                             &matched_events,
-                            events_loading,
+                            self.drawer.events_status,
+                            self.drawer.events_error.as_deref(),
+                            Some(self.drawer_events_refresh_callback(cx)),
                             theme,
                         )
                     }
@@ -1795,7 +1812,7 @@ impl OrbitShell {
                         && p.namespace == *namespace
                 })?;
                 let matched_events = views::resource_quotas::filter_events_for_resource_policy(
-                    &self.resources.events.events,
+                    &self.drawer.events,
                     policy,
                 );
                 let tabs = vec![
@@ -1807,7 +1824,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -1824,7 +1841,9 @@ impl OrbitShell {
                     ResourceDrawerTabId::Events => {
                         views::resource_quotas::render_resource_policy_drawer_events(
                             &matched_events,
-                            events_loading,
+                            self.drawer.events_status,
+                            self.drawer.events_error.as_deref(),
+                            Some(self.drawer_events_refresh_callback(cx)),
                             theme,
                         )
                     }
@@ -1861,7 +1880,7 @@ impl OrbitShell {
                     .iter()
                     .find(|p| p.kind.eq_ignore_ascii_case(target_kind) && p.name == *name)?;
                 let matched_events = views::admission_webhooks::filter_events_for_admission_webhook(
-                    &self.resources.events.events,
+                    &self.drawer.events,
                     policy,
                 );
                 let tabs = vec![
@@ -1873,7 +1892,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -1890,7 +1909,9 @@ impl OrbitShell {
                     ResourceDrawerTabId::Events => {
                         views::admission_webhooks::render_admission_webhook_drawer_events(
                             &matched_events,
-                            events_loading,
+                            self.drawer.events_status,
+                            self.drawer.events_error.as_deref(),
+                            Some(self.drawer_events_refresh_callback(cx)),
                             theme,
                         )
                     }
@@ -1930,7 +1951,7 @@ impl OrbitShell {
                             && p.namespace == *namespace
                     })?;
                 let matched_events = views::security_overview::filter_events_for_security_policy(
-                    &self.resources.events.events,
+                    &self.drawer.events,
                     policy,
                 );
                 let tabs = vec![
@@ -1942,7 +1963,7 @@ impl OrbitShell {
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Events,
                         label: SharedString::from("Events"),
-                        badge: Some(SharedString::from(matched_events.len().to_string())),
+                        badge: self.events_tab_badge(matched_events.len()),
                     },
                     ResourceDrawerTabDef {
                         id: ResourceDrawerTabId::Yaml,
@@ -1959,7 +1980,9 @@ impl OrbitShell {
                     ResourceDrawerTabId::Events => {
                         views::security_overview::render_security_policy_drawer_events(
                             &matched_events,
-                            events_loading,
+                            self.drawer.events_status,
+                            self.drawer.events_error.as_deref(),
+                            Some(self.drawer_events_refresh_callback(cx)),
                             theme,
                         )
                     }

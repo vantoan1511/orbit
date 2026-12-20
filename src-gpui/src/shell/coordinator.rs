@@ -71,6 +71,9 @@ pub(crate) fn drawer_target_matches_watch_kind(
     target: &ResourceDrawerTarget,
     kind: WatchResourceKind,
 ) -> bool {
+    if kind == WatchResourceKind::Events && target.supports_events() {
+        return true;
+    }
     match target {
         ResourceDrawerTarget::Deployment { .. } => kind == WatchResourceKind::Deployments,
         ResourceDrawerTarget::StatefulSet { .. } => kind == WatchResourceKind::StatefulSets,
@@ -253,11 +256,8 @@ pub fn apply_resource_watch_update_for_views(
             .apply_watch_update(cluster_id, generation, update),
     };
 
-    let visible = crate::shell::dock::watch_update_affects_visible_views(
-        visible_views,
-        kind,
-        drawer_target,
-    );
+    let visible =
+        crate::shell::dock::watch_update_affects_visible_views(visible_views, kind, drawer_target);
 
     (
         WatchApplyOutcome {
@@ -776,9 +776,13 @@ pub fn apply_cluster_event_with_workspace(
             forbidden,
             message,
         } => {
-            resources
-                .dynamic_resources
-                .apply_failed(&cluster_id, generation, &spec, forbidden, message);
+            resources.dynamic_resources.apply_failed(
+                &cluster_id,
+                generation,
+                &spec,
+                forbidden,
+                message,
+            );
         }
         ClusterBridgeEvent::ServicesLoaded {
             cluster_id,
@@ -1042,6 +1046,8 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::ReleaseNotesLoaded { .. }
         | ClusterBridgeEvent::RolloutHistoryLoaded { .. }
         | ClusterBridgeEvent::RolloutHistoryLoadFailed { .. }
+        | ClusterBridgeEvent::ResourceEventsLoaded { .. }
+        | ClusterBridgeEvent::ResourceEventsLoadFailed { .. }
         | ClusterBridgeEvent::TerminalStarted { .. }
         | ClusterBridgeEvent::TerminalOutput { .. }
         | ClusterBridgeEvent::TerminalClosed { .. }
@@ -3616,5 +3622,32 @@ mod tests {
             entry.session.status,
             views::edit::EditTabStatus::LoadError("forbidden".to_string())
         );
+    }
+
+    #[test]
+    fn test_drawer_target_matches_watch_kind_events() {
+        let pod = ResourceDrawerTarget::Pod {
+            name: "api-0".to_string(),
+            namespace: "default".to_string(),
+        };
+        let dep = ResourceDrawerTarget::Deployment {
+            name: "api".to_string(),
+            namespace: "default".to_string(),
+        };
+        let ns = ResourceDrawerTarget::Namespace {
+            name: "default".to_string(),
+        };
+        assert!(drawer_target_matches_watch_kind(
+            &pod,
+            WatchResourceKind::Events
+        ));
+        assert!(drawer_target_matches_watch_kind(
+            &dep,
+            WatchResourceKind::Events
+        ));
+        assert!(!drawer_target_matches_watch_kind(
+            &ns,
+            WatchResourceKind::Events
+        ));
     }
 }

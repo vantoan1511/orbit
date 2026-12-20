@@ -311,6 +311,32 @@ fn test_cluster_switcher_applies_cluster_disconnected_and_allows_reconnect() {
 }
 
 #[test]
+fn test_load_resource_events_command_and_switcher_noop() {
+    let cmd = ClusterBridgeCommand::LoadResourceEvents {
+        cluster_id: "ctx-1".to_string(),
+        generation: 3,
+        namespace: Some("default".to_string()),
+        object_name: None,
+    };
+    assert!(!cmd.is_cluster_mutation());
+    assert_eq!(cmd.mutation_cluster_id(), None);
+
+    let mut state = ClusterSwitcherState::new();
+    let before = state.connection_state.clone();
+    state.apply_event(ClusterBridgeEvent::ResourceEventsLoaded {
+        cluster_id: "ctx-1".to_string(),
+        generation: 3,
+        events: Vec::new(),
+    });
+    state.apply_event(ClusterBridgeEvent::ResourceEventsLoadFailed {
+        cluster_id: "ctx-1".to_string(),
+        generation: 3,
+        message: "forbidden".to_string(),
+    });
+    assert_eq!(state.connection_state, before);
+}
+
+#[test]
 fn test_cluster_overview_state_tracks_generation_clears_on_switch_and_ignores_stale_responses() {
     use orbit_core::kubernetes::overview::{ClusterOverallHealth, NodeHealthSummary};
 
@@ -4228,9 +4254,8 @@ fn filtered_rows_cache_for_table_skips_recompute_on_unchanged_snapshot() {
     let first = cache.get_or_compute_for_table(1, 1, &table, 0, || vec!["row-1".to_string()]);
     assert_eq!(cache.recompute_count(), 1);
 
-    let second = cache.get_or_compute_for_table(1, 1, &table, 0, || {
-        panic!("cache hit must not recompute")
-    });
+    let second =
+        cache.get_or_compute_for_table(1, 1, &table, 0, || panic!("cache hit must not recompute"));
     assert!(Rc::ptr_eq(&first, &second));
     assert_eq!(cache.recompute_count(), 1);
 
@@ -4274,9 +4299,8 @@ fn filtered_rows_cache_for_table_skips_recompute_on_unchanged_snapshot() {
     assert_eq!(cache.recompute_count(), 7);
 
     // Unchanged hit after all mutations still skips recomputation
-    let r7_hit = cache.get_or_compute_for_table(2, 2, &table, 42, || {
-        panic!("cache hit must not recompute")
-    });
+    let r7_hit =
+        cache.get_or_compute_for_table(2, 2, &table, 42, || panic!("cache hit must not recompute"));
     assert!(Rc::ptr_eq(&r7, &r7_hit));
     assert_eq!(cache.recompute_count(), 7);
 }

@@ -242,6 +242,8 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::NodesLoadFailed { .. }
             | ClusterBridgeEvent::EventsLoaded { .. }
             | ClusterBridgeEvent::EventsLoadFailed { .. }
+            | ClusterBridgeEvent::ResourceEventsLoaded { .. }
+            | ClusterBridgeEvent::ResourceEventsLoadFailed { .. }
             | ClusterBridgeEvent::ResourceYamlLoaded { .. }
             | ClusterBridgeEvent::ResourceYamlLoadFailed { .. }
             | ClusterBridgeEvent::WorkloadActionSucceeded { .. }

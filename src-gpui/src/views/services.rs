@@ -431,7 +431,8 @@ pub fn render_services_view(
     on_sort: impl 'static + Fn(SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_quick_yaml: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
-    on_row_context_menu: impl 'static + Fn(SharedString, &ServiceInfo, &MouseDownEvent, &mut Window, &mut App),
+    on_row_context_menu: impl 'static
+    + Fn(SharedString, &ServiceInfo, &MouseDownEvent, &mut Window, &mut App),
     on_type_filter: impl 'static + Fn(ServiceTypeFilter, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
@@ -446,53 +447,57 @@ pub fn render_services_view(
     let on_refresh_rc: super::ActionCallback = Rc::new(on_refresh);
     let on_type_filter_rc: super::ValueCallback<ServiceTypeFilter> = Rc::new(on_type_filter);
 
-    let count_label = if ns_filter.is_all_namespaces() && state.type_filter == ServiceTypeFilter::All
-    {
-        format!("{total_count} services")
-    } else {
-        format!("{visible_count} of {total_count} services")
-    };
+    let count_label =
+        if ns_filter.is_all_namespaces() && state.type_filter == ServiceTypeFilter::All {
+            format!("{total_count} services")
+        } else {
+            format!("{visible_count} of {total_count} services")
+        };
 
-    let type_chips = div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .children(ServiceTypeFilter::all().iter().copied().map(|filter| {
-            let active = state.type_filter == filter;
-            let on_filter = on_type_filter_rc.clone();
-            let hover_bg = theme.surface.control_hover;
-            div()
-                .id(SharedString::from(format!("svc-type-filter-{}", filter.label())))
-                .h(px(24.0))
-                .px_2()
-                .rounded(theme.style.radius_control)
-                .border_1()
-                .border_color(if active {
-                    theme.accent.accent
-                } else {
-                    theme.border.default
-                })
-                .bg(if active {
-                    theme.accent.soft
-                } else {
-                    theme.surface.control_bg
-                })
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .when(!active, |el| el.hover(move |s| s.bg(hover_bg)))
-                .on_click(move |_, window, cx| on_filter(filter, window, cx))
-                .child(
-                    apply_text_step(div(), theme.typography.size_2xs)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if active {
-                            theme.accent.accent
-                        } else {
-                            theme.text.secondary
-                        })
-                        .child(filter.label()),
-                )
-        }));
+    let type_chips =
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(ServiceTypeFilter::all().iter().copied().map(|filter| {
+                let active = state.type_filter == filter;
+                let on_filter = on_type_filter_rc.clone();
+                let hover_bg = theme.surface.control_hover;
+                div()
+                    .id(SharedString::from(format!(
+                        "svc-type-filter-{}",
+                        filter.label()
+                    )))
+                    .h(px(24.0))
+                    .px_2()
+                    .rounded(theme.style.radius_control)
+                    .border_1()
+                    .border_color(if active {
+                        theme.accent.accent
+                    } else {
+                        theme.border.default
+                    })
+                    .bg(if active {
+                        theme.accent.soft
+                    } else {
+                        theme.surface.control_bg
+                    })
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .when(!active, |el| el.hover(move |s| s.bg(hover_bg)))
+                    .on_click(move |_, window, cx| on_filter(filter, window, cx))
+                    .child(
+                        apply_text_step(div(), theme.typography.size_2xs)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if active {
+                                theme.accent.accent
+                            } else {
+                                theme.text.secondary
+                            })
+                            .child(filter.label()),
+                    )
+            }));
 
     let add_button = render_add_resource_button(
         "services-add-btn",
@@ -522,11 +527,26 @@ pub fn render_services_view(
         key: "type",
         default_value: "All",
         options: vec![
-            TableFilterChipOption { value: "All", label: "All" },
-            TableFilterChipOption { value: "ClusterIP", label: "ClusterIP" },
-            TableFilterChipOption { value: "NodePort", label: "NodePort" },
-            TableFilterChipOption { value: "LoadBalancer", label: "LoadBalancer" },
-            TableFilterChipOption { value: "ExternalName", label: "ExternalName" },
+            TableFilterChipOption {
+                value: "All",
+                label: "All",
+            },
+            TableFilterChipOption {
+                value: "ClusterIP",
+                label: "ClusterIP",
+            },
+            TableFilterChipOption {
+                value: "NodePort",
+                label: "NodePort",
+            },
+            TableFilterChipOption {
+                value: "LoadBalancer",
+                label: "LoadBalancer",
+            },
+            TableFilterChipOption {
+                value: "ExternalName",
+                label: "ExternalName",
+            },
         ],
     }];
 
@@ -744,7 +764,9 @@ pub fn render_service_drawer_overview(svc: &ServiceInfo, theme: &OrbitTheme) -> 
         .flex()
         .flex_col()
         .gap_4()
-        .child(crate::views::render_drawer_section("SUMMARY", summary, theme))
+        .child(crate::views::render_drawer_section(
+            "SUMMARY", summary, theme,
+        ))
         .child(ports_section)
         .child(endpoints_section)
         .child(crate::views::render_drawer_kv_badges(
@@ -764,24 +786,21 @@ pub fn render_service_drawer_overview(svc: &ServiceInfo, theme: &OrbitTheme) -> 
 
 pub fn render_service_drawer_events(
     events: &[EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
+    on_refresh: Option<crate::views::DrawerVoidCallback>,
     svc: &ServiceInfo,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let matched = filter_events_for_service(events, svc);
-    div()
-        .id("service-drawer-events")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_4()
-        .child(crate::views::render_drawer_events_list(
-            &matched,
-            loading,
-            "No events found for this service.",
-            theme,
-        ))
-        .into_any_element()
+    crate::views::render_drawer_events_list(
+        &matched,
+        status,
+        error,
+        "No events found for this service.",
+        on_refresh,
+        theme,
+    )
 }
 
 #[cfg(test)]
@@ -849,9 +868,36 @@ mod tests {
     #[test]
     fn test_filter_and_sort_services_respects_namespaces_type_and_columns() {
         let services = vec![
-            make_service("web", "prod", "LoadBalancer", "10.96.0.2", "34.1.1.1", "443/TCP", "2 ready", "5d"),
-            make_service("api", "prod", "ClusterIP", "10.96.0.1", "-", "80/TCP", "1 ready", "30s"),
-            make_service("db", "staging", "ExternalName", "None", "db.local", "-", "-", "2h"),
+            make_service(
+                "web",
+                "prod",
+                "LoadBalancer",
+                "10.96.0.2",
+                "34.1.1.1",
+                "443/TCP",
+                "2 ready",
+                "5d",
+            ),
+            make_service(
+                "api",
+                "prod",
+                "ClusterIP",
+                "10.96.0.1",
+                "-",
+                "80/TCP",
+                "1 ready",
+                "30s",
+            ),
+            make_service(
+                "db",
+                "staging",
+                "ExternalName",
+                "None",
+                "db.local",
+                "-",
+                "-",
+                "2h",
+            ),
         ];
 
         let mut ns = NamespaceFilterState::default();
@@ -902,12 +948,8 @@ mod tests {
         assert_eq!(filtered[0].name, "api");
         assert_eq!(filtered[1].name, "web");
 
-        let lb_only = filter_and_sort_services(
-            &services,
-            &ns,
-            ServiceTypeFilter::LoadBalancer,
-            None,
-        );
+        let lb_only =
+            filter_and_sort_services(&services, &ns, ServiceTypeFilter::LoadBalancer, None);
         assert_eq!(lb_only.len(), 1);
         assert_eq!(lb_only[0].name, "web");
     }
@@ -915,7 +957,10 @@ mod tests {
     #[test]
     fn test_services_presentation_mode_and_empty_messages() {
         let mut state = ServicesState::default();
-        assert_eq!(services_presentation_mode(&state), ServicesPresentationMode::Table);
+        assert_eq!(
+            services_presentation_mode(&state),
+            ServicesPresentationMode::Table
+        );
         assert_eq!(
             services_empty_message(&state),
             "No services found in this cluster."
@@ -938,7 +983,10 @@ mod tests {
             "1 ready",
             "1m",
         ));
-        assert_eq!(services_presentation_mode(&state), ServicesPresentationMode::Table);
+        assert_eq!(
+            services_presentation_mode(&state),
+            ServicesPresentationMode::Table
+        );
         assert_eq!(
             services_empty_message(&state),
             "No services found in the selected namespace(s)."
@@ -959,7 +1007,16 @@ mod tests {
             ("80/TCP".to_string(), 2)
         );
 
-        let svc = make_service("api", "prod", "ClusterIP", "10.96.0.1", "-", "80/TCP", "1 ready", "1m");
+        let svc = make_service(
+            "api",
+            "prod",
+            "ClusterIP",
+            "10.96.0.1",
+            "-",
+            "80/TCP",
+            "1 ready",
+            "1m",
+        );
         let entries = build_service_context_menu_entries(
             &svc,
             |_, _| {},
@@ -1007,7 +1064,16 @@ mod tests {
 
     #[test]
     fn test_filter_events_for_service_matches_service_events() {
-        let svc = make_service("api-svc", "prod", "ClusterIP", "10.96.0.1", "-", "80/TCP", "1 ready", "1m");
+        let svc = make_service(
+            "api-svc",
+            "prod",
+            "ClusterIP",
+            "10.96.0.1",
+            "-",
+            "80/TCP",
+            "1 ready",
+            "1m",
+        );
         let events = vec![
             EventInfo {
                 uid: "e1".to_string(),
@@ -1053,13 +1119,43 @@ mod tests {
     #[test]
     fn test_filter_and_sort_services_applies_search_query_and_type_extra_filter() {
         let cols = service_columns();
-        let name_col = cols.iter().find(|c| c.id.as_ref() == "name").expect("name col");
+        let name_col = cols
+            .iter()
+            .find(|c| c.id.as_ref() == "name")
+            .expect("name col");
         assert!(name_col.locked);
 
         let svcs = vec![
-            make_service("api", "default", "ClusterIP", "10.0.0.1", "-", "80/TCP", "1", "1m"),
-            make_service("api-lb", "default", "LoadBalancer", "10.0.0.2", "1.2.3.4", "443/TCP", "1", "2m"),
-            make_service("web-lb", "default", "LoadBalancer", "10.0.0.3", "1.2.3.5", "80/TCP", "1", "3m"),
+            make_service(
+                "api",
+                "default",
+                "ClusterIP",
+                "10.0.0.1",
+                "-",
+                "80/TCP",
+                "1",
+                "1m",
+            ),
+            make_service(
+                "api-lb",
+                "default",
+                "LoadBalancer",
+                "10.0.0.2",
+                "1.2.3.4",
+                "443/TCP",
+                "1",
+                "2m",
+            ),
+            make_service(
+                "web-lb",
+                "default",
+                "LoadBalancer",
+                "10.0.0.3",
+                "1.2.3.5",
+                "80/TCP",
+                "1",
+                "3m",
+            ),
         ];
         let ns = NamespaceFilterState::default();
         let mut filters = crate::components::TableFilterState {
@@ -1095,7 +1191,16 @@ mod tests {
             1,
             WatchUpdate::Reset(vec![(
                 "default/api".to_string(),
-                make_service("api", "default", "ClusterIP", "10.0.0.1", "-", "80/TCP", "-", "1m"),
+                make_service(
+                    "api",
+                    "default",
+                    "ClusterIP",
+                    "10.0.0.1",
+                    "-",
+                    "80/TCP",
+                    "-",
+                    "1m"
+                ),
             )]),
         ));
 

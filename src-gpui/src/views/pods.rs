@@ -179,7 +179,11 @@ pub fn filter_and_sort_pods_with_filters<'a>(
                     "pending" => pod_status == "pending",
                     "failed" => matches!(
                         pod_status.as_str(),
-                        "failed" | "error" | "crashloopbackoff" | "imagepullbackoff" | "errimagepull"
+                        "failed"
+                            | "error"
+                            | "crashloopbackoff"
+                            | "imagepullbackoff"
+                            | "errimagepull"
                     ),
                     "succeeded" => matches!(pod_status.as_str(), "succeeded" | "completed"),
                     other => pod_status == other,
@@ -572,11 +576,26 @@ pub fn render_pods_view(
         key: "status",
         default_value: "All",
         options: vec![
-            TableFilterChipOption { value: "All", label: "All" },
-            TableFilterChipOption { value: "Running", label: "Running" },
-            TableFilterChipOption { value: "Pending", label: "Pending" },
-            TableFilterChipOption { value: "Failed", label: "Failed" },
-            TableFilterChipOption { value: "Succeeded", label: "Succeeded" },
+            TableFilterChipOption {
+                value: "All",
+                label: "All",
+            },
+            TableFilterChipOption {
+                value: "Running",
+                label: "Running",
+            },
+            TableFilterChipOption {
+                value: "Pending",
+                label: "Pending",
+            },
+            TableFilterChipOption {
+                value: "Failed",
+                label: "Failed",
+            },
+            TableFilterChipOption {
+                value: "Succeeded",
+                label: "Succeeded",
+            },
         ],
     }];
 
@@ -828,24 +847,21 @@ pub fn render_pod_drawer_overview(pod: &PodInfo, theme: &OrbitTheme) -> AnyEleme
 
 pub fn render_pod_drawer_events(
     events: &[EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
+    on_refresh: Option<crate::views::DrawerVoidCallback>,
     pod: &PodInfo,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let matched = filter_events_for_pod(events, pod);
-    div()
-        .id("pod-drawer-events")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_4()
-        .child(crate::views::render_drawer_events_list(
-            &matched,
-            loading,
-            "No events found for this pod.",
-            theme,
-        ))
-        .into_any_element()
+    crate::views::render_drawer_events_list(
+        &matched,
+        status,
+        error,
+        "No events found for this pod.",
+        on_refresh,
+        theme,
+    )
 }
 
 #[cfg(test)]
@@ -1012,7 +1028,8 @@ mod tests {
         let mut ns_filter = NamespaceFilterState::default();
         ns_filter.begin_load_for_cluster("ctx-a");
         ns_filter.apply_loaded("ctx-a", 1, vec![make_ns("prod"), make_ns("staging")]);
-        ns_filter.toggle_namespace_for_view(crate::navigation::WorkspaceView::Deployments, "staging");
+        ns_filter
+            .toggle_namespace_for_view(crate::navigation::WorkspaceView::Deployments, "staging");
         assert_eq!(filter_and_sort_pods(&pods, &ns_filter, None).len(), 3);
         ns_filter.toggle_namespace_for_view(crate::navigation::WorkspaceView::Pods, "prod");
 
@@ -1179,7 +1196,10 @@ mod tests {
     #[test]
     fn test_filter_and_sort_pods_applies_search_query_and_status_extra_filter() {
         let cols = pod_columns();
-        let name_col = cols.iter().find(|c| c.id.as_ref() == "name").expect("name col");
+        let name_col = cols
+            .iter()
+            .find(|c| c.id.as_ref() == "name")
+            .expect("name col");
         assert!(name_col.locked);
 
         let pods = vec![
@@ -1230,7 +1250,17 @@ mod tests {
         assert!(Rc::ptr_eq(&first, &second));
         assert_eq!(first.len(), 2_000);
 
-        let updated = make_pod("pod-1999", "default", "CrashLoopBackOff", 0, 1, 2, None, None, "1m");
+        let updated = make_pod(
+            "pod-1999",
+            "default",
+            "CrashLoopBackOff",
+            0,
+            1,
+            2,
+            None,
+            None,
+            "1m",
+        );
         assert!(state.apply_pod_watch_update(
             "ctx-a",
             1,

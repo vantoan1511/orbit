@@ -56,7 +56,11 @@ pub fn node_columns() -> Vec<TableColumn> {
 }
 
 fn compare_nodes_by_col(a: &NodeInfo, b: &NodeInfo, col_id: &str) -> Ordering {
-    let tie_break = || a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase());
+    let tie_break = || {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    };
 
     match col_id {
         "name" => tie_break(),
@@ -76,14 +80,8 @@ fn compare_nodes_by_col(a: &NodeInfo, b: &NodeInfo, col_id: &str) -> Ordering {
             .to_ascii_lowercase()
             .cmp(&b.version.to_ascii_lowercase())
             .then_with(tie_break),
-        "cpu" => a
-            .cpu_pct
-            .total_cmp(&b.cpu_pct)
-            .then_with(tie_break),
-        "memory" => a
-            .mem_pct
-            .total_cmp(&b.mem_pct)
-            .then_with(tie_break),
+        "cpu" => a.cpu_pct.total_cmp(&b.cpu_pct).then_with(tie_break),
+        "memory" => a.mem_pct.total_cmp(&b.mem_pct).then_with(tie_break),
         "pods" => a
             .pods_count
             .cmp(&b.pods_count)
@@ -309,7 +307,7 @@ pub fn render_nodes_view(
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_quick_yaml: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_context_menu: impl 'static
-        + Fn(SharedString, &NodeInfo, &MouseDownEvent, &mut Window, &mut App),
+    + Fn(SharedString, &NodeInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
@@ -342,10 +340,22 @@ pub fn render_nodes_view(
         key: "status",
         default_value: "All",
         options: vec![
-            TableFilterChipOption { value: "All", label: "All" },
-            TableFilterChipOption { value: "Ready", label: "Ready" },
-            TableFilterChipOption { value: "NotReady", label: "NotReady" },
-            TableFilterChipOption { value: "Cordoned", label: "Cordoned" },
+            TableFilterChipOption {
+                value: "All",
+                label: "All",
+            },
+            TableFilterChipOption {
+                value: "Ready",
+                label: "Ready",
+            },
+            TableFilterChipOption {
+                value: "NotReady",
+                label: "NotReady",
+            },
+            TableFilterChipOption {
+                value: "Cordoned",
+                label: "Cordoned",
+            },
         ],
     }];
 
@@ -543,7 +553,11 @@ pub fn render_node_drawer_overview(node: &NodeInfo, theme: &OrbitTheme) -> AnyEl
         ("Status", node.status.clone(), false),
         ("Role", node.role.clone(), false),
         ("Kubelet Version", node.version.clone(), true),
-        ("Cordoned", if node.is_cordoned { "Yes" } else { "No" }.to_string(), false),
+        (
+            "Cordoned",
+            if node.is_cordoned { "Yes" } else { "No" }.to_string(),
+            false,
+        ),
         ("Uptime", node.uptime.clone(), true),
         ("Images Cached", node.images_count.to_string(), true),
     ];
@@ -715,24 +729,21 @@ pub fn render_node_drawer_overview(node: &NodeInfo, theme: &OrbitTheme) -> AnyEl
 
 pub fn render_node_drawer_events(
     events: &[orbit_core::kubernetes::models::EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
+    on_refresh: Option<crate::views::DrawerVoidCallback>,
     node: &NodeInfo,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let matched = filter_events_for_node(events, node);
-    div()
-        .id("node-drawer-events")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_4()
-        .child(crate::views::render_drawer_events_list(
-            &matched,
-            loading,
-            "No events found for this node.",
-            theme,
-        ))
-        .into_any_element()
+    crate::views::render_drawer_events_list(
+        &matched,
+        status,
+        error,
+        "No events found for this node.",
+        on_refresh,
+        theme,
+    )
 }
 
 #[cfg(test)]
@@ -793,7 +804,9 @@ mod tests {
         let ids: Vec<&str> = cols.iter().map(|c| c.id.as_ref()).collect();
         assert_eq!(
             ids,
-            vec!["name", "status", "role", "version", "cpu", "memory", "pods", "age"]
+            vec![
+                "name", "status", "role", "version", "cpu", "memory", "pods", "age"
+            ]
         );
 
         for numeric_id in ["cpu", "memory", "pods", "age"] {
@@ -825,38 +838,18 @@ mod tests {
             "5d",
         );
         let worker_cordoned = make_node(
-            "node-b",
-            "Ready",
-            "worker",
-            "v1.29.8",
-            true,
-            72.5,
-            "5.8",
-            "8",
-            80.0,
-            "25.6",
-            "32",
-            45,
-            110,
-            "45s",
+            "node-b", "Ready", "worker", "v1.29.8", true, 72.5, "5.8", "8", 80.0, "25.6", "32", 45,
+            110, "45s",
         );
         let worker_not_ready = make_node(
-            "node-c",
-            "NotReady",
-            "worker",
-            "v1.31.0",
-            false,
-            5.0,
-            "0.4",
-            "8",
-            10.0,
-            "3.2",
-            "32",
-            2,
-            110,
-            "Unknown",
+            "node-c", "NotReady", "worker", "v1.31.0", false, 5.0, "0.4", "8", 10.0, "3.2", "32",
+            2, 110, "Unknown",
         );
-        let nodes = vec![worker_cordoned.clone(), worker_not_ready.clone(), cp.clone()];
+        let nodes = vec![
+            worker_cordoned.clone(),
+            worker_not_ready.clone(),
+            cp.clone(),
+        ];
 
         let by_cpu_desc = sort_nodes(
             &nodes,
@@ -866,7 +859,10 @@ mod tests {
             }),
         );
         assert_eq!(
-            by_cpu_desc.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(),
+            by_cpu_desc
+                .iter()
+                .map(|n| n.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["node-b", "node-a", "node-c"]
         );
 
@@ -878,7 +874,10 @@ mod tests {
             }),
         );
         assert_eq!(
-            by_mem_asc.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(),
+            by_mem_asc
+                .iter()
+                .map(|n| n.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["node-c", "node-a", "node-b"]
         );
 
@@ -890,7 +889,10 @@ mod tests {
             }),
         );
         assert_eq!(
-            by_pods_desc.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(),
+            by_pods_desc
+                .iter()
+                .map(|n| n.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["node-b", "node-a", "node-c"]
         );
 
@@ -902,7 +904,10 @@ mod tests {
             }),
         );
         assert_eq!(
-            by_age_asc.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(),
+            by_age_asc
+                .iter()
+                .map(|n| n.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["node-b", "node-a", "node-c"]
         );
 
@@ -914,7 +919,10 @@ mod tests {
             }),
         );
         assert_eq!(
-            by_status_asc.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(),
+            by_status_asc
+                .iter()
+                .map(|n| n.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["node-c", "node-a", "node-b"]
         );
 
@@ -926,7 +934,10 @@ mod tests {
             }),
         );
         assert_eq!(
-            by_role_asc.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(),
+            by_role_asc
+                .iter()
+                .map(|n| n.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["node-a", "node-b", "node-c"]
         );
     }
@@ -934,8 +945,14 @@ mod tests {
     #[test]
     fn test_nodes_view_empty_and_error_presentation_modes() {
         let mut state = NodesState::default();
-        assert_eq!(nodes_empty_message(&state), "No nodes found in this cluster.");
-        assert_eq!(nodes_presentation_mode(&state), NodesPresentationMode::Table);
+        assert_eq!(
+            nodes_empty_message(&state),
+            "No nodes found in this cluster."
+        );
+        assert_eq!(
+            nodes_presentation_mode(&state),
+            NodesPresentationMode::Table
+        );
 
         state.status = NodesLoadStatus::Error;
         state.error_message = Some("forbidden".to_string());
@@ -945,22 +962,13 @@ mod tests {
         );
 
         state.nodes.push(make_node(
-            "node-1",
-            "Ready",
-            "worker",
-            "v1.30.2",
-            false,
-            10.0,
-            "1",
-            "8",
-            20.0,
-            "4",
-            "16",
-            5,
-            110,
+            "node-1", "Ready", "worker", "v1.30.2", false, 10.0, "1", "8", 20.0, "4", "16", 5, 110,
             "2d",
         ));
-        assert_eq!(nodes_presentation_mode(&state), NodesPresentationMode::Table);
+        assert_eq!(
+            nodes_presentation_mode(&state),
+            NodesPresentationMode::Table
+        );
         assert_eq!(
             nodes_empty_message(&state),
             "No nodes match the active filters."
@@ -970,19 +978,7 @@ mod tests {
     #[test]
     fn test_filter_events_for_node_matches_object_name_or_message() {
         let node = make_node(
-            "node-1",
-            "Ready",
-            "worker",
-            "v1.30.2",
-            false,
-            10.0,
-            "1",
-            "8",
-            20.0,
-            "4",
-            "16",
-            5,
-            110,
+            "node-1", "Ready", "worker", "v1.30.2", false, 10.0, "1", "8", 20.0, "4", "16", 5, 110,
             "2d",
         );
         let events = vec![
@@ -1048,20 +1044,8 @@ mod tests {
     #[test]
     fn test_build_node_context_menu_entries_enables_delete() {
         let node = make_node(
-            "worker-1",
-            "Ready",
-            "worker",
-            "v1.30.0",
-            false,
-            10.0,
-            "1",
-            "8",
-            20.0,
-            "4",
-            "16",
-            5,
-            110,
-            "5d",
+            "worker-1", "Ready", "worker", "v1.30.0", false, 10.0, "1", "8", 20.0, "4", "16", 5,
+            110, "5d",
         );
         let entries = build_node_context_menu_entries(
             &node,
@@ -1114,36 +1098,12 @@ mod tests {
                 "10d",
             ),
             make_node(
-                "worker-1",
-                "Ready",
-                "worker",
-                "v1.30.0",
-                true,
-                30.0,
-                "2",
-                "8",
-                40.0,
-                "6",
-                "16",
-                20,
-                110,
-                "5d",
+                "worker-1", "Ready", "worker", "v1.30.0", true, 30.0, "2", "8", 40.0, "6", "16",
+                20, 110, "5d",
             ),
             make_node(
-                "worker-2",
-                "NotReady",
-                "worker",
-                "v1.30.0",
-                false,
-                5.0,
-                "0.5",
-                "8",
-                15.0,
-                "2",
-                "16",
-                2,
-                110,
-                "2d",
+                "worker-2", "NotReady", "worker", "v1.30.0", false, 5.0, "0.5", "8", 15.0, "2",
+                "16", 2, 110, "2d",
             ),
         ];
 

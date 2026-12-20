@@ -21,8 +21,8 @@ use crate::state::{NamespaceFilterState, SecurityOverviewLoadStatus, SecurityOve
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::{
     parse_age_seconds, render_drawer_events_list, render_drawer_key_values, render_drawer_section,
-    render_resource_error_banner, render_resource_error_state, render_resource_table_layout, render_resource_view_header,
-    render_truncated_cell, table_numeric_font,
+    render_resource_error_banner, render_resource_error_state, render_resource_table_layout,
+    render_resource_view_header, render_truncated_cell, table_numeric_font,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -319,10 +319,7 @@ pub fn security_status_chart_slices(
     ]
 }
 
-pub fn security_type_bar_data(
-    policies: &[PolicyInfo],
-    theme: &OrbitTheme,
-) -> Vec<ChartBarDatum> {
+pub fn security_type_bar_data(policies: &[PolicyInfo], theme: &OrbitTheme) -> Vec<ChartBarDatum> {
     let mut counts: BTreeMap<&str, (usize, u32)> = BTreeMap::new();
     for policy in policies {
         let entry = counts.entry(policy.kind.as_str()).or_insert((0, 0));
@@ -602,13 +599,17 @@ pub fn render_security_policy_drawer_overview(
 
 pub fn render_security_policy_drawer_events(
     events: &[&EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
+    on_refresh: Option<crate::views::DrawerVoidCallback>,
     theme: &OrbitTheme,
 ) -> AnyElement {
     render_drawer_events_list(
         events,
-        loading,
+        status,
+        error,
         "No recent events for this security policy.",
+        on_refresh,
         theme,
     )
 }

@@ -446,10 +446,22 @@ pub fn render_deployments_view(
         key: "status",
         default_value: "All",
         options: vec![
-            TableFilterChipOption { value: "All", label: "All" },
-            TableFilterChipOption { value: "Available", label: "Available" },
-            TableFilterChipOption { value: "Progressing", label: "Progressing" },
-            TableFilterChipOption { value: "Degraded", label: "Degraded" },
+            TableFilterChipOption {
+                value: "All",
+                label: "All",
+            },
+            TableFilterChipOption {
+                value: "Available",
+                label: "Available",
+            },
+            TableFilterChipOption {
+                value: "Progressing",
+                label: "Progressing",
+            },
+            TableFilterChipOption {
+                value: "Degraded",
+                label: "Degraded",
+            },
         ],
     }];
 
@@ -495,7 +507,9 @@ pub fn render_deployments_view(
                 move |idx, col, col_theme| {
                     cell_rows
                         .get(idx)
-                        .map(|d| render_deployment_cell(idx, d, col, inline_edit.as_ref(), col_theme))
+                        .map(|d| {
+                            render_deployment_cell(idx, d, col, inline_edit.as_ref(), col_theme)
+                        })
                         .unwrap_or_else(|| div().into_any_element())
                 },
             )
@@ -523,11 +537,12 @@ pub fn render_deployments_view(
         }
     };
 
-    let visible_error_banner = if deployments_presentation_mode(state) == DeploymentsPresentationMode::Table {
-        error_banner
-    } else {
-        None
-    };
+    let visible_error_banner =
+        if deployments_presentation_mode(state) == DeploymentsPresentationMode::Table {
+            error_banner
+        } else {
+            None
+        };
 
     render_resource_table_layout(header, None, visible_error_banner, body)
 }
@@ -765,24 +780,21 @@ pub fn render_deployment_drawer_overview(
 
 pub fn render_deployment_drawer_events(
     events: &[orbit_core::kubernetes::models::EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
+    on_refresh: Option<crate::views::DrawerVoidCallback>,
     deployment: &DeploymentInfo,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let matched = filter_events_for_deployment(events, deployment);
-    div()
-        .id("deployment-drawer-events")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_4()
-        .child(crate::views::render_drawer_events_list(
-            &matched,
-            loading,
-            "No events found for this deployment.",
-            theme,
-        ))
-        .into_any_element()
+    crate::views::render_drawer_events_list(
+        &matched,
+        status,
+        error,
+        "No events found for this deployment.",
+        on_refresh,
+        theme,
+    )
 }
 
 #[cfg(test)]
@@ -969,14 +981,10 @@ mod tests {
         assert_eq!(filter_and_sort_deployments(&rows, &ns_state, None).len(), 3);
 
         // Filter to payments + default
-        ns_state.toggle_namespace_for_view(
-            crate::navigation::WorkspaceView::Deployments,
-            "payments",
-        );
-        ns_state.toggle_namespace_for_view(
-            crate::navigation::WorkspaceView::Deployments,
-            "default",
-        );
+        ns_state
+            .toggle_namespace_for_view(crate::navigation::WorkspaceView::Deployments, "payments");
+        ns_state
+            .toggle_namespace_for_view(crate::navigation::WorkspaceView::Deployments, "default");
         let filtered = filter_and_sort_deployments(&rows, &ns_state, None);
         assert_eq!(filtered.len(), 2);
         assert!(filtered.iter().all(|d| d.namespace != "kube-system"));
@@ -1203,7 +1211,9 @@ mod tests {
         let delete_item = entries
             .iter()
             .find_map(|e| match e {
-                ContextMenuEntry::Item(item) if item.id.as_ref() == "delete-deployment" => Some(item),
+                ContextMenuEntry::Item(item) if item.id.as_ref() == "delete-deployment" => {
+                    Some(item)
+                }
                 _ => None,
             })
             .expect("delete-deployment item");
@@ -1247,13 +1257,49 @@ mod tests {
     #[test]
     fn test_filter_and_sort_deployments_applies_search_query_and_status_extra_filter() {
         let cols = deployment_columns();
-        let name_col = cols.iter().find(|c| c.id.as_ref() == "name").expect("name col");
+        let name_col = cols
+            .iter()
+            .find(|c| c.id.as_ref() == "name")
+            .expect("name col");
         assert!(name_col.locked);
 
         let deps = vec![
-            make_deployment("web", "default", "Available", 2, 2, 2, 2, None, vec![], "1m"),
-            make_deployment("api", "default", "Progressing", 1, 2, 1, 1, None, vec![], "2m"),
-            make_deployment("web-canary", "default", "Degraded", 0, 1, 0, 0, None, vec![], "3m"),
+            make_deployment(
+                "web",
+                "default",
+                "Available",
+                2,
+                2,
+                2,
+                2,
+                None,
+                vec![],
+                "1m",
+            ),
+            make_deployment(
+                "api",
+                "default",
+                "Progressing",
+                1,
+                2,
+                1,
+                1,
+                None,
+                vec![],
+                "2m",
+            ),
+            make_deployment(
+                "web-canary",
+                "default",
+                "Degraded",
+                0,
+                1,
+                0,
+                0,
+                None,
+                vec![],
+                "3m",
+            ),
         ];
         let ns = NamespaceFilterState::default();
         let mut filters = crate::components::TableFilterState {
@@ -1287,11 +1333,33 @@ mod tests {
             WatchUpdate::Reset(vec![
                 (
                     "default/api".to_string(),
-                    make_deployment("api", "default", "Available", 2, 2, 2, 2, None, vec![], "1m"),
+                    make_deployment(
+                        "api",
+                        "default",
+                        "Available",
+                        2,
+                        2,
+                        2,
+                        2,
+                        None,
+                        vec![],
+                        "1m"
+                    ),
                 ),
                 (
                     "default/web".to_string(),
-                    make_deployment("web", "default", "Available", 4, 4, 4, 4, None, vec![], "1m"),
+                    make_deployment(
+                        "web",
+                        "default",
+                        "Available",
+                        4,
+                        4,
+                        4,
+                        4,
+                        None,
+                        vec![],
+                        "1m"
+                    ),
                 ),
             ]),
         ));
@@ -1307,7 +1375,18 @@ mod tests {
             WatchUpdate::Delta(vec![WatchItem {
                 key: "default/api".to_string(),
                 action: WatchAction::Applied,
-                item: make_deployment("api", "default", "Available", 8, 8, 8, 8, None, vec![], "1m"),
+                item: make_deployment(
+                    "api",
+                    "default",
+                    "Available",
+                    8,
+                    8,
+                    8,
+                    8,
+                    None,
+                    vec![],
+                    "1m"
+                ),
             }]),
         ));
 

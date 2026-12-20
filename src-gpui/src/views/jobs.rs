@@ -235,7 +235,12 @@ pub fn jobs_presentation_mode(state: &JobsState) -> JobsPresentationMode {
     }
 }
 
-fn render_job_cell(row_idx: usize, job: &JobInfo, col: &TableColumn, theme: &OrbitTheme) -> AnyElement {
+fn render_job_cell(
+    row_idx: usize,
+    job: &JobInfo,
+    col: &TableColumn,
+    theme: &OrbitTheme,
+) -> AnyElement {
     match col.id.as_ref() {
         "name" => render_truncated_cell(
             ElementId::NamedInteger(SharedString::from("job-name"), row_idx as u64),
@@ -427,10 +432,22 @@ pub fn render_jobs_view(
         key: "status",
         default_value: "All",
         options: vec![
-            TableFilterChipOption { value: "All", label: "All" },
-            TableFilterChipOption { value: "Active", label: "Active" },
-            TableFilterChipOption { value: "Succeeded", label: "Succeeded" },
-            TableFilterChipOption { value: "Failed", label: "Failed" },
+            TableFilterChipOption {
+                value: "All",
+                label: "All",
+            },
+            TableFilterChipOption {
+                value: "Active",
+                label: "Active",
+            },
+            TableFilterChipOption {
+                value: "Succeeded",
+                label: "Succeeded",
+            },
+            TableFilterChipOption {
+                value: "Failed",
+                label: "Failed",
+            },
         ],
     }];
 
@@ -579,24 +596,21 @@ pub fn render_job_drawer_overview(job: &JobInfo, theme: &OrbitTheme) -> AnyEleme
 
 pub fn render_job_drawer_events(
     events: &[EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
+    on_refresh: Option<crate::views::DrawerVoidCallback>,
     job: &JobInfo,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let matched = filter_events_for_job(events, job);
-    div()
-        .id("job-drawer-events")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_4()
-        .child(crate::views::render_drawer_events_list(
-            &matched,
-            loading,
-            "No events found for this job.",
-            theme,
-        ))
-        .into_any_element()
+    crate::views::render_drawer_events_list(
+        &matched,
+        status,
+        error,
+        "No events found for this job.",
+        on_refresh,
+        theme,
+    )
 }
 
 #[cfg(test)]

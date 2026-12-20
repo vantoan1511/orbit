@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use orbit_core::kubernetes::configmaps::fetch_configmaps;
-use orbit_core::kubernetes::events::fetch_events;
+use orbit_core::kubernetes::events::{fetch_events, fetch_resource_events};
 use orbit_core::kubernetes::hpa::fetch_hpas;
 use orbit_core::kubernetes::ingresses::fetch_ingresses;
 use orbit_core::kubernetes::manager::KubeManager;
@@ -602,6 +602,51 @@ pub(super) async fn handle(
                 });
             } else {
                 let _ = event_tx.send(ClusterBridgeEvent::EventsLoadFailed {
+                    cluster_id: cluster_id.clone(),
+                    generation,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                });
+            }
+        }
+        ClusterBridgeCommand::LoadResourceEvents {
+            cluster_id,
+            generation,
+            namespace,
+            object_name,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    match fetch_resource_events(
+                        &client,
+                        namespace.as_deref(),
+                        object_name.as_deref(),
+                    )
+                    .await
+                    {
+                        Ok(events) => {
+                            let _ = tx.send(ClusterBridgeEvent::ResourceEventsLoaded {
+                                cluster_id,
+                                generation,
+                                events,
+                            });
+                        }
+                        Err(message) => {
+                            let _ = tx.send(ClusterBridgeEvent::ResourceEventsLoadFailed {
+                                cluster_id,
+                                generation,
+                                message,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::ResourceEventsLoadFailed {
                     cluster_id: cluster_id.clone(),
                     generation,
                     message: format!("No active Kubernetes client for cluster '{cluster_id}'"),

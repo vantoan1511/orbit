@@ -399,9 +399,18 @@ pub fn render_statefulsets_view(
         key: "status",
         default_value: "All",
         options: vec![
-            TableFilterChipOption { value: "All", label: "All" },
-            TableFilterChipOption { value: "Running", label: "Running" },
-            TableFilterChipOption { value: "Progressing", label: "Progressing" },
+            TableFilterChipOption {
+                value: "All",
+                label: "All",
+            },
+            TableFilterChipOption {
+                value: "Running",
+                label: "Running",
+            },
+            TableFilterChipOption {
+                value: "Progressing",
+                label: "Progressing",
+            },
         ],
     }];
 
@@ -447,7 +456,9 @@ pub fn render_statefulsets_view(
                 move |idx, col, col_theme| {
                     cell_rows
                         .get(idx)
-                        .map(|ss| render_statefulset_cell(idx, ss, col, inline_edit.as_ref(), col_theme))
+                        .map(|ss| {
+                            render_statefulset_cell(idx, ss, col, inline_edit.as_ref(), col_theme)
+                        })
                         .unwrap_or_else(|| div().into_any_element())
                 },
             )
@@ -475,11 +486,12 @@ pub fn render_statefulsets_view(
         }
     };
 
-    let visible_error_banner = if statefulsets_presentation_mode(state) == StatefulSetsPresentationMode::Table {
-        error_banner
-    } else {
-        None
-    };
+    let visible_error_banner =
+        if statefulsets_presentation_mode(state) == StatefulSetsPresentationMode::Table {
+            error_banner
+        } else {
+            None
+        };
 
     render_resource_table_layout(header, None, visible_error_banner, body)
 }
@@ -558,24 +570,21 @@ pub fn render_statefulset_drawer_overview(
 
 pub fn render_statefulset_drawer_events(
     events: &[EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
+    on_refresh: Option<crate::views::DrawerVoidCallback>,
     statefulset: &StatefulSetInfo,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let matched = filter_events_for_statefulset(events, statefulset);
-    div()
-        .id("statefulset-drawer-events")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_4()
-        .child(crate::views::render_drawer_events_list(
-            &matched,
-            loading,
-            "No events found for this statefulset.",
-            theme,
-        ))
-        .into_any_element()
+    crate::views::render_drawer_events_list(
+        &matched,
+        status,
+        error,
+        "No events found for this statefulset.",
+        on_refresh,
+        theme,
+    )
 }
 
 #[cfg(test)]
@@ -882,7 +891,9 @@ mod tests {
         let delete_item = entries
             .iter()
             .find_map(|e| match e {
-                ContextMenuEntry::Item(item) if item.id.as_ref() == "delete-statefulset" => Some(item),
+                ContextMenuEntry::Item(item) if item.id.as_ref() == "delete-statefulset" => {
+                    Some(item)
+                }
                 _ => None,
             })
             .expect("delete-statefulset item");

@@ -11,6 +11,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px,
 };
 use orbit_core::kubernetes::crds::DynamicResourceSpec;
+use orbit_core::kubernetes::models::EventInfo;
 use orbit_core::kubernetes::rollouts::RolloutHistorySnapshot;
 
 use crate::components::resource_kind::render_resource_kind_badge;
@@ -35,6 +36,15 @@ pub enum ResourceDrawerTabId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RolloutHistoryLoadStatus {
+    #[default]
+    Idle,
+    Loading,
+    Loaded,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DrawerEventsLoadStatus {
     #[default]
     Idle,
     Loading,
@@ -349,6 +359,51 @@ impl ResourceDrawerTarget {
             Self::Deployment { .. } | Self::StatefulSet { .. } | Self::DaemonSet { .. }
         )
     }
+
+    pub fn events_query_scope(&self) -> Option<(Option<String>, Option<String>)> {
+        match self {
+            Self::Deployment { namespace, .. }
+            | Self::StatefulSet { namespace, .. }
+            | Self::DaemonSet { namespace, .. }
+            | Self::ReplicaSet { namespace, .. }
+            | Self::Job { namespace, .. }
+            | Self::CronJob { namespace, .. }
+            | Self::Pod { namespace, .. }
+            | Self::Service { namespace, .. }
+            | Self::Ingress { namespace, .. }
+            | Self::ConfigMap { namespace, .. }
+            | Self::Secret { namespace, .. }
+            | Self::PersistentVolumeClaim { namespace, .. }
+            | Self::NetworkPolicy { namespace, .. }
+            | Self::PodSecurity { namespace, .. }
+            | Self::ResourceQuota { namespace, .. }
+            | Self::LimitRange { namespace, .. }
+            | Self::Hpa { namespace, .. } => {
+                (!namespace.is_empty()).then(|| (Some(namespace.clone()), None))
+            }
+            Self::SecurityPolicy {
+                name, namespace, ..
+            } => {
+                if !namespace.is_empty() && namespace != "-" {
+                    Some((Some(namespace.clone()), None))
+                } else {
+                    Some((None, Some(name.clone())))
+                }
+            }
+            Self::Node { name }
+            | Self::PersistentVolume { name }
+            | Self::StorageClass { name }
+            | Self::AdmissionWebhook { name, .. } => Some((None, Some(name.clone()))),
+            Self::Event { .. }
+            | Self::Namespace { .. }
+            | Self::CustomResourceDefinition { .. }
+            | Self::CustomResource { .. } => None,
+        }
+    }
+
+    pub fn supports_events(&self) -> bool {
+        self.events_query_scope().is_some()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -369,6 +424,11 @@ pub struct ResourceDrawerState {
     pub rollout_status: RolloutHistoryLoadStatus,
     pub rollout_snapshot: Option<RolloutHistorySnapshot>,
     pub rollout_error: Option<String>,
+    pub events_cluster_id: Option<String>,
+    pub events_generation: u64,
+    pub events_status: DrawerEventsLoadStatus,
+    pub events: Vec<EventInfo>,
+    pub events_error: Option<String>,
     pub revealed_secret_keys: BTreeSet<String>,
 }
 
@@ -391,6 +451,11 @@ impl Default for ResourceDrawerState {
             rollout_status: RolloutHistoryLoadStatus::Idle,
             rollout_snapshot: None,
             rollout_error: None,
+            events_cluster_id: None,
+            events_generation: 0,
+            events_status: DrawerEventsLoadStatus::Idle,
+            events: Vec::new(),
+            events_error: None,
             revealed_secret_keys: BTreeSet::new(),
         }
     }
@@ -427,6 +492,11 @@ impl ResourceDrawerState {
             self.rollout_status = RolloutHistoryLoadStatus::Idle;
             self.rollout_snapshot = None;
             self.rollout_error = None;
+            self.events_cluster_id = cluster_id.map(str::to_string);
+            self.events_generation = self.events_generation.saturating_add(1);
+            self.events_status = DrawerEventsLoadStatus::Idle;
+            self.events.clear();
+            self.events_error = None;
             self.revealed_secret_keys.clear();
         }
 
@@ -434,6 +504,8 @@ impl ResourceDrawerState {
             self.ensure_yaml_loaded(cluster_id)
         } else if initial_tab == ResourceDrawerTabId::RolloutHistory {
             self.ensure_rollout_history_loaded(cluster_id)
+        } else if initial_tab == ResourceDrawerTabId::Events {
+            self.ensure_events_loaded(cluster_id)
         } else {
             None
         }
@@ -449,6 +521,8 @@ impl ResourceDrawerState {
             self.ensure_yaml_loaded(cluster_id)
         } else if tab == ResourceDrawerTabId::RolloutHistory {
             self.ensure_rollout_history_loaded(cluster_id)
+        } else if tab == ResourceDrawerTabId::Events {
+            self.ensure_events_loaded(cluster_id)
         } else {
             None
         }
@@ -674,6 +748,82 @@ impl ResourceDrawerState {
         true
     }
 
+    pub fn ensure_events_loaded(
+        &mut self,
+        cluster_id: Option<&str>,
+    ) -> Option<ClusterBridgeCommand> {
+        let target = self.target.as_ref()?;
+        if !target.supports_events() {
+            return None;
+        }
+        let same_cluster = self.events_cluster_id.as_deref() == cluster_id;
+        if same_cluster
+            && matches!(
+                self.events_status,
+                DrawerEventsLoadStatus::Loading | DrawerEventsLoadStatus::Loaded
+            )
+        {
+            return None;
+        }
+        self.retry_events(cluster_id)
+    }
+
+    pub fn retry_events(&mut self, cluster_id: Option<&str>) -> Option<ClusterBridgeCommand> {
+        let (namespace, object_name) = self.target.as_ref()?.events_query_scope()?;
+        let Some(cid) = cluster_id.filter(|s| !s.trim().is_empty()) else {
+            self.events_status = DrawerEventsLoadStatus::Error;
+            self.events_error = Some("No active cluster connected.".to_string());
+            return None;
+        };
+
+        self.events_cluster_id = Some(cid.to_string());
+        self.events_generation = self.events_generation.saturating_add(1);
+        self.events_status = DrawerEventsLoadStatus::Loading;
+        self.events_error = None;
+
+        Some(ClusterBridgeCommand::LoadResourceEvents {
+            cluster_id: cid.to_string(),
+            generation: self.events_generation,
+            namespace,
+            object_name,
+        })
+    }
+
+    fn matches_events_response(&self, cluster_id: &str, generation: u64) -> bool {
+        self.is_open
+            && self.events_generation == generation
+            && self.events_cluster_id.as_deref() == Some(cluster_id)
+    }
+
+    pub fn apply_events_loaded(
+        &mut self,
+        cluster_id: &str,
+        generation: u64,
+        events: Vec<EventInfo>,
+    ) -> bool {
+        if !self.matches_events_response(cluster_id, generation) {
+            return false;
+        }
+        self.events_status = DrawerEventsLoadStatus::Loaded;
+        self.events = events;
+        self.events_error = None;
+        true
+    }
+
+    pub fn apply_events_failed(
+        &mut self,
+        cluster_id: &str,
+        generation: u64,
+        message: String,
+    ) -> bool {
+        if !self.matches_events_response(cluster_id, generation) {
+            return false;
+        }
+        self.events_status = DrawerEventsLoadStatus::Error;
+        self.events_error = Some(message);
+        true
+    }
+
     pub fn is_secret_key_revealed(&self, key: &str) -> bool {
         self.revealed_secret_keys.contains(key)
     }
@@ -689,6 +839,10 @@ impl ResourceDrawerState {
         self.is_resizing = false;
         self.yaml_generation = self.yaml_generation.saturating_add(1);
         self.rollout_generation = self.rollout_generation.saturating_add(1);
+        self.events_generation = self.events_generation.saturating_add(1);
+        self.events_status = DrawerEventsLoadStatus::Idle;
+        self.events.clear();
+        self.events_error = None;
         self.revealed_secret_keys.clear();
     }
 
@@ -721,6 +875,11 @@ impl ResourceDrawerState {
         self.rollout_status = RolloutHistoryLoadStatus::Idle;
         self.rollout_snapshot = None;
         self.rollout_error = None;
+        self.events_cluster_id = None;
+        self.events_generation = self.events_generation.saturating_add(1);
+        self.events_status = DrawerEventsLoadStatus::Idle;
+        self.events.clear();
+        self.events_error = None;
         self.revealed_secret_keys.clear();
     }
 
@@ -980,7 +1139,9 @@ pub fn resource_drawer_target_for_event(
         "StorageClass" => Some(ResourceDrawerTarget::StorageClass {
             name: name.to_string(),
         }),
-        "Pod" => namespaced().map(|(name, namespace)| ResourceDrawerTarget::Pod { name, namespace }),
+        "Pod" => {
+            namespaced().map(|(name, namespace)| ResourceDrawerTarget::Pod { name, namespace })
+        }
         "Deployment" => namespaced()
             .map(|(name, namespace)| ResourceDrawerTarget::Deployment { name, namespace }),
         "StatefulSet" => namespaced()
@@ -989,20 +1150,28 @@ pub fn resource_drawer_target_for_event(
             .map(|(name, namespace)| ResourceDrawerTarget::DaemonSet { name, namespace }),
         "ReplicaSet" => namespaced()
             .map(|(name, namespace)| ResourceDrawerTarget::ReplicaSet { name, namespace }),
-        "Job" => namespaced().map(|(name, namespace)| ResourceDrawerTarget::Job { name, namespace }),
-        "CronJob" => namespaced()
-            .map(|(name, namespace)| ResourceDrawerTarget::CronJob { name, namespace }),
-        "Service" => namespaced()
-            .map(|(name, namespace)| ResourceDrawerTarget::Service { name, namespace }),
-        "Ingress" => namespaced()
-            .map(|(name, namespace)| ResourceDrawerTarget::Ingress { name, namespace }),
+        "Job" => {
+            namespaced().map(|(name, namespace)| ResourceDrawerTarget::Job { name, namespace })
+        }
+        "CronJob" => {
+            namespaced().map(|(name, namespace)| ResourceDrawerTarget::CronJob { name, namespace })
+        }
+        "Service" => {
+            namespaced().map(|(name, namespace)| ResourceDrawerTarget::Service { name, namespace })
+        }
+        "Ingress" => {
+            namespaced().map(|(name, namespace)| ResourceDrawerTarget::Ingress { name, namespace })
+        }
         "ConfigMap" => namespaced()
             .map(|(name, namespace)| ResourceDrawerTarget::ConfigMap { name, namespace }),
-        "Secret" => namespaced()
-            .map(|(name, namespace)| ResourceDrawerTarget::Secret { name, namespace }),
-        "PersistentVolumeClaim" => namespaced().map(|(name, namespace)| {
-            ResourceDrawerTarget::PersistentVolumeClaim { name, namespace }
-        }),
+        "Secret" => {
+            namespaced().map(|(name, namespace)| ResourceDrawerTarget::Secret { name, namespace })
+        }
+        "PersistentVolumeClaim" => {
+            namespaced().map(
+                |(name, namespace)| ResourceDrawerTarget::PersistentVolumeClaim { name, namespace },
+            )
+        }
         "NetworkPolicy" => namespaced()
             .map(|(name, namespace)| ResourceDrawerTarget::NetworkPolicy { name, namespace }),
         _ => None,
@@ -2003,5 +2172,183 @@ mod tests {
         assert_eq!(state.rollout_status, RolloutHistoryLoadStatus::Idle);
         assert!(state.rollout_snapshot.is_none());
         assert!(state.rollout_error.is_none());
+    }
+
+    #[test]
+    fn test_drawer_target_events_query_scope_namespaced_vs_cluster_scoped() {
+        let pod = ResourceDrawerTarget::Pod {
+            name: "api-0".to_string(),
+            namespace: "prod".to_string(),
+        };
+        let dep = ResourceDrawerTarget::Deployment {
+            name: "api".to_string(),
+            namespace: "default".to_string(),
+        };
+        let psp = ResourceDrawerTarget::PodSecurity {
+            name: "restricted".to_string(),
+            namespace: "team-a".to_string(),
+        };
+        let node = ResourceDrawerTarget::Node {
+            name: "worker-1".to_string(),
+        };
+        let pv = ResourceDrawerTarget::PersistentVolume {
+            name: "pv-data".to_string(),
+        };
+        let sc = ResourceDrawerTarget::StorageClass {
+            name: "gp3".to_string(),
+        };
+        let ev = ResourceDrawerTarget::Event {
+            uid: "u1".to_string(),
+            name: "ev-1".to_string(),
+            reason: "Pulled".to_string(),
+            namespace: "default".to_string(),
+        };
+        let ns = ResourceDrawerTarget::Namespace {
+            name: "default".to_string(),
+        };
+        let cr = ResourceDrawerTarget::CustomResource {
+            spec: DynamicResourceSpec {
+                crd_name: "widgets.example.io".to_string(),
+                group: "example.io".to_string(),
+                version: "v1".to_string(),
+                plural: "widgets".to_string(),
+                kind: "Widget".to_string(),
+                scope: orbit_core::kubernetes::crds::CrdScope::Namespaced,
+            },
+            name: "w1".to_string(),
+            namespace: Some("default".to_string()),
+        };
+
+        assert_eq!(
+            pod.events_query_scope(),
+            Some((Some("prod".to_string()), None))
+        );
+        assert_eq!(
+            dep.events_query_scope(),
+            Some((Some("default".to_string()), None))
+        );
+        assert_eq!(
+            psp.events_query_scope(),
+            Some((Some("team-a".to_string()), None))
+        );
+        assert_eq!(
+            node.events_query_scope(),
+            Some((None, Some("worker-1".to_string())))
+        );
+        assert_eq!(
+            pv.events_query_scope(),
+            Some((None, Some("pv-data".to_string())))
+        );
+        assert_eq!(
+            sc.events_query_scope(),
+            Some((None, Some("gp3".to_string())))
+        );
+        assert_eq!(ev.events_query_scope(), None);
+        assert_eq!(ns.events_query_scope(), None);
+        assert_eq!(cr.events_query_scope(), None);
+
+        let sec_psa = ResourceDrawerTarget::SecurityPolicy {
+            kind: "Namespace".to_string(),
+            name: "restricted".to_string(),
+            namespace: "team-b".to_string(),
+        };
+        let sec_cluster = ResourceDrawerTarget::SecurityPolicy {
+            kind: "ValidatingWebhookConfiguration".to_string(),
+            name: "policy-hook".to_string(),
+            namespace: "-".to_string(),
+        };
+        assert_eq!(
+            sec_psa.events_query_scope(),
+            Some((Some("team-b".to_string()), None))
+        );
+        assert_eq!(
+            sec_cluster.events_query_scope(),
+            Some((None, Some("policy-hook".to_string())))
+        );
+    }
+
+    #[test]
+    fn test_drawer_events_lifecycle_and_generation_guard() {
+        let mut state = ResourceDrawerState::default();
+        let pod_a = ResourceDrawerTarget::Pod {
+            name: "api-a".to_string(),
+            namespace: "default".to_string(),
+        };
+        let pod_b = ResourceDrawerTarget::Pod {
+            name: "api-b".to_string(),
+            namespace: "prod".to_string(),
+        };
+
+        assert!(
+            state
+                .open_or_switch(Some("c1"), pod_a, ResourceDrawerTabId::Overview)
+                .is_none()
+        );
+        let cmd_a = state.ensure_events_loaded(Some("c1"));
+        assert!(matches!(
+            cmd_a,
+            Some(ClusterBridgeCommand::LoadResourceEvents {
+                ref cluster_id,
+                generation: 2,
+                namespace: Some(ref ns),
+                object_name: None,
+            }) if cluster_id == "c1" && ns == "default"
+        ));
+        let gen_a = state.events_generation;
+        assert_eq!(state.events_status, DrawerEventsLoadStatus::Loading);
+
+        // Switching target bumps generation and clears prior state.
+        assert!(
+            state
+                .open_or_switch(Some("c1"), pod_b, ResourceDrawerTabId::Overview)
+                .is_none()
+        );
+        let gen_switch = state.events_generation;
+        assert!(gen_switch > gen_a);
+        assert_eq!(state.events_status, DrawerEventsLoadStatus::Idle);
+        assert!(state.events.is_empty());
+
+        let cmd_b = state.ensure_events_loaded(Some("c1"));
+        assert!(cmd_b.is_some());
+        let gen_b = state.events_generation;
+
+        // Stale response from pod_a is rejected.
+        assert!(!state.apply_events_loaded("c1", gen_a, Vec::new()));
+        assert_eq!(state.events_status, DrawerEventsLoadStatus::Loading);
+
+        // Matching response transitions to Loaded.
+        let sample = EventInfo {
+            uid: "ev-1".to_string(),
+            name: "ev-1".to_string(),
+            time: "1m".to_string(),
+            r#type: "Normal".to_string(),
+            reason: "Started".to_string(),
+            object_name: "api-b".to_string(),
+            object_kind: "Pod".to_string(),
+            message: "Started container".to_string(),
+            namespace: "prod".to_string(),
+            source: "kubelet".to_string(),
+            first_seen: String::new(),
+            last_seen: String::new(),
+            count: 1,
+            labels: Default::default(),
+            annotations: Default::default(),
+        };
+        assert!(state.apply_events_loaded("c1", gen_b, vec![sample]));
+        assert_eq!(state.events_status, DrawerEventsLoadStatus::Loaded);
+        assert_eq!(state.events.len(), 1);
+
+        // Retry bumps generation and keeps existing events visible while loading.
+        let retry_cmd = state.retry_events(Some("c1"));
+        assert!(retry_cmd.is_some());
+        let gen_retry = state.events_generation;
+        assert!(gen_retry > gen_b);
+        assert_eq!(state.events_status, DrawerEventsLoadStatus::Loading);
+        assert_eq!(state.events.len(), 1);
+
+        // Failure transitions to Error with message.
+        assert!(state.apply_events_failed("c1", gen_retry, "Forbidden".to_string()));
+        assert_eq!(state.events_status, DrawerEventsLoadStatus::Error);
+        assert_eq!(state.events_error.as_deref(), Some("Forbidden"));
     }
 }

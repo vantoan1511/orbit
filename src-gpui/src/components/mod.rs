@@ -37,14 +37,14 @@ pub use confirm_dialog::{
     ConfirmDialogCallback, ConfirmDialogCallbacks, ConfirmDialogKeyResult, ConfirmDialogSpec,
     ConfirmDialogState, format_dialog_target, render_confirm_dialog,
 };
-pub use dry_run_diff_modal::{
-    DryRunDiffModalCallbacks, DryRunDiffModalState, DryRunDiffStatus, DryRunDiffViewMode,
-    render_dry_run_diff_modal,
-};
 pub use context_menu::{
     CONTEXT_MENU_OVERLAY_PRIORITY, CONTEXT_MENU_VIEWPORT_MARGIN, CONTEXT_MENU_WIDTH,
     ContextMenuCallback, ContextMenuEntry, ContextMenuItem, ContextMenuState, build_popup_menu,
     render_context_menu_overlay,
+};
+pub use dry_run_diff_modal::{
+    DryRunDiffModalCallbacks, DryRunDiffModalState, DryRunDiffStatus, DryRunDiffViewMode,
+    render_dry_run_diff_modal,
 };
 
 pub use data_table::{
@@ -84,10 +84,15 @@ pub use port_forward_modal::{
     extract_ports_from_statefulset, render_port_forward_modal,
 };
 pub use resource_drawer::{
-    CopiedCallback, DEFAULT_DRAWER_WIDTH, DRAWER_MIN_WORKSPACE_MARGIN, MAX_DRAWER_WIDTH,
-    MIN_DRAWER_WIDTH, ResourceDrawerProps, ResourceDrawerState, ResourceDrawerTabDef,
-    ResourceDrawerTabId, ResourceDrawerTarget, RolloutHistoryLoadStatus, clamp_drawer_width,
-    effective_drawer_width, render_resource_drawer, resource_drawer_target_for_event,
+    CopiedCallback, DEFAULT_DRAWER_WIDTH, DRAWER_MIN_WORKSPACE_MARGIN, DrawerEventsLoadStatus,
+    MAX_DRAWER_WIDTH, MIN_DRAWER_WIDTH, ResourceDrawerProps, ResourceDrawerState,
+    ResourceDrawerTabDef, ResourceDrawerTabId, ResourceDrawerTarget, RolloutHistoryLoadStatus,
+    clamp_drawer_width, effective_drawer_width, render_resource_drawer,
+    resource_drawer_target_for_event,
+};
+pub use resource_kind::{
+    ResourceKindMeta, parse_k8s_resource_kind, render_resource_kind_badge,
+    render_resource_kind_icon, resource_kind_meta, resource_kind_meta_from_str,
 };
 pub use rollback_diff_modal::{
     RollbackDiffModalCallbacks, RollbackDiffModalState, render_rollback_diff_modal,
@@ -95,10 +100,6 @@ pub use rollback_diff_modal::{
 pub use rollout_history::{
     RolloutHistoryCallbacks, RolloutRevisionCallback, RolloutVoidCallback,
     render_rollout_history_tab,
-};
-pub use resource_kind::{
-    ResourceKindMeta, parse_k8s_resource_kind, render_resource_kind_badge,
-    render_resource_kind_icon, resource_kind_meta, resource_kind_meta_from_str,
 };
 pub use shell_drawers::{
     ActiveShellDrawer, MAX_NOTIFICATIONS, NotificationCenterState, NotificationDrawerCallbacks,

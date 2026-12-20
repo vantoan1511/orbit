@@ -629,24 +629,21 @@ pub fn render_configmap_drawer_data(
 
 pub fn render_configmap_drawer_events(
     events: &[EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
+    on_refresh: Option<crate::views::DrawerVoidCallback>,
     cm: &ConfigMapInfo,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let matched = filter_events_for_configmap(events, cm);
-    div()
-        .id("configmap-drawer-events")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_4()
-        .child(crate::views::render_drawer_events_list(
-            &matched,
-            loading,
-            "No events found for this configmap.",
-            theme,
-        ))
-        .into_any_element()
+    crate::views::render_drawer_events_list(
+        &matched,
+        status,
+        error,
+        "No events found for this configmap.",
+        on_refresh,
+        theme,
+    )
 }
 
 #[cfg(test)]

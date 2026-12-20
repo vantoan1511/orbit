@@ -481,13 +481,17 @@ pub fn render_pod_security_drawer_overview(policy: &PolicyInfo, theme: &OrbitThe
 
 pub fn render_pod_security_drawer_events(
     events: &[&EventInfo],
-    loading: bool,
+    status: crate::components::DrawerEventsLoadStatus,
+    error: Option<&str>,
+    on_refresh: Option<crate::views::DrawerVoidCallback>,
     theme: &OrbitTheme,
 ) -> AnyElement {
     render_drawer_events_list(
         events,
-        loading,
+        status,
+        error,
         "No recent Pod Security events for this namespace.",
+        on_refresh,
         theme,
     )
 }
