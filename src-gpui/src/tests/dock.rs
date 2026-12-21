@@ -130,6 +130,55 @@ fn test_reorder_tab_in_pane_updates_pane_order_and_active_index() {
 }
 
 #[test]
+fn test_resolve_pane_drop_zone_maps_edges_and_center() {
+    use crate::shell::dock::{PaneDropZone, resolve_pane_drop_zone};
+
+    assert_eq!(resolve_pane_drop_zone(10.0, 50.0, 0.0, 0.0, 100.0, 100.0), PaneDropZone::Left);
+    assert_eq!(resolve_pane_drop_zone(90.0, 50.0, 0.0, 0.0, 100.0, 100.0), PaneDropZone::Right);
+    assert_eq!(resolve_pane_drop_zone(50.0, 10.0, 0.0, 0.0, 100.0, 100.0), PaneDropZone::Top);
+    assert_eq!(resolve_pane_drop_zone(50.0, 90.0, 0.0, 0.0, 100.0, 100.0), PaneDropZone::Bottom);
+    assert_eq!(resolve_pane_drop_zone(50.0, 50.0, 0.0, 0.0, 100.0, 100.0), PaneDropZone::Center);
+}
+
+#[test]
+fn test_move_tab_to_pane_zone_splits_all_sides_and_moves_to_center() {
+    use crate::shell::dock::{PaneDropZone, SplitNode};
+
+    let t_a = WorkspaceTab::View(WorkspaceView::Pods);
+    let t_b = WorkspaceTab::View(WorkspaceView::Deployments);
+    let t_c = WorkspaceTab::View(WorkspaceView::Services);
+    let mut tree = SplitTree::from_tabs(&[t_a.clone(), t_b.clone(), t_c.clone()], Some(&t_a));
+    let pane_a = tree.first_pane_id().expect("pane a");
+
+    // Drag B to Left edge of pane A -> creates pane B to the left of pane A.
+    let pane_b = tree
+        .move_tab_to_pane_zone(&t_b, pane_a, PaneDropZone::Left)
+        .expect("left split");
+    assert_eq!(tree.pane_count(), 2);
+    assert_eq!(tree.visible_tabs(), vec![t_b.clone(), t_a.clone()]);
+
+    // Drag C to Bottom edge of pane B -> vertical split under B.
+    let pane_c = tree
+        .move_tab_to_pane_zone(&t_c, pane_b, PaneDropZone::Bottom)
+        .expect("bottom split");
+    assert_eq!(tree.pane_count(), 3);
+    assert!(matches!(tree.root(), Some(SplitNode::Split { .. })));
+
+    // Sole tab cannot be dragged onto its own pane.
+    assert!(!tree.can_drop_tab_on_pane(&t_b, pane_b, PaneDropZone::Right));
+    assert!(!tree.can_drop_tab_on_pane(&t_b, pane_b, PaneDropZone::Center));
+
+    // Drag C to Center of pane A -> removes pane C (auto-collapse) and appends C to A.
+    let dest = tree
+        .move_tab_to_pane_zone(&t_c, pane_a, PaneDropZone::Center)
+        .expect("center move");
+    assert_eq!(dest, pane_a);
+    assert!(tree.find_pane(pane_c).is_none());
+    assert_eq!(tree.pane_count(), 2);
+    assert_eq!(tree.find_pane(pane_a).expect("pane a").tabs, vec![t_a, t_c]);
+}
+
+#[test]
 fn test_can_split_pane_requires_at_least_two_tabs() {
     let t_pods = WorkspaceTab::View(WorkspaceView::Pods);
     let t_deploys = WorkspaceTab::View(WorkspaceView::Deployments);

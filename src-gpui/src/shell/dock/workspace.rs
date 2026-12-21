@@ -11,12 +11,13 @@ use gpui::{
 
 use crate::OrbitShell;
 use crate::components::{
-    PaneTabBarOptions, TabBarCallbacks, TabPickerPopoverProps, render_pane_tab_bar,
+    DraggedWorkspaceTab, PaneTabBarOptions, TabBarCallbacks, TabPickerPopoverProps,
+    render_pane_tab_bar,
 };
 use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::shell::dock::{
-    PaneCloseScope, PaneId, PendingSplitTarget, SplitAxis, SplitDirection, SplitNode, SplitTree,
-    WorkspaceDockPanel,
+    PaneCloseScope, PaneDropZone, PaneId, PendingSplitTarget, SplitAxis, SplitDirection, SplitNode,
+    SplitTree, WorkspaceDockPanel, resolve_pane_drop_zone,
 };
 use crate::state::{ResourcesStore, SearchFilterStore, TabDropPosition, resolve_tab_drop_target};
 use crate::theme::OrbitTheme;
@@ -50,6 +51,7 @@ pub struct ClusterDockWorkspace {
     pub focused_pane: Option<PaneId>,
     pub pending_split: Option<PendingSplitTarget>,
     pub picker_pane: Option<PaneId>,
+    pub pane_drop_preview: Option<(PaneId, PaneDropZone)>,
     resources_store: Entity<ResourcesStore>,
     search_filter_store: Entity<SearchFilterStore>,
 }
@@ -99,6 +101,7 @@ impl ClusterDockWorkspace {
             focused_pane,
             pending_split: None,
             picker_pane: None,
+            pane_drop_preview: None,
             resources_store,
             search_filter_store,
         }
@@ -145,6 +148,11 @@ impl ClusterDockWorkspace {
             && !live_panes.contains(&split.anchor_pane)
         {
             self.pending_split = None;
+        }
+        if let Some((preview_pane, _)) = self.pane_drop_preview
+            && !live_panes.contains(&preview_pane)
+        {
+            self.pane_drop_preview = None;
         }
     }
 
@@ -268,6 +276,48 @@ impl ClusterDockWorkspace {
             return false;
         };
         ui.drop_target.take().is_some()
+    }
+
+    pub fn update_pane_drop_preview(&mut self, pane_id: PaneId, zone: Option<PaneDropZone>) -> bool {
+        let next = zone.map(|z| (pane_id, z));
+        if self.pane_drop_preview == next {
+            return false;
+        }
+        // Only clear when clearing the pane that owns the current preview.
+        if next.is_none()
+            && self
+                .pane_drop_preview
+                .is_some_and(|(current_pane, _)| current_pane != pane_id)
+        {
+            return false;
+        }
+        self.pane_drop_preview = next;
+        true
+    }
+
+    pub fn clear_all_drag_state(&mut self) {
+        self.pane_drop_preview = None;
+        for ui in self.pane_ui.values_mut() {
+            ui.dragging_index = None;
+            ui.drop_target = None;
+        }
+    }
+
+    pub fn move_tab_to_pane_zone(
+        &mut self,
+        tab: &WorkspaceTab,
+        target_pane: PaneId,
+        zone: PaneDropZone,
+    ) -> Option<(Vec<WorkspaceTab>, PaneId)> {
+        self.clear_all_drag_state();
+        let dest_pane = self.tree.move_tab_to_pane_zone(tab, target_pane, zone)?;
+        self.focused_pane = Some(dest_pane);
+        self.pending_split = None;
+        self.prune_stale_state();
+        if let Some(ui) = self.pane_ui.get_mut(&dest_pane) {
+            ui.pending_scroll_to_active = true;
+        }
+        Some((self.tree.all_tabs_in_tree_order(), dest_pane))
     }
 
     pub fn reorder_pane_tab(
@@ -539,7 +589,30 @@ impl ClusterDockWorkspace {
             .map(|panel| panel.into_any_element())
             .unwrap_or_else(|| div().flex_1().size_full().into_any_element());
 
+        let preview_zone = self
+            .pane_drop_preview
+            .and_then(|(id, zone)| (id == pane_id).then_some(zone));
+
         let focus_e = shell.clone();
+        let drag_move_body_e = shell.clone();
+        let drop_body_e = shell.clone();
+        let drop_overlay = preview_zone.map(|zone| {
+            let mut overlay = div()
+                .absolute()
+                .bg(theme.accent.accent.opacity(0.14))
+                .border_2()
+                .border_color(theme.accent.accent.opacity(0.75))
+                .rounded(theme.style.radius_control);
+            overlay = match zone {
+                PaneDropZone::Left => overlay.top_0().bottom_0().left_0().w(gpui::relative(0.5)),
+                PaneDropZone::Right => overlay.top_0().bottom_0().right_0().w(gpui::relative(0.5)),
+                PaneDropZone::Top => overlay.top_0().left_0().right_0().h(gpui::relative(0.5)),
+                PaneDropZone::Bottom => overlay.bottom_0().left_0().right_0().h(gpui::relative(0.5)),
+                PaneDropZone::Center => overlay.inset_0(),
+            };
+            overlay
+        });
+
         div()
             .id(SharedString::from(format!("orbit-pane-shell-{}", pane_id.0)))
             .size_full()
@@ -556,13 +629,40 @@ impl ClusterDockWorkspace {
             .child(tab_bar)
             .child(
                 div()
+                    .id(SharedString::from(format!("orbit-pane-body-{}", pane_id.0)))
+                    .relative()
                     .flex_1()
                     .min_h(px(0.0))
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .child(body),
+                    .on_drag_move::<DraggedWorkspaceTab>(move |event, _window, cx| {
+                        let tab = event.drag(cx).tab.clone();
+                        let next_zone = if event.bounds.contains(&event.event.position) {
+                            Some(resolve_pane_drop_zone(
+                                f32::from(event.event.position.x),
+                                f32::from(event.event.position.y),
+                                f32::from(event.bounds.left()),
+                                f32::from(event.bounds.top()),
+                                f32::from(event.bounds.size.width),
+                                f32::from(event.bounds.size.height),
+                            ))
+                        } else {
+                            None
+                        };
+                        drag_move_body_e.update(cx, |s, cx| {
+                            s.update_pane_drop_preview(pane_id, &tab, next_zone, cx);
+                        });
+                    })
+                    .on_drop::<DraggedWorkspaceTab>(move |dragged, _window, cx| {
+                        let tab = dragged.tab.clone();
+                        drop_body_e.update(cx, |s, cx| {
+                            s.drop_tab_on_pane_zone(pane_id, tab, cx);
+                        });
+                    })
+                    .child(body)
+                    .when_some(drop_overlay, |el, overlay| el.child(overlay)),
             )
             .into_any_element()
     }
