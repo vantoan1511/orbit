@@ -506,8 +506,6 @@ pub fn render_pane_tab_bar(
         .id(SharedString::from(format!("{id_prefix}-tab-bar-container")))
         .w_full()
         .flex_shrink_0()
-        .border_b_1()
-        .border_color(theme.border.default)
         .on_drag_move::<DraggedWorkspaceTab>(move |event, window, cx| {
             if !should_accept_tab_drag(event.drag(cx).pane_id, target_pane_id) {
                 return;
