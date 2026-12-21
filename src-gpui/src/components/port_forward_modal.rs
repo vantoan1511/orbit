@@ -2,15 +2,16 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, IconName, Selectable as _, Sizable as _,
+    Disableable as _, IconName, IndexPath, Selectable as _, Sizable as _,
     alert::Alert,
     button::{Button, ButtonGroup, ButtonVariants as _},
+    description_list::{DescriptionItem, DescriptionList},
     dialog::{DialogFooter, DialogHeader, DialogTitle},
     input::{Input, InputState},
+    select::{SearchableVec, Select, SelectState},
 };
 use gpui::{
-    AnyElement, App, Entity, Focusable as _, FontWeight, MouseButton, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, App, Entity, Focusable as _, FontWeight, SharedString, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{
@@ -279,7 +280,7 @@ impl PortForwardModalState {
     pub fn handle_key_input(
         &mut self,
         key: &str,
-        key_char: Option<&str>,
+        _key_char: Option<&str>,
     ) -> PortForwardModalKeyResult {
         if key == "escape" {
             return if self.submitting {
@@ -301,35 +302,6 @@ impl PortForwardModalState {
         if key == "tab" {
             self.cycle_field(false);
             return PortForwardModalKeyResult::Handled;
-        }
-        if key == "backspace" {
-            return match self.active_field {
-                PortForwardModalField::ResourceName => {
-                    self.name.pop();
-                    self.error = None;
-                    PortForwardModalKeyResult::Handled
-                }
-                PortForwardModalField::LocalPort | PortForwardModalField::RemotePort => {
-                    PortForwardModalKeyResult::Ignored
-                }
-            };
-        }
-        if let Some(ch_str) = key_char {
-            let mut chars = ch_str.chars();
-            if let (Some(ch), None) = (chars.next(), chars.next()) {
-                return match self.active_field {
-                    PortForwardModalField::ResourceName => {
-                        if !ch.is_control() && self.name.len() < 128 {
-                            self.name.push(ch);
-                            self.error = None;
-                        }
-                        PortForwardModalKeyResult::Handled
-                    }
-                    PortForwardModalField::LocalPort | PortForwardModalField::RemotePort => {
-                        PortForwardModalKeyResult::Ignored
-                    }
-                };
-            }
         }
         PortForwardModalKeyResult::Ignored
     }
@@ -407,27 +379,75 @@ pub type PortForwardValueCallback<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 pub struct PortForwardModalCallbacks {
     pub on_close: PortForwardActionCallback,
     pub on_submit: PortForwardActionCallback,
-    pub on_focus_field: PortForwardValueCallback<PortForwardModalField>,
     pub on_select_detected_port: PortForwardValueCallback<u16>,
     pub on_select_kind: PortForwardValueCallback<String>,
-    pub on_select_namespace: PortForwardValueCallback<String>,
-    pub on_select_resource: PortForwardValueCallback<String>,
 }
 
 pub struct PortForwardInputs {
+    pub resource_name: Entity<InputState>,
+    pub namespace_select: Entity<SelectState<SearchableVec<SharedString>>>,
+    pub resource_select: Entity<SelectState<SearchableVec<SharedString>>>,
     pub local: Entity<InputState>,
     pub remote: Entity<InputState>,
+    resource_scope: std::cell::RefCell<(String, String)>,
+}
+
+fn find_item_index(items: &[SharedString], target: &str) -> Option<IndexPath> {
+    items
+        .iter()
+        .position(|item| item.as_ref() == target)
+        .map(IndexPath::new)
 }
 
 impl PortForwardInputs {
-    pub fn new(
-        local_initial: &str,
-        remote_initial: &str,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self {
-        let local_init = local_initial.to_string();
-        let remote_init = remote_initial.to_string();
+    pub fn new(state: &PortForwardModalState, window: &mut Window, cx: &mut App) -> Self {
+        let local_init = state.local_port_input.clone();
+        let remote_init = state.remote_port_input.clone();
+        let name_init = state.name.clone();
+
+        let namespace_items: Vec<SharedString> = match &state.mode {
+            PortForwardModalMode::Create {
+                available_namespaces,
+                ..
+            } => available_namespaces
+                .iter()
+                .cloned()
+                .map(SharedString::from)
+                .collect(),
+            PortForwardModalMode::Targeted { .. } => Vec::new(),
+        };
+        let initial_ns_index = find_item_index(&namespace_items, &state.namespace);
+
+        let resource_items: Vec<SharedString> = state
+            .matching_resources()
+            .into_iter()
+            .map(|r| SharedString::from(r.name))
+            .collect();
+        let initial_res_index = find_item_index(&resource_items, &state.name);
+
+        let resource_name = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Type or select a resource...")
+                .default_value(name_init)
+        });
+        let namespace_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(namespace_items),
+                initial_ns_index,
+                window,
+                cx,
+            )
+            .searchable(true)
+        });
+        let resource_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(resource_items),
+                initial_res_index,
+                window,
+                cx,
+            )
+            .searchable(true)
+        });
         let local = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("e.g. 8080")
@@ -438,7 +458,15 @@ impl PortForwardInputs {
                 .placeholder("e.g. 8080")
                 .default_value(remote_init)
         });
-        Self { local, remote }
+
+        Self {
+            resource_name,
+            namespace_select,
+            resource_select,
+            local,
+            remote,
+            resource_scope: std::cell::RefCell::new((state.namespace.clone(), state.kind.clone())),
+        }
     }
 
     pub fn sync_from_state(
@@ -449,6 +477,7 @@ impl PortForwardInputs {
     ) {
         let local_val = state.local_port_input.clone();
         let remote_val = state.remote_port_input.clone();
+        let name_val = state.name.clone();
         self.local.update(cx, |input, cx| {
             if input.value().as_ref() != local_val.as_str() {
                 input.set_value(local_val, window, cx);
@@ -459,17 +488,68 @@ impl PortForwardInputs {
                 input.set_value(remote_val, window, cx);
             }
         });
+        self.resource_name.update(cx, |input, cx| {
+            if input.value().as_ref() != name_val.as_str() {
+                input.set_value(name_val, window, cx);
+            }
+        });
+
+        if matches!(state.mode, PortForwardModalMode::Create { .. }) {
+            let target_ns = SharedString::from(state.namespace.clone());
+            self.namespace_select.update(cx, |select, cx| {
+                if select.selected_value().map(SharedString::as_ref) != Some(target_ns.as_ref()) {
+                    select.set_selected_value(&target_ns, window, cx);
+                }
+            });
+
+            let scope_changed = {
+                let mut scope = self.resource_scope.borrow_mut();
+                if scope.0 != state.namespace || scope.1 != state.kind {
+                    *scope = (state.namespace.clone(), state.kind.clone());
+                    true
+                } else {
+                    false
+                }
+            };
+            if scope_changed {
+                let names: Vec<SharedString> = state
+                    .matching_resources()
+                    .into_iter()
+                    .map(|r| SharedString::from(r.name))
+                    .collect();
+                let selected_ix = find_item_index(&names, &state.name);
+                self.resource_select.update(cx, |select, cx| {
+                    select.set_items(SearchableVec::new(names), window, cx);
+                    select.set_selected_index(selected_ix, window, cx);
+                });
+            } else {
+                self.resource_select.update(cx, |select, cx| {
+                    if state.name.is_empty() {
+                        if select.selected_value().is_some() {
+                            select.set_selected_index(None, window, cx);
+                        }
+                    } else if select.selected_value().map(SharedString::as_ref)
+                        != Some(state.name.as_str())
+                    {
+                        let target_name = SharedString::from(state.name.clone());
+                        select.set_selected_value(&target_name, window, cx);
+                    }
+                });
+            }
+        }
     }
 
     pub fn focus_field(&self, field: PortForwardModalField, window: &mut Window, cx: &mut App) {
         match field {
+            PortForwardModalField::ResourceName => {
+                self.resource_name.read(cx).focus_handle(cx).focus(window, cx);
+            }
             PortForwardModalField::LocalPort => {
                 self.local.read(cx).focus_handle(cx).focus(window, cx);
             }
             PortForwardModalField::RemotePort => {
                 self.remote.read(cx).focus_handle(cx).focus(window, cx);
             }
-            PortForwardModalField::ResourceName => {}
         }
     }
 }
@@ -499,14 +579,10 @@ pub fn render_port_forward_modal(
                 &state.kind,
                 &state.namespace,
                 &state.name,
-                theme,
             ));
         }
-        PortForwardModalMode::Create {
-            available_namespaces,
-            ..
-        } => {
-            let matching_resources = state.matching_resources();
+        PortForwardModalMode::Create { .. } => {
+            let has_matches = !state.matching_resources().is_empty();
             body = body
                 .child(render_kind_selector(
                     &state.kind,
@@ -514,16 +590,16 @@ pub fn render_port_forward_modal(
                     &callbacks.on_select_kind,
                 ))
                 .child(render_namespace_selector(
-                    available_namespaces,
-                    &state.namespace,
+                    &inputs.namespace_select,
+                    state.submitting,
                     theme,
-                    &callbacks.on_select_namespace,
                 ))
                 .child(render_resource_selector(
-                    state,
-                    &matching_resources,
+                    &inputs.resource_select,
+                    &inputs.resource_name,
+                    has_matches,
+                    state.submitting,
                     theme,
-                    callbacks,
                 ));
         }
     }
@@ -664,43 +740,14 @@ fn render_target_summary(
     kind: &str,
     namespace: &str,
     name: &str,
-    theme: &OrbitTheme,
 ) -> AnyElement {
-    div()
-        .px_3()
-        .py_2p5()
-        .rounded(theme.style.radius_control)
-        .bg(theme.surface.bg_panel)
-        .border_1()
-        .border_color(theme.border.default)
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text.primary)
-                        .child(format!("{kind}/{name}")),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.text.muted)
-                        .child(cluster_name.to_string()),
-                ),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.text.secondary)
-                .child(format!("Namespace: {namespace}")),
-        )
+    DescriptionList::horizontal()
+        .columns(1)
+        .bordered(true)
+        .small()
+        .child(DescriptionItem::new("Target").value(format!("{kind}/{name}")))
+        .child(DescriptionItem::new("Namespace").value(namespace.to_string()))
+        .child(DescriptionItem::new("Cluster").value(cluster_name.to_string()))
         .into_any_element()
 }
 
@@ -741,10 +788,9 @@ fn render_kind_selector(
 }
 
 fn render_namespace_selector(
-    namespaces: &[String],
-    active_ns: &str,
+    namespace_select: &Entity<SelectState<SearchableVec<SharedString>>>,
+    disabled: bool,
     theme: &OrbitTheme,
-    on_select_namespace: &PortForwardValueCallback<String>,
 ) -> AnyElement {
     div()
         .flex()
@@ -758,39 +804,22 @@ fn render_namespace_selector(
                 .child("Namespace"),
         )
         .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_1p5()
-                .max_h(px(84.0))
-                .overflow_hidden()
-                .children(namespaces.iter().take(12).map(|ns| {
-                    let is_active = ns == active_ns;
-                    let cb = on_select_namespace.clone();
-                    let ns_owned = ns.clone();
-                    Button::new(SharedString::from(format!("pf-ns-{ns}")))
-                        .outline()
-                        .xsmall()
-                        .label(ns.clone())
-                        .selected(is_active)
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            cb(ns_owned.clone(), window, cx);
-                        })
-                })),
+            Select::new(namespace_select)
+                .id("pf-namespace-select")
+                .small()
+                .disabled(disabled)
+                .placeholder("Select a namespace..."),
         )
         .into_any_element()
 }
 
 fn render_resource_selector(
-    state: &PortForwardModalState,
-    matching_resources: &[PortForwardResourceOption],
+    resource_select: &Entity<SelectState<SearchableVec<SharedString>>>,
+    resource_name: &Entity<InputState>,
+    has_matches: bool,
+    disabled: bool,
     theme: &OrbitTheme,
-    callbacks: &PortForwardModalCallbacks,
 ) -> AnyElement {
-    let on_focus = callbacks.on_focus_field.clone();
-    let is_focused = state.active_field == PortForwardModalField::ResourceName;
-
     div()
         .flex()
         .flex_col()
@@ -800,65 +829,25 @@ fn render_resource_selector(
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text.secondary)
-                .child("Resource Name"),
+                .child("Resource"),
         )
         .child(
-            div()
-                .id("pf-resource-name-input")
-                .h(px(30.0))
-                .px_2p5()
-                .rounded(theme.style.radius_control)
-                .bg(theme.surface.input_bg)
-                .border_1()
-                .border_color(if is_focused {
-                    theme.accent.accent
+            Select::new(resource_select)
+                .id("pf-resource-select")
+                .small()
+                .disabled(disabled || !has_matches)
+                .placeholder(if has_matches {
+                    "Pick a resource..."
                 } else {
-                    theme.border.input
-                })
-                .flex()
-                .items_center()
-                .text_xs()
-                .text_color(if state.name.is_empty() {
-                    theme.text.muted
-                } else {
-                    theme.text.primary
-                })
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    on_focus(PortForwardModalField::ResourceName, window, cx);
-                })
-                .child(if state.name.is_empty() {
-                    SharedString::from("Type or select a resource...")
-                } else {
-                    SharedString::from(state.name.clone())
+                    "No matching resources"
                 }),
         )
-        .when(!matching_resources.is_empty(), |el| {
-            el.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .max_h(px(90.0))
-                    .overflow_hidden()
-                    .children(matching_resources.iter().take(12).map(|res| {
-                        let is_selected = res.name == state.name;
-                        let cb = callbacks.on_select_resource.clone();
-                        let name_owned = res.name.clone();
-                        Button::new(SharedString::from(format!("pf-res-{}", res.name)))
-                            .outline()
-                            .xsmall()
-                            .label(res.name.clone())
-                            .selected(is_selected)
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                cb(name_owned.clone(), window, cx);
-                            })
-                    })),
-            )
-        })
+        .child(
+            Input::new(resource_name)
+                .id("pf-resource-name-input")
+                .small()
+                .disabled(disabled),
+        )
         .into_any_element()
 }
 
@@ -1114,12 +1103,7 @@ mod tests {
                     vec![8080, 3000],
                     Vec::new(),
                 );
-                let inputs = PortForwardInputs::new(
-                    &state.local_port_input,
-                    &state.remote_port_input,
-                    window,
-                    cx,
-                );
+                let inputs = PortForwardInputs::new(&state, window, cx);
                 let local_sub = cx.subscribe_in(
                     &inputs.local,
                     window,
@@ -1165,11 +1149,8 @@ mod tests {
                 let callbacks = PortForwardModalCallbacks {
                     on_close: Rc::new(|_, _| {}),
                     on_submit: Rc::new(|_, _| {}),
-                    on_focus_field: Rc::new(|_, _, _| {}),
                     on_select_detected_port: Rc::new(|_, _, _| {}),
                     on_select_kind: Rc::new(|_, _, _| {}),
-                    on_select_namespace: Rc::new(|_, _, _| {}),
-                    on_select_resource: Rc::new(|_, _, _| {}),
                 };
                 render_port_forward_modal(&self.state, &self.inputs, &self.theme, &callbacks)
             }
@@ -1308,5 +1289,160 @@ mod tests {
         assert_eq!(modal.namespace, "default");
         assert_eq!(modal.name, "kubernetes");
         assert_eq!(modal.remote_port_input, "443");
+    }
+
+    #[test]
+    fn test_handle_key_input_delegates_resource_name_editing_to_input_state() {
+        let mut modal = PortForwardModalState::new_create(
+            "ctx-a",
+            "dev",
+            vec!["default".to_string()],
+            vec![PortForwardResourceOption {
+                namespace: "default".to_string(),
+                kind: "Service".to_string(),
+                name: "api".to_string(),
+                ports: vec![8080],
+            }],
+            Vec::new(),
+        );
+        modal.active_field = PortForwardModalField::ResourceName;
+        assert_eq!(
+            modal.handle_key_input("backspace", None),
+            PortForwardModalKeyResult::Ignored
+        );
+        assert_eq!(
+            modal.handle_key_input("a", Some("a")),
+            PortForwardModalKeyResult::Ignored
+        );
+        assert_eq!(modal.name, "api");
+        assert_eq!(
+            modal.handle_key_input("tab", None),
+            PortForwardModalKeyResult::Handled
+        );
+        assert_eq!(modal.active_field, PortForwardModalField::LocalPort);
+        assert_eq!(
+            modal.handle_key_input("enter", None),
+            PortForwardModalKeyResult::Submit
+        );
+        assert_eq!(
+            modal.handle_key_input("escape", None),
+            PortForwardModalKeyResult::Cancel
+        );
+    }
+
+    #[gpui::test]
+    fn test_port_forward_modal_renders_unlimited_namespace_and_resource_selects_and_description_list(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::test::TestWindowExt as _;
+
+        struct RenderHarness {
+            state: PortForwardModalState,
+            inputs: PortForwardInputs,
+            theme: OrbitTheme,
+        }
+
+        impl gpui::Render for RenderHarness {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let callbacks = PortForwardModalCallbacks {
+                    on_close: Rc::new(|_, _| {}),
+                    on_submit: Rc::new(|_, _| {}),
+                    on_select_detected_port: Rc::new(|_, _, _| {}),
+                    on_select_kind: Rc::new(|_, _, _| {}),
+                };
+                render_port_forward_modal(&self.state, &self.inputs, &self.theme, &callbacks)
+            }
+        }
+
+        let namespaces: Vec<String> = (0..20).map(|i| format!("ns-{i:02}")).collect();
+        let resources: Vec<PortForwardResourceOption> = (0..20)
+            .map(|i| PortForwardResourceOption {
+                namespace: "ns-00".to_string(),
+                kind: "Service".to_string(),
+                name: format!("svc-{i:02}"),
+                ports: vec![8080],
+            })
+            .collect();
+
+        let opened = cx.update(|cx| {
+            gpui::init(cx);
+            let theme = OrbitTheme::resolve(
+                crate::theme::ThemeMode::Dark,
+                crate::theme::UiStyle::Flat,
+                crate::theme::AccentColor::Blue,
+                crate::theme::SemanticColorsPreference::default(),
+                gpui::WindowAppearance::Dark,
+            );
+            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+                let state = PortForwardModalState::new_create(
+                    "ctx-a",
+                    "dev",
+                    namespaces.clone(),
+                    resources.clone(),
+                    Vec::new(),
+                );
+                let inputs = PortForwardInputs::new(&state, window, cx);
+                cx.new(|_| RenderHarness {
+                    state,
+                    inputs,
+                    theme,
+                })
+            })
+        });
+        let Ok((window, view)) = opened else {
+            panic!("failed to open test window");
+        };
+
+        cx.update(|cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                window.render_frame(cx);
+                let inputs = &view.read(cx).inputs;
+                let ns_val = inputs
+                    .namespace_select
+                    .read(cx)
+                    .selected_value()
+                    .map(|s| s.to_string());
+                let res_val = inputs
+                    .resource_select
+                    .read(cx)
+                    .selected_value()
+                    .map(|s| s.to_string());
+                assert_eq!(ns_val.as_deref(), Some("ns-00"));
+                assert_eq!(res_val.as_deref(), Some("svc-00"));
+
+                view.update(cx, |harness, cx| {
+                    harness.state.set_namespace("ns-19");
+                    harness.inputs.sync_from_state(&harness.state, window, cx);
+                });
+                window.render_frame(cx);
+                let ns_after = view
+                    .read(cx)
+                    .inputs
+                    .namespace_select
+                    .read(cx)
+                    .selected_value()
+                    .map(|s| s.to_string());
+                assert_eq!(ns_after.as_deref(), Some("ns-19"));
+
+                view.update(cx, |harness, cx| {
+                    harness.state = PortForwardModalState::new_targeted(
+                        "ctx-a",
+                        "prod-cluster",
+                        "default",
+                        "Service",
+                        "api",
+                        vec![8080],
+                        Vec::new(),
+                    );
+                    harness.inputs.sync_from_state(&harness.state, window, cx);
+                });
+                window.render_frame(cx);
+            });
+        });
     }
 }

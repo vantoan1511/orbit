@@ -4,8 +4,10 @@ use gpui::component::{
     Disableable as _, IconName, Sizable as _,
     alert::Alert,
     button::{Button, ButtonVariants as _},
+    collapsible::Collapsible,
     dialog::{DialogFooter, DialogHeader, DialogTitle},
     input::{InputState, Textarea, TextareaState},
+    radio::{Radio, RadioGroup},
     tag::Tag,
 };
 use gpui::{
@@ -541,48 +543,25 @@ fn render_manual_tab(
                         .child("Authentication"),
                 )
                 .child({
-                    let mut row = div().flex().items_center().gap_1p5();
-                    for (auth, label) in auth_options {
-                        let active = state.manual.auth_type == auth;
-                        let on_auth = callbacks.on_select_auth_type.clone();
-                        row = row.child(
-                            theme
-                                .style_control(div())
-                                .id(SharedString::from(format!("add-cluster-auth-{label}")))
-                                .px_2p5()
-                                .py_1()
-                                .border_1()
-                                .border_color(if active {
-                                    theme.accent.accent
-                                } else {
-                                    theme.border.default
-                                })
-                                .bg(if active {
-                                    theme.accent.soft
-                                } else {
-                                    theme.surface.bg_app
-                                })
-                                .cursor_pointer()
-                                .text_xs()
-                                .font_weight(if active {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .text_color(if active {
-                                    theme.text.primary
-                                } else {
-                                    theme.text.secondary
-                                })
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                    on_auth(auth, window, cx);
-                                })
-                                .child(label),
-                        );
-                    }
-                    row
+                    let selected_idx = auth_options
+                        .iter()
+                        .position(|(auth, _)| *auth == state.manual.auth_type)
+                        .unwrap_or(0);
+                    let on_auth = callbacks.on_select_auth_type.clone();
+                    RadioGroup::horizontal("add-cluster-auth-radio-group")
+                        .gap_3()
+                        .selected_index(Some(selected_idx))
+                        .disabled(disabled)
+                        .children(auth_options.iter().map(|(_, label)| {
+                            Radio::new(SharedString::from(format!("add-cluster-auth-{label}")))
+                                .small()
+                                .label(*label)
+                        }))
+                        .on_change(move |idx, window, cx| {
+                            if let Some((auth, _)) = auth_options.get(*idx) {
+                                on_auth(*auth, window, cx);
+                            }
+                        })
                 }),
         );
 
@@ -835,174 +814,171 @@ fn render_customization_section(
     let on_add_tag = callbacks.on_add_tag.clone();
     let disabled = state.is_submitting;
 
-    div()
+    let trigger = div()
+        .id("add-cluster-customization-toggle")
         .flex()
-        .flex_col()
-        .gap_2p5()
+        .items_center()
+        .gap_1p5()
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+            on_toggle(window, cx);
+        })
+        .child(render_icon(
+            if state.customization_expanded {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            },
+            px(13.0),
+            theme.text.muted,
+        ))
         .child(
             div()
-                .id("add-cluster-customization-toggle")
-                .flex()
-                .items_center()
-                .gap_1p5()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text.secondary)
+                .child("Cluster Customization (Optional)"),
+        );
+
+    let mut swatches = div().flex().items_center().gap_1p5();
+    for (name, hex) in CLUSTER_COLOR_PRESETS {
+        let selected = state.color.as_deref() == Some(*hex);
+        let on_color = callbacks.on_select_color.clone();
+        let hex_str = (*hex).to_string();
+        let color = parse_hex_color(hex).unwrap_or(theme.accent.accent);
+        swatches = swatches.child(
+            div()
+                .id(SharedString::from(format!("add-cluster-color-{name}")))
+                .w(px(20.0))
+                .h(px(20.0))
+                .rounded_full()
+                .bg(color)
+                .border_2()
+                .border_color(if selected {
+                    theme.text.primary
+                } else {
+                    rgba_hex(0x000000, 0.0)
+                })
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    on_toggle(window, cx);
+                    on_color(Some(hex_str.clone()), window, cx);
+                }),
+        );
+    }
+    let on_clear_color = callbacks.on_select_color.clone();
+    swatches = swatches.when(state.color.is_some(), |s| {
+        s.child(
+            div()
+                .id("add-cluster-color-clear")
+                .px_2()
+                .py_0p5()
+                .text_xs()
+                .text_color(theme.text.muted)
+                .cursor_pointer()
+                .hover(|h| h.text_color(theme.text.primary))
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    on_clear_color(None, window, cx);
                 })
-                .child(render_icon(
-                    if state.customization_expanded {
-                        Icon::ChevronDown
-                    } else {
-                        Icon::ChevronRight
-                    },
-                    px(13.0),
-                    theme.text.muted,
-                ))
+                .child("Clear"),
+        )
+    });
+
+    let mut tag_chips = div().flex().flex_wrap().items_center().gap_1p5();
+    for tag in &state.tags {
+        let tag_val = tag.clone();
+        let on_rm = callbacks.on_remove_tag.clone();
+        tag_chips = tag_chips.child(
+            Tag::secondary().small().child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(tag.clone())
+                    .child(
+                        Button::new(SharedString::from(format!("add-cluster-rm-tag-{tag}")))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Close)
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                on_rm(tag_val.clone(), window, cx);
+                            }),
+                    ),
+            ),
+        );
+    }
+
+    let body = div()
+        .pl_4()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(render_labeled_input(
+            "add-cluster-field-alias",
+            "Display Alias",
+            &inputs.alias,
+            disabled,
+            false,
+            theme,
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
                 .child(
                     div()
                         .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text.secondary)
-                        .child("Cluster Customization (Optional)"),
-                ),
-        )
-        .when(state.customization_expanded, |el| {
-            let mut swatches = div().flex().items_center().gap_1p5();
-            for (name, hex) in CLUSTER_COLOR_PRESETS {
-                let selected = state.color.as_deref() == Some(*hex);
-                let on_color = callbacks.on_select_color.clone();
-                let hex_str = (*hex).to_string();
-                let color = parse_hex_color(hex).unwrap_or(theme.accent.accent);
-                swatches = swatches.child(
-                    div()
-                        .id(SharedString::from(format!("add-cluster-color-{name}")))
-                        .w(px(20.0))
-                        .h(px(20.0))
-                        .rounded_full()
-                        .bg(color)
-                        .border_2()
-                        .border_color(if selected {
-                            theme.text.primary
-                        } else {
-                            rgba_hex(0x000000, 0.0)
-                        })
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            on_color(Some(hex_str.clone()), window, cx);
-                        }),
-                );
-            }
-            let on_clear_color = callbacks.on_select_color.clone();
-            swatches = swatches.when(state.color.is_some(), |s| {
-                s.child(
-                    div()
-                        .id("add-cluster-color-clear")
-                        .px_2()
-                        .py_0p5()
-                        .text_xs()
-                        .text_color(theme.text.muted)
-                        .cursor_pointer()
-                        .hover(|h| h.text_color(theme.text.primary))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            on_clear_color(None, window, cx);
-                        })
-                        .child("Clear"),
+                        .child("Environment Color"),
                 )
-            });
+                .child(swatches),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap_2()
+                        .child(div().flex_1().child(render_labeled_input(
+                            "add-cluster-field-tag-input",
+                            "Tags",
+                            &inputs.tag_input,
+                            disabled,
+                            false,
+                            theme,
+                        )))
+                        .child(
+                            Button::new("add-cluster-add-tag-btn")
+                                .outline()
+                                .small()
+                                .label("Add")
+                                .disabled(disabled)
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    on_add_tag(window, cx);
+                                }),
+                        ),
+                )
+                .when(!state.tags.is_empty(), |t| t.child(tag_chips)),
+        );
 
-            let mut tag_chips = div().flex().flex_wrap().items_center().gap_1p5();
-            for tag in &state.tags {
-                let tag_val = tag.clone();
-                let on_rm = callbacks.on_remove_tag.clone();
-                tag_chips = tag_chips.child(
-                    Tag::secondary().small().child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(tag.clone())
-                            .child(
-                                Button::new(SharedString::from(format!("add-cluster-rm-tag-{tag}")))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Close)
-                                    .on_click(move |_, window, cx| {
-                                        cx.stop_propagation();
-                                        on_rm(tag_val.clone(), window, cx);
-                                    }),
-                            ),
-                    ),
-                );
-            }
-
-            el.child(
-                div()
-                    .pl_4()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(render_labeled_input(
-                        "add-cluster-field-alias",
-                        "Display Alias",
-                        &inputs.alias,
-                        disabled,
-                        false,
-                        theme,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme.text.secondary)
-                                    .child("Environment Color"),
-                            )
-                            .child(swatches),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_end()
-                                    .gap_2()
-                                    .child(div().flex_1().child(render_labeled_input(
-                                        "add-cluster-field-tag-input",
-                                        "Tags",
-                                        &inputs.tag_input,
-                                        disabled,
-                                        false,
-                                        theme,
-                                    )))
-                                    .child(
-                                        Button::new("add-cluster-add-tag-btn")
-                                            .outline()
-                                            .small()
-                                            .label("Add")
-                                            .disabled(disabled)
-                                            .on_click(move |_, window, cx| {
-                                                cx.stop_propagation();
-                                                on_add_tag(window, cx);
-                                            }),
-                                    ),
-                            )
-                            .when(!state.tags.is_empty(), |t| t.child(tag_chips)),
-                    ),
-            )
-        })
+    Collapsible::new()
+        .open(state.customization_expanded)
+        .gap_2p5()
+        .child(trigger)
+        .content(body)
         .into_any_element()
 }
 
@@ -1288,5 +1264,93 @@ users:
         let _el = render_inline_error("add-cluster-test-error-alert", "Invalid kubeconfig");
         let src = include_str!("add_cluster_modal.rs");
         assert!(src.contains("Alert::error(id, message.to_string())"));
+    }
+
+    #[gpui::test]
+    fn test_add_cluster_modal_renders_auth_radio_group_and_customization_collapsible(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::test::TestWindowExt as _;
+
+        struct ModalHarness {
+            state: AddClusterModalState,
+            inputs: AddClusterInputs,
+            theme: OrbitTheme,
+        }
+
+        impl gpui::Render for ModalHarness {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let callbacks = AddClusterModalCallbacks {
+                    on_close: Rc::new(|_, _| {}),
+                    on_select_tab: Rc::new(|_, _, _| {}),
+                    on_browse_file: Rc::new(|_, _| {}),
+                    on_paste_yaml: Rc::new(|_, _| {}),
+                    on_clear_yaml: Rc::new(|_, _| {}),
+                    on_select_auth_type: Rc::new(|_, _, _| {}),
+                    on_toggle_insecure_tls: Rc::new(|_, _| {}),
+                    on_toggle_context: Rc::new(|_, _, _| {}),
+                    on_select_all_contexts: Rc::new(|_, _| {}),
+                    on_deselect_all_contexts: Rc::new(|_, _| {}),
+                    on_toggle_customization: Rc::new(|_, _| {}),
+                    on_select_color: Rc::new(|_, _, _| {}),
+                    on_add_tag: Rc::new(|_, _| {}),
+                    on_remove_tag: Rc::new(|_, _, _| {}),
+                    on_toggle_switch_context: Rc::new(|_, _| {}),
+                    on_submit: Rc::new(|_, _| {}),
+                };
+                render_add_cluster_modal(&self.state, &self.inputs, &self.theme, &callbacks)
+            }
+        }
+
+        let opened = cx.update(|cx| {
+            gpui::init(cx);
+            let theme = OrbitTheme::resolve(
+                crate::theme::ThemeMode::Dark,
+                crate::theme::UiStyle::Flat,
+                crate::theme::AccentColor::Blue,
+                crate::theme::SemanticColorsPreference::default(),
+                gpui::WindowAppearance::Dark,
+            );
+            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+                let mut state = AddClusterModalState::default();
+                state.open(&[]);
+                state.set_tab(AddClusterTab::Manual);
+                let inputs = AddClusterInputs::new(window, cx);
+                cx.new(|_| ModalHarness {
+                    state,
+                    inputs,
+                    theme,
+                })
+            })
+        });
+        let Ok((window, view)) = opened else {
+            panic!("failed to open test window");
+        };
+
+        cx.update(|cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                for auth in [
+                    ManualAuthType::Token,
+                    ManualAuthType::Certificate,
+                    ManualAuthType::Basic,
+                    ManualAuthType::None,
+                ] {
+                    view.update(cx, |harness, _| {
+                        harness.state.manual.auth_type = auth;
+                        harness.state.customization_expanded = false;
+                    });
+                    window.render_frame(cx);
+                }
+                view.update(cx, |harness, _| {
+                    harness.state.customization_expanded = true;
+                });
+                window.render_frame(cx);
+            });
+        });
     }
 }
