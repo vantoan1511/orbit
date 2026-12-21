@@ -1,265 +1,191 @@
 use std::collections::HashMap;
 
-use gpui::component::Placement;
-use gpui::component::dock::{InsertTarget, NodeId, PaneRef, PaneTree, PanelId, RootKind};
-
 use crate::components::ResourceDrawerTarget;
 use crate::navigation::{LogsTabTarget, WorkspaceTab, WorkspaceView};
 use crate::shell::coordinator::LogBridgeApplyOutcome;
 use crate::shell::dock::{
-    PaneCloseScope, SplitDirection, can_move_tab_into_new_split, collect_all_tabs_in_tree_order,
-    collect_visible_tabs, collect_visible_views, first_tab_group, log_event_affects_visible_tabs,
-    reconcile_focused_group, resolve_pane_close_action_targets, watch_update_affects_visible_views,
+    PaneCloseScope, SplitDirection, SplitTree, log_event_affects_visible_tabs,
+    watch_update_affects_visible_views,
 };
-use crate::state::WatchResourceKind;
-
-fn build_single_group_tree(panels: &[PanelId]) -> (PaneTree, NodeId) {
-    let mut tree = PaneTree::new(RootKind::Split);
-    let root_id = tree.root().id();
-    for (idx, panel) in panels.iter().copied().enumerate() {
-        if idx == 0 {
-            let result = tree.insert_panel(
-                panel,
-                InsertTarget::Split {
-                    node: root_id,
-                    placement: Placement::Right,
-                    size: None,
-                },
-            );
-            assert!(result.changed());
-        } else {
-            let group_id = first_tab_group(&tree).expect("first tab group must exist");
-            let result = tree.insert_panel(
-                panel,
-                InsertTarget::Tabs {
-                    node: group_id,
-                    ix: None,
-                    activate: true,
-                },
-            );
-            assert!(result.changed());
-        }
-    }
-    let group_id = first_tab_group(&tree).expect("group should exist");
-    (tree, group_id)
-}
+use crate::state::{TabDropPosition, WatchResourceKind};
 
 #[test]
-fn test_split_right_and_down_on_pane_tree_moves_active_tab_and_preserves_siblings() {
-    let p_pods = PanelId::from_u64(1);
-    let p_deploys = PanelId::from_u64(2);
-    let p_services = PanelId::from_u64(3);
-    let (mut tree, group_id) = build_single_group_tree(&[p_pods, p_deploys, p_services]);
-
-    let panel_tabs = HashMap::from([
-        (p_pods, WorkspaceTab::View(WorkspaceView::Pods)),
-        (p_deploys, WorkspaceTab::View(WorkspaceView::Deployments)),
-        (p_services, WorkspaceTab::View(WorkspaceView::Services)),
-    ]);
-
-    // Move Services into a right split.
-    let split_right = tree.move_panel(
-        p_services,
-        InsertTarget::Split {
-            node: group_id,
-            placement: SplitDirection::Right.to_placement(),
-            size: None,
-        },
+fn test_split_right_and_down_on_split_tree_moves_active_tab_and_preserves_siblings() {
+    let t_pods = WorkspaceTab::View(WorkspaceView::Pods);
+    let t_deploys = WorkspaceTab::View(WorkspaceView::Deployments);
+    let t_services = WorkspaceTab::View(WorkspaceView::Services);
+    let mut tree = SplitTree::from_tabs(
+        &[t_pods.clone(), t_deploys.clone(), t_services.clone()],
+        Some(&t_services),
     );
-    assert!(split_right.changed());
-    let right_group = tree
-        .find_panel_node(p_services)
-        .expect("services should live in new split");
-    assert_ne!(right_group, group_id);
+    let root_pane = tree.first_pane_id().expect("root pane");
 
-    // Move Deployments into a bottom split under the right group.
-    let split_down = tree.move_panel(
-        p_deploys,
-        InsertTarget::Split {
-            node: right_group,
-            placement: SplitDirection::Down.to_placement(),
-            size: None,
-        },
-    );
-    assert!(split_down.changed());
+    let right_pane = tree
+        .split_pane_moving_active(root_pane, SplitDirection::Right)
+        .expect("right split should move active Services tab");
+    assert_ne!(right_pane, root_pane);
+    assert_eq!(tree.pane_count(), 2);
 
-    let visible = collect_visible_tabs(&tree, &panel_tabs);
+    // Split root_pane down to move active Deployments tab into a third pane.
+    let down_pane = tree
+        .split_pane_moving_active(root_pane, SplitDirection::Down)
+        .expect("down split should move active Deployments tab");
+    assert_ne!(down_pane, root_pane);
+    assert_ne!(down_pane, right_pane);
+    assert_eq!(tree.pane_count(), 3);
+
+    let visible = tree.visible_tabs();
     assert_eq!(visible.len(), 3);
-    assert!(visible.contains(&WorkspaceTab::View(WorkspaceView::Pods)));
-    assert!(visible.contains(&WorkspaceTab::View(WorkspaceView::Services)));
-    assert!(visible.contains(&WorkspaceTab::View(WorkspaceView::Deployments)));
+    assert!(visible.contains(&t_pods));
+    assert!(visible.contains(&t_services));
+    assert!(visible.contains(&t_deploys));
 }
 
 #[test]
-fn test_closing_last_tab_in_split_pane_auto_collapses_tree_and_reconciles_focused_group() {
-    let p_pods = PanelId::from_u64(1);
-    let p_events = PanelId::from_u64(2);
-    let (mut tree, left_group) = build_single_group_tree(&[p_pods, p_events]);
+fn test_closing_last_tab_in_split_pane_auto_collapses_tree_and_reconciles_focused_pane() {
+    let t_pods = WorkspaceTab::View(WorkspaceView::Pods);
+    let t_events = WorkspaceTab::View(WorkspaceView::Events);
+    let mut tree = SplitTree::from_tabs(&[t_pods.clone(), t_events.clone()], Some(&t_events));
+    let left_pane = tree.first_pane_id().expect("left pane");
 
-    tree.move_panel(
-        p_events,
-        InsertTarget::Split {
-            node: left_group,
-            placement: Placement::Right,
-            size: None,
-        },
-    );
-    let right_group = tree.find_panel_node(p_events).expect("right group");
-    assert_eq!(reconcile_focused_group(&tree, Some(right_group)), Some(right_group));
+    let right_pane = tree
+        .split_pane_moving_active(left_pane, SplitDirection::Right)
+        .expect("right pane");
+    assert_eq!(tree.reconcile_focused_pane(Some(right_pane)), Some(right_pane));
 
-    // Close the sole tab in the right split pane.
-    let removed = tree.remove_panel(p_events);
-    assert!(removed.changed());
-    assert!(tree.find_node(right_group).is_none());
-
-    // Stale focused_group reconciles back to the surviving left group.
-    assert_eq!(
-        reconcile_focused_group(&tree, Some(right_group)),
-        Some(left_group)
-    );
+    assert!(tree.remove_tab(&t_events));
+    assert!(tree.find_pane(right_pane).is_none());
+    assert_eq!(tree.pane_count(), 1);
+    assert_eq!(tree.reconcile_focused_pane(Some(right_pane)), Some(left_pane));
 }
 
 #[test]
-fn test_move_tab_between_panes_updates_visible_tabs_and_preserves_tree_order() {
-    let p_pods = PanelId::from_u64(1);
-    let p_deploys = PanelId::from_u64(2);
-    let p_events = PanelId::from_u64(3);
-    let (mut tree, left_group) = build_single_group_tree(&[p_pods, p_deploys, p_events]);
+fn test_remove_tab_flattens_nested_same_axis_split() {
+    use crate::shell::dock::SplitNode;
 
-    let panel_tabs = HashMap::from([
-        (p_pods, WorkspaceTab::View(WorkspaceView::Pods)),
-        (p_deploys, WorkspaceTab::View(WorkspaceView::Deployments)),
-        (p_events, WorkspaceTab::View(WorkspaceView::Events)),
-    ]);
+    let t_a = WorkspaceTab::View(WorkspaceView::Pods);
+    let t_b = WorkspaceTab::View(WorkspaceView::Deployments);
+    let t_c = WorkspaceTab::View(WorkspaceView::Services);
+    let t_d = WorkspaceTab::View(WorkspaceView::Nodes);
+    let mut tree = SplitTree::from_tabs(std::slice::from_ref(&t_a), Some(&t_a));
+    let pane_a = tree.first_pane_id().expect("pane a");
 
-    tree.move_panel(
-        p_events,
-        InsertTarget::Split {
-            node: left_group,
-            placement: Placement::Right,
-            size: None,
-        },
-    );
-    let right_group = tree.find_panel_node(p_events).expect("right group");
+    // Build H(V(H(A, D), B), C).
+    let pane_c = tree.split_pane_with_new_tab(pane_a, SplitDirection::Right, t_c.clone());
+    let _pane_b = tree.split_pane_with_new_tab(pane_a, SplitDirection::Down, t_b.clone());
+    let pane_d = tree.split_pane_with_new_tab(pane_a, SplitDirection::Right, t_d.clone());
 
-    // Move Deployments into the right group and activate it.
-    tree.move_panel(
-        p_deploys,
-        InsertTarget::Tabs {
-            node: right_group,
-            ix: None,
-            activate: true,
-        },
-    );
-
+    // Removing B collapses V(H(A, D), B) -> H(A, D), which must flatten into H(A, D, C).
+    assert!(tree.remove_tab(&t_b));
+    let Some(SplitNode::Split { children, .. }) = tree.root() else {
+        panic!("expected root split");
+    };
+    assert_eq!(children.len(), 3);
     assert_eq!(
-        collect_visible_tabs(&tree, &panel_tabs),
-        vec![
-            WorkspaceTab::View(WorkspaceView::Pods),
-            WorkspaceTab::View(WorkspaceView::Deployments),
-        ]
-    );
-    assert_eq!(
-        collect_all_tabs_in_tree_order(&tree, &panel_tabs),
-        vec![
-            WorkspaceTab::View(WorkspaceView::Pods),
-            WorkspaceTab::View(WorkspaceView::Events),
-            WorkspaceTab::View(WorkspaceView::Deployments),
-        ]
+        children
+            .iter()
+            .filter_map(|c| match c {
+                SplitNode::Leaf(leaf) => Some(leaf.id),
+                SplitNode::Split { .. } => None,
+            })
+            .collect::<Vec<_>>(),
+        vec![pane_a, pane_d, pane_c]
     );
 }
 
 #[test]
-fn test_can_move_tab_into_new_split_requires_at_least_two_tabs_in_group() {
-    let p_pods = PanelId::from_u64(1);
-    let p_deploys = PanelId::from_u64(2);
-    let (mut tree, group_id) = build_single_group_tree(&[p_pods]);
-    assert!(!can_move_tab_into_new_split(&tree, group_id));
+fn test_split_pane_with_new_tab_creates_sibling_and_falls_back_if_anchor_missing() {
+    let t_pods = WorkspaceTab::View(WorkspaceView::Pods);
+    let t_deploys = WorkspaceTab::View(WorkspaceView::Deployments);
+    let t_events = WorkspaceTab::View(WorkspaceView::Events);
+    let mut tree = SplitTree::from_tabs(std::slice::from_ref(&t_pods), Some(&t_pods));
+    let left_pane = tree.first_pane_id().expect("left pane");
 
-    tree.insert_panel(
-        p_deploys,
-        InsertTarget::Tabs {
-            node: group_id,
-            ix: None,
-            activate: true,
-        },
-    );
-    assert!(can_move_tab_into_new_split(&tree, group_id));
+    let right_pane = tree.split_pane_with_new_tab(left_pane, SplitDirection::Right, t_deploys.clone());
+    assert_ne!(right_pane, left_pane);
+    assert_eq!(tree.pane_count(), 2);
+    assert_eq!(tree.visible_tabs(), vec![t_pods, t_deploys]);
+
+    // Missing anchor falls back cleanly to adding the tab to an existing pane.
+    let missing_anchor = crate::shell::dock::PaneId(9999);
+    let fallback_pane =
+        tree.split_pane_with_new_tab(missing_anchor, SplitDirection::Down, t_events.clone());
+    assert!(tree.find_pane(fallback_pane).is_some());
+    assert_eq!(tree.pane_count(), 2);
+    assert!(tree.all_tabs_in_tree_order().contains(&t_events));
+}
+
+#[test]
+fn test_reorder_tab_in_pane_updates_pane_order_and_active_index() {
+    let t1 = WorkspaceTab::View(WorkspaceView::Pods);
+    let t2 = WorkspaceTab::View(WorkspaceView::Deployments);
+    let t3 = WorkspaceTab::View(WorkspaceView::Services);
+    let mut tree = SplitTree::from_tabs(&[t1.clone(), t2.clone(), t3.clone()], Some(&t1));
+    let pane = tree.first_pane_id().expect("pane");
+
+    assert!(tree.reorder_tab_in_pane(pane, 0, 2, TabDropPosition::After));
+    let leaf = tree.find_pane(pane).expect("pane leaf");
+    assert_eq!(leaf.tabs, vec![t2, t3, t1.clone()]);
+    assert_eq!(leaf.active_tab(), Some(&t1));
+}
+
+#[test]
+fn test_can_split_pane_requires_at_least_two_tabs() {
+    let t_pods = WorkspaceTab::View(WorkspaceView::Pods);
+    let t_deploys = WorkspaceTab::View(WorkspaceView::Deployments);
+    let mut tree = SplitTree::from_tabs(&[t_pods], None);
+    let pane = tree.first_pane_id().expect("pane");
+    assert!(!tree.can_split_pane(pane));
+
+    tree.add_tab_to_pane(Some(pane), t_deploys);
+    assert!(tree.can_split_pane(pane));
 }
 
 #[test]
 fn test_resolve_pane_close_action_targets_others_right_and_all() {
-    let p1 = PanelId::from_u64(1);
-    let p2 = PanelId::from_u64(2);
-    let p3 = PanelId::from_u64(3);
-    let p4 = PanelId::from_u64(4);
-    let (mut tree, group_id) = build_single_group_tree(&[p1, p2, p3, p4]);
-
     let t1 = WorkspaceTab::View(WorkspaceView::Pods);
     let t2 = WorkspaceTab::View(WorkspaceView::Deployments);
     let t3 = WorkspaceTab::View(WorkspaceView::Services);
     let t4 = WorkspaceTab::View(WorkspaceView::Events);
-    let panel_tabs = HashMap::from([
-        (p1, t1.clone()),
-        (p2, t2.clone()),
-        (p3, t3.clone()),
-        (p4, t4.clone()),
-    ]);
+    let mut tree = SplitTree::from_tabs(&[t1.clone(), t2.clone(), t3.clone(), t4.clone()], Some(&t4));
+    let pane_a = tree.first_pane_id().expect("pane a");
 
-    // Move p4 to a separate split pane so pane-scoped close targets only group_id.
-    tree.move_panel(
-        p4,
-        InsertTarget::Split {
-            node: group_id,
-            placement: Placement::Right,
-            size: None,
-        },
-    );
-    assert!(matches!(
-        tree.find_node(group_id).map(|n| n.kind()),
-        Some(PaneRef::Tabs { panels, .. }) if panels.len() == 3
-    ));
+    // Split t4 into pane_b so pane-scoped close targets only pane_a.
+    let _pane_b = tree
+        .split_pane_moving_active(pane_a, SplitDirection::Right)
+        .expect("pane b");
+    assert_eq!(tree.find_pane(pane_a).map(|l| l.tabs.len()), Some(3));
 
     assert_eq!(
-        resolve_pane_close_action_targets(&tree, group_id, &t2, &panel_tabs, PaneCloseScope::Others),
+        tree.close_targets_for_scope(pane_a, &t2, PaneCloseScope::Others),
         vec![t1.clone(), t3.clone()]
     );
     assert_eq!(
-        resolve_pane_close_action_targets(&tree, group_id, &t1, &panel_tabs, PaneCloseScope::Right),
+        tree.close_targets_for_scope(pane_a, &t1, PaneCloseScope::Right),
         vec![t2.clone(), t3.clone()]
     );
     assert_eq!(
-        resolve_pane_close_action_targets(&tree, group_id, &t2, &panel_tabs, PaneCloseScope::All),
+        tree.close_targets_for_scope(pane_a, &t2, PaneCloseScope::All),
         vec![t1, t2, t3]
     );
 }
 
 #[test]
 fn test_visible_views_and_log_event_routing_cover_all_split_panes() {
-    let p_pods = PanelId::from_u64(1);
-    let p_logs = PanelId::from_u64(2);
-    let (mut tree, left_group) = build_single_group_tree(&[p_pods, p_logs]);
     let log_target = LogsTabTarget {
         kind: "Pod".to_string(),
         namespace: "default".to_string(),
         name: "api-0".to_string(),
     };
-    let panel_tabs = HashMap::from([
-        (p_pods, WorkspaceTab::View(WorkspaceView::Pods)),
-        (p_logs, WorkspaceTab::Logs(log_target.clone())),
-    ]);
+    let t_pods = WorkspaceTab::View(WorkspaceView::Pods);
+    let t_logs = WorkspaceTab::Logs(log_target.clone());
+    let mut tree = SplitTree::from_tabs(&[t_pods, t_logs], None);
+    let left_pane = tree.first_pane_id().expect("left pane");
+    tree.select_tab(&WorkspaceTab::Logs(log_target.clone()));
+    tree.split_pane_moving_active(left_pane, SplitDirection::Right);
 
-    tree.move_panel(
-        p_logs,
-        InsertTarget::Split {
-            node: left_group,
-            placement: Placement::Right,
-            size: None,
-        },
-    );
-
-    let visible_tabs = collect_visible_tabs(&tree, &panel_tabs);
-    let visible_views = collect_visible_views(&tree, &panel_tabs);
+    let visible_tabs = tree.visible_tabs();
+    let visible_views = tree.visible_views();
     assert_eq!(visible_views, vec![WorkspaceView::Pods]);
 
     assert!(watch_update_affects_visible_views(
@@ -329,7 +255,6 @@ fn test_apply_resource_watch_update_for_views_notifies_non_focused_split_pane() 
         data: BTreeMap::new(),
     };
 
-    // Focused pane is Pods, secondary split pane is ConfigMaps -> affects_active_ui = true.
     let (outcome, _follow_ups) = apply_resource_watch_update_for_views(
         &mut resources,
         cluster_id,
@@ -344,7 +269,6 @@ fn test_apply_resource_watch_update_for_views_notifies_non_focused_split_pane() 
     assert!(outcome.mutated);
     assert!(outcome.affects_active_ui);
 
-    // When ConfigMaps is not visible in any pane -> affects_active_ui = false.
     let mut cm_v2 = cm;
     cm_v2.resource_version = "2".to_string();
     let (hidden_outcome, _) = apply_resource_watch_update_for_views(
@@ -363,12 +287,10 @@ fn test_apply_resource_watch_update_for_views_notifies_non_focused_split_pane() 
 }
 
 #[test]
-fn test_split_actions_and_panel_name_contract() {
-    use crate::shell::dock::WORKSPACE_DOCK_PANEL_NAME;
+fn test_split_actions_contract() {
     use crate::{SplitPaneDown, SplitPaneRight};
     use gpui::Action;
 
-    assert_eq!(WORKSPACE_DOCK_PANEL_NAME, "orbit-workspace-tab");
     assert_eq!(SplitPaneRight.name(), "orbit_shell::SplitPaneRight");
     assert_eq!(SplitPaneDown.name(), "orbit_shell::SplitPaneDown");
 }
@@ -407,7 +329,6 @@ fn test_pane_close_subset_triggers_dirty_edit_guard() {
     let dirty = dirty_edit_tabs_for_close_action(&tabs, &edit_tabs, &subset_action);
     assert_eq!(dirty, vec![edit_target.clone()]);
 
-    // Clean subset only closes requested tabs without touching other panes' tabs.
     let closed = tabs.close_tabs_subset(&[WorkspaceTab::View(WorkspaceView::Pods)]);
     assert!(closed.edits.is_empty());
     assert!(!tabs.open_tabs().contains(&WorkspaceTab::View(WorkspaceView::Pods)));
@@ -419,7 +340,6 @@ fn test_cluster_dock_workspace_split_and_per_cluster_isolation(cx: &mut gpui::Te
     use crate::shell::dock::{ClusterDockWorkspace, SplitDirection, SplitOutcome};
     use crate::theme::OrbitTheme;
     use crate::{OrbitShell, apply_theme};
-    use gpui::component::dock::{BasePanel as _, Panel as _, PanelHandle};
     use orbit_core::config::OrbitConfig;
 
     let window = cx.add_window(|window, cx| {
@@ -445,24 +365,18 @@ fn test_cluster_dock_workspace_split_and_per_cluster_isolation(cx: &mut gpui::Te
                 cx,
             );
 
-            // Verify WorkspaceDockPanel contract: name, inner_padding == false, PanelHandle wrapping.
-            let pods_panel = dock_a
-                .panels
-                .get(&WorkspaceTab::View(WorkspaceView::Pods))
-                .expect("Pods panel should exist")
-                .clone();
-            assert_eq!(pods_panel.read(cx).panel_name(), "orbit-workspace-tab");
-            assert!(!pods_panel.read(cx).inner_padding(cx));
-            let _wrapped = PanelHandle::new(pods_panel);
+            assert!(
+                dock_a
+                    .panels
+                    .contains_key(&WorkspaceTab::View(WorkspaceView::Pods))
+            );
 
-            // Single tab in pane -> split requests tab picker and records pending_split.
             assert_eq!(
-                dock_a.split_pane(None, SplitDirection::Right, window, cx),
+                dock_a.split_pane(None, SplitDirection::Right),
                 SplitOutcome::NeedsTabPicker
             );
             assert!(dock_a.pending_split.is_some());
 
-            // Focusing an already-open tab clears pending_split so later opens don't unexpectedly split.
             dock_a.open_or_focus_tab(
                 &WorkspaceTab::View(WorkspaceView::Pods),
                 shell_weak.clone(),
@@ -471,9 +385,8 @@ fn test_cluster_dock_workspace_split_and_per_cluster_isolation(cx: &mut gpui::Te
             );
             assert!(dock_a.pending_split.is_none());
 
-            // Re-trigger split and open Deployments -> consumes pending_split and creates second pane.
             assert_eq!(
-                dock_a.split_pane(None, SplitDirection::Right, window, cx),
+                dock_a.split_pane(None, SplitDirection::Right),
                 SplitOutcome::NeedsTabPicker
             );
             dock_a.open_or_focus_tab(
@@ -483,9 +396,8 @@ fn test_cluster_dock_workspace_split_and_per_cluster_isolation(cx: &mut gpui::Te
                 cx,
             );
             assert!(dock_a.pending_split.is_none());
-            assert_eq!(dock_a.visible_views(cx).len(), 2);
+            assert_eq!(dock_a.visible_views().len(), 2);
 
-            // Separate cluster dock workspace is isolated in memory.
             let dock_b = ClusterDockWorkspace::new(
                 "cluster-b",
                 &[WorkspaceTab::View(WorkspaceView::Services)],
@@ -499,9 +411,9 @@ fn test_cluster_dock_workspace_split_and_per_cluster_isolation(cx: &mut gpui::Te
             shell.docks.insert("cluster-a".to_string(), dock_a);
             shell.docks.insert("cluster-b".to_string(), dock_b);
 
-            assert_eq!(shell.docks["cluster-a"].visible_views(cx).len(), 2);
+            assert_eq!(shell.docks["cluster-a"].visible_views().len(), 2);
             assert_eq!(
-                shell.docks["cluster-b"].visible_views(cx),
+                shell.docks["cluster-b"].visible_views(),
                 vec![WorkspaceView::Services]
             );
         })
@@ -550,9 +462,13 @@ fn test_split_dock_pane_for_single_tab_preserves_pending_split_and_crd_namespace
             );
             shell.docks.insert("cluster-a".to_string(), dock_a);
 
-            shell.split_dock_pane_for_panel(None, SplitDirection::Right, window, cx);
+            shell.split_dock_pane(None, SplitDirection::Right, window, cx);
             assert!(shell.tabs.picker_open);
             assert!(shell.docks["cluster-a"].pending_split.is_some());
+            assert_eq!(
+                shell.docks["cluster-a"].picker_pane,
+                shell.docks["cluster-a"].focused_pane
+            );
 
             let namespaced_spec = DynamicResourceSpec {
                 crd_name: "widgets.example.com".to_string(),
@@ -586,6 +502,93 @@ fn test_split_dock_pane_for_single_tab_preserves_pending_split_and_crd_namespace
             assert_eq!(shell.active_namespaced_view(), None);
         })
         .expect("window update should succeed");
+}
+
+#[gpui::test]
+fn test_split_dock_pane_render_collapse_and_reorder(cx: &mut gpui::TestAppContext) {
+    use crate::shell::dock::SplitDirection;
+    use crate::theme::OrbitTheme;
+    use crate::{OrbitShell, apply_theme};
+    use gpui::test::TestWindowExt as _;
+    use gpui::{AppContext as _, px};
+    use orbit_core::config::OrbitConfig;
+
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, gpui::WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1440.0), px(900.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.state.active_cluster_id = Some("test-split".to_string());
+                shell.state.connection_state = crate::state::ClusterConnectionState::Connected {
+                    cluster_id: "test-split".to_string(),
+                    display_name: "test-split".to_string(),
+                    k8s_version: None,
+                };
+                shell.tabs.activate_cluster("test-split");
+                shell.select_workspace_view(WorkspaceView::Pods, cx);
+                shell.select_workspace_view(WorkspaceView::Deployments, cx);
+                shell.select_workspace_view(WorkspaceView::Services, cx);
+            });
+            window.render_frame(cx);
+
+            let root_pane = view
+                .read(cx)
+                .docks
+                .get("test-split")
+                .and_then(|d| d.tree.first_pane_id())
+                .expect("root pane");
+            let initial_tabs = view.read(cx).docks["test-split"]
+                .tree
+                .all_tabs_in_tree_order();
+            assert!(initial_tabs.len() >= 3);
+            let mut expected = initial_tabs.clone();
+            let moved = expected.remove(0);
+            expected.insert(2, moved);
+
+            view.update(cx, |shell, cx| {
+                shell.reorder_dock_pane_tab(root_pane, 0, 2, TabDropPosition::After, cx);
+            });
+            assert_eq!(
+                view.read(cx).docks["test-split"]
+                    .tree
+                    .all_tabs_in_tree_order(),
+                expected
+            );
+
+            view.update(cx, |shell, cx| {
+                shell.split_dock_pane(Some(root_pane), SplitDirection::Right, window, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).docks["test-split"].tree.pane_count(), 2);
+
+            // Close the sole tab in the split pane -> collapses back to 1 pane.
+            view.update(cx, |shell, cx| {
+                shell.close_tab(WorkspaceTab::View(WorkspaceView::Services), cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).docks["test-split"].tree.pane_count(), 1);
+        });
+    });
 }
 
 #[test]

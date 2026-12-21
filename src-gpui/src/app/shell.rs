@@ -1265,12 +1265,12 @@ impl OrbitShell {
 
     pub(crate) fn visible_workspace_tabs(
         &self,
-        cx: &gpui::App,
+        _cx: &gpui::App,
     ) -> Vec<crate::navigation::WorkspaceTab> {
         if let Some(cluster_id) = self.state.active_cluster_id.as_deref()
             && let Some(dock) = self.docks.get(cluster_id)
         {
-            let tabs = dock.visible_tabs(cx);
+            let tabs = dock.visible_tabs();
             if !tabs.is_empty() {
                 return tabs;
             }
@@ -1285,7 +1285,7 @@ impl OrbitShell {
         if let Some(cluster_id) = self.state.active_cluster_id.as_deref()
             && let Some(dock) = self.docks.get(cluster_id)
         {
-            let views = dock.visible_views(cx);
+            let views = dock.visible_views();
             if !views.is_empty() {
                 return views;
             }

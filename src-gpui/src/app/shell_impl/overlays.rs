@@ -556,6 +556,12 @@ impl OrbitShell {
         self.dismiss_overlays_internal(clear_pending_split);
         self.reset_picker_query(window, cx);
         if should_open {
+            let dock_key = self.active_dock_key();
+            if let Some(dock) = self.docks.get_mut(&dock_key)
+                && dock.picker_pane.is_none()
+            {
+                dock.picker_pane = dock.focused_pane;
+            }
             self.tabs.open_picker();
         }
         self.apply_focus_target(
@@ -745,12 +751,11 @@ impl OrbitShell {
                 };
 
                 if !self.tabs.open_tabs().is_empty() {
-                    self.sync_active_cluster_dock(
+                    self.render_active_cluster_dock(
                         crate::state::DISCONNECTED_WORKSPACE_CLUSTER_ID,
                         window,
                         cx,
                     )
-                    .into_any_element()
                 } else {
                     render_clusters_welcome()
                 }
@@ -787,8 +792,7 @@ impl OrbitShell {
                     )
                 } else {
                     let cluster_id = cluster_id.clone();
-                    self.sync_active_cluster_dock(&cluster_id, window, cx)
-                        .into_any_element()
+                    self.render_active_cluster_dock(&cluster_id, window, cx)
                 }
             }
             ClusterConnectionState::Unreachable { .. } | ClusterConnectionState::Error { .. } => {

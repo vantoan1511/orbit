@@ -1,16 +1,17 @@
+use std::rc::Rc;
+
 use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::dock::{DockArea, PanelId};
 use gpui::component::input::InputState;
 use gpui::{AnyElement, Context, Entity, Pixels, Point, Window, div, prelude::*, px};
 
 use super::super::*;
 use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::shell::dock::{
-    ClusterDockWorkspace, DockTabContextMenuCallbacks, PaneCloseScope, SplitDirection,
-    SplitOutcome, build_dock_tab_context_menu_entries,
+    ClusterDockWorkspace, DockTabContextMenuCallbacks, PaneCloseScope, PaneId,
+    PanePickerRenderContext, SplitDirection, SplitOutcome, build_dock_tab_context_menu_entries,
 };
-use crate::state::ClusterConnectionState;
+use crate::state::{ClusterConnectionState, TabDropPosition};
 use crate::theme::OrbitTheme;
 
 impl OrbitShell {
@@ -21,26 +22,43 @@ impl OrbitShell {
         ) && !self.tabs.open_tabs().is_empty()
     }
 
+    pub(crate) fn active_dock_key(&self) -> String {
+        self.active_cluster_id()
+            .map(str::to_string)
+            .unwrap_or_else(|| crate::state::DISCONNECTED_WORKSPACE_CLUSTER_ID.to_string())
+    }
+
     pub(crate) fn clear_pending_dock_split(&mut self) {
-        if let Some(cluster_id) = self.active_cluster_id().map(str::to_string)
-            && let Some(dock) = self.docks.get_mut(&cluster_id)
-        {
+        let dock_key = self.active_dock_key();
+        if let Some(dock) = self.docks.get_mut(&dock_key) {
             dock.pending_split = None;
         }
     }
 
-    pub(crate) fn sync_active_cluster_dock(
+    pub(crate) fn render_active_cluster_dock(
         &mut self,
         cluster_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<DockArea> {
+    ) -> AnyElement {
         let open_tabs = self.tabs.open_tabs().to_vec();
         let active_tab = self.tabs.active_tab();
-        let shell_weak = cx.entity().downgrade();
+        let dirty_tabs: Vec<WorkspaceTab> = open_tabs
+            .iter()
+            .filter(|tab| self.is_tab_dirty(tab))
+            .cloned()
+            .collect();
+        let shell_entity = cx.entity().clone();
+        let shell_weak = shell_entity.downgrade();
         let focus_tab = self.pending_dock_focus_tab.take();
+        let theme = OrbitTheme::get(cx).clone();
+        let picker = PanePickerRenderContext {
+            picker_open: self.tabs.picker_open,
+            command_state: &self.picker_command_state,
+            views: self.tabs.filtered_picker_views(),
+        };
 
-        let Some(dock) = self.docks.get_mut(cluster_id) else {
+        if !self.docks.contains_key(cluster_id) {
             let workspace = ClusterDockWorkspace::new(
                 cluster_id,
                 &open_tabs,
@@ -51,32 +69,33 @@ impl OrbitShell {
                 window,
                 cx,
             );
-            let dock_area = workspace.dock_area.clone();
             self.docks.insert(cluster_id.to_string(), workspace);
-            return dock_area;
-        };
+        } else if let Some(dock) = self.docks.get_mut(cluster_id) {
+            let removed: Vec<WorkspaceTab> = dock
+                .panels
+                .keys()
+                .filter(|tab| !open_tabs.contains(tab))
+                .cloned()
+                .collect();
+            if !removed.is_empty() {
+                dock.remove_tabs(&removed);
+            }
 
-        let removed: Vec<WorkspaceTab> = dock
-            .panels
-            .keys()
-            .filter(|tab| !open_tabs.contains(tab))
-            .cloned()
-            .collect();
-        if !removed.is_empty() {
-            dock.remove_tabs(&removed, window, cx);
-        }
+            for tab in &open_tabs {
+                if !dock.panels.contains_key(tab) {
+                    dock.open_or_focus_tab(tab, shell_weak.clone(), window, cx);
+                }
+            }
 
-        for tab in &open_tabs {
-            if !dock.panels.contains_key(tab) {
-                dock.open_or_focus_tab(tab, shell_weak.clone(), window, cx);
+            if let Some(target) = focus_tab {
+                dock.focus_tab(&target);
             }
         }
 
-        if let Some(target) = focus_tab {
-            dock.focus_tab(&target, window, cx);
-        }
-
-        dock.dock_area.clone()
+        let Some(dock) = self.docks.get_mut(cluster_id) else {
+            return div().size_full().into_any_element();
+        };
+        dock.render(&shell_entity, &dirty_tabs, &picker, &theme)
     }
 
     pub(crate) fn is_tab_dirty(&self, tab: &WorkspaceTab) -> bool {
@@ -93,10 +112,7 @@ impl OrbitShell {
         }
     }
 
-    pub(crate) fn active_dock_search_input(
-        &self,
-        cx: &gpui::App,
-    ) -> Option<Entity<InputState>> {
+    pub(crate) fn active_dock_search_input(&self, cx: &gpui::App) -> Option<Entity<InputState>> {
         let cluster_id = self.active_cluster_id()?;
         let active_tab = self.tabs.active_tab()?;
         self.docks
@@ -420,24 +436,19 @@ impl OrbitShell {
         }
     }
 
-    pub(crate) fn focus_dock_pane(
-        &mut self,
-        panel_id: PanelId,
-        tab: &WorkspaceTab,
-        cx: &mut Context<Self>,
-    ) {
-        let mut changed = false;
-        if let Some(cluster_id) = self.active_cluster_id().map(str::to_string)
-            && let Some(dock) = self.docks.get_mut(&cluster_id)
-            && let Some(node) = dock.panel_group_node(panel_id, cx)
-            && dock.focused_group != Some(node)
-        {
-            dock.focused_group = Some(node);
-            changed = true;
-        }
-        if self.tabs.active_tab().as_ref() != Some(tab) {
+    pub(crate) fn focus_dock_pane(&mut self, pane_id: PaneId, cx: &mut Context<Self>) {
+        let dock_key = self.active_dock_key();
+        let Some(dock) = self.docks.get_mut(&dock_key) else {
+            return;
+        };
+        let was_focused = dock.focused_pane == Some(pane_id);
+        let Some(active_tab) = dock.focus_pane(pane_id) else {
+            return;
+        };
+        let mut changed = !was_focused;
+        if self.tabs.active_tab().as_ref() != Some(&active_tab) {
             let prev_view = self.sidebar.active_view;
-            self.tabs.set_active_tab(tab.clone());
+            self.tabs.set_active_tab(active_tab);
             // Keep open namespace popovers alive when moving focus between visible split panes.
             self.sync_active_tab_view_internal(prev_view, false);
             changed = true;
@@ -447,54 +458,87 @@ impl OrbitShell {
         }
     }
 
-    pub(crate) fn on_dock_panel_activated(
+    pub(crate) fn select_dock_pane_tab(
         &mut self,
-        tab: &WorkspaceTab,
-        panel_id: PanelId,
+        _pane_id: PaneId,
+        tab: WorkspaceTab,
         cx: &mut Context<Self>,
     ) {
-        self.focus_dock_pane(panel_id, tab, cx);
-    }
-
-    pub(crate) fn on_dock_panel_removed(
-        &mut self,
-        tab: &WorkspaceTab,
-        cx: &mut Context<Self>,
-    ) {
-        let dock_key = self
-            .active_cluster_id()
-            .map(str::to_string)
-            .unwrap_or_else(|| crate::state::DISCONNECTED_WORKSPACE_CLUSTER_ID.to_string());
+        let mut changed = false;
+        let dock_key = self.active_dock_key();
         if let Some(dock) = self.docks.get_mut(&dock_key) {
-            dock.panels.remove(tab);
+            changed |= dock.focus_tab(&tab);
         }
-
-        // If `execute_close_tabs_action` already removed this tab from `self.tabs`, prune its input state.
-        if !self.tabs.open_tabs().contains(tab) {
-            self.prune_closed_namespace_search_inputs();
-            return;
+        if self.tabs.active_tab().as_ref() != Some(&tab) {
+            let prev_view = self.sidebar.active_view;
+            self.tabs.set_active_tab(tab);
+            self.sync_active_tab_view_internal(prev_view, false);
+            changed = true;
         }
-
-        // Route user-initiated DockSkin close (e.g. `×` button) through the standard dirty-edit guard.
-        self.request_close_tabs_action(
-            views::edit::PendingCloseTabsAction::CloseSingle(tab.clone()),
-            cx,
-        );
+        if changed {
+            cx.notify();
+        }
     }
 
-    pub(crate) fn on_dock_layout_changed(&mut self, cluster_id: &str, cx: &mut Context<Self>) {
-        if self.active_cluster_id() != Some(cluster_id) {
-            return;
+    pub(crate) fn set_dock_pane_drag_start(
+        &mut self,
+        pane_id: PaneId,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let dock_key = self.active_dock_key();
+        if let Some(dock) = self.docks.get_mut(&dock_key) {
+            dock.set_pane_drag_start(pane_id, index);
+            cx.notify();
         }
-        let Some(dock) = self.docks.get_mut(cluster_id) else {
+    }
+
+    pub(crate) fn update_dock_pane_drop_target(
+        &mut self,
+        pane_id: PaneId,
+        hover_index: usize,
+        pos: TabDropPosition,
+        cx: &mut Context<Self>,
+    ) {
+        let dock_key = self.active_dock_key();
+        if let Some(dock) = self.docks.get_mut(&dock_key)
+            && dock.update_pane_drop_target(pane_id, hover_index, pos)
+        {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn clear_dock_pane_drop_target(
+        &mut self,
+        pane_id: PaneId,
+        cx: &mut Context<Self>,
+    ) {
+        let dock_key = self.active_dock_key();
+        if let Some(dock) = self.docks.get_mut(&dock_key)
+            && dock.clear_pane_drop_target(pane_id)
+        {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn reorder_dock_pane_tab(
+        &mut self,
+        pane_id: PaneId,
+        from_idx: usize,
+        hover_idx: usize,
+        pos: TabDropPosition,
+        cx: &mut Context<Self>,
+    ) {
+        let dock_key = self.active_dock_key();
+        let Some(dock) = self.docks.get_mut(&dock_key) else {
             return;
         };
-        let (ordered_tabs, active_tab) = dock.reconcile_after_layout_change(cx);
-        if ordered_tabs.is_empty() {
+        let Some((ordered_tabs, active_tab)) =
+            dock.reorder_pane_tab(pane_id, from_idx, hover_idx, pos)
+        else {
+            cx.notify();
             return;
-        }
-        // Only reorder/sync when the tab sets match so dirty-edit close protection can re-mount
-        // a canceled tab on the next render without dropping it from `self.tabs`.
+        };
         if ordered_tabs.len() == self.tabs.open_tabs().len()
             && ordered_tabs
                 .iter()
@@ -503,43 +547,40 @@ impl OrbitShell {
             let prev_view = self.sidebar.active_view;
             if self.tabs.sync_order_from_dock(ordered_tabs, active_tab) {
                 self.sync_active_tab_view(prev_view);
-                cx.notify();
             }
         }
+        cx.notify();
     }
 
-    pub(crate) fn open_picker_for_dock_panel(
+    pub(crate) fn open_picker_for_pane(
         &mut self,
-        panel_id: PanelId,
+        pane_id: PaneId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(cluster_id) = self.active_cluster_id().map(str::to_string)
-            && let Some(dock) = self.docks.get_mut(&cluster_id)
-        {
-            if let Some(node) = dock.panel_group_node(panel_id, cx) {
-                dock.focused_group = Some(node);
+        let dock_key = self.active_dock_key();
+        if let Some(dock) = self.docks.get_mut(&dock_key) {
+            if dock.tree.find_pane(pane_id).is_some() {
+                dock.focused_pane = Some(pane_id);
+                dock.picker_pane = Some(pane_id);
             }
             dock.pending_split = None;
         }
         self.open_or_toggle_picker(false, window, cx);
     }
 
-    pub(crate) fn split_dock_pane_for_panel(
+    pub(crate) fn split_dock_pane(
         &mut self,
-        panel_id: Option<PanelId>,
+        pane_id: Option<PaneId>,
         direction: SplitDirection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(cluster_id) = self.active_cluster_id().map(str::to_string) else {
+        let dock_key = self.active_dock_key();
+        let Some(dock) = self.docks.get_mut(&dock_key) else {
             return;
         };
-        let Some(dock) = self.docks.get_mut(&cluster_id) else {
-            return;
-        };
-        let group_node = panel_id.and_then(|id| dock.panel_group_node(id, cx));
-        match dock.split_pane(group_node, direction, window, cx) {
+        match dock.split_pane(pane_id, direction) {
             SplitOutcome::SplitCreated => {
                 cx.notify();
             }
@@ -552,19 +593,16 @@ impl OrbitShell {
 
     pub(crate) fn request_pane_close_scope(
         &mut self,
-        panel_id: PanelId,
+        pane_id: PaneId,
         target_tab: &WorkspaceTab,
         scope: PaneCloseScope,
         cx: &mut Context<Self>,
     ) {
-        let Some(cluster_id) = self.active_cluster_id().map(str::to_string) else {
+        let dock_key = self.active_dock_key();
+        let Some(dock) = self.docks.get(&dock_key) else {
             return;
         };
-        let Some(dock) = self.docks.get(&cluster_id) else {
-            return;
-        };
-        let group_node = dock.panel_group_node(panel_id, cx);
-        let targets = dock.close_targets_for_scope(group_node, target_tab, scope, cx);
+        let targets = dock.close_targets_for_scope(Some(pane_id), target_tab, scope);
         if targets.is_empty() {
             return;
         }
@@ -574,25 +612,22 @@ impl OrbitShell {
         );
     }
 
-    pub(crate) fn open_dock_tab_context_menu(
+    pub(crate) fn open_pane_tab_context_menu(
         &mut self,
-        panel_id: PanelId,
+        pane_id: PaneId,
         target_tab: WorkspaceTab,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(cluster_id) = self.active_cluster_id().map(str::to_string) else {
-            return;
-        };
-        let (has_others, has_right) = if let Some(dock) = self.docks.get(&cluster_id) {
-            let group_node = dock.panel_group_node(panel_id, cx);
+        let dock_key = self.active_dock_key();
+        let (has_others, has_right) = if let Some(dock) = self.docks.get(&dock_key) {
             (
                 !dock
-                    .close_targets_for_scope(group_node, &target_tab, PaneCloseScope::Others, cx)
+                    .close_targets_for_scope(Some(pane_id), &target_tab, PaneCloseScope::Others)
                     .is_empty(),
                 !dock
-                    .close_targets_for_scope(group_node, &target_tab, PaneCloseScope::Right, cx)
+                    .close_targets_for_scope(Some(pane_id), &target_tab, PaneCloseScope::Right)
                     .is_empty(),
             )
         } else {
@@ -612,40 +647,30 @@ impl OrbitShell {
             has_others,
             has_right,
             DockTabContextMenuCallbacks {
-                on_split_right: std::rc::Rc::new(move |w, cx| {
+                on_split_right: Rc::new(move |w, cx| {
                     split_right_e.update(cx, |shell, cx| {
-                        shell.split_dock_pane_for_panel(
-                            Some(panel_id),
-                            SplitDirection::Right,
-                            w,
-                            cx,
-                        );
+                        shell.split_dock_pane(Some(pane_id), SplitDirection::Right, w, cx);
                     });
                 }),
-                on_split_down: std::rc::Rc::new(move |w, cx| {
+                on_split_down: Rc::new(move |w, cx| {
                     split_down_e.update(cx, |shell, cx| {
-                        shell.split_dock_pane_for_panel(
-                            Some(panel_id),
-                            SplitDirection::Down,
-                            w,
-                            cx,
-                        );
+                        shell.split_dock_pane(Some(pane_id), SplitDirection::Down, w, cx);
                     });
                 }),
                 on_close: {
                     let tab = target_tab.clone();
-                    std::rc::Rc::new(move |_w, cx| {
+                    Rc::new(move |_w, cx| {
                         let tab = tab.clone();
                         close_e.update(cx, |shell, cx| shell.close_tab(tab, cx));
                     })
                 },
                 on_close_others: {
                     let tab = target_tab.clone();
-                    std::rc::Rc::new(move |_w, cx| {
+                    Rc::new(move |_w, cx| {
                         let tab = tab.clone();
                         others_e.update(cx, |shell, cx| {
                             shell.request_pane_close_scope(
-                                panel_id,
+                                pane_id,
                                 &tab,
                                 PaneCloseScope::Others,
                                 cx,
@@ -655,11 +680,11 @@ impl OrbitShell {
                 },
                 on_close_right: {
                     let tab = target_tab.clone();
-                    std::rc::Rc::new(move |_w, cx| {
+                    Rc::new(move |_w, cx| {
                         let tab = tab.clone();
                         right_e.update(cx, |shell, cx| {
                             shell.request_pane_close_scope(
-                                panel_id,
+                                pane_id,
                                 &tab,
                                 PaneCloseScope::Right,
                                 cx,
@@ -669,10 +694,10 @@ impl OrbitShell {
                 },
                 on_close_all: {
                     let tab = target_tab;
-                    std::rc::Rc::new(move |_w, cx| {
+                    Rc::new(move |_w, cx| {
                         let tab = tab.clone();
                         all_e.update(cx, |shell, cx| {
-                            shell.request_pane_close_scope(panel_id, &tab, PaneCloseScope::All, cx);
+                            shell.request_pane_close_scope(pane_id, &tab, PaneCloseScope::All, cx);
                         });
                     })
                 },

@@ -96,7 +96,7 @@ impl Render for OrbitShell {
             }))
             .on_action(cx.listener(|this, _: &SplitPaneRight, window, cx| {
                 if this.desired_active_dialog().is_none() && this.is_dock_workspace_active() {
-                    this.split_dock_pane_for_panel(
+                    this.split_dock_pane(
                         None,
                         crate::shell::dock::SplitDirection::Right,
                         window,
@@ -106,7 +106,7 @@ impl Render for OrbitShell {
             }))
             .on_action(cx.listener(|this, _: &SplitPaneDown, window, cx| {
                 if this.desired_active_dialog().is_none() && this.is_dock_workspace_active() {
-                    this.split_dock_pane_for_panel(
+                    this.split_dock_pane(
                         None,
                         crate::shell::dock::SplitDirection::Down,
                         window,
@@ -476,8 +476,8 @@ impl Render for OrbitShell {
                     .child(self.status_bar_view.clone()),
             )
             .when(
-                (self.is_dock_workspace_active()
-                    || !self.tabs.is_bar_visible(self.active_cluster_id().is_some()))
+                !self.is_dock_workspace_active()
+                    && !self.tabs.is_bar_visible(self.active_cluster_id().is_some())
                     && self.tabs.picker_open,
                 |el| {
                 let select_entity = cx.entity().clone();
