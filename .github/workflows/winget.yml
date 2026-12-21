@@ -18,6 +18,10 @@ on:
 env:
   PACKAGE_IDENTIFIER: "vantoan1511.Orbit"
 
+concurrency:
+  group: publish-winget
+  cancel-in-progress: false
+
 jobs:
   publish-winget:
     name: Submit Package to WinGet
@@ -196,6 +200,36 @@ jobs:
                 "should_publish=false" >> $env:GITHUB_OUTPUT
                 exit 0
               }
+            }
+
+            $version = $Tag -replace '^v', ''
+            $pkgParts = $env:PACKAGE_IDENTIFIER.Split('.', 2)
+            $manifestPath = "manifests/$($pkgParts[0].Substring(0, 1).ToLowerInvariant())/$($pkgParts[0])/$($pkgParts[1])/$version"
+            try {
+              Invoke-RestMethod -Uri "https://api.github.com/repos/microsoft/winget-pkgs/contents/$manifestPath" -Headers $headers | Out-Null
+              Write-Output "Manifest $manifestPath already exists in microsoft/winget-pkgs. Skipping WinGet submission."
+              "should_publish=false" >> $env:GITHUB_OUTPUT
+              exit 0
+            } catch {
+              $statusCode = $_.Exception.Response.StatusCode.value__
+              if ($statusCode -ne 404) {
+                Write-Error "Failed to check existing WinGet manifest '$manifestPath': $_"
+                exit 1
+              }
+            }
+
+            try {
+              $prQuery = [uri]::EscapeDataString("repo:microsoft/winget-pkgs type:pr is:open in:title $env:PACKAGE_IDENTIFIER $version")
+              $openPrs = Invoke-RestMethod -Uri "https://api.github.com/search/issues?q=$prQuery" -Headers $headers
+              if ($openPrs.total_count -gt 0) {
+                $prUrl = $openPrs.items[0].html_url
+                Write-Output "Open WinGet PR already exists for $env:PACKAGE_IDENTIFIER $version ($prUrl). Skipping WinGet submission."
+                "should_publish=false" >> $env:GITHUB_OUTPUT
+                exit 0
+              }
+            } catch {
+              Write-Error "Failed to check existing open WinGet PRs for $env:PACKAGE_IDENTIFIER ${version}: $_"
+              exit 1
             }
           }
 
