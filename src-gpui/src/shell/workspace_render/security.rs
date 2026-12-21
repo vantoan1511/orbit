@@ -3,7 +3,7 @@ use gpui::{
 };
 
 use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
-use crate::navigation::WorkspaceView;
+use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::state::ResourceQuotaKindFilter;
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
@@ -75,7 +75,7 @@ impl OrbitShell {
                         let filter_entity = ctx_entity.clone();
                         let filter_ns = move |_w: &mut Window, cx: &mut App| {
                             filter_entity.update(cx, |shell, cx| {
-                                shell.filter_by_namespace(&namespace, cx);
+                                shell.filter_by_namespace_for_view(WorkspaceView::PodSecurity, &namespace, cx);
                             });
                         };
                         let refresh_ctx_entity = ctx_entity.clone();
@@ -173,7 +173,13 @@ impl OrbitShell {
                 views::pod_security::render_pod_security_view(
                     &self.resources.pod_security,
                     &self.resources.namespaces,
-                    Some(self.render_namespace_trigger_control(theme, cx)),
+                    Some(self.render_namespace_trigger_control_for(
+                        &WorkspaceTab::View(WorkspaceView::PodSecurity).tab_id(),
+                        WorkspaceView::PodSecurity,
+                        gpui::Anchor::TopLeft,
+                        theme,
+                        cx,
+                    )),
                     theme,
                     on_sort,
                     on_row_click,
@@ -266,7 +272,7 @@ impl OrbitShell {
                         let filter_entity = ctx_entity.clone();
                         let filter_ns = move |_w: &mut Window, cx: &mut App| {
                             filter_entity.update(cx, |shell, cx| {
-                                shell.filter_by_namespace(&namespace, cx);
+                                shell.filter_by_namespace_for_view(WorkspaceView::ResourceQuotas, &namespace, cx);
                             });
                         };
                         let refresh_ctx_entity = ctx_entity.clone();
@@ -393,7 +399,13 @@ impl OrbitShell {
                 views::resource_quotas::render_resource_quotas_view(
                     &self.resources.resource_quotas,
                     &self.resources.namespaces,
-                    Some(self.render_namespace_trigger_control(theme, cx)),
+                    Some(self.render_namespace_trigger_control_for(
+                        &WorkspaceTab::View(WorkspaceView::ResourceQuotas).tab_id(),
+                        WorkspaceView::ResourceQuotas,
+                        gpui::Anchor::TopLeft,
+                        theme,
+                        cx,
+                    )),
                     theme,
                     on_kind_filter,
                     on_sort,
@@ -690,7 +702,7 @@ impl OrbitShell {
                                 let ns_clone = namespace.clone();
                                 move |_w: &mut Window, cx: &mut App| {
                                     filter_entity.update(cx, |shell, cx| {
-                                        shell.filter_by_namespace(&ns_clone, cx);
+                                        shell.filter_by_namespace_for_view(WorkspaceView::SecurityOverview, &ns_clone, cx);
                                     });
                                 }
                             });
@@ -772,7 +784,13 @@ impl OrbitShell {
                 views::security_overview::render_security_overview_view(
                     &self.resources.list_views.security_overview,
                     &self.resources.namespaces,
-                    Some(self.render_namespace_trigger_control(theme, cx)),
+                    Some(self.render_namespace_trigger_control_for(
+                        &WorkspaceTab::View(WorkspaceView::SecurityOverview).tab_id(),
+                        WorkspaceView::SecurityOverview,
+                        gpui::Anchor::TopLeft,
+                        theme,
+                        cx,
+                    )),
                     theme,
                     on_sort,
                     on_row_click,

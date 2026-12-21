@@ -7,7 +7,7 @@ use crate::components::{
     ActiveShellDrawer, CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteItem,
     NotificationDrawerCallbacks, NotificationSeverity, ProfileDrawerCallbacks, ResourceDrawerTabId,
     TabBarCallbacks, TabContextMenuCallbacks, TabPickerPopoverProps, build_command_palette_items,
-    build_tab_context_menu_entries, clear_text_input, focus_text_input,
+    build_tab_context_menu_entries, clear_text_input, create_text_input_state, focus_text_input,
     render_command_palette_overlay, render_notification_drawer, render_profile_drawer,
     render_workspace_tab_bar, text_input_focus_handle,
 };
@@ -176,7 +176,7 @@ impl OrbitShell {
         self.command_palette.close();
         self.settings_open = false;
         self.state.dropdown_open = false;
-        self.resources.namespaces.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
         self.active_shell_drawer.close();
     }
 
@@ -363,46 +363,137 @@ impl OrbitShell {
             ShellFocusTarget::PickerSearch => self
                 .picker_command_state
                 .update(cx, |cmd, cx| cmd.focus(window, cx)),
-            ShellFocusTarget::NamespaceSearch => {
-                text_input_focus_handle(&self.namespace_search_input, cx).focus(window, cx)
+            ShellFocusTarget::NamespaceSearch(ref tab_id) => {
+                if let Some(entry) = self.namespace_search_inputs.get(tab_id) {
+                    text_input_focus_handle(&entry.input, cx).focus(window, cx);
+                }
             }
         }
     }
 
-    pub(crate) fn set_namespace_dropdown_open(
+    pub(crate) fn ensure_namespace_search_input(
         &mut self,
+        tab_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Entity<gpui::component::input::InputState> {
+        if let Some(entry) = self.namespace_search_inputs.get(tab_id) {
+            return entry.input.clone();
+        }
+        let input = create_text_input_state("Filter namespaces...", window, cx);
+        let tab_id_owned = tab_id.to_string();
+        let subscription = {
+            use gpui::component::input::InputEvent;
+            cx.subscribe_in(
+                &input,
+                window,
+                move |shell, input, event: &InputEvent, _window, cx| {
+                    if let InputEvent::Change = event {
+                        let query = input.read(cx).value().to_string();
+                        shell
+                            .resources
+                            .namespaces
+                            .set_search_query_for(&tab_id_owned, query);
+                        cx.notify();
+                    }
+                },
+            )
+        };
+        self.namespace_search_inputs.insert(
+            tab_id.to_string(),
+            NamespaceSearchInputEntry {
+                input: input.clone(),
+                _subscription: subscription,
+            },
+        );
+        input
+    }
+
+    pub(crate) fn set_namespace_dropdown_open_for(
+        &mut self,
+        tab_id: &str,
         open: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.resources.namespaces.dropdown_open == open {
+        if self.resources.namespaces.is_dropdown_open_for(tab_id) == open {
             return;
         }
         if open {
             self.dismiss_context_menu();
             self.state.close_dropdown();
-            clear_text_input(&self.namespace_search_input, window, cx);
-            self.resources.namespaces.dropdown_open = true;
+            let input = self.ensure_namespace_search_input(tab_id, window, cx);
+            clear_text_input(&input, window, cx);
+            self.resources.namespaces.open_dropdown_for(tab_id);
             self.apply_focus_target(
-                focus_target_for_namespace_dropdown_transition(true),
+                focus_target_for_namespace_dropdown_transition(tab_id, true),
                 window,
                 cx,
             );
             cx.notify();
         } else {
-            self.close_namespace_dropdown(window, cx);
+            self.close_namespace_dropdown_for(tab_id, window, cx);
         }
     }
 
-    pub(crate) fn close_namespace_dropdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.resources.namespaces.close_dropdown();
-        clear_text_input(&self.namespace_search_input, window, cx);
-        self.apply_focus_target(
-            focus_target_for_namespace_dropdown_transition(false),
-            window,
-            cx,
-        );
+    pub(crate) fn close_namespace_dropdown_for(
+        &mut self,
+        tab_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.resources.namespaces.close_dropdown_for(tab_id);
+        if let Some(entry) = self.namespace_search_inputs.get(tab_id) {
+            clear_text_input(&entry.input, window, cx);
+        }
+        if !self.resources.namespaces.is_dropdown_open() {
+            self.apply_focus_target(
+                focus_target_for_namespace_dropdown_transition(tab_id, false),
+                window,
+                cx,
+            );
+        }
         cx.notify();
+    }
+
+    pub(crate) fn close_all_namespace_dropdowns(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.resources.namespaces.is_dropdown_open() {
+            return;
+        }
+        let open_ids: Vec<String> = self
+            .resources
+            .namespaces
+            .open_dropdowns
+            .keys()
+            .cloned()
+            .collect();
+        self.resources.namespaces.close_all_dropdowns();
+        for tab_id in open_ids {
+            if let Some(entry) = self.namespace_search_inputs.get(&tab_id) {
+                clear_text_input(&entry.input, window, cx);
+            }
+        }
+        self.apply_focus_target(ShellFocusTarget::ShellRoot, window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn prune_closed_namespace_search_inputs(&mut self) {
+        let open_ids: std::collections::HashSet<String> = self
+            .tabs
+            .open_tabs()
+            .iter()
+            .map(crate::navigation::WorkspaceTab::tab_id)
+            .collect();
+        self.namespace_search_inputs
+            .retain(|tab_id, _| open_ids.contains(tab_id));
+        self.resources
+            .namespaces
+            .open_dropdowns
+            .retain(|tab_id, _| open_ids.contains(tab_id));
     }
 
     pub(crate) fn open_or_toggle_picker(

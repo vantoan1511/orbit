@@ -71,7 +71,7 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) {
         self.state.close_dropdown();
-        self.resources.namespaces.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
         self.context_menu.close();
         self.safe_mode
             .open_modal(cluster_id, cluster_name, blocked_action);

@@ -154,7 +154,7 @@ impl OrbitShell {
             .map(|pf| pf.local_port)
             .collect();
         self.state.close_dropdown();
-        self.resources.namespaces.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
         self.context_menu.close();
         let modal = PortForwardModalState::new_targeted(
             cluster_id,
@@ -291,7 +291,7 @@ impl OrbitShell {
             .collect();
 
         self.state.close_dropdown();
-        self.resources.namespaces.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
         self.context_menu.close();
         let modal = PortForwardModalState::new_create(
             cluster_id,

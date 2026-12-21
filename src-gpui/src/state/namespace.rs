@@ -65,8 +65,7 @@ pub struct NamespaceFilterState {
     pub key_index: KeyIndex,
     pub error_message: Option<String>,
     pub selected_by_view: SelectedNamespacesByViewMap,
-    pub dropdown_open: bool,
-    pub search_query: String,
+    pub open_dropdowns: HashMap<String, String>,
 }
 
 impl NamespaceFilterState {
@@ -102,8 +101,7 @@ impl NamespaceFilterState {
         self.data_revision = self.data_revision.wrapping_add(1);
         self.bump_all_selection_revisions();
         self.error_message = None;
-        self.dropdown_open = false;
-        self.search_query.clear();
+        self.open_dropdowns.clear();
         ClusterBridgeCommand::LoadNamespaces {
             cluster_id: cluster_id.to_string(),
             generation: self.generation,
@@ -131,8 +129,7 @@ impl NamespaceFilterState {
         self.data_revision = self.data_revision.wrapping_add(1);
         self.bump_all_selection_revisions();
         self.error_message = None;
-        self.dropdown_open = false;
-        self.search_query.clear();
+        self.open_dropdowns.clear();
     }
 
     fn prune_selected_for_cluster(&mut self, cluster_id: &str) -> Vec<(String, Vec<String>)> {
@@ -336,8 +333,8 @@ impl NamespaceFilterState {
         Some(target)
     }
 
-    pub fn filtered_namespaces(&self) -> Vec<&NamespaceInfo> {
-        let query = self.search_query.trim().to_lowercase();
+    pub fn filtered_namespaces_for(&self, tab_id: &str) -> Vec<&NamespaceInfo> {
+        let query = self.search_query_for(tab_id).trim().to_lowercase();
         if query.is_empty() {
             self.namespaces.iter().collect()
         } else {
@@ -348,36 +345,60 @@ impl NamespaceFilterState {
         }
     }
 
-    pub fn toggle_dropdown(&mut self) {
-        self.dropdown_open = !self.dropdown_open;
-        if !self.dropdown_open {
-            self.search_query.clear();
+    pub fn is_dropdown_open(&self) -> bool {
+        !self.open_dropdowns.is_empty()
+    }
+
+    pub fn is_dropdown_open_for(&self, tab_id: &str) -> bool {
+        self.open_dropdowns.contains_key(tab_id)
+    }
+
+    pub fn open_dropdown_for(&mut self, tab_id: &str) {
+        self.open_dropdowns
+            .entry(tab_id.to_string())
+            .or_default();
+    }
+
+    pub fn close_dropdown_for(&mut self, tab_id: &str) {
+        self.open_dropdowns.remove(tab_id);
+    }
+
+    pub fn close_all_dropdowns(&mut self) {
+        self.open_dropdowns.clear();
+    }
+
+    pub fn search_query_for(&self, tab_id: &str) -> &str {
+        self.open_dropdowns
+            .get(tab_id)
+            .map(String::as_str)
+            .unwrap_or("")
+    }
+
+    pub fn set_search_query_for(&mut self, tab_id: &str, query: String) {
+        if let Some(entry) = self.open_dropdowns.get_mut(tab_id) {
+            *entry = query;
         }
-    }
-
-    pub fn close_dropdown(&mut self) {
-        self.dropdown_open = false;
-        self.search_query.clear();
-    }
-
-    pub fn set_search_query(&mut self, query: String) {
-        self.search_query = query;
     }
 
     #[cfg(test)]
-    pub fn handle_search_key(&mut self, key: &str, key_char: Option<&str>) -> bool {
+    pub fn handle_search_key(&mut self, tab_id: &str, key: &str, key_char: Option<&str>) -> bool {
         if key == "backspace" {
-            self.search_query.pop();
+            if let Some(entry) = self.open_dropdowns.get_mut(tab_id) {
+                entry.pop();
+            }
             return true;
         }
         if key == "escape" {
-            self.close_dropdown();
+            self.close_dropdown_for(tab_id);
             return true;
         }
         if let Some(ch) = key_char
             && !ch.chars().any(char::is_control)
         {
-            self.search_query.push_str(ch);
+            self.open_dropdowns
+                .entry(tab_id.to_string())
+                .or_default()
+                .push_str(ch);
             return true;
         }
         false

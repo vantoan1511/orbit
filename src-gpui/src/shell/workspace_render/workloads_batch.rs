@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
-use crate::navigation::WorkspaceView;
+use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
@@ -74,7 +74,7 @@ impl OrbitShell {
                         let filter_entity = ctx_entity.clone();
                         let filter_ns = move |_w: &mut Window, cx: &mut App| {
                             filter_entity.update(cx, |shell, cx| {
-                                shell.filter_by_namespace(&namespace, cx);
+                                shell.filter_by_namespace_for_view(WorkspaceView::Jobs, &namespace, cx);
                             });
                         };
                         let refresh_ctx_entity = ctx_entity.clone();
@@ -201,7 +201,13 @@ impl OrbitShell {
                 views::jobs::render_jobs_view(
                     &self.resources.jobs,
                     &self.resources.namespaces,
-                    Some(self.render_namespace_trigger_control(theme, cx)),
+                    Some(self.render_namespace_trigger_control_for(
+                        &WorkspaceTab::View(WorkspaceView::Jobs).tab_id(),
+                        WorkspaceView::Jobs,
+                        gpui::Anchor::TopLeft,
+                        theme,
+                        cx,
+                    )),
                     theme,
                     on_sort,
                     on_row_click,
@@ -270,7 +276,7 @@ impl OrbitShell {
                         let filter_entity = ctx_entity.clone();
                         let filter_ns = move |_w: &mut Window, cx: &mut App| {
                             filter_entity.update(cx, |shell, cx| {
-                                shell.filter_by_namespace(&namespace, cx);
+                                shell.filter_by_namespace_for_view(WorkspaceView::CronJobs, &namespace, cx);
                             });
                         };
                         let refresh_ctx_entity = ctx_entity.clone();
@@ -399,7 +405,13 @@ impl OrbitShell {
                 views::cronjobs::render_cronjobs_view(
                     &self.resources.cronjobs,
                     &self.resources.namespaces,
-                    Some(self.render_namespace_trigger_control(theme, cx)),
+                    Some(self.render_namespace_trigger_control_for(
+                        &WorkspaceTab::View(WorkspaceView::CronJobs).tab_id(),
+                        WorkspaceView::CronJobs,
+                        gpui::Anchor::TopLeft,
+                        theme,
+                        cx,
+                    )),
                     theme,
                     on_sort,
                     on_row_click,

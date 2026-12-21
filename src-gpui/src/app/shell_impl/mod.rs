@@ -2,7 +2,7 @@ mod add_cluster;
 mod cluster_ops;
 mod dock;
 mod logs;
-mod namespace_menu;
+pub(crate) mod namespace_menu;
 mod overlays;
 mod port_forward;
 mod safe_mode;

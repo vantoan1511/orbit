@@ -13,7 +13,7 @@ impl OrbitShell {
             || self.pending_stop_all_port_forwards.is_some()
             || self.command_palette.is_open
             || self.tabs.picker_open
-            || self.resources.namespaces.dropdown_open
+            || self.resources.namespaces.is_dropdown_open()
             || matches!(self.tabs.active_tab(), Some(WorkspaceTab::Edit(_)))
         {
             return true;
