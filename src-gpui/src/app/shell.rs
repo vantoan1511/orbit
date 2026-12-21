@@ -24,6 +24,11 @@ use crate::state::{
 };
 use crate::theme::{OrbitTheme, ThemeMode, ThemePreset, sync_native_titlebar_appearance};
 
+pub(crate) struct NamespaceSearchInputEntry {
+    pub(crate) input: gpui::Entity<gpui::component::input::InputState>,
+    pub(crate) _subscription: gpui::Subscription,
+}
+
 pub struct OrbitShell {
     pub(crate) state: ClusterSwitcherState,
     pub(crate) sidebar: SidebarLayoutState,
@@ -44,7 +49,7 @@ pub struct OrbitShell {
     pub(crate) rollback_diff_modal: Option<crate::components::RollbackDiffModalState>,
     pub(crate) pending_stop_all_port_forwards: Option<ConfirmDialogState>,
     pub(crate) focus_handle: FocusHandle,
-    pub(crate) namespace_search_input: gpui::Entity<gpui::component::input::InputState>,
+    pub(crate) namespace_search_inputs: HashMap<String, NamespaceSearchInputEntry>,
     pub(crate) picker_search_input: gpui::Entity<gpui::component::input::InputState>,
     pub(crate) inline_edit: InlineEditState,
     pub(crate) inline_edit_input: gpui::Entity<gpui::component::input::InputState>,
@@ -668,21 +673,6 @@ impl OrbitShell {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
-        let namespace_search_input = create_text_input_state("Filter namespaces...", window, cx);
-        let namespace_sub = {
-            use gpui::component::input::InputEvent;
-            cx.subscribe_in(
-                &namespace_search_input,
-                window,
-                |shell, input, event: &InputEvent, _window, cx| {
-                    if let InputEvent::Change = event {
-                        let query = input.read(cx).value().to_string();
-                        shell.resources.namespaces.set_search_query(query);
-                        cx.notify();
-                    }
-                },
-            )
-        };
         let picker_search_input = create_text_input_state(
             "Search views (e.g. Pods, Deployments, Nodes)...",
             window,
@@ -1060,7 +1050,7 @@ impl OrbitShell {
             rollback_diff_modal: None,
             pending_stop_all_port_forwards: None,
             focus_handle,
-            namespace_search_input,
+            namespace_search_inputs: HashMap::new(),
             picker_search_input,
             inline_edit: InlineEditState::default(),
             inline_edit_input,
@@ -1074,7 +1064,6 @@ impl OrbitShell {
             crd_sidebar_filter_input,
             _search_input_subscriptions: vec![
                 crd_sidebar_filter_sub,
-                namespace_sub,
                 picker_sub,
                 inline_edit_sub,
                 confirm_dialog_sub,

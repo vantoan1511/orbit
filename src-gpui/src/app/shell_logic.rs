@@ -155,11 +155,11 @@ pub fn resolve_global_workspace_shortcut(
     None
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellFocusTarget {
     ShellRoot,
     PickerSearch,
-    NamespaceSearch,
+    NamespaceSearch(String),
 }
 
 pub const fn focus_target_for_picker_transition(picker_open: bool) -> ShellFocusTarget {
@@ -170,11 +170,12 @@ pub const fn focus_target_for_picker_transition(picker_open: bool) -> ShellFocus
     }
 }
 
-pub const fn focus_target_for_namespace_dropdown_transition(
+pub fn focus_target_for_namespace_dropdown_transition(
+    tab_id: &str,
     dropdown_open: bool,
 ) -> ShellFocusTarget {
     if dropdown_open {
-        ShellFocusTarget::NamespaceSearch
+        ShellFocusTarget::NamespaceSearch(tab_id.to_string())
     } else {
         ShellFocusTarget::ShellRoot
     }

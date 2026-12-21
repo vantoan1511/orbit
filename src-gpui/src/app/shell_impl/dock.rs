@@ -435,7 +435,8 @@ impl OrbitShell {
         if self.tabs.active_tab().as_ref() != Some(tab) {
             let prev_view = self.sidebar.active_view;
             self.tabs.set_active_tab(tab.clone());
-            self.sync_active_tab_view(prev_view);
+            // Keep open namespace popovers alive when moving focus between visible split panes.
+            self.sync_active_tab_view_internal(prev_view, false);
             changed = true;
         }
         if changed {
@@ -465,8 +466,9 @@ impl OrbitShell {
             dock.panels.remove(tab);
         }
 
-        // If `execute_close_tabs_action` already removed this tab from `self.tabs`, nothing else to do.
+        // If `execute_close_tabs_action` already removed this tab from `self.tabs`, prune its input state.
         if !self.tabs.open_tabs().contains(tab) {
+            self.prune_closed_namespace_search_inputs();
             return;
         }
 

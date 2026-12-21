@@ -10,4 +10,9 @@ mod startup;
 pub use frame_profiler::*;
 pub use shell::*;
 pub use shell_logic::*;
+#[cfg(test)]
+pub(crate) use shell_impl::namespace_menu::{
+    namespace_dropdown_menu_id, namespace_option_all_id, namespace_option_row_id,
+    namespace_selector_btn_id,
+};
 pub use startup::*;

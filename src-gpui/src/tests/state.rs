@@ -667,15 +667,15 @@ fn test_namespace_filter_state_multi_select_search_and_resource_matching() {
         &["monitoring".to_string()]
     );
 
-    assert!(ns_state.handle_search_key("p", Some("P")));
-    assert!(ns_state.handle_search_key("a", Some("a")));
-    assert!(ns_state.handle_search_key("y", Some("y")));
-    assert!(ns_state.handle_search_key("z", Some("z")));
-    assert!(ns_state.handle_search_key("backspace", None));
-    assert_eq!(ns_state.search_query, "Pay");
+    assert!(ns_state.handle_search_key("view:pods", "p", Some("P")));
+    assert!(ns_state.handle_search_key("view:pods", "a", Some("a")));
+    assert!(ns_state.handle_search_key("view:pods", "y", Some("y")));
+    assert!(ns_state.handle_search_key("view:pods", "z", Some("z")));
+    assert!(ns_state.handle_search_key("view:pods", "backspace", None));
+    assert_eq!(ns_state.search_query_for("view:pods"), "Pay");
 
     let filtered: Vec<&str> = ns_state
-        .filtered_namespaces()
+        .filtered_namespaces_for("view:pods")
         .into_iter()
         .map(|ns| ns.name.as_str())
         .collect();
@@ -689,6 +689,57 @@ fn test_namespace_filter_state_multi_select_search_and_resource_matching() {
         rev_before_disconnect
     );
     assert!(ns_state.selected_by_view.contains_key("ctx-a"));
+}
+
+#[test]
+fn test_namespace_filter_state_tracks_independent_open_dropdowns_and_queries_per_tab() {
+    let mut ns_state = NamespaceFilterState::default();
+    ns_state.begin_load_for_cluster("ctx-a");
+    ns_state.apply_loaded(
+        "ctx-a",
+        1,
+        vec![
+            sample_namespace("default", true),
+            sample_namespace("prod-api", true),
+            sample_namespace("kube-system", true),
+        ],
+    );
+
+    assert!(!ns_state.is_dropdown_open());
+    ns_state.open_dropdown_for("view:pods");
+    ns_state.open_dropdown_for("view:deployments");
+
+    assert!(ns_state.is_dropdown_open());
+    assert!(ns_state.is_dropdown_open_for("view:pods"));
+    assert!(ns_state.is_dropdown_open_for("view:deployments"));
+    assert!(!ns_state.is_dropdown_open_for("view:services"));
+
+    ns_state.set_search_query_for("view:pods", "prod".to_string());
+    ns_state.set_search_query_for("view:deployments", "kube".to_string());
+
+    let pods_filtered: Vec<&str> = ns_state
+        .filtered_namespaces_for("view:pods")
+        .into_iter()
+        .map(|ns| ns.name.as_str())
+        .collect();
+    let deployments_filtered: Vec<&str> = ns_state
+        .filtered_namespaces_for("view:deployments")
+        .into_iter()
+        .map(|ns| ns.name.as_str())
+        .collect();
+    assert_eq!(pods_filtered, vec!["prod-api"]);
+    assert_eq!(deployments_filtered, vec!["kube-system"]);
+
+    ns_state.close_dropdown_for("view:pods");
+    assert!(!ns_state.is_dropdown_open_for("view:pods"));
+    assert_eq!(ns_state.search_query_for("view:pods"), "");
+    assert!(ns_state.is_dropdown_open_for("view:deployments"));
+    assert_eq!(ns_state.search_query_for("view:deployments"), "kube");
+
+    ns_state.close_all_dropdowns();
+    assert!(!ns_state.is_dropdown_open());
+    assert!(!ns_state.is_dropdown_open_for("view:deployments"));
+    assert_eq!(ns_state.search_query_for("view:deployments"), "");
 }
 
 fn sample_deployment(name: &str, namespace: &str) -> DeploymentInfo {

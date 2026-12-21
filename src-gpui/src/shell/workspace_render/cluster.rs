@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
-use crate::navigation::WorkspaceView;
+use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::state::EventTypeFilter;
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::{OrbitShell, views};
@@ -104,7 +104,11 @@ impl OrbitShell {
                         let filter_entity = ctx_entity.clone();
                         let filter_ns = move |_w: &mut Window, cx: &mut App| {
                             filter_entity.update(cx, |shell, cx| {
-                                shell.filter_by_namespace(&namespace, cx);
+                                shell.filter_by_namespace_for_view(
+                                    WorkspaceView::Events,
+                                    &namespace,
+                                    cx,
+                                );
                             });
                         };
                         let refresh_ctx_entity = ctx_entity.clone();
@@ -178,7 +182,13 @@ impl OrbitShell {
                 views::events::render_events_view(
                     &self.resources.events,
                     &self.resources.namespaces,
-                    Some(self.render_namespace_trigger_control(theme, cx)),
+                    Some(self.render_namespace_trigger_control_for(
+                        &WorkspaceTab::View(WorkspaceView::Events).tab_id(),
+                        WorkspaceView::Events,
+                        gpui::Anchor::TopLeft,
+                        theme,
+                        cx,
+                    )),
                     theme,
                     on_sort,
                     on_row_click,

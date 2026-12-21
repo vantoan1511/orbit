@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget, extract_ports_from_pod};
-use crate::navigation::WorkspaceView;
+use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::state::WorkloadActionKind;
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
@@ -75,7 +75,7 @@ impl OrbitShell {
                         let filter_entity = ctx_entity.clone();
                         let filter_ns = move |_w: &mut Window, cx: &mut App| {
                             filter_entity.update(cx, |shell, cx| {
-                                shell.filter_by_namespace(&namespace, cx);
+                                shell.filter_by_namespace_for_view(WorkspaceView::Pods, &namespace, cx);
                             });
                         };
                         let refresh_ctx_entity = ctx_entity.clone();
@@ -252,7 +252,13 @@ impl OrbitShell {
                 views::pods::render_pods_view(
                     &self.resources.pods,
                     &self.resources.namespaces,
-                    Some(self.render_namespace_trigger_control(theme, cx)),
+                    Some(self.render_namespace_trigger_control_for(
+                        &WorkspaceTab::View(WorkspaceView::Pods).tab_id(),
+                        WorkspaceView::Pods,
+                        gpui::Anchor::TopLeft,
+                        theme,
+                        cx,
+                    )),
                     theme,
                     on_sort,
                     on_row_click,
@@ -349,7 +355,7 @@ impl OrbitShell {
                         let filter_entity = ctx_entity.clone();
                         let filter_ns = move |_w: &mut Window, cx: &mut App| {
                             filter_entity.update(cx, |shell, cx| {
-                                shell.filter_by_namespace(&namespace, cx);
+                                shell.filter_by_namespace_for_view(WorkspaceView::Hpas, &namespace, cx);
                             });
                         };
                         let refresh_ctx_entity = ctx_entity.clone();
@@ -425,7 +431,13 @@ impl OrbitShell {
                 views::hpas::render_hpas_view(
                     &self.resources.list_views.hpas,
                     &self.resources.namespaces,
-                    Some(self.render_namespace_trigger_control(theme, cx)),
+                    Some(self.render_namespace_trigger_control_for(
+                        &WorkspaceTab::View(WorkspaceView::Hpas).tab_id(),
+                        WorkspaceView::Hpas,
+                        gpui::Anchor::TopLeft,
+                        theme,
+                        cx,
+                    )),
                     theme,
                     on_sort,
                     on_row_click,

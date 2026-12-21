@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
-use crate::navigation::WorkspaceView;
+use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::state::{ClusterConnectionState, PortForwardKindFilter};
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
@@ -316,7 +316,11 @@ impl OrbitShell {
                         let filter_entity = ctx_entity.clone();
                         let filter_ns = move |_w: &mut Window, cx: &mut App| {
                             filter_entity.update(cx, |shell, cx| {
-                                shell.filter_by_namespace(&namespace, cx);
+                                shell.filter_by_namespace_for_view(
+                                    WorkspaceView::NetworkPolicies,
+                                    &namespace,
+                                    cx,
+                                );
                             });
                         };
                         let refresh_ctx_entity = ctx_entity.clone();
@@ -432,7 +436,13 @@ impl OrbitShell {
                 views::network_policies::render_network_policies_view(
                     &self.resources.network_policies,
                     &self.resources.namespaces,
-                    Some(self.render_namespace_trigger_control(theme, cx)),
+                    Some(self.render_namespace_trigger_control_for(
+                        &WorkspaceTab::View(WorkspaceView::NetworkPolicies).tab_id(),
+                        WorkspaceView::NetworkPolicies,
+                        gpui::Anchor::TopLeft,
+                        theme,
+                        cx,
+                    )),
                     theme,
                     on_sort,
                     on_row_click,

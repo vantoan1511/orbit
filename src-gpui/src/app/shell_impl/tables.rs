@@ -18,7 +18,7 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) {
         self.state.close_dropdown();
-        self.resources.namespaces.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
         let previous_focus = window
             .focused(cx)
             .or_else(|| Some(self.focus_handle.clone()));
@@ -88,13 +88,15 @@ impl OrbitShell {
         cx.notify();
     }
 
-    pub(crate) fn filter_by_namespace(&mut self, ns: &str, cx: &mut Context<Self>) {
-        if ns.is_empty() {
+    pub(crate) fn filter_by_namespace_for_view(
+        &mut self,
+        view: WorkspaceView,
+        ns: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if ns.is_empty() || !view.supports_namespace_filter() {
             return;
         }
-        let Some(view) = self.active_namespaced_view() else {
-            return;
-        };
         let updated = self
             .resources
             .namespaces

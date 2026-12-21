@@ -4,22 +4,59 @@ use lucide_icons::Icon;
 use super::super::*;
 use crate::components::{TextInputProps, render_text_input};
 use crate::icons::render_icon;
+use crate::navigation::WorkspaceView;
 use crate::state::NamespaceLoadStatus;
 use crate::theme::{OrbitTheme, apply_text_step};
+
+pub(crate) fn namespace_popover_id(tab_id: &str) -> String {
+    format!("namespace-filter-popover-{tab_id}")
+}
+
+pub(crate) fn namespace_selector_btn_id(tab_id: &str) -> String {
+    format!("namespace-selector-btn-{tab_id}")
+}
+
+pub(crate) fn namespace_dropdown_menu_id(tab_id: &str) -> String {
+    format!("namespace-dropdown-menu-{tab_id}")
+}
+
+pub(crate) fn namespace_search_input_id(tab_id: &str) -> String {
+    format!("namespace-search-input-{tab_id}")
+}
+
+pub(crate) fn namespace_scroll_list_id(tab_id: &str) -> String {
+    format!("namespace-dropdown-scroll-list-{tab_id}")
+}
+
+pub(crate) fn namespace_option_all_id(tab_id: &str) -> String {
+    format!("namespace-option-all-{tab_id}")
+}
+
+pub(crate) fn namespace_option_row_id(tab_id: &str, idx: usize) -> String {
+    format!("namespace-option-row-{tab_id}-{idx}")
+}
+
+pub(crate) fn namespace_retry_btn_id(tab_id: &str) -> String {
+    format!("namespace-retry-btn-{tab_id}")
+}
 
 impl OrbitShell {
     pub(crate) fn render_namespace_search_input(
         &self,
+        tab_id: &str,
         theme: &OrbitTheme,
         _cx: &mut Context<Self>,
     ) -> AnyElement {
+        let Some(entry) = self.namespace_search_inputs.get(tab_id) else {
+            return div().into_any_element();
+        };
         div()
             .px_3()
             .py_2()
             .border_b_1()
             .border_color(theme.border.default)
             .child(render_text_input(
-                TextInputProps::new("namespace-search-input", &self.namespace_search_input)
+                TextInputProps::new(namespace_search_input_id(tab_id), &entry.input)
                     .prefix_icon(Icon::Search)
                     .cleanable(true),
                 theme,
@@ -29,19 +66,20 @@ impl OrbitShell {
 
     pub(crate) fn render_namespace_all_option(
         &self,
+        tab_id: &str,
+        view: WorkspaceView,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let control_hover = theme.surface.control_hover;
-        let is_all = self.active_namespaced_view().is_none_or(|view| {
-            self.resources
-                .namespaces
-                .view_filter(view)
-                .is_all_namespaces()
-        });
+        let is_all = self
+            .resources
+            .namespaces
+            .view_filter(view)
+            .is_all_namespaces();
 
         let option = div()
-            .id("namespace-option-all")
+            .id(gpui::SharedString::from(namespace_option_all_id(tab_id)))
             .flex()
             .items_center()
             .justify_between()
@@ -52,14 +90,12 @@ impl OrbitShell {
             .cursor_pointer()
             .when(is_all, |el| el.bg(theme.accent.soft))
             .hover(move |style| style.bg(control_hover))
-            .on_click(cx.listener(|this, _event, _window, cx| {
-                if let Some(view) = this.active_namespaced_view() {
-                    let cleared = this
-                        .resources
-                        .namespaces
-                        .select_all_namespaces_for_view(view);
-                    this.apply_namespace_selection_change(view, cleared, cx);
-                }
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                let cleared = this
+                    .resources
+                    .namespaces
+                    .select_all_namespaces_for_view(view);
+                this.apply_namespace_selection_change(view, cleared, cx);
             }))
             .child(
                 div()
@@ -97,6 +133,8 @@ impl OrbitShell {
 
     pub(crate) fn render_namespace_option_row(
         &self,
+        tab_id: &str,
+        view: WorkspaceView,
         idx: usize,
         ns: &orbit_core::kubernetes::models::NamespaceInfo,
         theme: &OrbitTheme,
@@ -104,18 +142,19 @@ impl OrbitShell {
     ) -> AnyElement {
         let control_hover = theme.surface.control_hover;
         let ns_name = ns.name.clone();
-        let is_selected = self.active_namespaced_view().is_some_and(|view| {
-            self.resources
-                .namespaces
-                .view_filter(view)
-                .active_selection()
-                .iter()
-                .any(|s| s == &ns_name)
-        });
+        let is_selected = self
+            .resources
+            .namespaces
+            .view_filter(view)
+            .active_selection()
+            .iter()
+            .any(|s| s == &ns_name);
         let non_active_status = (ns.status != "Active").then(|| ns.status.clone());
 
         let row = div()
-            .id(("namespace-option-row", idx))
+            .id(gpui::SharedString::from(namespace_option_row_id(
+                tab_id, idx,
+            )))
             .flex()
             .items_center()
             .justify_between()
@@ -127,13 +166,11 @@ impl OrbitShell {
             .when(is_selected, |el| el.bg(theme.accent.soft))
             .hover(move |style| style.bg(control_hover))
             .on_click(cx.listener(move |this, _event, _window, cx| {
-                if let Some(view) = this.active_namespaced_view() {
-                    let updated = this
-                        .resources
-                        .namespaces
-                        .toggle_namespace_for_view(view, &ns_name);
-                    this.apply_namespace_selection_change(view, updated, cx);
-                }
+                let updated = this
+                    .resources
+                    .namespaces
+                    .toggle_namespace_for_view(view, &ns_name);
+                this.apply_namespace_selection_change(view, updated, cx);
             }))
             .child(
                 div()
@@ -210,20 +247,22 @@ impl OrbitShell {
 
     pub(crate) fn render_namespace_list_body(
         &self,
+        tab_id: &str,
+        view: WorkspaceView,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let control_hover = theme.surface.control_hover;
-        let filtered = self.resources.namespaces.filtered_namespaces();
+        let filtered = self.resources.namespaces.filtered_namespaces_for(tab_id);
         let mut list = div()
-            .id("namespace-dropdown-scroll-list")
+            .id(gpui::SharedString::from(namespace_scroll_list_id(tab_id)))
             .flex()
             .flex_col()
             .gap_0p5()
             .p_1p5()
             .max_h(px(300.0))
             .overflow_y_scroll()
-            .child(self.render_namespace_all_option(theme, cx));
+            .child(self.render_namespace_all_option(tab_id, view, theme, cx));
 
         if self.resources.namespaces.status == NamespaceLoadStatus::Loading
             && self.resources.namespaces.namespaces.is_empty()
@@ -265,7 +304,11 @@ impl OrbitShell {
                         )
                         .child(
                             theme
-                                .style_control(div().id("namespace-retry-btn"))
+                                .style_control(
+                                    div().id(gpui::SharedString::from(namespace_retry_btn_id(
+                                        tab_id,
+                                    ))),
+                                )
                                 .px_2()
                                 .py_1()
                                 .cursor_pointer()
@@ -288,13 +331,11 @@ impl OrbitShell {
         }
 
         if filtered.is_empty() {
-            let empty_msg = if self.resources.namespaces.search_query.trim().is_empty() {
+            let query = self.resources.namespaces.search_query_for(tab_id).trim();
+            let empty_msg = if query.is_empty() {
                 "No namespaces found in this cluster.".to_string()
             } else {
-                format!(
-                    "No namespaces match \"{}\".",
-                    self.resources.namespaces.search_query.trim()
-                )
+                format!("No namespaces match \"{query}\".")
             };
             return list
                 .child(
@@ -308,7 +349,7 @@ impl OrbitShell {
         }
 
         for (idx, ns) in filtered.into_iter().enumerate() {
-            list = list.child(self.render_namespace_option_row(idx, ns, theme, cx));
+            list = list.child(self.render_namespace_option_row(tab_id, view, idx, ns, theme, cx));
         }
 
         list.into_any_element()
@@ -316,17 +357,22 @@ impl OrbitShell {
 
     pub(crate) fn render_namespace_dropdown_menu(
         &self,
+        tab_id: &str,
+        view: WorkspaceView,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let tab_id_for_esc = tab_id.to_string();
         let menu = div()
-            .id("namespace-dropdown-menu")
+            .id(gpui::SharedString::from(namespace_dropdown_menu_id(
+                tab_id,
+            )))
             .w(px(320.0))
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+            .capture_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key.eq_ignore_ascii_case("escape") {
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.close_namespace_dropdown(window, cx);
+                    this.close_namespace_dropdown_for(&tab_id_for_esc, window, cx);
                 }
             }))
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
@@ -335,8 +381,8 @@ impl OrbitShell {
             .on_mouse_down(MouseButton::Right, |_event, _window, cx| {
                 cx.stop_propagation();
             })
-            .child(self.render_namespace_search_input(theme, cx))
-            .child(self.render_namespace_list_body(theme, cx));
+            .child(self.render_namespace_search_input(tab_id, theme, cx))
+            .child(self.render_namespace_list_body(tab_id, view, theme, cx));
 
         #[cfg(test)]
         let menu = {
@@ -426,7 +472,9 @@ impl OrbitShell {
                     ),
             )
             .when(show_namespace_trigger, |el| {
-                el.child(self.render_namespace_trigger_control_with_anchor(
+                el.child(self.render_namespace_trigger_control_for(
+                    &tab.tab_id(),
+                    view,
                     gpui::Anchor::TopRight,
                     theme,
                     cx,

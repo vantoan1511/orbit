@@ -228,7 +228,7 @@ impl OrbitShell {
             return;
         };
         self.state.close_dropdown();
-        self.resources.namespaces.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
         self.context_menu.close();
         self.workload_action_modal.open_scale(
             cluster_name,
@@ -263,7 +263,7 @@ impl OrbitShell {
             return;
         };
         self.state.close_dropdown();
-        self.resources.namespaces.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
         self.context_menu.close();
         self.workload_action_modal.open_confirm(
             cluster_name,
@@ -299,7 +299,7 @@ impl OrbitShell {
             return;
         };
         self.state.close_dropdown();
-        self.resources.namespaces.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
         self.context_menu.close();
         self.workload_action_modal
             .open_confirm(cluster_name, action, kind, namespace, name);
@@ -354,7 +354,7 @@ impl OrbitShell {
             return;
         }
         self.state.close_dropdown();
-        self.resources.namespaces.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
         self.context_menu.close();
         self.workload_action_modal
             .open_bulk_scale(cluster_name, kind, targets, 1);
@@ -399,7 +399,7 @@ impl OrbitShell {
             return;
         }
         self.state.close_dropdown();
-        self.resources.namespaces.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
         self.context_menu.close();
         self.workload_action_modal
             .open_bulk_confirm(cluster_name, action, kind, targets);

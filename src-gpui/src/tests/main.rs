@@ -10,6 +10,10 @@ use orbit_core::kubernetes::models::ClusterInfo;
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::app::{
+    namespace_dropdown_menu_id, namespace_option_all_id, namespace_option_row_id,
+    namespace_selector_btn_id,
+};
 use crate::components::{ActionToastKind, ResourceDrawerTabId, ResourceDrawerTarget};
 use crate::components::{
     ActionToastState, ActiveShellDrawer, CommandPaletteAction, ConfirmDialogState,
@@ -221,14 +225,12 @@ fn test_cluster_and_namespace_dropdown_escape_dismissal() {
         &mut cluster_state
     ));
 
-    let mut ns_state = NamespaceFilterState {
-        dropdown_open: true,
-        search_query: "kube".to_string(),
-        ..Default::default()
-    };
-    assert!(ns_state.handle_search_key("escape", None));
-    assert!(!ns_state.dropdown_open);
-    assert!(ns_state.search_query.is_empty());
+    let mut ns_state = NamespaceFilterState::default();
+    ns_state.open_dropdown_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id());
+    ns_state.set_search_query_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id(), "kube".to_string());
+    assert!(ns_state.handle_search_key(&WorkspaceTab::View(WorkspaceView::Pods).tab_id(), "escape", None));
+    assert!(!ns_state.is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id()));
+    assert!(ns_state.search_query_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id()).is_empty());
 }
 
 #[test]
@@ -1888,7 +1890,7 @@ fn test_context_menu_key_handling_and_dropdown_mutual_exclusion(cx: &mut gpui::T
             .update(cx, |_, window, cx| {
                 view.update(cx, |shell, cx| {
                     shell.state.dropdown_open = true;
-                    shell.resources.namespaces.dropdown_open = true;
+                    shell.resources.namespaces.open_dropdown_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id());
                     shell.open_context_menu(
                         gpui::point(px(20.0), px(30.0)),
                         vec![
@@ -1914,7 +1916,7 @@ fn test_context_menu_key_handling_and_dropdown_mutual_exclusion(cx: &mut gpui::T
     cx.update(|cx| {
         let shell = view.read(cx);
         assert!(!shell.state.dropdown_open);
-        assert!(!shell.resources.namespaces.dropdown_open);
+        assert!(!shell.resources.namespaces.is_dropdown_open());
         assert!(shell.context_menu.is_open);
     });
 
@@ -6595,7 +6597,13 @@ fn test_shell_titlebar_interactive_controls_do_not_block_empty_drag_or_lose_clic
             assert!(window.try_find("orbit-titlebar-left-slot").is_some());
             assert!(window.try_find("titlebar-sidebar-toggle-btn").is_some());
             assert!(window.try_find("orbit-titlebar-right-slot").is_none());
-            assert!(window.try_find("namespace-selector-btn").is_some());
+            assert!(
+                window
+                    .try_find(namespace_selector_btn_id(
+                        &WorkspaceTab::View(WorkspaceView::Pods).tab_id()
+                    ))
+                    .is_some()
+            );
             assert!(window.try_find("command-palette-trigger-btn").is_some());
 
             // Verify close button sits flush with top-right viewport edge even when unmaximized.
@@ -6634,17 +6642,20 @@ fn test_shell_titlebar_interactive_controls_do_not_block_empty_drag_or_lose_clic
     cx.update(|cx| {
         let _ = window.update(cx, |_, window, cx| {
             window.render_frame(cx);
-            let ns_center = window.find("namespace-selector-btn").bounds().center();
+            let ns_center = window
+                .find(namespace_selector_btn_id(&WorkspaceTab::View(WorkspaceView::Pods).tab_id()))
+                .bounds()
+                .center();
             let (down, _) = dispatch_mouse(window, cx, ns_center, 1);
             assert!(!down.propagate);
             assert!(down.default_prevented);
         });
     });
     cx.update(|cx| {
-        assert!(view.read(cx).resources.namespaces.dropdown_open);
+        assert!(view.read(cx).resources.namespaces.is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id()));
         // Close dropdown before next click.
         view.update(cx, |shell, cx| {
-            shell.resources.namespaces.close_dropdown();
+            shell.resources.namespaces.close_all_dropdowns();
             cx.notify();
         });
     });
@@ -6688,7 +6699,7 @@ fn test_shell_titlebar_interactive_controls_do_not_block_empty_drag_or_lose_clic
     cx.update(|cx| {
         let shell = view.read(cx);
         assert!(!shell.state.dropdown_open);
-        assert!(!shell.resources.namespaces.dropdown_open);
+        assert!(!shell.resources.namespaces.is_dropdown_open());
         assert!(!shell.command_palette.is_open);
     });
 }
@@ -7037,7 +7048,7 @@ fn test_shell_open_context_menu_blocks_background_clicks_scroll_and_preserves_dr
         assert!(!shell.context_menu.is_open);
         assert!(shell.drawer.is_open);
         assert!(!shell.state.dropdown_open);
-        assert!(!shell.resources.namespaces.dropdown_open);
+        assert!(!shell.resources.namespaces.is_dropdown_open());
     });
 
     // Re-open context menu and verify Right-click outside dismisses without closing drawer
@@ -8009,11 +8020,11 @@ fn test_tab_picker_auto_focuses_text_input_filters_on_type_and_closes_on_escape(
 #[test]
 fn test_focus_target_for_namespace_dropdown_transition() {
     assert_eq!(
-        focus_target_for_namespace_dropdown_transition(true),
-        ShellFocusTarget::NamespaceSearch
+        focus_target_for_namespace_dropdown_transition(&WorkspaceTab::View(WorkspaceView::Pods).tab_id(), true),
+        ShellFocusTarget::NamespaceSearch(WorkspaceTab::View(WorkspaceView::Pods).tab_id().to_string())
     );
     assert_eq!(
-        focus_target_for_namespace_dropdown_transition(false),
+        focus_target_for_namespace_dropdown_transition(&WorkspaceTab::View(WorkspaceView::Pods).tab_id(), false),
         ShellFocusTarget::ShellRoot
     );
 }
@@ -8091,12 +8102,23 @@ fn test_namespace_dropdown_auto_focuses_text_input_filters_and_closes_on_escape(
                 );
                 shell.tabs.activate_cluster("test-ctx");
                 shell.select_workspace_view(WorkspaceView::Pods, cx);
-                shell.set_namespace_dropdown_open(true, window, cx);
+                shell.set_namespace_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id(), true, window, cx);
             });
             window.render_frame(cx);
 
-            let ns_input = view.read(cx).namespace_search_input.clone();
-            assert!(view.read(cx).resources.namespaces.dropdown_open);
+            let ns_input = view
+                .read(cx)
+                .namespace_search_inputs
+                .get(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+                .expect("pods search input created")
+                .input
+                .clone();
+            assert!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+            );
             assert!(text_input_focus_handle(&ns_input, cx).is_focused(window));
 
             window.input("prod", cx);
@@ -8110,7 +8132,7 @@ fn test_namespace_dropdown_auto_focuses_text_input_filters_and_closes_on_escape(
             .read(cx)
             .resources
             .namespaces
-            .filtered_namespaces()
+            .filtered_namespaces_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
             .into_iter()
             .map(|ns| ns.name.as_str())
             .collect();
@@ -8124,9 +8146,27 @@ fn test_namespace_dropdown_auto_focuses_text_input_filters_and_closes_on_escape(
 
     cx.update(|cx| {
         let _ = window.update(cx, |_, window, cx| {
-            let ns_input = view.read(cx).namespace_search_input.clone();
-            assert!(!view.read(cx).resources.namespaces.dropdown_open);
-            assert_eq!(view.read(cx).resources.namespaces.search_query, "");
+            let ns_input = view
+                .read(cx)
+                .namespace_search_inputs
+                .get(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+                .expect("pods search input retained")
+                .input
+                .clone();
+            assert!(
+                !view
+                    .read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+            );
+            assert_eq!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .search_query_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id()),
+                ""
+            );
             assert_eq!(ns_input.read(cx).value().as_ref(), "");
             assert!(view.read(cx).focus_handle.is_focused(window));
         });
@@ -8205,32 +8245,54 @@ fn test_set_namespace_dropdown_open_is_idempotent_and_syncs_focus(cx: &mut gpui:
                 );
                 shell.tabs.activate_cluster("test-ctx");
                 shell.select_workspace_view(WorkspaceView::Pods, cx);
-                shell.set_namespace_dropdown_open(true, window, cx);
+                shell.set_namespace_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id(), true, window, cx);
             });
             window.render_frame(cx);
 
-            let ns_input = view.read(cx).namespace_search_input.clone();
-            assert!(view.read(cx).resources.namespaces.dropdown_open);
+            let ns_input = view
+                .read(cx)
+                .namespace_search_inputs
+                .get(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+                .expect("pods search input created")
+                .input
+                .clone();
+            assert!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+            );
             assert!(!view.read(cx).state.dropdown_open);
             assert!(text_input_focus_handle(&ns_input, cx).is_focused(window));
 
-            // Typing "prod" then calling set_namespace_dropdown_open(true) again is a no-op.
+            // Typing "prod" then calling set_namespace_dropdown_open_for(true) again is a no-op.
             window.input("prod", cx);
             assert_eq!(ns_input.read(cx).value().as_ref(), "prod");
 
             view.update(cx, |shell, cx| {
-                shell.set_namespace_dropdown_open(true, window, cx);
+                shell.set_namespace_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id(), true, window, cx);
             });
-            assert!(view.read(cx).resources.namespaces.dropdown_open);
+            assert!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+            );
             assert_eq!(ns_input.read(cx).value().as_ref(), "prod");
 
             // Closing clears search input and restores focus to ShellRoot.
             view.update(cx, |shell, cx| {
-                shell.set_namespace_dropdown_open(false, window, cx);
+                shell.set_namespace_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id(), false, window, cx);
             });
             window.render_frame(cx);
 
-            assert!(!view.read(cx).resources.namespaces.dropdown_open);
+            assert!(
+                !view
+                    .read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+            );
             assert_eq!(ns_input.read(cx).value().as_ref(), "");
             assert!(view.read(cx).focus_handle.is_focused(window));
         });
@@ -8334,21 +8396,45 @@ fn test_namespace_popover_multi_select_stays_open_and_outside_click_closes(
             });
             window.render_frame(cx);
 
-            // 1. Clicking #namespace-selector-btn opens popover and renders menu + All option.
-            let trigger_center = window.find("namespace-selector-btn").bounds().center();
+            // 1. Clicking #namespace-selector-btn-view:pods opens popover and renders menu + All option.
+            let trigger_center = window
+                .find(namespace_selector_btn_id(&WorkspaceTab::View(WorkspaceView::Pods).tab_id()))
+                .bounds()
+                .center();
             dispatch_click(window, cx, trigger_center);
             window.render_frame(cx);
 
-            assert!(view.read(cx).resources.namespaces.dropdown_open);
-            assert!(window.try_find("namespace-dropdown-menu").is_some());
-            assert!(window.try_find("namespace-option-all").is_some());
+            assert!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+            );
+            assert!(
+                window
+                    .try_find(namespace_dropdown_menu_id(&WorkspaceTab::View(WorkspaceView::Pods).tab_id()))
+                    .is_some()
+            );
+            assert!(
+                window
+                    .try_find(namespace_option_all_id(&WorkspaceTab::View(WorkspaceView::Pods).tab_id()))
+                    .is_some()
+            );
 
             // 2. Clicking a namespace row selects it and keeps the popover open.
-            let row_center = window.find(("namespace-option-row", 0usize)).bounds().center();
+            let row_center = window
+                .find(namespace_option_row_id(&WorkspaceTab::View(WorkspaceView::Pods).tab_id(), 0))
+                .bounds()
+                .center();
             dispatch_click(window, cx, row_center);
             window.render_frame(cx);
 
-            assert!(view.read(cx).resources.namespaces.dropdown_open);
+            assert!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+            );
             assert!(
                 !view
                     .read(cx)
@@ -8360,13 +8446,25 @@ fn test_namespace_popover_multi_select_stays_open_and_outside_click_closes(
 
             // 3. Typing a query then clicking outside closes the popover and clears search input.
             window.input("prod", cx);
-            let ns_input = view.read(cx).namespace_search_input.clone();
+            let ns_input = view
+                .read(cx)
+                .namespace_search_inputs
+                .get(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+                .expect("pods search input created")
+                .input
+                .clone();
             assert_eq!(ns_input.read(cx).value().as_ref(), "prod");
 
             dispatch_click(window, cx, gpui::point(px(1200.0), px(700.0)));
             window.render_frame(cx);
 
-            assert!(!view.read(cx).resources.namespaces.dropdown_open);
+            assert!(
+                !view
+                    .read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+            );
             assert_eq!(ns_input.read(cx).value().as_ref(), "");
         });
     });
@@ -8465,7 +8563,7 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
             window.render_frame(cx);
             let titlebar = window.find("orbit-custom-titlebar").bounds();
             let ns_btn = window
-                .try_find("namespace-selector-btn")
+                .try_find(namespace_selector_btn_id(&WorkspaceTab::View(WorkspaceView::Pods).tab_id()))
                 .expect("Pods must render in-view namespace-selector-btn");
             assert!(
                 ns_btn.bounds().top() >= titlebar.bottom(),
@@ -8474,14 +8572,19 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
 
             // Open dropdown and select "prod-api" on Pods.
             view.update(cx, |shell, cx| {
-                shell.set_namespace_dropdown_open(true, window, cx);
+                shell.set_namespace_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id(), true, window, cx);
                 let updated = shell
                     .resources
                     .namespaces
                     .toggle_namespace_for_view(WorkspaceView::Pods, "prod-api");
                 assert!(updated.is_some());
             });
-            assert!(view.read(cx).resources.namespaces.dropdown_open);
+            assert!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+            );
         });
     });
 
@@ -8495,7 +8598,7 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
             window.render_frame(cx);
 
             let shell_read = view.read(cx);
-            assert!(!shell_read.resources.namespaces.dropdown_open);
+            assert!(!shell_read.resources.namespaces.is_dropdown_open());
             assert_eq!(
                 shell_read
                     .resources
@@ -8514,7 +8617,7 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
 
             let titlebar = window.find("orbit-custom-titlebar").bounds();
             let ns_btn = window
-                .try_find("namespace-selector-btn")
+                .try_find(namespace_selector_btn_id(&WorkspaceTab::View(WorkspaceView::WorkloadsOverview).tab_id()))
                 .expect("WorkloadsOverview must render in-view namespace-selector-btn");
             assert!(ns_btn.bounds().top() >= titlebar.bottom());
 
@@ -8570,7 +8673,7 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
             window.render_frame(cx);
             let titlebar = window.find("orbit-custom-titlebar").bounds();
             let ns_btn = window
-                .try_find("namespace-selector-btn")
+                .try_find(namespace_selector_btn_id(&WorkspaceTab::View(WorkspaceView::StorageOverview).tab_id()))
                 .expect("StorageOverview must render in-view namespace-selector-btn");
             assert!(ns_btn.bounds().top() >= titlebar.bottom());
         });
@@ -8588,8 +8691,11 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
                     shell.select_workspace_view(non_namespaced, cx);
                 });
                 window.render_frame(cx);
+                let tab_id = crate::navigation::WorkspaceTab::View(non_namespaced).tab_id();
                 assert!(
-                    window.try_find("namespace-selector-btn").is_none(),
+                    window
+                        .try_find(namespace_selector_btn_id(&tab_id))
+                        .is_none(),
                     "{non_namespaced:?} must not render namespace-selector-btn"
                 );
             });
@@ -8601,13 +8707,345 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
         let _ = window.update(cx, |_, window, cx| {
             view.update(cx, |shell, cx| {
                 shell.select_workspace_view(WorkspaceView::Pods, cx);
-                shell.set_namespace_dropdown_open(true, window, cx);
+                shell.set_namespace_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id(), true, window, cx);
             });
-            assert!(view.read(cx).resources.namespaces.dropdown_open);
+            assert!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+            );
             view.update(cx, |shell, cx| {
                 shell.select_cluster("staging-ctx", cx);
             });
-            assert!(!view.read(cx).resources.namespaces.dropdown_open);
+            assert!(!view.read(cx).resources.namespaces.is_dropdown_open());
+        });
+    });
+}
+
+#[gpui::test]
+fn test_split_view_namespace_triggers_show_independent_labels_and_open_independently(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::test::{TestEventExt as _, TestWindowExt as _};
+
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1440.0), px(900.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    let dispatch_click = |window: &mut Window, cx: &mut App, pos: gpui::Point<gpui::Pixels>| {
+        let _ = window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position: pos,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        let _ = window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position: pos,
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }),
+            cx,
+        );
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.state.clusters = vec![ClusterInfo {
+                    id: "test-ctx".to_string(),
+                    name: "test-ctx".to_string(),
+                    status: "connected".to_string(),
+                    alias: None,
+                    tags: Vec::new(),
+                    color: None,
+                    description: None,
+                    server_url: Some("https://127.0.0.1:6443".to_string()),
+                    safe_mode: false,
+                }];
+                shell.state.active_cluster_id = Some("test-ctx".to_string());
+                shell.state.connection_state = ClusterConnectionState::Connected {
+                    cluster_id: "test-ctx".to_string(),
+                    display_name: "test-ctx".to_string(),
+                    k8s_version: Some("v1.31.0".to_string()),
+                };
+                let _ = shell
+                    .resources
+                    .namespaces
+                    .begin_load_for_cluster("test-ctx");
+                shell.resources.namespaces.apply_loaded(
+                    "test-ctx",
+                    1,
+                    ["default", "kube-system", "prod-api"]
+                        .into_iter()
+                        .map(|name| orbit_core::kubernetes::models::NamespaceInfo {
+                            name: name.to_string(),
+                            status: "Active".to_string(),
+                            is_system: name == "kube-system",
+                            age: "1d".to_string(),
+                            labels: Default::default(),
+                            annotations: Default::default(),
+                            uid: format!("uid-{name}"),
+                            created: "2026-01-01T00:00:00Z".to_string(),
+                        })
+                        .collect(),
+                );
+                shell.tabs.activate_cluster("test-ctx");
+                shell.select_workspace_view(WorkspaceView::Deployments, cx);
+                shell.select_workspace_view(WorkspaceView::Pods, cx);
+                shell
+                    .resources
+                    .namespaces
+                    .set_single_namespace_for_view(WorkspaceView::Deployments, "prod-api");
+            });
+            window.render_frame(cx);
+            view.update(cx, |shell, cx| {
+                shell.split_dock_pane_for_panel(
+                    None,
+                    crate::shell::dock::SplitDirection::Right,
+                    window,
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+
+            // Both triggers render independently with their own labels.
+            let pods_btn = window.find(namespace_selector_btn_id(&WorkspaceTab::View(WorkspaceView::Pods).tab_id()));
+            let deploys_btn = window.find(namespace_selector_btn_id(&WorkspaceTab::View(WorkspaceView::Deployments).tab_id()));
+            assert_eq!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .view_filter(WorkspaceView::Deployments)
+                    .summary_label(),
+                "prod-api"
+            );
+            assert_eq!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .view_filter(WorkspaceView::Pods)
+                    .summary_label(),
+                "All Namespaces"
+            );
+
+            // Clicking Pods opens ONLY Pods.
+            dispatch_click(window, cx, pods_btn.bounds().center());
+            window.render_frame(cx);
+            assert!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+            );
+            assert!(
+                !view
+                    .read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Deployments).tab_id())
+            );
+
+            // Clicking Deployments while Pods is open keeps BOTH popovers open.
+            dispatch_click(window, cx, deploys_btn.bounds().center());
+            window.render_frame(cx);
+            assert!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+            );
+            assert!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Deployments).tab_id())
+            );
+            assert!(
+                window
+                    .try_find(namespace_dropdown_menu_id(&WorkspaceTab::View(WorkspaceView::Pods).tab_id()))
+                    .is_some()
+            );
+            assert!(
+                window
+                    .try_find(namespace_dropdown_menu_id(&WorkspaceTab::View(WorkspaceView::Deployments).tab_id()))
+                    .is_some()
+            );
+
+            // Typing into Deployments search does not affect Pods search.
+            let deploy_input = view
+                .read(cx)
+                .namespace_search_inputs
+                .get(&WorkspaceTab::View(WorkspaceView::Deployments).tab_id())
+                .expect("deployments search input exists")
+                .input
+                .clone();
+            assert!(
+                crate::components::text_input_focus_handle(&deploy_input, cx).is_focused(window),
+                "deployments namespace search input should be focused"
+            );
+            window.input("kube", cx);
+            assert_eq!(deploy_input.read(cx).value().as_ref(), "kube");
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            assert_eq!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .search_query_for(&WorkspaceTab::View(WorkspaceView::Deployments).tab_id()),
+                "kube"
+            );
+            assert_eq!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .search_query_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id()),
+                ""
+            );
+
+            // Toggling row 0 in Pods mutates Pods only.
+            let pods_row = window
+                .find(namespace_option_row_id(&WorkspaceTab::View(WorkspaceView::Pods).tab_id(), 0))
+                .bounds()
+                .center();
+            dispatch_click(window, cx, pods_row);
+            window.render_frame(cx);
+            assert_eq!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .view_filter(WorkspaceView::Pods)
+                    .summary_label(),
+                "default"
+            );
+            assert_eq!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .view_filter(WorkspaceView::Deployments)
+                    .summary_label(),
+                "prod-api"
+            );
+
+            // Pressing Escape while Deployments popover is focused closes only Deployments.
+            let deploy_input = view
+                .read(cx)
+                .namespace_search_inputs
+                .get(&WorkspaceTab::View(WorkspaceView::Deployments).tab_id())
+                .expect("deployments search input exists")
+                .input
+                .clone();
+            crate::components::text_input_focus_handle(&deploy_input, cx).focus(window, cx);
+            window.key_down("escape", false, cx);
+            window.render_frame(cx);
+            assert!(
+                !view
+                    .read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Deployments).tab_id())
+            );
+            assert!(
+                view.read(cx)
+                    .resources
+                    .namespaces
+                    .is_dropdown_open_for(&WorkspaceTab::View(WorkspaceView::Pods).tab_id())
+            );
+
+            // Clicking outside closes all remaining open popovers.
+            dispatch_click(window, cx, gpui::point(px(10.0), px(880.0)));
+            window.render_frame(cx);
+            assert!(!view.read(cx).resources.namespaces.is_dropdown_open());
+        });
+    });
+}
+
+#[gpui::test]
+fn test_filter_by_namespace_for_view_targets_explicit_pane_not_active_tab(
+    cx: &mut gpui::TestAppContext,
+) {
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, _window, cx| {
+            view.update(cx, |shell, cx| {
+                let _ = shell
+                    .resources
+                    .namespaces
+                    .begin_load_for_cluster("test-ctx");
+                shell.tabs.activate_cluster("test-ctx");
+                shell.select_workspace_view(WorkspaceView::Deployments, cx);
+                shell.filter_by_namespace_for_view(WorkspaceView::Pods, "prod-api", cx);
+            });
+
+            let shell = view.read(cx);
+            assert_eq!(
+                shell
+                    .resources
+                    .namespaces
+                    .view_filter(WorkspaceView::Pods)
+                    .summary_label(),
+                "prod-api"
+            );
+            assert_eq!(
+                shell
+                    .resources
+                    .namespaces
+                    .view_filter(WorkspaceView::Deployments)
+                    .summary_label(),
+                "All Namespaces"
+            );
         });
     });
 }
