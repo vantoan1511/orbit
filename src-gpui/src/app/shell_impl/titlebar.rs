@@ -1,12 +1,12 @@
-use gpui::component::{Sizable as _, alert::Alert};
+use gpui::component::{Selectable as _, Sizable as _, alert::Alert, button::Button, popover::Popover};
 use gpui::{
     Anchor, AnyElement, App, ClickEvent, Context, FontWeight, MouseButton, SharedString, Window,
-    anchored, deferred, div, point, prelude::*, px,
+    div, prelude::*, px,
 };
 use lucide_icons::Icon;
 
 use super::super::*;
-use crate::components::{TITLEBAR_CONTROL_HEIGHT, TextTooltip};
+use crate::components::{TITLEBAR_CONTROL_HEIGHT, TextTooltip, text_input_focus_handle};
 use crate::icons::render_icon;
 use crate::state::{ClusterBridgeCommand, KUBECONFIG_ERROR_BANNER_ID, WorkspaceBanner};
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -14,93 +14,45 @@ use crate::theme::{OrbitTheme, apply_text_step};
 pub(crate) type BannerCloseHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 impl OrbitShell {
-    pub(crate) fn render_anchored_dropdown(menu: AnyElement) -> AnyElement {
-        deferred(
-            anchored()
-                .anchor(Anchor::TopLeft)
-                .offset(point(px(0.0), px(4.0)))
-                .snap_to_window_with_margin(px(8.0))
-                .child(menu),
-        )
-        .with_priority(2)
-        .into_any_element()
-    }
-
-    pub(crate) fn render_dropdown_backdrop(
-        &self,
-        id: &'static str,
-        on_close: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + Copy + 'static,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .id(id)
-            .absolute()
-            .inset_0()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _event, window, cx| {
-                    cx.stop_propagation();
-                    on_close(this, window, cx);
-                    cx.notify();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, _event, window, cx| {
-                    cx.stop_propagation();
-                    on_close(this, window, cx);
-                    cx.notify();
-                }),
-            )
-            .into_any_element()
-    }
-
     pub(crate) fn render_namespace_trigger_control(
         &self,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let control_hover = theme.surface.control_hover;
+        self.render_namespace_trigger_control_with_anchor(Anchor::TopLeft, theme, cx)
+    }
+
+    pub(crate) fn render_namespace_trigger_control_with_anchor(
+        &self,
+        anchor: Anchor,
+        theme: &OrbitTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let ns_pres = namespace_trigger_presentation(
             &self.resources.namespaces,
             self.active_namespaced_view(),
             theme,
         );
-        let ns_chevron = dropdown_chevron_icon(self.resources.namespaces.dropdown_open);
-        let ns_trigger = theme
-            .style_control(div().id("namespace-selector-btn"))
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .h(px(TITLEBAR_CONTROL_HEIGHT))
-            .px(theme.typography.control_padding_x_sm)
-            .hover(move |style| style.bg(control_hover))
-            .when(self.resources.namespaces.dropdown_open, |el| {
-                el.border_color(theme.accent.accent)
-            })
-            .cursor_pointer()
-            .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    this.dismiss_context_menu();
-                    this.state.close_dropdown();
-                    this.toggle_namespace_dropdown(window, cx);
-                }),
-            )
+        let label_color = if ns_pres.is_filtered {
+            theme.text.primary
+        } else {
+            theme.text.secondary
+        };
+        let accessibility_label = format!("Namespace filter: {}", ns_pres.label);
+
+        let trigger = Button::new("namespace-selector-btn")
+            .outline()
+            .small()
+            .selected(ns_pres.is_filtered)
+            .dropdown_caret(true)
+            .accessibility_label(accessibility_label)
             .child(render_icon(Icon::Layers, px(13.0), ns_pres.indicator_color))
             .child(
                 apply_text_step(div(), theme.typography.size_xs)
                     .font_weight(FontWeight::MEDIUM)
                     .max_w(px(180.0))
                     .truncate()
-                    .text_color(if ns_pres.is_filtered {
-                        theme.text.primary
-                    } else {
-                        theme.text.secondary
-                    })
+                    .text_color(label_color)
                     .child(ns_pres.label),
             )
             .when(ns_pres.is_loading, |el| {
@@ -116,23 +68,29 @@ impl OrbitShell {
                     px(12.0),
                     theme.semantic.danger.solid,
                 ))
+            });
+
+        let shell_for_open = cx.entity().clone();
+        let shell_for_content = cx.entity().clone();
+        let theme_for_content = theme.clone();
+        let search_focus = text_input_focus_handle(&self.namespace_search_input, cx);
+
+        Popover::new("namespace-filter-popover")
+            .anchor(anchor)
+            .p_0()
+            .overlay_closable(true)
+            .open(self.resources.namespaces.dropdown_open)
+            .track_focus(&search_focus)
+            .trigger(trigger)
+            .on_open_change(move |open, window, cx| {
+                shell_for_open.update(cx, |shell, cx| {
+                    shell.set_namespace_dropdown_open(*open, window, cx);
+                });
             })
-            .child(render_icon(ns_chevron, px(13.0), theme.text.secondary));
-
-        #[cfg(test)]
-        let ns_trigger = {
-            use gpui::test::TestSupportExt as _;
-            ns_trigger.test_support()
-        };
-
-        div()
-            .flex()
-            .flex_col()
-            .child(ns_trigger)
-            .when(self.resources.namespaces.dropdown_open, |el| {
-                el.child(Self::render_anchored_dropdown(
-                    self.render_namespace_dropdown_menu(theme, cx),
-                ))
+            .content(move |_state, _window, cx| {
+                shell_for_content.update(cx, |shell, cx| {
+                    shell.render_namespace_dropdown_menu(&theme_for_content, cx)
+                })
             })
             .into_any_element()
     }

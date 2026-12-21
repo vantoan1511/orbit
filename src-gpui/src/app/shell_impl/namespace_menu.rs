@@ -40,7 +40,7 @@ impl OrbitShell {
                 .is_all_namespaces()
         });
 
-        div()
+        let option = div()
             .id("namespace-option-all")
             .flex()
             .items_center()
@@ -84,8 +84,15 @@ impl OrbitShell {
             )
             .when(is_all, |el| {
                 el.child(render_icon(Icon::Check, px(13.0), theme.accent.accent))
-            })
-            .into_any_element()
+            });
+
+        #[cfg(test)]
+        let option = {
+            use gpui::test::TestSupportExt as _;
+            option.test_support()
+        };
+
+        option.into_any_element()
     }
 
     pub(crate) fn render_namespace_option_row(
@@ -107,7 +114,7 @@ impl OrbitShell {
         });
         let non_active_status = (ns.status != "Active").then(|| ns.status.clone());
 
-        div()
+        let row = div()
             .id(("namespace-option-row", idx))
             .flex()
             .items_center()
@@ -190,8 +197,15 @@ impl OrbitShell {
                                 .child("system"),
                         )
                     }),
-            )
-            .into_any_element()
+            );
+
+        #[cfg(test)]
+        let row = {
+            use gpui::test::TestSupportExt as _;
+            row.test_support()
+        };
+
+        row.into_any_element()
     }
 
     pub(crate) fn render_namespace_list_body(
@@ -305,8 +319,8 @@ impl OrbitShell {
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        theme
-            .style_overlay(div().id("namespace-dropdown-menu"))
+        let menu = div()
+            .id("namespace-dropdown-menu")
             .w(px(320.0))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key.eq_ignore_ascii_case("escape") {
@@ -322,8 +336,15 @@ impl OrbitShell {
                 cx.stop_propagation();
             })
             .child(self.render_namespace_search_input(theme, cx))
-            .child(self.render_namespace_list_body(theme, cx))
-            .into_any_element()
+            .child(self.render_namespace_list_body(theme, cx));
+
+        #[cfg(test)]
+        let menu = {
+            use gpui::test::TestSupportExt as _;
+            menu.test_support()
+        };
+
+        menu.into_any_element()
     }
 
     pub(crate) fn render_workspace_view_header(
@@ -405,7 +426,11 @@ impl OrbitShell {
                     ),
             )
             .when(show_namespace_trigger, |el| {
-                el.child(self.render_namespace_trigger_control(theme, cx))
+                el.child(self.render_namespace_trigger_control_with_anchor(
+                    gpui::Anchor::TopRight,
+                    theme,
+                    cx,
+                ))
             })
             .into_any_element()
     }

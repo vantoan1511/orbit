@@ -741,18 +741,6 @@ fn test_is_workspace_view_loading_tracks_active_view_status() {
 }
 
 #[test]
-fn test_header_and_status_icon_mapping() {
-    assert_eq!(
-        char::from(dropdown_chevron_icon(true)),
-        char::from(Icon::ChevronUp)
-    );
-    assert_eq!(
-        char::from(dropdown_chevron_icon(false)),
-        char::from(Icon::ChevronDown)
-    );
-}
-
-#[test]
 fn test_shell_chrome_removes_redundant_controls() {
     const {
         assert!(!ORBIT_SHELL_CHROME.show_activity_brand_badge);
@@ -8080,22 +8068,30 @@ fn test_namespace_dropdown_auto_focuses_text_input_filters_and_closes_on_escape(
                     display_name: "test-ctx".to_string(),
                     k8s_version: Some("v1.31.0".to_string()),
                 };
-                shell.resources.namespaces.namespaces = ["default", "kube-system", "prod-api"]
-                    .into_iter()
-                    .map(|name| orbit_core::kubernetes::models::NamespaceInfo {
-                        name: name.to_string(),
-                        status: "Active".to_string(),
-                        is_system: name == "kube-system",
-                        age: "1d".to_string(),
-                        labels: Default::default(),
-                        annotations: Default::default(),
-                        uid: format!("uid-{name}"),
-                        created: "2026-01-01T00:00:00Z".to_string(),
-                    })
-                    .collect();
+                let _ = shell
+                    .resources
+                    .namespaces
+                    .begin_load_for_cluster("test-ctx");
+                shell.resources.namespaces.apply_loaded(
+                    "test-ctx",
+                    1,
+                    ["default", "kube-system", "prod-api"]
+                        .into_iter()
+                        .map(|name| orbit_core::kubernetes::models::NamespaceInfo {
+                            name: name.to_string(),
+                            status: "Active".to_string(),
+                            is_system: name == "kube-system",
+                            age: "1d".to_string(),
+                            labels: Default::default(),
+                            annotations: Default::default(),
+                            uid: format!("uid-{name}"),
+                            created: "2026-01-01T00:00:00Z".to_string(),
+                        })
+                        .collect(),
+                );
                 shell.tabs.activate_cluster("test-ctx");
                 shell.select_workspace_view(WorkspaceView::Pods, cx);
-                shell.toggle_namespace_dropdown(window, cx);
+                shell.set_namespace_dropdown_open(true, window, cx);
             });
             window.render_frame(cx);
 
@@ -8133,6 +8129,245 @@ fn test_namespace_dropdown_auto_focuses_text_input_filters_and_closes_on_escape(
             assert_eq!(view.read(cx).resources.namespaces.search_query, "");
             assert_eq!(ns_input.read(cx).value().as_ref(), "");
             assert!(view.read(cx).focus_handle.is_focused(window));
+        });
+    });
+}
+
+#[gpui::test]
+fn test_set_namespace_dropdown_open_is_idempotent_and_syncs_focus(cx: &mut gpui::TestAppContext) {
+    use crate::components::text_input_focus_handle;
+    use gpui::test::TestWindowExt as _;
+
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.state.clusters = vec![ClusterInfo {
+                    id: "test-ctx".to_string(),
+                    name: "test-ctx".to_string(),
+                    status: "connected".to_string(),
+                    alias: None,
+                    tags: Vec::new(),
+                    color: None,
+                    description: None,
+                    server_url: Some("https://127.0.0.1:6443".to_string()),
+                    safe_mode: false,
+                }];
+                shell.state.active_cluster_id = Some("test-ctx".to_string());
+                shell.state.connection_state = ClusterConnectionState::Connected {
+                    cluster_id: "test-ctx".to_string(),
+                    display_name: "test-ctx".to_string(),
+                    k8s_version: Some("v1.31.0".to_string()),
+                };
+                shell.state.dropdown_open = true;
+                let _ = shell
+                    .resources
+                    .namespaces
+                    .begin_load_for_cluster("test-ctx");
+                shell.resources.namespaces.apply_loaded(
+                    "test-ctx",
+                    1,
+                    ["default", "kube-system", "prod-api"]
+                        .into_iter()
+                        .map(|name| orbit_core::kubernetes::models::NamespaceInfo {
+                            name: name.to_string(),
+                            status: "Active".to_string(),
+                            is_system: name == "kube-system",
+                            age: "1d".to_string(),
+                            labels: Default::default(),
+                            annotations: Default::default(),
+                            uid: format!("uid-{name}"),
+                            created: "2026-01-01T00:00:00Z".to_string(),
+                        })
+                        .collect(),
+                );
+                shell.tabs.activate_cluster("test-ctx");
+                shell.select_workspace_view(WorkspaceView::Pods, cx);
+                shell.set_namespace_dropdown_open(true, window, cx);
+            });
+            window.render_frame(cx);
+
+            let ns_input = view.read(cx).namespace_search_input.clone();
+            assert!(view.read(cx).resources.namespaces.dropdown_open);
+            assert!(!view.read(cx).state.dropdown_open);
+            assert!(text_input_focus_handle(&ns_input, cx).is_focused(window));
+
+            // Typing "prod" then calling set_namespace_dropdown_open(true) again is a no-op.
+            window.input("prod", cx);
+            assert_eq!(ns_input.read(cx).value().as_ref(), "prod");
+
+            view.update(cx, |shell, cx| {
+                shell.set_namespace_dropdown_open(true, window, cx);
+            });
+            assert!(view.read(cx).resources.namespaces.dropdown_open);
+            assert_eq!(ns_input.read(cx).value().as_ref(), "prod");
+
+            // Closing clears search input and restores focus to ShellRoot.
+            view.update(cx, |shell, cx| {
+                shell.set_namespace_dropdown_open(false, window, cx);
+            });
+            window.render_frame(cx);
+
+            assert!(!view.read(cx).resources.namespaces.dropdown_open);
+            assert_eq!(ns_input.read(cx).value().as_ref(), "");
+            assert!(view.read(cx).focus_handle.is_focused(window));
+        });
+    });
+}
+
+#[gpui::test]
+fn test_namespace_popover_multi_select_stays_open_and_outside_click_closes(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::test::TestWindowExt as _;
+
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1280.0), px(800.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    let dispatch_click = |window: &mut Window, cx: &mut App, pos: gpui::Point<gpui::Pixels>| {
+        let _ = window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position: pos,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        let _ = window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position: pos,
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }),
+            cx,
+        );
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.state.clusters = vec![ClusterInfo {
+                    id: "test-ctx".to_string(),
+                    name: "test-ctx".to_string(),
+                    status: "connected".to_string(),
+                    alias: None,
+                    tags: Vec::new(),
+                    color: None,
+                    description: None,
+                    server_url: Some("https://127.0.0.1:6443".to_string()),
+                    safe_mode: false,
+                }];
+                shell.state.active_cluster_id = Some("test-ctx".to_string());
+                shell.state.connection_state = ClusterConnectionState::Connected {
+                    cluster_id: "test-ctx".to_string(),
+                    display_name: "test-ctx".to_string(),
+                    k8s_version: Some("v1.31.0".to_string()),
+                };
+                let _ = shell
+                    .resources
+                    .namespaces
+                    .begin_load_for_cluster("test-ctx");
+                shell.resources.namespaces.apply_loaded(
+                    "test-ctx",
+                    1,
+                    ["default", "kube-system", "prod-api"]
+                        .into_iter()
+                        .map(|name| orbit_core::kubernetes::models::NamespaceInfo {
+                            name: name.to_string(),
+                            status: "Active".to_string(),
+                            is_system: name == "kube-system",
+                            age: "1d".to_string(),
+                            labels: Default::default(),
+                            annotations: Default::default(),
+                            uid: format!("uid-{name}"),
+                            created: "2026-01-01T00:00:00Z".to_string(),
+                        })
+                        .collect(),
+                );
+                shell.tabs.activate_cluster("test-ctx");
+                shell.select_workspace_view(WorkspaceView::Pods, cx);
+            });
+            window.render_frame(cx);
+
+            // 1. Clicking #namespace-selector-btn opens popover and renders menu + All option.
+            let trigger_center = window.find("namespace-selector-btn").bounds().center();
+            dispatch_click(window, cx, trigger_center);
+            window.render_frame(cx);
+
+            assert!(view.read(cx).resources.namespaces.dropdown_open);
+            assert!(window.try_find("namespace-dropdown-menu").is_some());
+            assert!(window.try_find("namespace-option-all").is_some());
+
+            // 2. Clicking a namespace row selects it and keeps the popover open.
+            let row_center = window.find(("namespace-option-row", 0usize)).bounds().center();
+            dispatch_click(window, cx, row_center);
+            window.render_frame(cx);
+
+            assert!(view.read(cx).resources.namespaces.dropdown_open);
+            assert!(
+                !view
+                    .read(cx)
+                    .resources
+                    .namespaces
+                    .view_filter(WorkspaceView::Pods)
+                    .is_all_namespaces()
+            );
+
+            // 3. Typing a query then clicking outside closes the popover and clears search input.
+            window.input("prod", cx);
+            let ns_input = view.read(cx).namespace_search_input.clone();
+            assert_eq!(ns_input.read(cx).value().as_ref(), "prod");
+
+            dispatch_click(window, cx, gpui::point(px(1200.0), px(700.0)));
+            window.render_frame(cx);
+
+            assert!(!view.read(cx).resources.namespaces.dropdown_open);
+            assert_eq!(ns_input.read(cx).value().as_ref(), "");
         });
     });
 }
@@ -8239,7 +8474,7 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
 
             // Open dropdown and select "prod-api" on Pods.
             view.update(cx, |shell, cx| {
-                shell.toggle_namespace_dropdown(window, cx);
+                shell.set_namespace_dropdown_open(true, window, cx);
                 let updated = shell
                     .resources
                     .namespaces
@@ -8366,7 +8601,7 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
         let _ = window.update(cx, |_, window, cx| {
             view.update(cx, |shell, cx| {
                 shell.select_workspace_view(WorkspaceView::Pods, cx);
-                shell.toggle_namespace_dropdown(window, cx);
+                shell.set_namespace_dropdown_open(true, window, cx);
             });
             assert!(view.read(cx).resources.namespaces.dropdown_open);
             view.update(cx, |shell, cx| {
