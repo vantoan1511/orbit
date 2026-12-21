@@ -3,7 +3,7 @@ use gpui::{
 };
 
 use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
-use crate::navigation::WorkspaceView;
+use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
@@ -239,7 +239,11 @@ impl OrbitShell {
                         let filter_entity = ctx_entity.clone();
                         let filter_ns = move |_w: &mut Window, cx: &mut App| {
                             filter_entity.update(cx, |shell, cx| {
-                                shell.filter_by_namespace(&namespace, cx);
+                                shell.filter_by_namespace_for_view(
+                                    WorkspaceView::PersistentVolumeClaims,
+                                    &namespace,
+                                    cx,
+                                );
                             });
                         };
                         let refresh_ctx_entity = ctx_entity.clone();
@@ -360,7 +364,13 @@ impl OrbitShell {
                 views::persistent_volume_claims::render_persistent_volume_claims_view(
                     &self.resources.persistent_volume_claims,
                     &self.resources.namespaces,
-                    Some(self.render_namespace_trigger_control(theme, cx)),
+                    Some(self.render_namespace_trigger_control_for(
+                        &WorkspaceTab::View(WorkspaceView::PersistentVolumeClaims).tab_id(),
+                        WorkspaceView::PersistentVolumeClaims,
+                        gpui::Anchor::TopLeft,
+                        theme,
+                        cx,
+                    )),
                     theme,
                     on_sort,
                     on_row_click,

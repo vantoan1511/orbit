@@ -49,6 +49,11 @@ impl Render for OrbitShell {
         let root = div()
             .id("orbit-shell-root")
             .track_focus(&self.focus_handle)
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                if this.resources.namespaces.is_dropdown_open() {
+                    this.close_all_namespace_dropdowns(window, cx);
+                }
+            }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if !this.inline_edit.is_active() {
                     return;

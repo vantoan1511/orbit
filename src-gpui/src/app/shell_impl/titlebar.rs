@@ -6,6 +6,7 @@ use gpui::{
 use lucide_icons::Icon;
 
 use super::super::*;
+use super::namespace_menu::{namespace_popover_id, namespace_selector_btn_id};
 use crate::components::{TITLEBAR_CONTROL_HEIGHT, TextTooltip, text_input_focus_handle};
 use crate::icons::render_icon;
 use crate::state::{ClusterBridgeCommand, KUBECONFIG_ERROR_BANNER_ID, WorkspaceBanner};
@@ -14,25 +15,16 @@ use crate::theme::{OrbitTheme, apply_text_step};
 pub(crate) type BannerCloseHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 impl OrbitShell {
-    pub(crate) fn render_namespace_trigger_control(
+    pub(crate) fn render_namespace_trigger_control_for(
         &self,
-        theme: &OrbitTheme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.render_namespace_trigger_control_with_anchor(Anchor::TopLeft, theme, cx)
-    }
-
-    pub(crate) fn render_namespace_trigger_control_with_anchor(
-        &self,
+        tab_id: &str,
+        view: crate::navigation::WorkspaceView,
         anchor: Anchor,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ns_pres = namespace_trigger_presentation(
-            &self.resources.namespaces,
-            self.active_namespaced_view(),
-            theme,
-        );
+        let ns_pres =
+            namespace_trigger_presentation(&self.resources.namespaces, Some(view), theme);
         let label_color = if ns_pres.is_filtered {
             theme.text.primary
         } else {
@@ -40,7 +32,7 @@ impl OrbitShell {
         };
         let accessibility_label = format!("Namespace filter: {}", ns_pres.label);
 
-        let trigger = Button::new("namespace-selector-btn")
+        let trigger = Button::new(SharedString::from(namespace_selector_btn_id(tab_id)))
             .outline()
             .small()
             .selected(ns_pres.is_filtered)
@@ -73,25 +65,38 @@ impl OrbitShell {
         let shell_for_open = cx.entity().clone();
         let shell_for_content = cx.entity().clone();
         let theme_for_content = theme.clone();
-        let search_focus = text_input_focus_handle(&self.namespace_search_input, cx);
+        let tab_id_for_open = tab_id.to_string();
+        let tab_id_for_content = tab_id.to_string();
+        let search_focus = self
+            .namespace_search_inputs
+            .get(tab_id)
+            .map(|entry| text_input_focus_handle(&entry.input, cx));
 
-        Popover::new("namespace-filter-popover")
+        let popover = Popover::new(SharedString::from(namespace_popover_id(tab_id)))
             .anchor(anchor)
             .p_0()
-            .overlay_closable(true)
-            .open(self.resources.namespaces.dropdown_open)
-            .track_focus(&search_focus)
+            .overlay_closable(false)
+            .open(self.resources.namespaces.is_dropdown_open_for(tab_id))
+            .when_some(search_focus, |el, focus| el.track_focus(&focus))
             .trigger(trigger)
             .on_open_change(move |open, window, cx| {
+                let tab_id = tab_id_for_open.clone();
                 shell_for_open.update(cx, |shell, cx| {
-                    shell.set_namespace_dropdown_open(*open, window, cx);
+                    shell.set_namespace_dropdown_open_for(&tab_id, *open, window, cx);
                 });
             })
             .content(move |_state, _window, cx| {
+                let tab_id = tab_id_for_content.clone();
                 shell_for_content.update(cx, |shell, cx| {
-                    shell.render_namespace_dropdown_menu(&theme_for_content, cx)
+                    shell.render_namespace_dropdown_menu(&tab_id, view, &theme_for_content, cx)
                 })
+            });
+
+        div()
+            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                cx.stop_propagation();
             })
+            .child(popover)
             .into_any_element()
     }
 

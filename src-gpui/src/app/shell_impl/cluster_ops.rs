@@ -362,7 +362,8 @@ impl OrbitShell {
         if let Some(cmd) = self.state.begin_switch(cluster_id) {
             self.dispatch_command(cmd);
         }
-        self.resources.namespaces.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
+        self.namespace_search_inputs.clear();
         cx.notify();
     }
 
@@ -531,7 +532,8 @@ impl OrbitShell {
         if let Some(cmd) = self.state.begin_reconnect() {
             self.dispatch_command(cmd);
         }
-        self.resources.namespaces.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
+        self.namespace_search_inputs.clear();
         cx.notify();
     }
 
@@ -551,7 +553,8 @@ impl OrbitShell {
             self.docks.remove(&cluster_id);
         }
         self.pending_dock_focus_tab = None;
-        self.resources.namespaces.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
+        self.namespace_search_inputs.clear();
         self.context_menu.close();
         self.pending_stop_all_port_forwards = None;
         cx.notify();

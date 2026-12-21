@@ -147,7 +147,13 @@ impl OrbitShell {
         let spec: DynamicResourceSpec = target.spec.clone();
         let crd = self.resources.crds.find_by_spec(&spec);
         let namespace_control = if spec.scope == CrdScope::Namespaced {
-            Some(self.render_namespace_trigger_control(theme, cx))
+            Some(self.render_namespace_trigger_control_for(
+                &WorkspaceTab::CustomResource(target.clone()).tab_id(),
+                WorkspaceView::CustomResourceDefinitions,
+                gpui::Anchor::TopLeft,
+                theme,
+                cx,
+            ))
         } else {
             None
         };

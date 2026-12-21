@@ -30,7 +30,7 @@ impl OrbitShell {
 
     pub(crate) fn select_workspace_view(&mut self, view: WorkspaceView, cx: &mut Context<Self>) {
         self.inline_edit.cancel();
-        self.resources.namespaces.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
         if view != self.sidebar.active_view {
             self.drawer.reset_for_context_change();
         }
@@ -65,8 +65,18 @@ impl OrbitShell {
     }
 
     pub(crate) fn sync_active_tab_view(&mut self, prev_view: WorkspaceView) {
+        self.sync_active_tab_view_internal(prev_view, true);
+    }
+
+    pub(crate) fn sync_active_tab_view_internal(
+        &mut self,
+        prev_view: WorkspaceView,
+        close_namespace_dropdowns: bool,
+    ) {
         self.inline_edit.cancel();
-        self.resources.namespaces.close_dropdown();
+        if close_namespace_dropdowns {
+            self.resources.namespaces.close_all_dropdowns();
+        }
         let active = self.tabs.active_view();
         self.sidebar.sync_for_view(active);
         if self.sidebar.active_view != prev_view {
@@ -181,6 +191,7 @@ impl OrbitShell {
         };
         self.cleanup_closed_log_tabs(closed.logs);
         cleanup_closed_edit_tabs_in_state(&mut self.edit_tabs, closed.edits);
+        self.prune_closed_namespace_search_inputs();
         if closed.migration_welcome {
             self.dismiss_migration_welcome(cx);
         }
