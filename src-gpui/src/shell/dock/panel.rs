@@ -1,16 +1,10 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::assets::IconName;
-use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::dock::{BasePanel, Panel, PanelEvent, PanelId, TabGroup};
 use gpui::component::input::{InputEvent, InputState};
-use gpui::component::menu::{PopupMenu, PopupMenuItem};
-use gpui::component::{Sizable as _, h_flex};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, SharedString, Styled as _, Subscription,
-    WeakEntity, Window, div, prelude::*, px,
+    App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use lucide_icons::Icon;
 
@@ -18,13 +12,8 @@ use crate::OrbitShell;
 use crate::components::{
     ContextMenuEntry, ContextMenuItem, create_text_input_state, set_text_input_value,
 };
-use crate::icons::render_icon;
 use crate::navigation::{WorkspaceTab, WorkspaceView};
-use crate::shell::dock::{PaneCloseScope, SplitDirection};
 use crate::state::{ResourcesEvent, ResourcesStore, SearchFilterEvent, SearchFilterStore};
-use crate::theme::{OrbitTheme, apply_text_step};
-
-pub const WORKSPACE_DOCK_PANEL_NAME: &str = "orbit-workspace-tab";
 
 fn search_placeholder_for_tab(tab: &WorkspaceTab) -> &'static str {
     match tab {
@@ -59,8 +48,7 @@ impl WorkspaceDockPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search_input =
-            create_text_input_state(search_placeholder_for_tab(&tab), window, cx);
+        let search_input = create_text_input_state(search_placeholder_for_tab(&tab), window, cx);
         let suppress_search_sync = Rc::new(Cell::new(false));
         let tab_for_sub = tab.clone();
         let shell_for_sub = shell.clone();
@@ -102,20 +90,19 @@ impl WorkspaceDockPanel {
             },
         );
 
-        let res_sub =
-            cx.subscribe(&resources_store, |panel, _, event: &ResourcesEvent, cx| {
-                let should_notify = match event {
-                    ResourcesEvent::WatchUpdated { kind, .. } => {
-                        panel.tab == WorkspaceTab::View(kind.workspace_view())
-                    }
-                    ResourcesEvent::LogLinesUpdated { target } => {
-                        panel.tab == WorkspaceTab::Logs(target.clone())
-                    }
-                };
-                if should_notify {
-                    cx.notify();
+        let res_sub = cx.subscribe(&resources_store, |panel, _, event: &ResourcesEvent, cx| {
+            let should_notify = match event {
+                ResourcesEvent::WatchUpdated { kind, .. } => {
+                    panel.tab == WorkspaceTab::View(kind.workspace_view())
                 }
-            });
+                ResourcesEvent::LogLinesUpdated { target } => {
+                    panel.tab == WorkspaceTab::Logs(target.clone())
+                }
+            };
+            if should_notify {
+                cx.notify();
+            }
+        });
         let search_sub = cx.subscribe(
             &search_filter_store,
             |panel, _, event: &SearchFilterEvent, cx| {
@@ -146,249 +133,9 @@ impl WorkspaceDockPanel {
     }
 }
 
-impl EventEmitter<PanelEvent> for WorkspaceDockPanel {}
-
 impl Focusable for WorkspaceDockPanel {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
-    }
-}
-
-impl BasePanel for WorkspaceDockPanel {
-    fn panel_name(&self) -> &'static str {
-        WORKSPACE_DOCK_PANEL_NAME
-    }
-
-    fn closable(&self, _cx: &App) -> bool {
-        true
-    }
-
-    fn zoomable(&self, _cx: &App) -> bool {
-        true
-    }
-
-    fn on_added_to(
-        &mut self,
-        _group: WeakEntity<TabGroup>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) {
-    }
-
-    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !active {
-            return;
-        }
-        let tab = self.tab.clone();
-        let panel_id = PanelId::from(cx.entity_id());
-        let shell = self.shell.clone();
-        window.defer(cx, move |_window, cx| {
-            if let Some(shell_entity) = shell.upgrade() {
-                shell_entity.update(cx, |shell, cx| {
-                    shell.on_dock_panel_activated(&tab, panel_id, cx);
-                });
-            }
-        });
-    }
-
-    fn on_removed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tab = self.tab.clone();
-        let shell = self.shell.clone();
-        window.defer(cx, move |_window, cx| {
-            if let Some(shell_entity) = shell.upgrade() {
-                shell_entity.update(cx, |shell, cx| {
-                    shell.on_dock_panel_removed(&tab, cx);
-                });
-            }
-        });
-    }
-}
-
-impl Panel for WorkspaceDockPanel {
-    fn inner_padding(&self, _cx: &App) -> bool {
-        false
-    }
-
-    fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = OrbitTheme::get(cx);
-        let is_dirty = self
-            .shell
-            .upgrade()
-            .is_some_and(|shell| shell.read(cx).is_tab_dirty(&self.tab));
-        let panel_id = PanelId::from(cx.entity_id());
-        let tab = self.tab.clone();
-        let shell_menu = self.shell.clone();
-
-        h_flex()
-            .items_center()
-            .gap_1p5()
-            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                cx.stop_propagation();
-                if let Some(shell_entity) = shell_menu.upgrade() {
-                    let tab = tab.clone();
-                    shell_entity.update(cx, |shell, cx| {
-                        shell.open_dock_tab_context_menu(
-                            panel_id,
-                            tab,
-                            event.position,
-                            window,
-                            cx,
-                        );
-                    });
-                }
-            })
-            .child(render_icon(self.tab.icon(), px(12.0), theme.text.secondary))
-            .child(
-                apply_text_step(div(), theme.typography.size_xs)
-                    .text_color(theme.text.primary)
-                    .child(SharedString::from(self.tab.label())),
-            )
-            .when(is_dirty, |el| {
-                el.child(
-                    div()
-                        .w(px(6.0))
-                        .h(px(6.0))
-                        .rounded_full()
-                        .bg(theme.semantic.warning.solid),
-                )
-            })
-    }
-
-    fn toolbar_buttons(
-        &mut self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Vec<Button>> {
-        let panel_id = PanelId::from(cx.entity_id());
-        let shell_add = self.shell.clone();
-        let shell_right = self.shell.clone();
-        let shell_down = self.shell.clone();
-
-        Some(vec![
-            Button::new("dock-open-tab")
-                .icon(IconName::Plus)
-                .xsmall()
-                .ghost()
-                .tooltip("Open Tab")
-                .on_click(move |_, window, cx| {
-                    if let Some(shell_entity) = shell_add.upgrade() {
-                        shell_entity.update(cx, |shell, cx| {
-                            shell.open_picker_for_dock_panel(panel_id, window, cx);
-                        });
-                    }
-                }),
-            Button::new("dock-split-right")
-                .icon(IconName::PanelRight)
-                .xsmall()
-                .ghost()
-                .tooltip("Split Right (Ctrl+\\)")
-                .on_click(move |_, window, cx| {
-                    if let Some(shell_entity) = shell_right.upgrade() {
-                        shell_entity.update(cx, |shell, cx| {
-                            shell.split_dock_pane_for_panel(
-                                Some(panel_id),
-                                SplitDirection::Right,
-                                window,
-                                cx,
-                            );
-                        });
-                    }
-                }),
-            Button::new("dock-split-down")
-                .icon(IconName::PanelBottom)
-                .xsmall()
-                .ghost()
-                .tooltip("Split Down (Ctrl+Shift+\\)")
-                .on_click(move |_, window, cx| {
-                    if let Some(shell_entity) = shell_down.upgrade() {
-                        shell_entity.update(cx, |shell, cx| {
-                            shell.split_dock_pane_for_panel(
-                                Some(panel_id),
-                                SplitDirection::Down,
-                                window,
-                                cx,
-                            );
-                        });
-                    }
-                }),
-        ])
-    }
-
-    fn dropdown_menu(
-        &mut self,
-        menu: PopupMenu,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> PopupMenu {
-        let panel_id = PanelId::from(cx.entity_id());
-        let tab_others = self.tab.clone();
-        let tab_right = self.tab.clone();
-        let tab_all = self.tab.clone();
-
-        let shell_split_right = self.shell.clone();
-        let shell_split_down = self.shell.clone();
-        let shell_others = self.shell.clone();
-        let shell_right = self.shell.clone();
-        let shell_all = self.shell.clone();
-
-        menu.item(PopupMenuItem::new("Split Right").on_click(move |_, window, cx| {
-            if let Some(shell_entity) = shell_split_right.upgrade() {
-                shell_entity.update(cx, |shell, cx| {
-                    shell.split_dock_pane_for_panel(
-                        Some(panel_id),
-                        SplitDirection::Right,
-                        window,
-                        cx,
-                    );
-                });
-            }
-        }))
-        .item(PopupMenuItem::new("Split Down").on_click(move |_, window, cx| {
-            if let Some(shell_entity) = shell_split_down.upgrade() {
-                shell_entity.update(cx, |shell, cx| {
-                    shell.split_dock_pane_for_panel(
-                        Some(panel_id),
-                        SplitDirection::Down,
-                        window,
-                        cx,
-                    );
-                });
-            }
-        }))
-        .separator()
-        .item(PopupMenuItem::new("Close Others").on_click(move |_, _window, cx| {
-            if let Some(shell_entity) = shell_others.upgrade() {
-                shell_entity.update(cx, |shell, cx| {
-                    shell.request_pane_close_scope(
-                        panel_id,
-                        &tab_others,
-                        PaneCloseScope::Others,
-                        cx,
-                    );
-                });
-            }
-        }))
-        .item(
-            PopupMenuItem::new("Close Tabs to the Right").on_click(move |_, _window, cx| {
-                if let Some(shell_entity) = shell_right.upgrade() {
-                    shell_entity.update(cx, |shell, cx| {
-                        shell.request_pane_close_scope(
-                            panel_id,
-                            &tab_right,
-                            PaneCloseScope::Right,
-                            cx,
-                        );
-                    });
-                }
-            }),
-        )
-        .item(PopupMenuItem::new("Close All").on_click(move |_, _window, cx| {
-            if let Some(shell_entity) = shell_all.upgrade() {
-                shell_entity.update(cx, |shell, cx| {
-                    shell.request_pane_close_scope(panel_id, &tab_all, PaneCloseScope::All, cx);
-                });
-            }
-        }))
     }
 }
 
@@ -412,10 +159,6 @@ impl Render for WorkspaceDockPanel {
             shell.render_dock_panel_content(&self.tab, self.search_input.clone(), window, cx)
         });
 
-        let panel_id = PanelId::from(cx.entity_id());
-        let tab = self.tab.clone();
-        let shell_focus = self.shell.clone();
-
         div()
             .size_full()
             .min_h(px(0.0))
@@ -424,13 +167,6 @@ impl Render for WorkspaceDockPanel {
             .flex_col()
             .overflow_hidden()
             .track_focus(&self.focus_handle)
-            .on_mouse_down(MouseButton::Left, move |_, _window, cx| {
-                if let Some(shell_entity) = shell_focus.upgrade() {
-                    shell_entity.update(cx, |shell, cx| {
-                        shell.focus_dock_pane(panel_id, &tab, cx);
-                    });
-                }
-            })
             .child(body)
             .into_any_element()
     }

@@ -8834,7 +8834,7 @@ fn test_split_view_namespace_triggers_show_independent_labels_and_open_independe
             });
             window.render_frame(cx);
             view.update(cx, |shell, cx| {
-                shell.split_dock_pane_for_panel(
+                shell.split_dock_pane(
                     None,
                     crate::shell::dock::SplitDirection::Right,
                     window,
@@ -10538,7 +10538,7 @@ fn test_migration_welcome_shell_lifecycle_and_close_dismissal(cx: &mut gpui::Tes
         // Disconnected dock close path dismisses welcome tab and dispatches DismissBanner.
         shell.configure_migration_welcome(Some(marker.clone()), &OrbitConfig::default());
         assert!(shell.migration_welcome.is_open());
-        shell.on_dock_panel_removed(&WorkspaceTab::MigrationWelcome, cx);
+        shell.close_tab(WorkspaceTab::MigrationWelcome, cx);
         assert!(!shell.migration_welcome.is_open());
         assert!(shell.migration_welcome.is_dismissed());
         assert!(matches!(
@@ -10640,7 +10640,7 @@ fn test_whats_new_startup_dismiss_and_reopen_lifecycle(cx: &mut gpui::TestAppCon
         ));
 
         // Closing via dock removal dismisses tab and persists lastSeenVersion once.
-        shell.on_dock_panel_removed(&WorkspaceTab::WhatsNew("0.21.0".to_string()), cx);
+        shell.close_tab(WorkspaceTab::WhatsNew("0.21.0".to_string()), cx);
         assert!(!shell.whats_new.is_open());
         assert!(matches!(
             cmd_rx.try_recv(),
