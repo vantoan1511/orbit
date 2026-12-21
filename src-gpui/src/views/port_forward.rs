@@ -2,7 +2,12 @@ use std::cmp::Ordering;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use gpui::component::{Sizable as _, Size, clipboard::Clipboard, input::InputState};
+use gpui::component::{
+    Selectable as _, Sizable as _, Size,
+    button::{Button, ButtonGroup},
+    clipboard::Clipboard,
+    input::InputState,
+};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent,
     SharedString, Window, div, prelude::*, px,
@@ -346,47 +351,20 @@ fn render_port_forward_toolbar(
     let on_stop_all = callbacks.on_stop_all.clone();
     let visible_ids_owned = visible_ids.to_vec();
 
-    let kind_chips = div().flex().items_center().gap_1().children(
-        PortForwardKindFilter::all().iter().copied().map(|filter| {
+    let kind_chips = ButtonGroup::new("pf-kind-filter-group")
+        .xsmall()
+        .outline()
+        .children(PortForwardKindFilter::all().iter().copied().map(|filter| {
             let active = state.kind_filter == filter;
             let cb = on_kind_filter.clone();
-            let hover_bg = theme.surface.control_hover;
-            div()
-                .id(SharedString::from(format!(
-                    "pf-kind-filter-{}",
-                    filter.label()
-                )))
-                .h(px(TOOLBAR_CONTROL_HEIGHT))
-                .px_2()
-                .rounded(theme.style.radius_control)
-                .border_1()
-                .border_color(if active {
-                    theme.accent.accent
-                } else {
-                    theme.border.default
-                })
-                .bg(if active {
-                    theme.accent.soft
-                } else {
-                    theme.surface.control_bg
-                })
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .when(!active, |el| el.hover(move |s| s.bg(hover_bg)))
-                .on_click(move |_, window, cx| cb(filter, window, cx))
-                .child(
-                    apply_text_step(div(), theme.typography.size_2xs)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if active {
-                            theme.accent.accent
-                        } else {
-                            theme.text.secondary
-                        })
-                        .child(filter.label()),
-                )
-        }),
-    );
+            Button::new(SharedString::from(format!(
+                "pf-kind-filter-{}",
+                filter.label()
+            )))
+            .label(filter.label())
+            .selected(active)
+            .on_click(move |_, window, cx| cb(filter, window, cx))
+        }));
 
     let search_box = div()
         .w(px(TOOLBAR_SEARCH_WIDTH))

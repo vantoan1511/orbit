@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    Disableable as _, Selectable as _, Sizable as _,
+    button::{Button, ButtonGroup, ButtonVariants as _},
     form::{field, v_form},
     input::InputState,
     switch::Switch,
@@ -21,8 +21,8 @@ use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::edit::{
     EditFormMutatorCallback, EditFormSubTab, EditSessionState, EditViewCallbacks, push_kv_specs,
     push_list_specs, render_input_or_placeholder, render_kv_editor_section,
-    render_metadata_kv_sections, render_readonly_fields, render_string_list_section,
-    render_two_col_section,
+    render_metadata_kv_sections, render_multi_sub_tab_bar, render_option_pills,
+    render_readonly_fields, render_string_list_section, render_two_col_section,
 };
 
 const IMAGE_PULL_POLICIES: &[&str] = &["Always", "IfNotPresent", "Never"];
@@ -769,7 +769,13 @@ pub fn render_workload_form_body(
         tabs[0].0
     };
 
-    let tab_bar = render_workload_sub_tab_bar(active_tab, &tabs, theme, callbacks);
+    let tab_bar = render_multi_sub_tab_bar(
+        "workload-subtab",
+        active_tab,
+        &tabs,
+        theme,
+        &callbacks.on_select_sub_tab,
+    );
     let body = match active_tab {
         EditFormSubTab::General => match form_model {
             EditFormModel::Deployment(v) => {
@@ -895,80 +901,6 @@ pub fn render_workload_form_body(
     )
 }
 
-fn render_workload_sub_tab_bar(
-    active: EditFormSubTab,
-    tabs: &[(EditFormSubTab, &'static str)],
-    theme: &OrbitTheme,
-    callbacks: &EditViewCallbacks,
-) -> AnyElement {
-    let mut bar = div()
-        .flex()
-        .items_center()
-        .flex_wrap()
-        .gap_2()
-        .pb_2()
-        .border_b_1()
-        .border_color(theme.border.default);
-
-    for (idx, (tab, label)) in tabs.iter().enumerate() {
-        let tab_val = *tab;
-        let is_active = active == tab_val;
-        let cb = Rc::clone(&callbacks.on_select_sub_tab);
-        let mut btn = Button::new(SharedString::from(format!("workload-subtab-{idx}")))
-            .small()
-            .on_click(move |_, window, cx| cb(tab_val, window, cx))
-            .child(*label);
-        if is_active {
-            btn = btn.primary();
-        } else {
-            btn = btn.ghost();
-        }
-        bar = bar.child(btn);
-    }
-
-    bar.into_any_element()
-}
-
-fn render_option_pills<F>(
-    id_prefix: &'static str,
-    options: &[&'static str],
-    current: &str,
-    disabled: bool,
-    on_mutate: &EditFormMutatorCallback,
-    make_updater: F,
-) -> AnyElement
-where
-    F: Fn(&'static str, &mut EditFormModel) + 'static,
-{
-    let updater = Rc::new(make_updater);
-    let mut row = div().flex().items_center().flex_wrap().gap_1p5();
-    for (idx, &opt) in options.iter().enumerate() {
-        let is_active = current == opt;
-        let cb = Rc::clone(on_mutate);
-        let upd = Rc::clone(&updater);
-        let mut btn = Button::new(SharedString::from(format!("{id_prefix}-{idx}")))
-            .xsmall()
-            .disabled(disabled)
-            .on_click(move |_, window, cx| {
-                let upd = Rc::clone(&upd);
-                cb(
-                    Box::new(move |m| upd(opt, m)),
-                    false,
-                    window,
-                    cx,
-                );
-            })
-            .child(opt);
-        if is_active {
-            btn = btn.primary();
-        } else {
-            btn = btn.outline();
-        }
-        row = row.child(btn);
-    }
-    row.into_any_element()
-}
-
 fn render_deployment_general(
     v: &DeploymentFormValues,
     inputs: &HashMap<String, Entity<InputState>>,
@@ -1016,6 +948,7 @@ fn render_deployment_general(
                     DEPLOYMENT_STRATEGIES,
                     &v.strategy_type,
                     disabled,
+                    false,
                     &callbacks.on_mutate_form,
                     |opt, m| {
                         if let EditFormModel::Deployment(dep) = m {
@@ -1126,6 +1059,7 @@ fn render_statefulset_general(
                     POD_MANAGEMENT_POLICIES,
                     &v.pod_management_policy,
                     disabled,
+                    false,
                     &callbacks.on_mutate_form,
                     |opt, m| {
                         if let EditFormModel::StatefulSet(sts) = m {
@@ -1140,6 +1074,7 @@ fn render_statefulset_general(
                     STATEFULSET_STRATEGIES,
                     &v.strategy_type,
                     disabled,
+                    false,
                     &callbacks.on_mutate_form,
                     |opt, m| {
                         if let EditFormModel::StatefulSet(sts) = m {
@@ -1256,6 +1191,7 @@ fn render_daemonset_general(
                     STATEFULSET_STRATEGIES,
                     &v.strategy_type,
                     disabled,
+                    false,
                     &callbacks.on_mutate_form,
                     |opt, m| {
                         if let EditFormModel::DaemonSet(ds) = m {
@@ -1352,6 +1288,7 @@ fn render_job_general(
                     JOB_COMPLETION_MODES,
                     &v.completion_mode,
                     disabled,
+                    false,
                     &callbacks.on_mutate_form,
                     |opt, m| {
                         if let EditFormModel::Job(job) = m {
@@ -1466,6 +1403,7 @@ fn render_cronjob_general(
                     CONCURRENCY_POLICIES,
                     &v.concurrency_policy,
                     disabled,
+                    false,
                     &callbacks.on_mutate_form,
                     |opt, m| {
                         if let EditFormModel::CronJob(cj) = m {
@@ -1671,6 +1609,7 @@ fn render_pod_spec_panel(
                     restart_policies,
                     &pod_spec.restart_policy,
                     disabled,
+                    false,
                     &callbacks.on_mutate_form,
                     |opt, m| {
                         if let Some(ps) = pod_spec_mut(m) {
@@ -1695,6 +1634,7 @@ fn render_pod_spec_panel(
                     DNS_POLICIES,
                     &pod_spec.dns_policy,
                     disabled,
+                    false,
                     &callbacks.on_mutate_form,
                     |opt, m| {
                         if let Some(ps) = pod_spec_mut(m) {
@@ -1809,26 +1749,22 @@ fn render_containers_panel(
     let c_idx = active_container_index.min(containers.len().saturating_sub(1));
     let container = &containers[c_idx];
 
-    let mut selector = div().flex().items_center().flex_wrap().gap_2();
-    for (idx, c) in containers.iter().enumerate() {
-        let is_active = idx == c_idx;
-        let cb = Rc::clone(&callbacks.on_select_container);
-        let label = if c.name.trim().is_empty() {
-            format!("Container {}", idx + 1)
-        } else {
-            c.name.clone()
-        };
-        let mut btn = Button::new(SharedString::from(format!("container-select-{idx}")))
-            .small()
-            .on_click(move |_, window, cx| cb(idx, window, cx))
-            .child(label);
-        if is_active {
-            btn = btn.primary();
-        } else {
-            btn = btn.outline();
-        }
-        selector = selector.child(btn);
-    }
+    let selector = ButtonGroup::new("workload-container-selector")
+        .small()
+        .outline()
+        .children(containers.iter().enumerate().map(|(idx, c)| {
+            let is_active = idx == c_idx;
+            let cb = Rc::clone(&callbacks.on_select_container);
+            let label = if c.name.trim().is_empty() {
+                format!("Container {}", idx + 1)
+            } else {
+                c.name.clone()
+            };
+            Button::new(SharedString::from(format!("container-select-{idx}")))
+                .label(label)
+                .selected(is_active)
+                .on_click(move |_, window, cx| cb(idx, window, cx))
+        }));
 
     let cmd_group = format!("container:{c_idx}:command");
     let args_group = format!("container:{c_idx}:args");
@@ -1869,6 +1805,7 @@ fn render_containers_panel(
                             IMAGE_PULL_POLICIES,
                             &container.image_pull_policy,
                             disabled,
+                            false,
                             &callbacks.on_mutate_form,
                             move |opt, m| {
                                 if let Some(ps) = pod_spec_mut(m)

@@ -10,7 +10,7 @@ use crate::components::{
     ActionToastState, ActiveShellDrawer, AddClusterInputs, CommandPaletteState, ConfirmDialogState,
     ContextMenuState, InlineEditState, NotificationCenterState, PortForwardInputs,
     PortForwardModalState, ResourceDrawerState, WorkloadActionDialogState,
-    WorkloadActionModalState, clear_text_input, create_text_input_state,
+    WorkloadActionModalState, create_text_input_state,
 };
 use crate::navigation::{EditTabTarget, LogsTabTarget, SidebarLayoutState};
 use crate::shell::coordinator::*;
@@ -45,7 +45,7 @@ pub struct OrbitShell {
     pub(crate) pending_stop_all_port_forwards: Option<ConfirmDialogState>,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) namespace_search_input: gpui::Entity<gpui::component::input::InputState>,
-    pub(crate) picker_search_input: gpui::Entity<gpui::component::input::InputState>,
+    pub(crate) picker_command_state: gpui::Entity<gpui::component::command::CommandState>,
     pub(crate) inline_edit: InlineEditState,
     pub(crate) inline_edit_input: gpui::Entity<gpui::component::input::InputState>,
     pub(crate) suppress_inline_edit_blur: std::rc::Rc<std::cell::Cell<bool>>,
@@ -683,37 +683,8 @@ impl OrbitShell {
                 },
             )
         };
-        let picker_search_input = create_text_input_state(
-            "Search views (e.g. Pods, Deployments, Nodes)...",
-            window,
-            cx,
-        );
-        let picker_sub = {
-            use gpui::component::input::InputEvent;
-            cx.subscribe_in(
-                &picker_search_input,
-                window,
-                |shell, input, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => {
-                        let query = input.read(cx).value().to_string();
-                        shell.tabs.set_picker_query(query);
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { .. } => {
-                        if let Some(view) = shell.tabs.confirm_picker_selection() {
-                            clear_text_input(&shell.picker_search_input, window, cx);
-                            shell.apply_focus_target(
-                                focus_target_for_picker_transition(false),
-                                window,
-                                cx,
-                            );
-                            shell.select_workspace_view(view, cx);
-                        }
-                    }
-                    InputEvent::Focus | InputEvent::Blur => {}
-                },
-            )
-        };
+        let picker_command_state =
+            cx.new(|cx| gpui::component::command::CommandState::new(window, cx));
         let inline_edit_input = create_text_input_state("", window, cx);
         let inline_edit_sub = {
             use gpui::component::input::InputEvent;
@@ -1061,7 +1032,7 @@ impl OrbitShell {
             pending_stop_all_port_forwards: None,
             focus_handle,
             namespace_search_input,
-            picker_search_input,
+            picker_command_state,
             inline_edit: InlineEditState::default(),
             inline_edit_input,
             suppress_inline_edit_blur: std::rc::Rc::new(std::cell::Cell::new(false)),
@@ -1075,7 +1046,6 @@ impl OrbitShell {
             _search_input_subscriptions: vec![
                 crd_sidebar_filter_sub,
                 namespace_sub,
-                picker_sub,
                 inline_edit_sub,
                 confirm_dialog_sub,
                 scale_modal_sub,

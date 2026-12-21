@@ -587,3 +587,36 @@ fn test_split_dock_pane_for_single_tab_preserves_pending_split_and_crd_namespace
         })
         .expect("window update should succeed");
 }
+
+#[test]
+fn test_build_dock_tab_context_menu_entries_enables_disables_by_pane_position() {
+    use crate::components::{ContextMenuEntry, ContextMenuItem};
+    use crate::shell::dock::{DockTabContextMenuCallbacks, build_dock_tab_context_menu_entries};
+
+    fn find_item<'a>(entries: &'a [ContextMenuEntry], id: &str) -> &'a ContextMenuItem {
+        entries
+            .iter()
+            .find_map(|e| match e {
+                ContextMenuEntry::Item(it) if it.id.as_ref() == id => Some(it),
+                _ => None,
+            })
+            .expect("expected context menu item")
+    }
+
+    let single = build_dock_tab_context_menu_entries(false, false, DockTabContextMenuCallbacks::noop());
+    assert!(!find_item(&single, "split-right").disabled);
+    assert!(!find_item(&single, "split-down").disabled);
+    assert!(!find_item(&single, "close").disabled);
+    assert!(find_item(&single, "close-others").disabled);
+    assert!(find_item(&single, "close-right").disabled);
+    assert!(!find_item(&single, "close-all").disabled);
+
+    let last_of_many =
+        build_dock_tab_context_menu_entries(true, false, DockTabContextMenuCallbacks::noop());
+    assert!(!find_item(&last_of_many, "close-others").disabled);
+    assert!(find_item(&last_of_many, "close-right").disabled);
+
+    let middle = build_dock_tab_context_menu_entries(true, true, DockTabContextMenuCallbacks::noop());
+    assert!(!find_item(&middle, "close-others").disabled);
+    assert!(!find_item(&middle, "close-right").disabled);
+}

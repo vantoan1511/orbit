@@ -3,15 +3,16 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, Sizable as _,
+    Disableable as _, Selectable as _, Sizable as _,
     alert::Alert,
-    button::{Button, ButtonVariants as _},
+    button::{Button, ButtonGroup, ButtonVariants as _},
     form::{field, v_form},
     input::{
         AutoClosingPair, BracketPair, Editor, EditorState, IndentationRules, Input, InputState,
         SyntaxContext, TabSize, language_config::LanguageConfig, set_language_config,
     },
     switch::Switch,
+    tab::{Tab, TabBar},
 };
 use gpui::{
     AnyElement, App, Entity, Focusable as _, FontWeight, SharedString, Subscription, Window, div,
@@ -2043,39 +2044,11 @@ fn render_sub_tab_bar(
     theme: &OrbitTheme,
     on_select: &EditSubTabCallback,
 ) -> AnyElement {
-    let make_tab = |tab: EditFormSubTab, label: &'static str, id: &'static str| {
-        let is_active = active == tab;
-        let cb = Rc::clone(on_select);
-        let mut btn = Button::new(id)
-            .small()
-            .on_click(move |_, window, cx| cb(tab, window, cx))
-            .child(label);
-        if is_active {
-            btn = btn.primary();
-        } else {
-            btn = btn.ghost();
-        }
-        btn
-    };
-
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .pb_2()
-        .border_b_1()
-        .border_color(theme.border.default)
-        .child(make_tab(
-            EditFormSubTab::Data,
-            data_label,
-            "edit-subtab-data",
-        ))
-        .child(make_tab(
-            EditFormSubTab::Metadata,
-            meta_label,
-            "edit-subtab-metadata",
-        ))
-        .into_any_element()
+    let tabs = [
+        (EditFormSubTab::Data, data_label),
+        (EditFormSubTab::Metadata, meta_label),
+    ];
+    render_multi_sub_tab_bar("edit-subtab", active, &tabs, theme, on_select)
 }
 
 pub(crate) fn render_multi_sub_tab_bar(
@@ -2085,31 +2058,30 @@ pub(crate) fn render_multi_sub_tab_bar(
     theme: &OrbitTheme,
     on_select: &EditSubTabCallback,
 ) -> AnyElement {
-    let mut bar = div()
-        .flex()
-        .items_center()
-        .flex_wrap()
-        .gap_2()
-        .pb_2()
+    let selected_idx = tabs
+        .iter()
+        .position(|(tab, _)| *tab == active)
+        .unwrap_or(0);
+    let tab_values: Vec<EditFormSubTab> = tabs.iter().map(|(tab, _)| *tab).collect();
+    let cb = Rc::clone(on_select);
+
+    let bar = TabBar::new(id_prefix)
+        .underline()
+        .small()
+        .selected_index(selected_idx)
+        .on_click(move |ix, window, cx| {
+            if let Some(&tab) = tab_values.get(*ix) {
+                cb(tab, window, cx);
+            }
+        })
+        .children(tabs.iter().map(|&(_, label)| Tab::new().label(label)));
+
+    div()
+        .w_full()
         .border_b_1()
-        .border_color(theme.border.default);
-
-    for (idx, &(tab, label)) in tabs.iter().enumerate() {
-        let is_active = active == tab;
-        let cb = Rc::clone(on_select);
-        let mut btn = Button::new(SharedString::from(format!("{id_prefix}-{idx}")))
-            .small()
-            .on_click(move |_, window, cx| cb(tab, window, cx))
-            .child(label);
-        if is_active {
-            btn = btn.primary();
-        } else {
-            btn = btn.ghost();
-        }
-        bar = bar.child(btn);
-    }
-
-    bar.into_any_element()
+        .border_color(theme.border.default)
+        .child(bar)
+        .into_any_element()
 }
 
 pub(crate) fn render_option_pills<F>(
@@ -2125,27 +2097,24 @@ where
     F: Fn(&'static str, &mut EditFormModel) + 'static,
 {
     let updater = Rc::new(make_updater);
-    let mut row = div().flex().items_center().flex_wrap().gap_1p5();
-    for (idx, &opt) in options.iter().enumerate() {
-        let is_active = current == opt;
-        let cb = Rc::clone(on_mutate);
-        let upd = Rc::clone(&updater);
-        let mut btn = Button::new(SharedString::from(format!("{id_prefix}-{idx}")))
-            .xsmall()
-            .disabled(disabled)
-            .on_click(move |_, window, cx| {
-                let upd = Rc::clone(&upd);
-                cb(Box::new(move |m| upd(opt, m)), rebuild_inputs, window, cx);
-            })
-            .child(opt);
-        if is_active {
-            btn = btn.primary();
-        } else {
-            btn = btn.outline();
-        }
-        row = row.child(btn);
-    }
-    row.into_any_element()
+    ButtonGroup::new(SharedString::from(format!("{id_prefix}-group")))
+        .xsmall()
+        .outline()
+        .disabled(disabled)
+        .children(options.iter().enumerate().map(|(idx, &opt)| {
+            let is_active = current == opt;
+            let cb = Rc::clone(on_mutate);
+            let upd = Rc::clone(&updater);
+            Button::new(SharedString::from(format!("{id_prefix}-{idx}")))
+                .label(opt)
+                .selected(is_active)
+                .disabled(disabled)
+                .on_click(move |_, window, cx| {
+                    let upd = Rc::clone(&upd);
+                    cb(Box::new(move |m| upd(opt, m)), rebuild_inputs, window, cx);
+                })
+        }))
+        .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -113,10 +113,10 @@ pub use status_badge::{
     render_status_badge_from_str, status_badge_style,
 };
 pub use tab_bar::{
-    DraggedWorkspaceTab, TAB_BAR_HEIGHT, TabBarCallbacks, TabContextMenuCallbacks,
-    TabItemPresentation, TabPickerCallbacks, build_tab_context_menu_entries,
-    render_tab_resource_picker_overlay, render_workspace_tab_bar, tab_icon_color,
-    tab_item_presentation,
+    DraggedWorkspaceTab, PickerCategoryGroup, TAB_BAR_HEIGHT, TabBarCallbacks,
+    TabContextMenuCallbacks, TabItemPresentation, TabPickerPopoverProps,
+    build_picker_category_groups, build_tab_context_menu_entries, render_tab_picker_command,
+    render_workspace_tab_bar, resolve_picker_index_path, tab_icon_color, tab_item_presentation,
 };
 pub use terminal::{
     TERMINAL_HEADER_HEIGHT, TERMINAL_RESIZE_HANDLE_HEIGHT, TerminalPanelCallbacks,

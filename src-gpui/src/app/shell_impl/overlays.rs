@@ -6,7 +6,7 @@ use super::super::*;
 use crate::components::{
     ActiveShellDrawer, CommandPaletteAction, CommandPaletteCallbacks, CommandPaletteItem,
     NotificationDrawerCallbacks, NotificationSeverity, ProfileDrawerCallbacks, ResourceDrawerTabId,
-    TabBarCallbacks, TabContextMenuCallbacks, build_command_palette_items,
+    TabBarCallbacks, TabContextMenuCallbacks, TabPickerPopoverProps, build_command_palette_items,
     build_tab_context_menu_entries, clear_text_input, focus_text_input,
     render_command_palette_overlay, render_notification_drawer, render_profile_drawer,
     render_workspace_tab_bar, text_input_focus_handle,
@@ -360,9 +360,9 @@ impl OrbitShell {
     ) {
         match target {
             ShellFocusTarget::ShellRoot => self.focus_handle.focus(window, cx),
-            ShellFocusTarget::PickerSearch => {
-                text_input_focus_handle(&self.picker_search_input, cx).focus(window, cx)
-            }
+            ShellFocusTarget::PickerSearch => self
+                .picker_command_state
+                .update(cx, |cmd, cx| cmd.focus(window, cx)),
             ShellFocusTarget::NamespaceSearch => {
                 text_input_focus_handle(&self.namespace_search_input, cx).focus(window, cx)
             }
@@ -422,6 +422,38 @@ impl OrbitShell {
         self.open_picker_with_options(false, false, window, cx);
     }
 
+    fn reset_picker_query(&self, window: &mut Window, cx: &mut App) {
+        self.picker_command_state
+            .update(cx, |cmd, cx| cmd.set_query("", window, cx));
+    }
+
+    pub(crate) fn close_picker_and_restore_focus(
+        &mut self,
+        clear_pending_split: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tabs.close_picker();
+        if clear_pending_split {
+            self.clear_pending_dock_split();
+        }
+        self.reset_picker_query(window, cx);
+        self.apply_focus_target(focus_target_for_picker_transition(false), window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn select_picker_view(
+        &mut self,
+        view: WorkspaceView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tabs.close_picker();
+        self.reset_picker_query(window, cx);
+        self.apply_focus_target(focus_target_for_picker_transition(false), window, cx);
+        self.select_workspace_view(view, cx);
+    }
+
     fn open_picker_with_options(
         &mut self,
         toggle: bool,
@@ -431,7 +463,7 @@ impl OrbitShell {
     ) {
         let should_open = if toggle { !self.tabs.picker_open } else { true };
         self.dismiss_overlays_internal(clear_pending_split);
-        clear_text_input(&self.picker_search_input, window, cx);
+        self.reset_picker_query(window, cx);
         if should_open {
             self.tabs.open_picker();
         }
@@ -545,7 +577,41 @@ impl OrbitShell {
             }),
         };
 
-        Some(render_workspace_tab_bar(&mut self.tabs, &theme, callbacks))
+        let picker_open_change_entity = cx.entity().clone();
+        let picker_select_entity = cx.entity().clone();
+        let picker_cancel_entity = cx.entity().clone();
+        let picker_popover = Some(TabPickerPopoverProps {
+            open: self.tabs.picker_open,
+            command_state: &self.picker_command_state,
+            views: self.tabs.filtered_picker_views(),
+            on_open_change: std::rc::Rc::new(move |open, window, cx| {
+                let open = *open;
+                picker_open_change_entity.update(cx, |shell, cx| {
+                    if open {
+                        shell.open_or_toggle_picker(false, window, cx);
+                    } else {
+                        shell.close_picker_and_restore_focus(true, window, cx);
+                    }
+                });
+            }),
+            on_select_view: std::rc::Rc::new(move |view, window, cx| {
+                picker_select_entity.update(cx, |shell, cx| {
+                    shell.select_picker_view(view, window, cx);
+                });
+            }),
+            on_cancel: std::rc::Rc::new(move |window, cx| {
+                picker_cancel_entity.update(cx, |shell, cx| {
+                    shell.close_picker_and_restore_focus(true, window, cx);
+                });
+            }),
+        });
+
+        Some(render_workspace_tab_bar(
+            &mut self.tabs,
+            &theme,
+            callbacks,
+            picker_popover,
+        ))
     }
 
     pub(crate) fn render_workspace(

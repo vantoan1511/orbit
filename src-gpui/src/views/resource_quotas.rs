@@ -1,6 +1,10 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+use gpui::component::{
+    Selectable as _, Sizable as _,
+    button::{Button, ButtonGroup},
+};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseDownEvent, SharedString, Window, div,
     prelude::*, px,
@@ -382,48 +386,22 @@ pub fn render_resource_quotas_view(
             format!("{visible_count} of {total_count} resource policies")
         };
 
-    let kind_chips = div().flex().items_center().gap_1p5().children(
-        ResourceQuotaKindFilter::ALL_OPTIONS.into_iter().map(|opt| {
+    let kind_chips = ButtonGroup::new("rq-kind-filter-group")
+        .xsmall()
+        .outline()
+        .children(ResourceQuotaKindFilter::ALL_OPTIONS.into_iter().map(|opt| {
             let active = state.kind_filter == opt;
             let cb = on_kind_filter_rc.clone();
-            let hover_bg = theme.surface.control_hover;
             let chip_id = match opt {
                 ResourceQuotaKindFilter::All => "rq-kind-chip-all",
                 ResourceQuotaKindFilter::ResourceQuota => "rq-kind-chip-quota",
                 ResourceQuotaKindFilter::LimitRange => "rq-kind-chip-limit",
             };
-            apply_text_step(div(), theme.typography.size_xs)
-                .id(chip_id)
-                .px_2p5()
-                .py_1()
-                .rounded(theme.style.radius_control)
-                .border_1()
-                .border_color(if active {
-                    theme.accent.accent
-                } else {
-                    theme.border.default
-                })
-                .bg(if active {
-                    theme.accent.soft
-                } else {
-                    theme.surface.bg_card
-                })
-                .text_color(if active {
-                    theme.accent.accent
-                } else {
-                    theme.text.secondary
-                })
-                .font_weight(if active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .cursor_pointer()
-                .when(!active, |el| el.hover(move |style| style.bg(hover_bg)))
+            Button::new(chip_id)
+                .label(opt.label())
+                .selected(active)
                 .on_click(move |_, window, cx| cb(opt, window, cx))
-                .child(opt.label())
-        }),
-    );
+        }));
 
     let add_button = render_add_resource_menu_button(
         "resource-quotas-add-btn",

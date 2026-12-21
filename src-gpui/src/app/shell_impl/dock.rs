@@ -2,11 +2,14 @@ use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::dock::{DockArea, PanelId};
 use gpui::component::input::InputState;
-use gpui::{AnyElement, Context, Entity, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Entity, Pixels, Point, Window, div, prelude::*, px};
 
 use super::super::*;
 use crate::navigation::{WorkspaceTab, WorkspaceView};
-use crate::shell::dock::{ClusterDockWorkspace, PaneCloseScope, SplitDirection, SplitOutcome};
+use crate::shell::dock::{
+    ClusterDockWorkspace, DockTabContextMenuCallbacks, PaneCloseScope, SplitDirection,
+    SplitOutcome, build_dock_tab_context_menu_entries,
+};
 use crate::state::ClusterConnectionState;
 use crate::theme::OrbitTheme;
 
@@ -567,5 +570,112 @@ impl OrbitShell {
             views::edit::PendingCloseTabsAction::CloseSubset(targets),
             cx,
         );
+    }
+
+    pub(crate) fn open_dock_tab_context_menu(
+        &mut self,
+        panel_id: PanelId,
+        target_tab: WorkspaceTab,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cluster_id) = self.active_cluster_id().map(str::to_string) else {
+            return;
+        };
+        let (has_others, has_right) = if let Some(dock) = self.docks.get(&cluster_id) {
+            let group_node = dock.panel_group_node(panel_id, cx);
+            (
+                !dock
+                    .close_targets_for_scope(group_node, &target_tab, PaneCloseScope::Others, cx)
+                    .is_empty(),
+                !dock
+                    .close_targets_for_scope(group_node, &target_tab, PaneCloseScope::Right, cx)
+                    .is_empty(),
+            )
+        } else {
+            (false, false)
+        };
+
+        self.dismiss_overlays();
+
+        let split_right_e = cx.entity().clone();
+        let split_down_e = cx.entity().clone();
+        let close_e = cx.entity().clone();
+        let others_e = cx.entity().clone();
+        let right_e = cx.entity().clone();
+        let all_e = cx.entity().clone();
+
+        let entries = build_dock_tab_context_menu_entries(
+            has_others,
+            has_right,
+            DockTabContextMenuCallbacks {
+                on_split_right: std::rc::Rc::new(move |w, cx| {
+                    split_right_e.update(cx, |shell, cx| {
+                        shell.split_dock_pane_for_panel(
+                            Some(panel_id),
+                            SplitDirection::Right,
+                            w,
+                            cx,
+                        );
+                    });
+                }),
+                on_split_down: std::rc::Rc::new(move |w, cx| {
+                    split_down_e.update(cx, |shell, cx| {
+                        shell.split_dock_pane_for_panel(
+                            Some(panel_id),
+                            SplitDirection::Down,
+                            w,
+                            cx,
+                        );
+                    });
+                }),
+                on_close: {
+                    let tab = target_tab.clone();
+                    std::rc::Rc::new(move |_w, cx| {
+                        let tab = tab.clone();
+                        close_e.update(cx, |shell, cx| shell.close_tab(tab, cx));
+                    })
+                },
+                on_close_others: {
+                    let tab = target_tab.clone();
+                    std::rc::Rc::new(move |_w, cx| {
+                        let tab = tab.clone();
+                        others_e.update(cx, |shell, cx| {
+                            shell.request_pane_close_scope(
+                                panel_id,
+                                &tab,
+                                PaneCloseScope::Others,
+                                cx,
+                            );
+                        });
+                    })
+                },
+                on_close_right: {
+                    let tab = target_tab.clone();
+                    std::rc::Rc::new(move |_w, cx| {
+                        let tab = tab.clone();
+                        right_e.update(cx, |shell, cx| {
+                            shell.request_pane_close_scope(
+                                panel_id,
+                                &tab,
+                                PaneCloseScope::Right,
+                                cx,
+                            );
+                        });
+                    })
+                },
+                on_close_all: {
+                    let tab = target_tab;
+                    std::rc::Rc::new(move |_w, cx| {
+                        let tab = tab.clone();
+                        all_e.update(cx, |shell, cx| {
+                            shell.request_pane_close_scope(panel_id, &tab, PaneCloseScope::All, cx);
+                        });
+                    })
+                },
+            },
+        );
+        self.open_context_menu(position, entries, window, cx);
     }
 }

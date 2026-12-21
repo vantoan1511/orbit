@@ -1,20 +1,60 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, Rgba, ScrollEvent, SharedString,
-    StatefulInteractiveElement, Styled, Window, component::input::InputState, div, prelude::*, px,
+    Anchor, AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, SharedString,
+    StatefulInteractiveElement, Styled, Window,
+    assets::IconName,
+    component::{
+        IndexPath, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        command::{Command, CommandGroup, CommandItem, CommandState},
+        popover::Popover,
+        tab::{Tab, TabBar},
+    },
+    div, prelude::*, px,
 };
 use lucide_icons::Icon;
 
 use crate::components::context_menu::{ContextMenuEntry, ContextMenuItem};
-use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::icons::render_icon;
 use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::state::{TabDropPosition, WorkspaceTabsState};
 use crate::theme::{OrbitTheme, apply_text_step};
 
 pub const TAB_BAR_HEIGHT: f32 = 32.0;
+
+/// Deterministic category-grouped catalog of picker entries so `Command`
+/// `IndexPath { section, row }` resolves back to the exact `WorkspaceView`
+/// even while `Command` filters locally.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickerCategoryGroup {
+    pub label: &'static str,
+    pub views: Vec<WorkspaceView>,
+}
+
+pub fn build_picker_category_groups(views: &[WorkspaceView]) -> Vec<PickerCategoryGroup> {
+    let mut groups: Vec<PickerCategoryGroup> = Vec::new();
+    for &view in views {
+        let label = view.category().map(|c| c.label()).unwrap_or("Application");
+        if let Some(group) = groups.iter_mut().find(|g| g.label == label) {
+            group.views.push(view);
+        } else {
+            groups.push(PickerCategoryGroup {
+                label,
+                views: vec![view],
+            });
+        }
+    }
+    groups
+}
+
+pub fn resolve_picker_index_path(
+    groups: &[PickerCategoryGroup],
+    path: IndexPath,
+) -> Option<WorkspaceView> {
+    groups.get(path.section)?.views.get(path.row).copied()
+}
 
 pub fn tab_icon_color(_tab: impl Into<WorkspaceTab>, is_active: bool, theme: &OrbitTheme) -> Rgba {
     let nav = theme.nav_selection();
@@ -211,6 +251,17 @@ pub fn compute_tab_drop_position(
     }
 }
 
+pub type TabPickerOpenChangeCallback = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
+
+pub struct TabPickerPopoverProps<'a> {
+    pub open: bool,
+    pub command_state: &'a Entity<CommandState>,
+    pub views: Vec<WorkspaceView>,
+    pub on_open_change: TabPickerOpenChangeCallback,
+    pub on_select_view: TabViewCallback,
+    pub on_cancel: TabActionCallback,
+}
+
 #[derive(Clone)]
 pub struct TabBarCallbacks {
     pub on_select: TabCallback,
@@ -227,53 +278,45 @@ pub fn render_workspace_tab_bar(
     tabs: &mut WorkspaceTabsState,
     theme: &OrbitTheme,
     callbacks: TabBarCallbacks,
+    picker_popover: Option<TabPickerPopoverProps<'_>>,
 ) -> AnyElement {
     let open_tabs = tabs.open_tabs().to_vec();
     let open_tabs_len = open_tabs.len();
     let active_tab = tabs.active_tab();
+    let active_idx = active_tab
+        .as_ref()
+        .and_then(|a| open_tabs.iter().position(|t| t == a));
     let drop_target = tabs.drop_target;
     let dragging_index = tabs.dragging_index;
 
     if tabs.pending_scroll_to_active {
-        if let Some(active_idx) = active_tab
-            .as_ref()
-            .and_then(|a| open_tabs.iter().position(|t| t == a))
-        {
-            tabs.scroll_handle.scroll_to_item(active_idx);
+        if let Some(idx) = active_idx {
+            tabs.scroll_handle.scroll_to_item(idx);
         }
         tabs.pending_scroll_to_active = false;
     }
 
     let scroll_handle = tabs.scroll_handle.clone();
-    let wheel_scroll_handle = tabs.scroll_handle.clone();
     let on_strip_drag_leave = callbacks.on_drag_leave.clone();
+    let on_select_for_bar = callbacks.on_select.clone();
+    let tabs_for_select = open_tabs.clone();
 
-    let mut strip = div()
-        .id("workspace-tab-strip")
-        .flex_1()
-        .min_w_0()
-        .h(px(TAB_BAR_HEIGHT))
-        .flex()
-        .flex_row()
-        .items_center()
-        .overflow_x_scroll()
+    let mut bar = TabBar::new("workspace-tab-bar")
+        .folder()
         .track_scroll(&scroll_handle)
-        .on_scroll(move |event: &ScrollEvent, _window, cx| {
-            let delta = event.delta.pixel_delta(px(16.0));
-            let mut offset = wheel_scroll_handle.offset();
-            offset.x -= delta.x + delta.y;
-            wheel_scroll_handle.set_offset(offset);
-            cx.stop_propagation();
-        })
-        .on_drag_move::<DraggedWorkspaceTab>(move |event, window, cx| {
-            if !event.bounds.contains(&event.event.position) {
-                on_strip_drag_leave(window, cx);
+        .on_click(move |ix, window, cx| {
+            if let Some(tab) = tabs_for_select.get(*ix) {
+                on_select_for_bar(tab.clone(), window, cx);
             }
         });
 
+    if let Some(idx) = active_idx {
+        bar = bar.selected_index(idx);
+    }
+
     for (index, tab) in open_tabs.into_iter().enumerate() {
-        let is_active = active_tab.as_ref() == Some(&tab);
-        strip = strip.child(render_tab_item(
+        let is_active = active_idx == Some(index);
+        bar = bar.child(render_tab_item(
             tab,
             index,
             is_active,
@@ -284,12 +327,7 @@ pub fn render_workspace_tab_bar(
         ));
     }
 
-    let mut trailing_spacer = div()
-        .flex_1()
-        .min_w(px(8.0))
-        .h(px(TAB_BAR_HEIGHT))
-        .border_b_1()
-        .border_color(theme.border.default);
+    let mut trailing_spacer = div().flex_1().min_w(px(8.0)).h(px(TAB_BAR_HEIGHT));
     if let Some(last_idx) = open_tabs_len.checked_sub(1) {
         let on_spacer_drag_move = callbacks.on_drag_move.clone();
         let on_spacer_drop = callbacks.on_drop.clone();
@@ -304,40 +342,77 @@ pub fn render_workspace_tab_bar(
                 on_spacer_drop(dragged.index, last_idx, TabDropPosition::After, window, cx);
             });
     }
-    strip = strip.child(trailing_spacer);
+    bar = bar.last_empty_space(trailing_spacer);
 
-    let on_toggle_picker = callbacks.on_toggle_picker.clone();
-    let new_tab_btn = div()
-        .id("workspace-new-tab-btn")
-        .w(px(32.0))
-        .h(px(TAB_BAR_HEIGHT))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .border_l_1()
-        .border_b_1()
-        .border_color(theme.border.default)
-        .hover(|s| s.bg(theme.surface.bg_hover))
-        .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            on_toggle_picker(window, cx);
-        })
-        .child(render_icon(Icon::Plus, px(14.0), theme.text.secondary));
+    let new_tab_trigger = if let Some(picker) = picker_popover {
+        let trigger_btn = Button::new("workspace-new-tab-btn")
+            .ghost()
+            .xsmall()
+            .icon(IconName::Plus)
+            .tooltip("Open Tab");
+        let cmd_state = picker.command_state.clone();
+        let views = picker.views;
+        let theme_for_popover = theme.clone();
+        let on_select_view = picker.on_select_view;
+        let on_cancel = picker.on_cancel;
+        let on_open_change = picker.on_open_change;
+
+        div()
+            .flex_shrink_0()
+            .px_1()
+            .child(
+                Popover::new("tab-resource-picker-popover")
+                    .anchor(Anchor::TopRight)
+                    .p_0()
+                    .overlay_closable(true)
+                    .open(picker.open)
+                    .on_open_change(move |open, window, cx| {
+                        on_open_change(open, window, cx);
+                    })
+                    .trigger(trigger_btn)
+                    .content(move |_state, _window, _cx| {
+                        render_tab_picker_command(
+                            &cmd_state,
+                            &views,
+                            &theme_for_popover,
+                            on_select_view.clone(),
+                            on_cancel.clone(),
+                        )
+                    }),
+            )
+            .into_any_element()
+    } else {
+        let on_toggle_picker = callbacks.on_toggle_picker.clone();
+        div()
+            .flex_shrink_0()
+            .px_1()
+            .child(
+                Button::new("workspace-new-tab-btn")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Plus)
+                    .tooltip("Open Tab")
+                    .on_click(move |_, window, cx| {
+                        on_toggle_picker(window, cx);
+                    }),
+            )
+            .into_any_element()
+    };
+
+    bar = bar.suffix(new_tab_trigger);
 
     div()
-        .id("workspace-tab-bar")
+        .id("workspace-tab-bar-container")
         .w_full()
-        .h(px(TAB_BAR_HEIGHT))
         .flex_shrink_0()
-        .flex()
-        .flex_row()
-        .items_center()
-        .bg(theme.surface.bg_sidebar)
-        .child(strip)
-        .child(new_tab_btn)
+        .border_b_1()
+        .border_color(theme.border.default)
+        .on_drag_move::<DraggedWorkspaceTab>(move |event, window, cx| {
+            if !event.bounds.contains(&event.event.position) {
+                on_strip_drag_leave(window, cx);
+            }
+        })
+        .child(bar)
         .into_any_element()
 }
 
@@ -349,47 +424,19 @@ fn render_tab_item(
     drop_pos: Option<TabDropPosition>,
     theme: &OrbitTheme,
     callbacks: &TabBarCallbacks,
-) -> AnyElement {
+) -> Tab {
     let pres = tab_item_presentation(tab.clone(), is_active, theme);
     let id_slug = tab.tab_id();
     let label = tab.label();
     let group_name: SharedString = format!("workspace-tab-{id_slug}").into();
-    let tab_id: SharedString = format!("workspace-tab-item-{id_slug}").into();
     let close_id: SharedString = format!("workspace-tab-close-{id_slug}").into();
 
-    let on_select = callbacks.on_select.clone();
     let on_close_middle = callbacks.on_close.clone();
     let on_close_btn = callbacks.on_close.clone();
     let on_context_menu = callbacks.on_context_menu.clone();
     let on_drag_start = callbacks.on_drag_start.clone();
     let on_drag_move = callbacks.on_drag_move.clone();
     let on_drop = callbacks.on_drop.clone();
-    let hover_bg = theme.surface.bg_hover;
-
-    let mut tab_el = div()
-        .id(tab_id)
-        .group(group_name.clone())
-        .relative()
-        .h(px(TAB_BAR_HEIGHT))
-        .px_3()
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .flex_shrink_0()
-        .cursor_pointer()
-        .bg(pres.surface)
-        .border_r_1()
-        .border_color(theme.border.default);
-
-    if pres.has_bottom_border {
-        tab_el = tab_el
-            .border_b_1()
-            .border_color(theme.border.default)
-            .hover(move |s| s.bg(hover_bg));
-    }
-    if is_being_dragged {
-        tab_el = tab_el.opacity(0.45);
-    }
 
     let drag_payload = DraggedWorkspaceTab {
         tab: tab.clone(),
@@ -401,36 +448,37 @@ fn render_tab_item(
     };
 
     let tab_for_close = tab.clone();
-    let mut close_btn = div()
+    let close_btn = div()
         .id(close_id)
-        .w(px(16.0))
-        .h(px(16.0))
-        .rounded(px(3.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
+        .ml_0p5()
+        .flex_shrink_0()
+        .when(!pres.close_always_visible, |el| {
+            el.opacity(0.0)
+                .group_hover(group_name.clone(), |s| s.opacity(1.0))
+        })
         .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
             cx.stop_propagation();
             on_close_btn(tab_for_close.clone(), window, cx);
         })
-        .child(render_icon(Icon::X, px(11.0), theme.text.muted));
-
-    close_btn = if pres.close_always_visible {
-        close_btn.opacity(1.0)
-    } else {
-        close_btn
-            .opacity(0.0)
-            .group_hover(group_name, |s| s.opacity(1.0))
-    };
-
-    let tab_for_select = tab.clone();
-    let tab_for_middle = tab.clone();
-    tab_el = tab_el
-        .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-            on_select(tab_for_select.clone(), window, cx);
+        .on_mouse_up(MouseButton::Left, |_event, _window, cx| {
+            cx.stop_propagation();
         })
+        .child(
+            Button::new(SharedString::from(format!("workspace-tab-close-btn-{id_slug}")))
+                .ghost()
+                .xsmall()
+                .icon(IconName::Close)
+                .w(px(16.0))
+                .h(px(16.0)),
+        );
+
+    let tab_for_middle = tab.clone();
+    let mut tab_el = Tab::new()
+        .group(group_name)
+        .label(label)
+        .prefix(render_icon(pres.icon, px(13.0), pres.icon_color))
+        .suffix(close_btn)
+        .when(is_being_dragged, |el| el.opacity(0.45))
         .on_mouse_down(MouseButton::Middle, move |_event, window, cx| {
             cx.stop_propagation();
             on_close_middle(tab_for_middle.clone(), window, cx);
@@ -460,19 +508,7 @@ fn render_tab_item(
         .on_drop::<DraggedWorkspaceTab>(move |dragged, window, cx| {
             let pos = drop_pos.unwrap_or(TabDropPosition::Before);
             on_drop(dragged.index, index, pos, window, cx);
-        })
-        .child(render_icon(pres.icon, px(13.0), pres.icon_color))
-        .child(
-            apply_text_step(div(), theme.typography.size_xs)
-                .font_weight(if is_active {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(pres.text_color)
-                .child(label),
-        )
-        .child(close_btn);
+        });
 
     if let Some(pos) = drop_pos {
         let indicator = div()
@@ -482,202 +518,93 @@ fn render_tab_item(
             .w(px(2.0))
             .bg(theme.accent.accent);
         tab_el = tab_el.child(match pos {
-            TabDropPosition::Before if index > 0 => indicator.left(px(-1.0)),
+            TabDropPosition::Before if index > 0 => indicator.left(px(-2.0)),
             TabDropPosition::Before => indicator.left_0(),
-            TabDropPosition::After => indicator.right(px(-1.0)),
+            TabDropPosition::After => indicator.right(px(-2.0)),
         });
     }
 
-    tab_el.into_any_element()
+    tab_el
 }
 
 pub const fn picker_popover_top_offset(top_offset: Pixels) -> Pixels {
     top_offset
 }
 
-pub type TabPickerMoveCallback = Rc<dyn Fn(isize, &mut Window, &mut App)>;
-
-pub struct TabPickerCallbacks {
-    pub on_select_view: TabViewCallback,
-    pub on_move_selection: TabPickerMoveCallback,
-    pub on_close: TabActionCallback,
-}
-
-pub fn render_tab_resource_picker_overlay(
-    tabs: &WorkspaceTabsState,
-    theme: &OrbitTheme,
-    search_input: &Entity<InputState>,
-    top_offset: Pixels,
-    callbacks: TabPickerCallbacks,
-) -> AnyElement {
-    let TabPickerCallbacks {
-        on_select_view,
-        on_move_selection,
-        on_close,
-    } = callbacks;
-    let views = tabs.filtered_picker_views();
-    let on_close_key = on_close.clone();
-
-    let popover = theme
-        .style_card(div())
-        .id("tab-resource-picker-popover")
-        .w(px(340.0))
-        .bg(theme.surface.bg_card)
-        .border_1()
-        .border_color(theme.border.strong)
-        .shadow_lg()
-        .flex()
-        .flex_col()
-        .capture_key_down(move |event, window, cx| {
-            let has_shortcut_modifier = event.keystroke.modifiers.control
-                || event.keystroke.modifiers.alt
-                || event.keystroke.modifiers.platform;
-            match event.keystroke.key.to_ascii_lowercase().as_str() {
-                "escape" => {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    on_close_key(window, cx);
-                }
-                "down" if !has_shortcut_modifier => {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    on_move_selection(1, window, cx);
-                }
-                "up" if !has_shortcut_modifier => {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    on_move_selection(-1, window, cx);
-                }
-                _ => {}
-            }
-        })
-        .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
-            // Stop propagation to the backdrop without preventing default Input mouse focus/selection.
-            cx.stop_propagation();
-        })
-        .child(
-            div()
-                .px_3()
-                .py_2()
-                .border_b_1()
-                .border_color(theme.border.default)
-                .child(render_text_input(
-                    TextInputProps::new("tab-resource-picker-search-input", search_input)
-                        .prefix_icon(Icon::Search)
-                        .cleanable(true),
-                    theme,
-                )),
-        )
-        .child(render_picker_list(
-            &views,
-            tabs.picker_selected_index,
-            theme,
-            on_select_view,
-        ));
-
-    div()
-        .id("tab-resource-picker-backdrop")
-        .absolute()
-        .inset_0()
-        .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            on_close(window, cx);
-        })
-        .child(
-            div()
-                .absolute()
-                .top(picker_popover_top_offset(top_offset))
-                .right(px(16.0))
-                .child(popover),
-        )
-        .into_any_element()
-}
-
-fn render_picker_list(
+pub fn render_tab_picker_command(
+    command_state: &Entity<CommandState>,
     views: &[WorkspaceView],
-    selected_index: usize,
     theme: &OrbitTheme,
     on_select_view: TabViewCallback,
+    on_cancel: TabActionCallback,
 ) -> AnyElement {
-    let mut list = div()
-        .id("tab-picker-list")
+    let groups = build_picker_category_groups(views);
+    let groups_for_confirm = groups.clone();
+    let mut command = Command::new(command_state)
+        .w(px(340.0))
+        .bordered(false)
+        .placeholder("Filter workspace views...")
         .max_h(px(320.0))
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .gap_0p5()
-        .p_1p5();
+        .on_confirm(move |path, window, cx| {
+            if let Some(view) = resolve_picker_index_path(&groups_for_confirm, path) {
+                on_select_view(view, window, cx);
+            }
+        })
+        .on_cancel(move |window, cx| {
+            on_cancel(window, cx);
+        });
 
-    if views.is_empty() {
-        return list
-            .child(
-                div()
-                    .px_3()
-                    .py_6()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        apply_text_step(div(), theme.typography.size_xs)
-                            .text_color(theme.text.muted)
-                            .child("No matching workspace views"),
-                    ),
-            )
-            .into_any_element();
+    let size_xs = theme.typography.size_xs;
+    let text_primary = theme.text.primary;
+    let text_muted = theme.text.muted;
+
+    for group in groups {
+        let group_label = group.label;
+        let mut cmd_group = CommandGroup::new().label(group_label);
+        for view in group.views {
+            let icon = view.icon();
+            let icon_color = tab_icon_color(view, true, theme);
+            let label = view.label();
+            cmd_group = cmd_group.item(
+                CommandItem::new()
+                    .label(label)
+                    .keywords([group_label, view.id()])
+                    .child(move |_window, _cx| {
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .min_w_0()
+                                    .child(render_icon(icon, px(14.0), icon_color))
+                                    .child(
+                                        apply_text_step(div(), size_xs)
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(text_primary)
+                                            .truncate()
+                                            .child(label),
+                                    ),
+                            )
+                            .child(
+                                apply_text_step(div(), size_xs)
+                                    .text_color(text_muted)
+                                    .flex_shrink_0()
+                                    .child(group_label),
+                            )
+                    }),
+            );
+        }
+        command = command.group(cmd_group);
     }
 
-    let clamped_selected = selected_index.min(views.len().saturating_sub(1));
-
-    for (idx, &view) in views.iter().enumerate() {
-        let on_pick = on_select_view.clone();
-        let icon_color = tab_icon_color(view, true, theme);
-        let category_label = view.category().map(|c| c.label()).unwrap_or("Application");
-        let is_selected = idx == clamped_selected;
-
-        list = list.child(
-            div()
-                .id(SharedString::from(format!("tab-picker-item-{}", view.id())))
-                .px_2p5()
-                .py_1p5()
-                .rounded(theme.style.radius_control)
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .cursor_pointer()
-                .when(is_selected, |el| el.bg(theme.surface.bg_hover))
-                .hover(|s| s.bg(theme.surface.bg_hover))
-                .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    on_pick(view, window, cx);
-                })
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .min_w_0()
-                        .child(render_icon(view.icon(), px(14.0), icon_color))
-                        .child(
-                            apply_text_step(div(), theme.typography.size_xs)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text.primary)
-                                .truncate()
-                                .child(view.label()),
-                        ),
-                )
-                .child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .text_color(theme.text.muted)
-                        .flex_shrink_0()
-                        .child(category_label),
-                ),
-        );
-    }
-
-    list.into_any_element()
+    command.into_any_element()
 }
 
 #[cfg(test)]
@@ -813,6 +740,66 @@ mod tests {
         assert_eq!(
             compute_tab_drop_position(179.0, 100.0, 80.0),
             TabDropPosition::After
+        );
+    }
+
+    #[test]
+    fn test_build_picker_category_groups_preserves_category_order_and_all_views() {
+        let views = vec![
+            WorkspaceView::Pods,
+            WorkspaceView::Deployments,
+            WorkspaceView::Services,
+            WorkspaceView::Pods,
+            WorkspaceView::CustomResourceDefinitions,
+        ];
+        let groups = build_picker_category_groups(&views);
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0].label, "Workloads");
+        assert_eq!(
+            groups[0].views,
+            vec![
+                WorkspaceView::Pods,
+                WorkspaceView::Deployments,
+                WorkspaceView::Pods
+            ]
+        );
+        assert_eq!(groups[1].label, "Network");
+        assert_eq!(groups[1].views, vec![WorkspaceView::Services]);
+        assert_eq!(groups[2].label, "Application");
+        assert_eq!(
+            groups[2].views,
+            vec![WorkspaceView::CustomResourceDefinitions]
+        );
+    }
+
+    #[test]
+    fn test_resolve_picker_index_path_maps_section_and_row_to_workspace_view() {
+        let views = vec![
+            WorkspaceView::Pods,
+            WorkspaceView::Deployments,
+            WorkspaceView::Services,
+            WorkspaceView::Ingresses,
+        ];
+        let groups = build_picker_category_groups(&views);
+        assert_eq!(
+            resolve_picker_index_path(&groups, gpui::component::IndexPath::new(0).section(0)),
+            Some(WorkspaceView::Pods)
+        );
+        assert_eq!(
+            resolve_picker_index_path(&groups, gpui::component::IndexPath::new(1).section(0)),
+            Some(WorkspaceView::Deployments)
+        );
+        assert_eq!(
+            resolve_picker_index_path(&groups, gpui::component::IndexPath::new(1).section(1)),
+            Some(WorkspaceView::Ingresses)
+        );
+        assert_eq!(
+            resolve_picker_index_path(&groups, gpui::component::IndexPath::new(2).section(0)),
+            None
+        );
+        assert_eq!(
+            resolve_picker_index_path(&groups, gpui::component::IndexPath::new(0).section(5)),
+            None
         );
     }
 }

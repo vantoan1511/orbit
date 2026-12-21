@@ -8,6 +8,7 @@ use gpui::component::{
     dialog::{DialogFooter, DialogHeader, DialogTitle},
     input::{InputState, Textarea, TextareaState},
     radio::{Radio, RadioGroup},
+    tab::{Tab, TabBar},
     tag::Tag,
 };
 use gpui::{
@@ -252,52 +253,28 @@ fn render_tab_switcher(
         (AddClusterTab::Yaml, "Paste YAML", Icon::FileCode),
         (AddClusterTab::Manual, "Manual Endpoint", Icon::Globe),
     ];
+    let selected_idx = tabs
+        .iter()
+        .position(|(tab, _, _)| *tab == state.active_tab)
+        .unwrap_or(0);
+    let on_select = callbacks.on_select_tab.clone();
 
-    let mut row = div()
-        .px_5()
-        .pt_2()
-        .border_b_1()
-        .border_color(theme.border.default)
-        .flex()
-        .items_center()
-        .gap_1();
+    let mut bar = TabBar::new("add-cluster-tabs")
+        .underline()
+        .small()
+        .selected_index(selected_idx)
+        .on_click(move |ix, window, cx| {
+            if let Some(&(tab, _, _)) = tabs.get(*ix) {
+                on_select(tab, window, cx);
+            }
+        });
 
     for (tab, label, icon) in tabs {
         let active = state.active_tab == tab;
-        let on_select = callbacks.on_select_tab.clone();
-        row = row.child(
-            div()
-                .id(SharedString::from(format!("add-cluster-tab-{label}")))
-                .px_3()
-                .py_2()
-                .border_b_2()
-                .border_color(if active {
-                    theme.accent.accent
-                } else {
-                    rgba_hex(0x000000, 0.0)
-                })
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .cursor_pointer()
-                .text_xs()
-                .font_weight(if active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .text_color(if active {
-                    theme.text.primary
-                } else {
-                    theme.text.muted
-                })
-                .hover(|s| s.text_color(theme.text.primary))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    on_select(tab, window, cx);
-                })
-                .child(render_icon(
+        bar = bar.child(
+            Tab::new()
+                .label(label)
+                .prefix(render_icon(
                     icon,
                     px(13.0),
                     if active {
@@ -305,12 +282,18 @@ fn render_tab_switcher(
                     } else {
                         theme.text.muted
                     },
-                ))
-                .child(label),
+                )),
         );
     }
 
-    row.into_any_element()
+    div()
+        .w_full()
+        .px_5()
+        .pt_2()
+        .border_b_1()
+        .border_color(theme.border.default)
+        .child(bar)
+        .into_any_element()
 }
 
 fn render_file_tab(
