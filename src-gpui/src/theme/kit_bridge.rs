@@ -31,6 +31,10 @@ pub fn sync_kit_theme(orbit: &OrbitTheme, cx: &mut App) {
             kit.font_family = orbit.typography.ui_family.clone();
             kit.mono_font_family = orbit.typography.mono_family.clone();
             project_orbit_colors(orbit, &mut kit.colors);
+            // Explicitly override tokens so gpui-component's default folder-tab
+            // gradient or tint does not linger when a color field is unchanged.
+            kit.tokens.tab_active = Hsla::from(orbit.surface.bg_app).into();
+            kit.tokens.tab_bar = Hsla::from(orbit.surface.bg_sidebar).into();
         });
     }
 }
