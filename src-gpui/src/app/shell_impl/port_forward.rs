@@ -30,7 +30,7 @@ impl OrbitShell {
                         match field {
                             PortForwardModalField::LocalPort => m.local_port_input = value,
                             PortForwardModalField::RemotePort => m.remote_port_input = value,
-                            PortForwardModalField::ResourceName => {}
+                            PortForwardModalField::ResourceName => m.name = value,
                         }
                         m.error = None;
                         cx.notify();
@@ -56,9 +56,12 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let inputs = PortForwardInputs::new(
-            &modal.local_port_input,
-            &modal.remote_port_input,
+        use gpui::component::select::{SearchableVec, SelectEvent};
+
+        let inputs = PortForwardInputs::new(modal, window, cx);
+        let name_sub = Self::subscribe_port_forward_input(
+            &inputs.resource_name,
+            PortForwardModalField::ResourceName,
             window,
             cx,
         );
@@ -74,9 +77,35 @@ impl OrbitShell {
             window,
             cx,
         );
+        let ns_sub = cx.subscribe_in(
+            &inputs.namespace_select,
+            window,
+            |shell, _select, event: &SelectEvent<SearchableVec<gpui::SharedString>>, window, cx| {
+                if let SelectEvent::Confirm(Some(ns)) = event
+                    && let Some(m) = shell.port_forward_modal.as_mut()
+                {
+                    m.set_namespace(ns.as_ref());
+                    shell.sync_port_forward_inputs(window, cx);
+                    cx.notify();
+                }
+            },
+        );
+        let res_sub = cx.subscribe_in(
+            &inputs.resource_select,
+            window,
+            |shell, _select, event: &SelectEvent<SearchableVec<gpui::SharedString>>, window, cx| {
+                if let SelectEvent::Confirm(Some(name)) = event
+                    && let Some(m) = shell.port_forward_modal.as_mut()
+                {
+                    m.select_resource(name.as_ref());
+                    shell.sync_port_forward_inputs(window, cx);
+                    cx.notify();
+                }
+            },
+        );
         inputs.focus_field(modal.active_field, window, cx);
         self.port_forward_inputs = Some(inputs);
-        self.port_forward_subscriptions = vec![local_sub, remote_sub];
+        self.port_forward_subscriptions = vec![name_sub, local_sub, remote_sub, ns_sub, res_sub];
     }
 
     pub(crate) fn focus_port_forward_field(
@@ -85,9 +114,7 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if field == PortForwardModalField::ResourceName {
-            self.dialog_focus_handle.focus(window, cx);
-        } else if let Some(inputs) = &self.port_forward_inputs {
+        if let Some(inputs) = &self.port_forward_inputs {
             inputs.focus_field(field, window, cx);
         }
     }
@@ -403,11 +430,8 @@ impl OrbitShell {
         let theme = OrbitTheme::get(cx).clone();
         let close_entity = cx.entity().clone();
         let submit_entity = cx.entity().clone();
-        let focus_entity = cx.entity().clone();
         let port_entity = cx.entity().clone();
         let kind_entity = cx.entity().clone();
-        let ns_entity = cx.entity().clone();
-        let res_entity = cx.entity().clone();
 
         let callbacks = PortForwardModalCallbacks {
             on_close: std::rc::Rc::new(move |window, cx| {
@@ -428,15 +452,6 @@ impl OrbitShell {
                     shell.submit_port_forward_modal(cx);
                 });
             }),
-            on_focus_field: std::rc::Rc::new(move |field, window, cx| {
-                focus_entity.update(cx, |shell, cx| {
-                    if let Some(m) = shell.port_forward_modal.as_mut() {
-                        m.active_field = field;
-                        shell.focus_port_forward_field(field, window, cx);
-                        cx.notify();
-                    }
-                });
-            }),
             on_select_detected_port: std::rc::Rc::new(move |port, window, cx| {
                 port_entity.update(cx, |shell, cx| {
                     if let Some(m) = shell.port_forward_modal.as_mut() {
@@ -450,24 +465,6 @@ impl OrbitShell {
                 kind_entity.update(cx, |shell, cx| {
                     if let Some(m) = shell.port_forward_modal.as_mut() {
                         m.set_kind(&kind);
-                        shell.sync_port_forward_inputs(window, cx);
-                        cx.notify();
-                    }
-                });
-            }),
-            on_select_namespace: std::rc::Rc::new(move |ns, window, cx| {
-                ns_entity.update(cx, |shell, cx| {
-                    if let Some(m) = shell.port_forward_modal.as_mut() {
-                        m.set_namespace(&ns);
-                        shell.sync_port_forward_inputs(window, cx);
-                        cx.notify();
-                    }
-                });
-            }),
-            on_select_resource: std::rc::Rc::new(move |name, window, cx| {
-                res_entity.update(cx, |shell, cx| {
-                    if let Some(m) = shell.port_forward_modal.as_mut() {
-                        m.select_resource(&name);
                         shell.sync_port_forward_inputs(window, cx);
                         cx.notify();
                     }

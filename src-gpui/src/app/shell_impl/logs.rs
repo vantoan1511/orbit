@@ -167,20 +167,32 @@ impl OrbitShell {
                 entity.update(cx, |shell, cx| f(shell, &target, window, cx));
             })
         };
+        fn make_opt_cb<T: 'static>(
+            entity: gpui::Entity<OrbitShell>,
+            target: LogsTabTarget,
+            f: fn(&mut views::logs::LogViewerState, T),
+        ) -> views::logs::LogOptionCallback<T> {
+            std::rc::Rc::new(move |value: T, _window: &mut Window, cx: &mut App| {
+                entity.update(cx, |shell, cx| {
+                    if let Some(s) = shell.log_tabs.get_mut(&target) {
+                        f(s, value);
+                        shell.restart_log_stream_for_tab(&target, cx);
+                    }
+                });
+            })
+        }
 
         let callbacks = views::logs::LogViewerCallbacks {
-            on_cycle_pod: make_cb(|shell, target, _w, cx| {
-                if let Some(s) = shell.log_tabs.get_mut(target) {
-                    s.cycle_pod();
-                }
-                shell.restart_log_stream_for_tab(target, cx);
-            }),
-            on_cycle_container: make_cb(|shell, target, _w, cx| {
-                if let Some(s) = shell.log_tabs.get_mut(target) {
-                    s.cycle_container();
-                }
-                shell.restart_log_stream_for_tab(target, cx);
-            }),
+            on_select_pod: make_opt_cb(
+                cx.entity().clone(),
+                target.clone(),
+                views::logs::LogViewerState::set_selected_pod,
+            ),
+            on_select_container: make_opt_cb(
+                cx.entity().clone(),
+                target.clone(),
+                views::logs::LogViewerState::set_selected_container,
+            ),
             on_toggle_include_unavailable: make_cb(|shell, target, _w, cx| {
                 if let Some(s) = shell.log_tabs.get_mut(target) {
                     s.include_unavailable_pods = !s.include_unavailable_pods;
@@ -193,12 +205,11 @@ impl OrbitShell {
                 }
                 shell.restart_log_stream_for_tab(target, cx);
             }),
-            on_cycle_since_preset: make_cb(|shell, target, _w, cx| {
-                if let Some(s) = shell.log_tabs.get_mut(target) {
-                    s.cycle_since_preset();
-                }
-                shell.restart_log_stream_for_tab(target, cx);
-            }),
+            on_select_since_preset: make_opt_cb(
+                cx.entity().clone(),
+                target.clone(),
+                views::logs::LogViewerState::set_since_preset,
+            ),
             on_toggle_filter_error: make_cb(|shell, target, _w, cx| {
                 if let Some(s) = shell.log_tabs.get_mut(target) {
                     s.toggle_filter_error();
@@ -217,12 +228,11 @@ impl OrbitShell {
                 }
                 cx.notify();
             }),
-            on_cycle_tail_lines: make_cb(|shell, target, _w, cx| {
-                if let Some(s) = shell.log_tabs.get_mut(target) {
-                    s.cycle_tail_lines();
-                }
-                shell.restart_log_stream_for_tab(target, cx);
-            }),
+            on_select_tail_lines: make_opt_cb(
+                cx.entity().clone(),
+                target.clone(),
+                views::logs::LogViewerState::set_tail_lines,
+            ),
             on_focus_search: {
                 let entity = cx.entity().clone();
                 let target = target.clone();

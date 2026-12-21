@@ -660,3 +660,133 @@ fn test_toggle_previous_sets_and_clears_snapshot_status_on_restart() {
     assert_eq!(state.status_message, None);
     assert!(!state.status_is_error);
 }
+
+#[test]
+fn test_direct_selection_setters_update_pod_container_tail_and_since() {
+    let mut state = LogViewerState::new(sample_target(), 1);
+    state.pods = vec![
+        WorkloadPodTarget {
+            name: "pod-a".to_string(),
+            phase: "Running".to_string(),
+            containers: vec!["app".to_string()],
+            is_available: true,
+            is_terminating: false,
+        },
+        WorkloadPodTarget {
+            name: "pod-b".to_string(),
+            phase: "Running".to_string(),
+            containers: vec!["app".to_string(), "sidecar".to_string()],
+            is_available: true,
+            is_terminating: false,
+        },
+    ];
+
+    state.set_selected_pod(Some("pod-b".to_string()));
+    state.set_selected_container(Some("sidecar".to_string()));
+    assert_eq!(state.selected_pod.as_deref(), Some("pod-b"));
+    assert_eq!(state.selected_container.as_deref(), Some("sidecar"));
+
+    // Switching to pod-a clears container that doesn't exist on pod-a.
+    state.set_selected_pod(Some("pod-a".to_string()));
+    assert_eq!(state.selected_pod.as_deref(), Some("pod-a"));
+    assert_eq!(state.selected_container, None);
+
+    state.set_tail_lines(500);
+    assert_eq!(state.tail_lines, 500);
+
+    state.set_since_preset(LogSincePreset::OneHour);
+    assert_eq!(state.since_preset, LogSincePreset::OneHour);
+    assert_eq!(LOG_SINCE_PRESET_OPTIONS.len(), 5);
+}
+
+#[gpui::test]
+fn test_logs_view_renders_toolbar_and_dropdown_pickers(cx: &mut gpui::TestAppContext) {
+    use gpui::test::TestWindowExt as _;
+
+    struct LogsHarness {
+        state: LogViewerState,
+        search_input: Entity<InputState>,
+        theme: OrbitTheme,
+    }
+
+    impl gpui::Render for LogsHarness {
+        fn render(
+            &mut self,
+            _window: &mut Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let callbacks = LogViewerCallbacks {
+                on_select_pod: Rc::new(|_, _, _| {}),
+                on_select_container: Rc::new(|_, _, _| {}),
+                on_toggle_include_unavailable: Rc::new(|_, _| {}),
+                on_toggle_previous: Rc::new(|_, _| {}),
+                on_select_since_preset: Rc::new(|_, _, _| {}),
+                on_toggle_filter_error: Rc::new(|_, _| {}),
+                on_toggle_filter_warn: Rc::new(|_, _| {}),
+                on_toggle_regex: Rc::new(|_, _| {}),
+                on_select_tail_lines: Rc::new(|_, _, _| {}),
+                on_focus_search: Rc::new(|_, _| {}),
+                on_clear_search: Rc::new(|_, _| {}),
+                on_prev_match: Rc::new(|_, _| {}),
+                on_next_match: Rc::new(|_, _| {}),
+                on_toggle_pause: Rc::new(|_, _| {}),
+                on_toggle_follow: Rc::new(|_, _| {}),
+                on_toggle_wrap: Rc::new(|_, _| {}),
+                copy_value_fn: Rc::new(|_, _| SharedString::default()),
+                on_copied: Rc::new(|_, _, _| {}),
+                on_export: Rc::new(|_, _, _| {}),
+                on_line_mouse_down: Rc::new(|_, _, _, _| {}),
+                on_line_mouse_move: Rc::new(|_, _, _| {}),
+                on_scroll_wheel_up: Rc::new(|_, _| {}),
+                on_reconnect: Rc::new(|_, _| {}),
+            };
+            render_logs_view(&mut self.state, &self.theme, &self.search_input, callbacks)
+        }
+    }
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        let theme = OrbitTheme::resolve(
+            crate::theme::ThemeMode::Dark,
+            crate::theme::UiStyle::Flat,
+            crate::theme::AccentColor::Blue,
+            crate::theme::SemanticColorsPreference::default(),
+            gpui::WindowAppearance::Dark,
+        );
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+            let mut state = LogViewerState::new(sample_target(), 1);
+            state.pods = vec![
+                WorkloadPodTarget {
+                    name: "pod-a".to_string(),
+                    phase: "Running".to_string(),
+                    containers: vec!["app".to_string()],
+                    is_available: true,
+                    is_terminating: false,
+                },
+                WorkloadPodTarget {
+                    name: "pod-b".to_string(),
+                    phase: "Running".to_string(),
+                    containers: vec!["app".to_string(), "sidecar".to_string()],
+                    is_available: true,
+                    is_terminating: false,
+                },
+            ];
+            let search_input = cx.new(|cx| InputState::new(window, cx));
+            cx.new(|_| LogsHarness {
+                state,
+                search_input,
+                theme,
+            })
+        })
+    });
+    let Ok((window, _view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+        });
+    });
+}
