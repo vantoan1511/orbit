@@ -284,6 +284,35 @@ class TestReleaseWorkflows(unittest.TestCase):
         ):
             self.assertIn(expected, content, f"Missing '{expected}' in winget.yml")
 
+    def test_release_workflow_does_not_trigger_on_release_pr_branch_push(self) -> None:
+        content = RELEASE_YML.read_text(encoding="utf-8")
+        header_section = content.split("jobs:", 1)[0]
+        self.assertIn("- main", header_section)
+        self.assertIn("- 'hotfix/**'", header_section)
+        self.assertIn("- 'v*'", header_section)
+        self.assertNotIn(
+            "release/**",
+            header_section,
+            "release.yml must not trigger on push to release/** PR branches (races with merge to main)",
+        )
+
+    def test_winget_workflow_serializes_submissions_with_concurrency_guard(self) -> None:
+        content = WINGET_YML.read_text(encoding="utf-8")
+        header_section = content.split("jobs:", 1)[0]
+        self.assertIn("concurrency:", header_section, "Missing concurrency guard in winget.yml")
+        self.assertIn("group: publish-winget", header_section)
+        self.assertIn("cancel-in-progress: false", header_section)
+
+    def test_winget_workflow_skips_existing_manifest_or_open_pr(self) -> None:
+        content = WINGET_YML.read_text(encoding="utf-8")
+        for expected in (
+            "repos/microsoft/winget-pkgs/contents/$manifestPath",
+            "search/issues",
+            "is:open",
+            "should_publish=false",
+        ):
+            self.assertIn(expected, content, f"Missing '{expected}' duplicate-submission guard in winget.yml")
+
     def test_legacy_update_manifest_points_to_v1_windows_installer(self) -> None:
         self.assertTrue(
             UPDATE_MANIFEST.is_file(),
