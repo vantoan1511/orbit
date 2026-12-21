@@ -470,13 +470,6 @@ impl Render for OrbitShell {
                     )
                     .child(self.status_bar_view.clone()),
             )
-            .when(self.resources.namespaces.dropdown_open, |el| {
-                el.child(self.render_dropdown_backdrop(
-                    "namespace-dropdown-backdrop",
-                    |this, window, cx| this.close_namespace_dropdown(window, cx),
-                    cx,
-                ))
-            })
             .when(self.tabs.picker_open, |el| {
                 let select_entity = cx.entity().clone();
                 let move_entity = cx.entity().clone();

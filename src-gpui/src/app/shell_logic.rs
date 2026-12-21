@@ -407,14 +407,6 @@ pub const ORBIT_SHELL_CHROME: ShellChromeLayout = ShellChromeLayout {
     show_header_sidebar_toggle_btn: true,
 };
 
-pub const fn dropdown_chevron_icon(is_open: bool) -> Icon {
-    if is_open {
-        Icon::ChevronUp
-    } else {
-        Icon::ChevronDown
-    }
-}
-
 pub struct NamespaceTriggerPresentation {
     pub label: String,
     pub is_loading: bool,

@@ -369,19 +369,29 @@ impl OrbitShell {
         }
     }
 
-    pub(crate) fn toggle_namespace_dropdown(
+    pub(crate) fn set_namespace_dropdown_open(
         &mut self,
+        open: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        clear_text_input(&self.namespace_search_input, window, cx);
-        self.resources.namespaces.toggle_dropdown();
-        self.apply_focus_target(
-            focus_target_for_namespace_dropdown_transition(self.resources.namespaces.dropdown_open),
-            window,
-            cx,
-        );
-        cx.notify();
+        if self.resources.namespaces.dropdown_open == open {
+            return;
+        }
+        if open {
+            self.dismiss_context_menu();
+            self.state.close_dropdown();
+            clear_text_input(&self.namespace_search_input, window, cx);
+            self.resources.namespaces.dropdown_open = true;
+            self.apply_focus_target(
+                focus_target_for_namespace_dropdown_transition(true),
+                window,
+                cx,
+            );
+            cx.notify();
+        } else {
+            self.close_namespace_dropdown(window, cx);
+        }
     }
 
     pub(crate) fn close_namespace_dropdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
