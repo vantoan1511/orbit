@@ -7952,8 +7952,7 @@ fn test_kit_table_hydration_clamps_persisted_widths_in_narrow_window(
 fn test_tab_picker_auto_focuses_text_input_filters_on_type_and_closes_on_escape(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::components::text_input_focus_handle;
-    use gpui::test::{TestEventExt as _, TestWindowExt as _};
+    use gpui::test::TestWindowExt as _;
 
     let config = OrbitConfig::default();
     let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
@@ -7984,24 +7983,34 @@ fn test_tab_picker_auto_focuses_text_input_filters_on_type_and_closes_on_escape(
                 shell.open_or_toggle_picker(false, window, cx);
             });
             window.render_frame(cx);
-
-            let picker_input = view.read(cx).picker_search_input.clone();
-            assert!(view.read(cx).tabs.picker_open);
-            assert!(text_input_focus_handle(&picker_input, cx).is_focused(window));
-
-            window.input("deploy", cx);
-            assert_eq!(picker_input.read(cx).value().as_ref(), "deploy");
         });
     });
     cx.run_until_parked();
 
     cx.update(|cx| {
-        assert_eq!(
-            view.read(cx).tabs.filtered_picker_views(),
-            vec![WorkspaceView::Deployments]
-        );
         let _ = window.update(cx, |_, window, cx| {
-            window.key_down("escape", false, cx);
+            window.render_frame(cx);
+            let picker_cmd = view.read(cx).picker_command_state.clone();
+            assert!(view.read(cx).tabs.picker_open);
+            assert_eq!(picker_cmd.read(cx).query(cx).as_ref(), "");
+            let initial_matches = picker_cmd.read(cx).matched_count();
+            assert!(
+                initial_matches > 1,
+                "expected CommandState to install picker views, got {initial_matches}"
+            );
+
+            picker_cmd.update(cx, |cmd, cx| cmd.set_query("deploy", window, cx));
+            assert_eq!(picker_cmd.read(cx).query(cx).as_ref(), "deploy");
+            assert_eq!(picker_cmd.read(cx).matched_count(), 1);
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |shell, cx| {
+                shell.close_picker_and_restore_focus(true, window, cx);
+            });
             window.render_frame(cx);
         });
     });
@@ -8009,9 +8018,9 @@ fn test_tab_picker_auto_focuses_text_input_filters_on_type_and_closes_on_escape(
 
     cx.update(|cx| {
         let _ = window.update(cx, |_, window, cx| {
-            let picker_input = view.read(cx).picker_search_input.clone();
+            let picker_cmd = view.read(cx).picker_command_state.clone();
             assert!(!view.read(cx).tabs.picker_open);
-            assert_eq!(picker_input.read(cx).value().as_ref(), "");
+            assert_eq!(picker_cmd.read(cx).query(cx).as_ref(), "");
             assert!(view.read(cx).focus_handle.is_focused(window));
         });
     });

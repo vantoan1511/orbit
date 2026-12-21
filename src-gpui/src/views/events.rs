@@ -1,6 +1,10 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+use gpui::component::{
+    Selectable as _, Sizable as _,
+    button::{Button, ButtonGroup},
+};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseDownEvent, SharedString, Window, div,
     prelude::*, px,
@@ -389,7 +393,7 @@ fn render_event_cell(
 
 fn render_type_filter_pills(
     active: EventTypeFilter,
-    theme: &OrbitTheme,
+    _theme: &OrbitTheme,
     on_type_filter: super::ValueCallback<EventTypeFilter>,
 ) -> AnyElement {
     let options = [
@@ -398,44 +402,16 @@ fn render_type_filter_pills(
         ("events-filter-warning", "Warning", EventTypeFilter::Warning),
     ];
 
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .p_0p5()
-        .rounded(theme.style.radius_control)
-        .border_1()
-        .border_color(theme.border.default)
-        .bg(theme.surface.bg_panel)
+    ButtonGroup::new("events-type-filter-group")
+        .xsmall()
+        .outline()
         .children(options.into_iter().map(|(id, label, filter)| {
             let is_active = active == filter;
             let on_filter = on_type_filter.clone();
-            let hover_bg = theme.surface.control_hover;
-            div()
-                .id(id)
-                .h(px(24.0))
-                .px_2p5()
-                .rounded(theme.style.radius_control)
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .when(is_active, |el| {
-                    el.bg(theme.accent.soft).text_color(theme.accent.accent)
-                })
-                .when(!is_active, |el| {
-                    el.text_color(theme.text.secondary)
-                        .hover(move |style| style.bg(hover_bg))
-                })
+            Button::new(id)
+                .label(label)
+                .selected(is_active)
                 .on_click(move |_, window, cx| on_filter(filter, window, cx))
-                .child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .font_weight(if is_active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
-                        .child(label),
-                )
         }))
         .into_any_element()
 }

@@ -1,3 +1,4 @@
+use gpui::component::{Sizable as _, button::ButtonVariants as _};
 use gpui::{
     ClipboardItem, Context, FontWeight, KeyDownEvent, MouseButton, MouseMoveEvent, Window, div,
     prelude::*, px,
@@ -5,9 +6,8 @@ use gpui::{
 
 use super::*;
 use crate::components::{
-    TabPickerCallbacks, TitlebarSlots, clear_text_input, focus_text_input,
-    render_context_menu_overlay, render_custom_titlebar, render_tab_resource_picker_overlay,
-    resolve_window_chrome_style,
+    TitlebarSlots, focus_text_input, render_context_menu_overlay, render_custom_titlebar,
+    render_tab_picker_command, resolve_window_chrome_style,
 };
 use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::shell::coordinator::*;
@@ -475,49 +475,66 @@ impl Render for OrbitShell {
                     )
                     .child(self.status_bar_view.clone()),
             )
-            .when(self.tabs.picker_open, |el| {
+            .when(
+                (self.is_dock_workspace_active()
+                    || !self.tabs.is_bar_visible(self.active_cluster_id().is_some()))
+                    && self.tabs.picker_open,
+                |el| {
                 let select_entity = cx.entity().clone();
-                let move_entity = cx.entity().clone();
-                let close_entity = cx.entity().clone();
-                el.child(render_tab_resource_picker_overlay(
-                    &self.tabs,
-                    &theme,
-                    &self.picker_search_input,
-                    px(Self::tab_picker_top_offset()),
-                    TabPickerCallbacks {
-                        on_select_view: std::rc::Rc::new(move |view, window, cx| {
-                            select_entity.update(cx, |shell, cx| {
-                                shell.tabs.close_picker();
-                                clear_text_input(&shell.picker_search_input, window, cx);
-                                shell.apply_focus_target(
-                                    focus_target_for_picker_transition(false),
-                                    window,
-                                    cx,
-                                );
-                                shell.select_workspace_view(view, cx);
-                            });
-                        }),
-                        on_move_selection: std::rc::Rc::new(move |delta, _window, cx| {
-                            move_entity.update(cx, |shell, cx| {
-                                shell.tabs.move_picker_selection(delta);
-                                cx.notify();
-                            });
-                        }),
-                        on_close: std::rc::Rc::new(move |window, cx| {
-                            close_entity.update(cx, |shell, cx| {
-                                shell.tabs.close_picker();
-                                shell.clear_pending_dock_split();
-                                clear_text_input(&shell.picker_search_input, window, cx);
-                                shell.apply_focus_target(
-                                    focus_target_for_picker_transition(false),
-                                    window,
-                                    cx,
-                                );
-                                cx.notify();
-                            });
-                        }),
-                    },
-                ))
+                let cancel_entity = cx.entity().clone();
+                let open_change_entity = cx.entity().clone();
+                let cmd_state = self.picker_command_state.clone();
+                let views = self.tabs.filtered_picker_views();
+                let theme_for_popover = theme.clone();
+                el.child(
+                    div()
+                        .absolute()
+                        .top(px(Self::tab_picker_top_offset()))
+                        .right(px(16.0))
+                        .child(
+                            gpui::component::popover::Popover::new("dock-tab-picker-popover")
+                                .anchor(gpui::Anchor::TopRight)
+                                .p_0()
+                                .overlay_closable(true)
+                                .open(true)
+                                .trigger(
+                                    gpui::component::button::Button::new("dock-tab-picker-anchor")
+                                        .ghost()
+                                        .xsmall()
+                                        .w(px(1.0))
+                                        .h(px(1.0))
+                                        .opacity(0.0),
+                                )
+                                .on_open_change(move |open, window, cx| {
+                                    if !*open {
+                                        open_change_entity.update(cx, |shell, cx| {
+                                            shell.close_picker_and_restore_focus(true, window, cx);
+                                        });
+                                    }
+                                })
+                                .content(move |_state, _window, _cx| {
+                                    let select_entity = select_entity.clone();
+                                    let cancel_entity = cancel_entity.clone();
+                                    render_tab_picker_command(
+                                        &cmd_state,
+                                        &views,
+                                        &theme_for_popover,
+                                        std::rc::Rc::new(move |view, window, cx| {
+                                            select_entity.update(cx, |shell, cx| {
+                                                shell.select_picker_view(view, window, cx);
+                                            });
+                                        }),
+                                        std::rc::Rc::new(move |window, cx| {
+                                            cancel_entity.update(cx, |shell, cx| {
+                                                shell.close_picker_and_restore_focus(
+                                                    true, window, cx,
+                                                );
+                                            });
+                                        }),
+                                    )
+                                }),
+                        ),
+                )
             })
             .when_some(context_menu_overlay, |el, overlay| el.child(overlay))
             .when(

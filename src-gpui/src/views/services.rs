@@ -1,6 +1,10 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+use gpui::component::{
+    Selectable as _, Sizable as _,
+    button::{Button, ButtonGroup},
+};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseDownEvent, SharedString, Window, div,
     prelude::*, px,
@@ -454,50 +458,20 @@ pub fn render_services_view(
             format!("{visible_count} of {total_count} services")
         };
 
-    let type_chips =
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .children(ServiceTypeFilter::all().iter().copied().map(|filter| {
-                let active = state.type_filter == filter;
-                let on_filter = on_type_filter_rc.clone();
-                let hover_bg = theme.surface.control_hover;
-                div()
-                    .id(SharedString::from(format!(
-                        "svc-type-filter-{}",
-                        filter.label()
-                    )))
-                    .h(px(24.0))
-                    .px_2()
-                    .rounded(theme.style.radius_control)
-                    .border_1()
-                    .border_color(if active {
-                        theme.accent.accent
-                    } else {
-                        theme.border.default
-                    })
-                    .bg(if active {
-                        theme.accent.soft
-                    } else {
-                        theme.surface.control_bg
-                    })
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .when(!active, |el| el.hover(move |s| s.bg(hover_bg)))
-                    .on_click(move |_, window, cx| on_filter(filter, window, cx))
-                    .child(
-                        apply_text_step(div(), theme.typography.size_2xs)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if active {
-                                theme.accent.accent
-                            } else {
-                                theme.text.secondary
-                            })
-                            .child(filter.label()),
-                    )
-            }));
+    let type_chips = ButtonGroup::new("svc-type-filter-group")
+        .xsmall()
+        .outline()
+        .children(ServiceTypeFilter::all().iter().copied().map(|filter| {
+            let active = state.type_filter == filter;
+            let on_filter = on_type_filter_rc.clone();
+            Button::new(SharedString::from(format!(
+                "svc-type-filter-{}",
+                filter.label()
+            )))
+            .label(filter.label())
+            .selected(active)
+            .on_click(move |_, window, cx| on_filter(filter, window, cx))
+        }));
 
     let add_button = render_add_resource_button(
         "services-add-btn",

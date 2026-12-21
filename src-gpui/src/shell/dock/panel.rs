@@ -12,9 +12,12 @@ use gpui::{
     IntoElement, MouseButton, ParentElement as _, Render, SharedString, Styled as _, Subscription,
     WeakEntity, Window, div, prelude::*, px,
 };
+use lucide_icons::Icon;
 
 use crate::OrbitShell;
-use crate::components::{create_text_input_state, set_text_input_value};
+use crate::components::{
+    ContextMenuEntry, ContextMenuItem, create_text_input_state, set_text_input_value,
+};
 use crate::icons::render_icon;
 use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::shell::dock::{PaneCloseScope, SplitDirection};
@@ -212,10 +215,28 @@ impl Panel for WorkspaceDockPanel {
             .shell
             .upgrade()
             .is_some_and(|shell| shell.read(cx).is_tab_dirty(&self.tab));
+        let panel_id = PanelId::from(cx.entity_id());
+        let tab = self.tab.clone();
+        let shell_menu = self.shell.clone();
 
         h_flex()
             .items_center()
             .gap_1p5()
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                cx.stop_propagation();
+                if let Some(shell_entity) = shell_menu.upgrade() {
+                    let tab = tab.clone();
+                    shell_entity.update(cx, |shell, cx| {
+                        shell.open_dock_tab_context_menu(
+                            panel_id,
+                            tab,
+                            event.position,
+                            window,
+                            cx,
+                        );
+                    });
+                }
+            })
             .child(render_icon(self.tab.icon(), px(12.0), theme.text.secondary))
             .child(
                 apply_text_step(div(), theme.typography.size_xs)
@@ -413,4 +434,83 @@ impl Render for WorkspaceDockPanel {
             .child(body)
             .into_any_element()
     }
+}
+
+pub(crate) type DockTabMenuAction = Rc<dyn Fn(&mut Window, &mut App)>;
+
+pub(crate) struct DockTabContextMenuCallbacks {
+    pub on_split_right: DockTabMenuAction,
+    pub on_split_down: DockTabMenuAction,
+    pub on_close: DockTabMenuAction,
+    pub on_close_others: DockTabMenuAction,
+    pub on_close_right: DockTabMenuAction,
+    pub on_close_all: DockTabMenuAction,
+}
+
+#[cfg(test)]
+impl DockTabContextMenuCallbacks {
+    pub fn noop() -> Self {
+        Self {
+            on_split_right: Rc::new(|_, _| {}),
+            on_split_down: Rc::new(|_, _| {}),
+            on_close: Rc::new(|_, _| {}),
+            on_close_others: Rc::new(|_, _| {}),
+            on_close_right: Rc::new(|_, _| {}),
+            on_close_all: Rc::new(|_, _| {}),
+        }
+    }
+}
+
+pub(crate) fn build_dock_tab_context_menu_entries(
+    has_others: bool,
+    has_right: bool,
+    callbacks: DockTabContextMenuCallbacks,
+) -> Vec<ContextMenuEntry> {
+    let close_shortcut = if cfg!(target_os = "macos") {
+        "⌘W"
+    } else {
+        "Ctrl+W"
+    };
+    let on_split_right = callbacks.on_split_right;
+    let on_split_down = callbacks.on_split_down;
+    let on_close = callbacks.on_close;
+    let on_close_others = callbacks.on_close_others;
+    let on_close_right = callbacks.on_close_right;
+    let on_close_all = callbacks.on_close_all;
+
+    vec![
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("split-right", "Split Right")
+                .icon(Icon::PanelRight)
+                .on_select(move |w, cx| on_split_right(w, cx)),
+        ),
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("split-down", "Split Down")
+                .icon(Icon::PanelBottom)
+                .on_select(move |w, cx| on_split_down(w, cx)),
+        ),
+        ContextMenuEntry::Separator,
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("close", "Close Tab")
+                .icon(Icon::X)
+                .shortcut(close_shortcut)
+                .on_select(move |w, cx| on_close(w, cx)),
+        ),
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("close-others", "Close Others")
+                .disabled(!has_others)
+                .on_select(move |w, cx| on_close_others(w, cx)),
+        ),
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("close-right", "Close Tabs to the Right")
+                .disabled(!has_right)
+                .on_select(move |w, cx| on_close_right(w, cx)),
+        ),
+        ContextMenuEntry::Separator,
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("close-all", "Close All")
+                .danger(true)
+                .on_select(move |w, cx| on_close_all(w, cx)),
+        ),
+    ]
 }
