@@ -8,7 +8,7 @@ use gpui::{AnyElement, Context, Entity, Pixels, Point, Window, div, prelude::*, 
 use super::super::*;
 use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::shell::dock::{
-    ClusterDockWorkspace, DockTabContextMenuCallbacks, PaneCloseScope, PaneId,
+    ClusterDockWorkspace, DockTabContextMenuCallbacks, PaneCloseScope, PaneDropZone, PaneId,
     PanePickerRenderContext, SplitDirection, SplitOutcome, build_dock_tab_context_menu_entries,
 };
 use crate::state::{ClusterConnectionState, TabDropPosition};
@@ -519,6 +519,60 @@ impl OrbitShell {
         {
             cx.notify();
         }
+    }
+
+    pub(crate) fn update_pane_drop_preview(
+        &mut self,
+        pane_id: PaneId,
+        tab: &WorkspaceTab,
+        zone: Option<PaneDropZone>,
+        cx: &mut Context<Self>,
+    ) {
+        let dock_key = self.active_dock_key();
+        let Some(dock) = self.docks.get_mut(&dock_key) else {
+            return;
+        };
+        let allowed_zone = zone.filter(|z| dock.tree.can_drop_tab_on_pane(tab, pane_id, *z));
+        if dock.update_pane_drop_preview(pane_id, allowed_zone) {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn drop_tab_on_pane_zone(
+        &mut self,
+        target_pane: PaneId,
+        tab: WorkspaceTab,
+        cx: &mut Context<Self>,
+    ) {
+        let dock_key = self.active_dock_key();
+        let Some(dock) = self.docks.get_mut(&dock_key) else {
+            return;
+        };
+        let Some((preview_pane, zone)) = dock.pane_drop_preview else {
+            dock.clear_all_drag_state();
+            cx.notify();
+            return;
+        };
+        if preview_pane != target_pane {
+            dock.clear_all_drag_state();
+            cx.notify();
+            return;
+        }
+        let Some((ordered_tabs, _dest_pane)) = dock.move_tab_to_pane_zone(&tab, target_pane, zone)
+        else {
+            cx.notify();
+            return;
+        };
+        if ordered_tabs.len() == self.tabs.open_tabs().len()
+            && ordered_tabs
+                .iter()
+                .all(|t| self.tabs.open_tabs().contains(t))
+        {
+            let prev_view = self.sidebar.active_view;
+            self.tabs.sync_order_from_dock(ordered_tabs, Some(tab));
+            self.sync_active_tab_view_internal(prev_view, false);
+        }
+        cx.notify();
     }
 
     pub(crate) fn reorder_dock_pane_tab(

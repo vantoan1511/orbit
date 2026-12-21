@@ -33,6 +33,63 @@ pub enum SplitAxis {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneDropZone {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    Center,
+}
+
+impl PaneDropZone {
+    pub const fn split_axis_and_side(self) -> Option<(SplitAxis, bool)> {
+        match self {
+            Self::Left => Some((SplitAxis::Horizontal, false)),
+            Self::Right => Some((SplitAxis::Horizontal, true)),
+            Self::Top => Some((SplitAxis::Vertical, false)),
+            Self::Bottom => Some((SplitAxis::Vertical, true)),
+            Self::Center => None,
+        }
+    }
+}
+
+/// Resolves which pane drop zone the pointer hovers inside a pane body rect.
+/// Outer 25% edge strips split the pane; the interior moves the tab into the pane.
+pub fn resolve_pane_drop_zone(
+    pointer_x: f32,
+    pointer_y: f32,
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+) -> PaneDropZone {
+    if width <= 0.0 || height <= 0.0 {
+        return PaneDropZone::Center;
+    }
+    let nx = ((pointer_x - left) / width).clamp(0.0, 1.0);
+    let ny = ((pointer_y - top) / height).clamp(0.0, 1.0);
+
+    const EDGE: f32 = 0.25;
+    let dist_left = nx;
+    let dist_right = 1.0 - nx;
+    let dist_top = ny;
+    let dist_bottom = 1.0 - ny;
+    let min_dist = dist_left.min(dist_right).min(dist_top).min(dist_bottom);
+
+    if min_dist >= EDGE {
+        PaneDropZone::Center
+    } else if min_dist == dist_left {
+        PaneDropZone::Left
+    } else if min_dist == dist_right {
+        PaneDropZone::Right
+    } else if min_dist == dist_top {
+        PaneDropZone::Top
+    } else {
+        PaneDropZone::Bottom
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PendingSplitTarget {
     pub anchor_pane: PaneId,
     pub direction: SplitDirection,
@@ -145,22 +202,28 @@ impl SplitNode {
         }
     }
 
-    /// Inserts `new_leaf` immediately after `anchor_pane`, flattening into an
-    /// existing same-axis parent `Split` or wrapping `anchor_pane` otherwise.
-    fn insert_split_after(
+    /// Inserts `new_leaf` immediately before or after `anchor_pane`, flattening
+    /// into an existing same-axis parent `Split` or wrapping `anchor_pane` otherwise.
+    fn insert_split_relative(
         self,
         anchor_pane: PaneId,
         axis: SplitAxis,
+        insert_after: bool,
         new_leaf: PaneLeaf,
         next_split_id: &mut u64,
     ) -> Result<Self, (Self, PaneLeaf)> {
         match self {
             Self::Leaf(leaf) if leaf.id == anchor_pane => {
                 let split_id = alloc_split_id(next_split_id);
+                let children = if insert_after {
+                    vec![Self::Leaf(leaf), Self::Leaf(new_leaf)]
+                } else {
+                    vec![Self::Leaf(new_leaf), Self::Leaf(leaf)]
+                };
                 Ok(Self::Split {
                     id: split_id,
                     axis,
-                    children: vec![Self::Leaf(leaf), Self::Leaf(new_leaf)],
+                    children,
                 })
             }
             Self::Leaf(leaf) => Err((Self::Leaf(leaf), new_leaf)),
@@ -179,12 +242,23 @@ impl SplitNode {
                     {
                         let is_direct_anchor = matches!(&child, Self::Leaf(l) if l.id == anchor_pane);
                         if is_direct_anchor && node_axis == axis {
-                            updated.push(child);
-                            updated.push(Self::Leaf(leaf_to_insert));
+                            if insert_after {
+                                updated.push(child);
+                                updated.push(Self::Leaf(leaf_to_insert));
+                            } else {
+                                updated.push(Self::Leaf(leaf_to_insert));
+                                updated.push(child);
+                            }
                             inserted = true;
                             continue;
                         }
-                        match child.insert_split_after(anchor_pane, axis, leaf_to_insert, next_split_id) {
+                        match child.insert_split_relative(
+                            anchor_pane,
+                            axis,
+                            insert_after,
+                            leaf_to_insert,
+                            next_split_id,
+                        ) {
                             Ok(replaced) => {
                                 updated.push(replaced);
                                 inserted = true;
@@ -423,8 +497,13 @@ impl SplitTree {
             active_index: 0,
         };
         let root = self.root.take()?;
-        match root.insert_split_after(pane_id, direction.axis(), new_leaf, &mut self.next_split_id)
-        {
+        match root.insert_split_relative(
+            pane_id,
+            direction.axis(),
+            true,
+            new_leaf,
+            &mut self.next_split_id,
+        ) {
             Ok(updated) => {
                 self.root = Some(updated);
                 Some(new_pane_id)
@@ -456,9 +535,10 @@ impl SplitTree {
             active_index: 0,
         };
 
-        match root.insert_split_after(
+        match root.insert_split_relative(
             anchor_pane,
             direction.axis(),
+            true,
             new_leaf,
             &mut self.next_split_id,
         ) {
@@ -472,6 +552,76 @@ impl SplitTree {
                     self.add_tab_to_pane(None, fallback_tab)
                 } else {
                     self.first_pane_id().unwrap_or(new_pane_id)
+                }
+            }
+        }
+    }
+
+    pub fn can_drop_tab_on_pane(
+        &self,
+        tab: &WorkspaceTab,
+        target_pane: PaneId,
+        zone: PaneDropZone,
+    ) -> bool {
+        let Some(target_leaf) = self.find_pane(target_pane) else {
+            return false;
+        };
+        let Some(source_pane) = self.find_pane_of_tab(tab) else {
+            return false;
+        };
+        if source_pane == target_pane {
+            if zone == PaneDropZone::Center {
+                return false;
+            }
+            return target_leaf.tabs.len() >= 2;
+        }
+        true
+    }
+
+    pub fn move_tab_to_pane_zone(
+        &mut self,
+        tab: &WorkspaceTab,
+        target_pane: PaneId,
+        zone: PaneDropZone,
+    ) -> Option<PaneId> {
+        if !self.can_drop_tab_on_pane(tab, target_pane, zone) {
+            return None;
+        }
+
+        if zone == PaneDropZone::Center {
+            self.remove_tab(tab);
+            return Some(self.add_tab_to_pane(Some(target_pane), tab.clone()));
+        }
+
+        let (axis, insert_after) = zone.split_axis_and_side()?;
+        self.remove_tab(tab);
+
+        let Some(root) = self.root.take() else {
+            return Some(self.add_tab_to_pane(None, tab.clone()));
+        };
+        let new_pane_id = alloc_pane_id(&mut self.next_pane_id);
+        let new_leaf = PaneLeaf {
+            id: new_pane_id,
+            tabs: vec![tab.clone()],
+            active_index: 0,
+        };
+        match root.insert_split_relative(
+            target_pane,
+            axis,
+            insert_after,
+            new_leaf,
+            &mut self.next_split_id,
+        ) {
+            Ok(updated) => {
+                self.root = Some(updated);
+                Some(new_pane_id)
+            }
+            Err((original, returned_leaf)) => {
+                self.root = Some(original);
+                if let Some(fallback_tab) = returned_leaf.tabs.into_iter().next() {
+                    Some(self.add_tab_to_pane(None, fallback_tab))
+                } else {
+                    self.first_pane_id()
                 }
             }
         }
