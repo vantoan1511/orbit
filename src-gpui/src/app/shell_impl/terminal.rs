@@ -1,13 +1,79 @@
-use gpui::{App, ClipboardItem, Context, KeyDownEvent, Window};
+use std::rc::Rc;
+
+use gpui::{App, ClipboardItem, Context, KeyDownEvent, Keystroke, Pixels, Point, Window};
 
 use super::super::*;
 use crate::components::{
-    TERMINAL_HEADER_HEIGHT, TERMINAL_RESIZE_HANDLE_HEIGHT, encode_paste_bytes,
-    encode_terminal_keystroke, extract_visible_screen_text,
+    TERMINAL_HEADER_HEIGHT, TERMINAL_RESIZE_HANDLE_HEIGHT, TerminalContextMenuCallbacks,
+    TerminalContextMenuState, build_terminal_context_menu_entries, encode_paste_bytes,
+    encode_terminal_keystroke, extract_selected_screen_text, extract_visible_screen_text,
 };
-use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent, compute_terminal_grid_size};
+use crate::state::{
+    ClusterBridgeCommand, ClusterBridgeEvent, TerminalSessionKind, TerminalSessionStatus,
+    compute_terminal_grid_size,
+};
 
 const STATUS_BAR_HEIGHT_PX: f32 = 26.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TerminalShortcutAction {
+    BubbleToggle,
+    CopySelection,
+    CopyVisible,
+    Paste,
+    PassToPty,
+}
+
+pub(crate) fn classify_terminal_shortcut(
+    keystroke: &Keystroke,
+    has_selection: bool,
+    is_macos: bool,
+) -> TerminalShortcutAction {
+    let mods = keystroke.modifiers;
+    let key = keystroke.key.to_ascii_lowercase();
+
+    if (mods.control || mods.platform) && !mods.alt && (key == "`" || key == "backquote") {
+        return TerminalShortcutAction::BubbleToggle;
+    }
+
+    if is_macos {
+        if mods.platform && !mods.control && !mods.alt {
+            if key == "c" {
+                return if has_selection {
+                    TerminalShortcutAction::CopySelection
+                } else {
+                    TerminalShortcutAction::CopyVisible
+                };
+            }
+            if key == "v" {
+                return TerminalShortcutAction::Paste;
+            }
+        }
+        return TerminalShortcutAction::PassToPty;
+    }
+
+    if mods.control && !mods.alt {
+        if key == "c" {
+            if mods.shift {
+                return if has_selection {
+                    TerminalShortcutAction::CopySelection
+                } else {
+                    TerminalShortcutAction::CopyVisible
+                };
+            }
+            return if has_selection {
+                TerminalShortcutAction::CopySelection
+            } else {
+                TerminalShortcutAction::PassToPty
+            };
+        }
+        if key == "v" {
+            return TerminalShortcutAction::Paste;
+        }
+    }
+
+    TerminalShortcutAction::PassToPty
+}
 
 impl OrbitShell {
     pub(crate) fn terminal_grid_size(&self, window: &Window, cx: &App) -> (u16, u16) {
@@ -225,6 +291,170 @@ impl OrbitShell {
         changed
     }
 
+    pub(crate) fn can_write_active_terminal(&self, cx: &App) -> bool {
+        let Some(session) = self.terminal.read(cx).state.active_session() else {
+            return false;
+        };
+        if !matches!(session.status, TerminalSessionStatus::Running) {
+            return false;
+        }
+        match &session.kind {
+            TerminalSessionKind::Local { .. } => true,
+            TerminalSessionKind::PodExec { cluster_id, .. } => {
+                !self.is_cluster_write_locked(cluster_id)
+            }
+        }
+    }
+
+    pub(crate) fn copy_active_terminal_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        let text = self
+            .terminal
+            .read(cx)
+            .state
+            .active_session()
+            .and_then(|session| {
+                let selection = session.selection?;
+                let text = extract_selected_screen_text(session.parser.screen(), selection);
+                (!text.is_empty()).then_some(text)
+            });
+        if let Some(text) = text {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            self.notify_copied("Copied Terminal", "Copied selected terminal text", cx);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn paste_into_active_terminal(&mut self, cx: &mut Context<Self>) {
+        if !self.can_write_active_terminal(cx) {
+            return;
+        }
+        if let Some(item) = cx.read_from_clipboard()
+            && let Some(text) = item.text()
+            && !text.is_empty()
+        {
+            let bracketed = self
+                .terminal
+                .read(cx)
+                .state
+                .active_session()
+                .is_some_and(|s| s.bracketed_paste());
+            let bytes = encode_paste_bytes(&text, bracketed);
+            self.clear_active_terminal_selection(cx);
+            self.send_terminal_input(bytes, cx);
+        }
+    }
+
+    pub(crate) fn clear_active_terminal(&mut self, cx: &mut Context<Self>) {
+        let cleared = self.terminal.update(cx, |store, cx| {
+            let changed = store.state.clear_active_screen();
+            if changed {
+                store.emit_output_or_resize_changed(cx);
+            }
+            changed
+        });
+        if cleared && self.can_write_active_terminal(cx) {
+            // Form feed (Ctrl+L) asks interactive shells to redraw a fresh prompt.
+            self.send_terminal_input(vec![0x0c], cx);
+        }
+    }
+
+    pub(crate) fn send_terminal_interrupt(&mut self, cx: &mut Context<Self>) {
+        if !self.can_write_active_terminal(cx) {
+            return;
+        }
+        self.clear_active_terminal_selection(cx);
+        self.send_terminal_input(vec![0x03], cx);
+    }
+
+    fn clear_active_terminal_selection(&mut self, cx: &mut Context<Self>) {
+        self.terminal.update(cx, |store, cx| {
+            if store.state.clear_active_selection() {
+                store.emit_output_or_resize_changed(cx);
+            }
+        });
+    }
+
+    pub(crate) fn open_terminal_context_menu(
+        &mut self,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.terminal_focus_handle.focus(window, cx);
+        let (has_selection, has_visible_output) = self
+            .terminal
+            .read(cx)
+            .state
+            .active_session()
+            .map(|session| {
+                let has_selection = session.selection.is_some_and(|s| s.is_active());
+                let has_visible_output =
+                    !extract_visible_screen_text(session.parser.screen()).is_empty();
+                (has_selection, has_visible_output)
+            })
+            .unwrap_or((false, false));
+        let can_write_input = self.can_write_active_terminal(cx);
+        let has_clipboard_text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .is_some_and(|text| !text.is_empty());
+
+        let copy_e = cx.entity().clone();
+        let copy_vis_e = cx.entity().clone();
+        let paste_e = cx.entity().clone();
+        let select_all_e = cx.entity().clone();
+        let clear_e = cx.entity().clone();
+        let interrupt_e = cx.entity().clone();
+
+        let entries = build_terminal_context_menu_entries(
+            TerminalContextMenuState {
+                has_selection,
+                has_visible_output,
+                can_write_input,
+                has_clipboard_text,
+            },
+            &TerminalContextMenuCallbacks {
+                on_copy: Rc::new(move |_window, cx| {
+                    copy_e.update(cx, |shell, cx| {
+                        shell.copy_active_terminal_selection(cx);
+                    });
+                }),
+                on_copy_visible: Rc::new(move |_window, cx| {
+                    copy_vis_e.update(cx, |shell, cx| {
+                        shell.copy_active_terminal_output(cx);
+                    });
+                }),
+                on_paste: Rc::new(move |_window, cx| {
+                    paste_e.update(cx, |shell, cx| {
+                        shell.paste_into_active_terminal(cx);
+                    });
+                }),
+                on_select_all: Rc::new(move |_window, cx| {
+                    select_all_e.update(cx, |shell, cx| {
+                        shell.terminal.update(cx, |store, cx| {
+                            if store.state.select_all_active() {
+                                store.emit_output_or_resize_changed(cx);
+                            }
+                        });
+                    });
+                }),
+                on_clear: Rc::new(move |_window, cx| {
+                    clear_e.update(cx, |shell, cx| {
+                        shell.clear_active_terminal(cx);
+                    });
+                }),
+                on_send_interrupt: Rc::new(move |_window, cx| {
+                    interrupt_e.update(cx, |shell, cx| {
+                        shell.send_terminal_interrupt(cx);
+                    });
+                }),
+            },
+        );
+        self.open_context_menu(anchor, entries, window, cx);
+    }
+
     pub(crate) fn copy_active_terminal_output(&mut self, cx: &mut Context<Self>) {
         let text = self
             .terminal
@@ -249,51 +479,43 @@ impl OrbitShell {
             return false;
         }
 
-        let mods = event.keystroke.modifiers;
-        let key = event.keystroke.key.to_ascii_lowercase();
-
-        // Allow Ctrl+` / Cmd+` to bubble up to the ToggleTerminal action
-        if (mods.control || mods.platform) && !mods.alt && (key == "`" || key == "backquote") {
-            return false;
-        }
-
-        // Copy: Ctrl+Shift+C (Windows/Linux) or Cmd+C (macOS)
-        let is_copy = (mods.control && mods.shift && !mods.alt && key == "c")
-            || (cfg!(target_os = "macos") && mods.platform && !mods.control && key == "c");
-        if is_copy {
-            self.copy_active_terminal_output(cx);
-            return true;
-        }
-
-        // Paste: Ctrl+Shift+V (Windows/Linux) or Cmd+V (macOS)
-        let is_paste = (mods.control && mods.shift && !mods.alt && key == "v")
-            || (cfg!(target_os = "macos") && mods.platform && !mods.control && key == "v");
-        if is_paste {
-            if let Some(item) = cx.read_from_clipboard()
-                && let Some(text) = item.text()
-            {
-                let bracketed = self
-                    .terminal
-                    .read(cx)
-                    .state
-                    .active_session()
-                    .is_some_and(|s| s.bracketed_paste());
-                let bytes = encode_paste_bytes(&text, bracketed);
-                self.send_terminal_input(bytes, cx);
-            }
-            return true;
-        }
-
-        let app_cursor = self
+        let has_selection = self
             .terminal
             .read(cx)
             .state
             .active_session()
-            .is_some_and(|s| s.application_cursor());
-        if let Some(bytes) = encode_terminal_keystroke(&event.keystroke, app_cursor) {
-            self.send_terminal_input(bytes, cx);
+            .and_then(|s| s.selection)
+            .is_some_and(|s| s.is_active());
+
+        match classify_terminal_shortcut(&event.keystroke, has_selection, cfg!(target_os = "macos"))
+        {
+            TerminalShortcutAction::BubbleToggle => false,
+            TerminalShortcutAction::CopySelection => {
+                self.copy_active_terminal_selection(cx);
+                true
+            }
+            TerminalShortcutAction::CopyVisible => {
+                self.copy_active_terminal_output(cx);
+                true
+            }
+            TerminalShortcutAction::Paste => {
+                self.paste_into_active_terminal(cx);
+                true
+            }
+            TerminalShortcutAction::PassToPty => {
+                let app_cursor = self
+                    .terminal
+                    .read(cx)
+                    .state
+                    .active_session()
+                    .is_some_and(|s| s.application_cursor());
+                if let Some(bytes) = encode_terminal_keystroke(&event.keystroke, app_cursor) {
+                    self.clear_active_terminal_selection(cx);
+                    self.send_terminal_input(bytes, cx);
+                }
+                true
+            }
         }
-        true
     }
 
     pub(crate) fn handle_terminal_bridge_event(

@@ -15,4 +15,6 @@ pub(crate) use shell_impl::namespace_menu::{
     namespace_dropdown_menu_id, namespace_option_all_id, namespace_option_row_id,
     namespace_selector_btn_id,
 };
+#[cfg(test)]
+pub(crate) use shell_impl::terminal::{TerminalShortcutAction, classify_terminal_shortcut};
 pub use startup::*;

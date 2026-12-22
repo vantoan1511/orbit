@@ -1,13 +1,19 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, FontWeight, MouseButton, Rgba, ScrollDelta, SharedString, Styled, div,
-    prelude::*, px,
+    AnyElement, Bounds, FontWeight, MouseButton, Pixels, Point, Rgba, ScrollDelta, SharedString,
+    Styled, canvas, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 
-use super::panel::{TerminalActionCallback, TerminalScrollCallback};
+use super::panel::{
+    TerminalActionCallback, TerminalCellCallback, TerminalPointCallback, TerminalScrollCallback,
+};
 use crate::icons::render_icon;
 use crate::state::{
-    TERMINAL_CELL_HEIGHT_PX, TerminalSessionStatus, TerminalSessionTab,
+    TERMINAL_CELL_HEIGHT_PX, TERMINAL_CELL_WIDTH_PX, TerminalCellPos, TerminalSelection,
+    TerminalSessionStatus, TerminalSessionTab,
 };
 use crate::theme::{OrbitTheme, rgb_hex, rgba_u8};
 
@@ -19,6 +25,7 @@ pub struct TerminalCellStyle {
     pub italic: bool,
     pub underline: bool,
     pub is_cursor: bool,
+    pub is_selected: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -92,10 +99,84 @@ pub fn resolve_ansi_color(color: vt100::Color, theme: &OrbitTheme, is_fg: bool) 
     }
 }
 
+pub fn point_to_terminal_cell(
+    position: Point<Pixels>,
+    grid_bounds: Bounds<Pixels>,
+    rows: u16,
+    cols: u16,
+) -> Option<TerminalCellPos> {
+    if rows == 0 || cols == 0 {
+        return None;
+    }
+    let rel_x = f32::from(position.x) - f32::from(grid_bounds.origin.x);
+    let rel_y = f32::from(position.y) - f32::from(grid_bounds.origin.y);
+    let col = (rel_x / TERMINAL_CELL_WIDTH_PX)
+        .floor()
+        .clamp(0.0, f32::from(cols.saturating_sub(1))) as u16;
+    let row = (rel_y / TERMINAL_CELL_HEIGHT_PX)
+        .floor()
+        .clamp(0.0, f32::from(rows.saturating_sub(1))) as u16;
+    Some(TerminalCellPos { row, col })
+}
+
+pub fn extract_selected_screen_text(
+    screen: &vt100::Screen,
+    selection: TerminalSelection,
+) -> String {
+    if !selection.is_active() {
+        return String::new();
+    }
+    let (rows, cols) = screen.size();
+    if rows == 0 || cols == 0 {
+        return String::new();
+    }
+    let (start, end) = selection.ordered_bounds();
+    let max_row = rows.saturating_sub(1);
+    let max_col = cols.saturating_sub(1);
+    let start_row = start.row.min(max_row);
+    let end_row = end.row.min(max_row);
+
+    let mut lines = Vec::with_capacity(usize::from(end_row.saturating_sub(start_row)) + 1);
+    for row in start_row..=end_row {
+        let col_from = if row == start_row {
+            start.col.min(max_col)
+        } else {
+            0
+        };
+        let col_to = if row == end_row {
+            end.col.min(max_col)
+        } else {
+            max_col
+        };
+        let mut line = String::with_capacity(usize::from(col_to.saturating_sub(col_from)) + 1);
+        for col in col_from..=col_to {
+            let Some(cell) = screen.cell(row, col) else {
+                continue;
+            };
+            if cell.is_wide_continuation() {
+                continue;
+            }
+            let contents = cell.contents();
+            if contents.is_empty() {
+                line.push(' ');
+            } else {
+                line.push_str(&contents);
+            }
+        }
+        if start_row != end_row || col_to == max_col {
+            lines.push(line.trim_end().to_string());
+        } else {
+            lines.push(line);
+        }
+    }
+    lines.join("\n")
+}
+
 pub fn coalesce_screen_row(
     screen: &vt100::Screen,
     row: u16,
     show_cursor: bool,
+    selection: Option<TerminalSelection>,
     theme: &OrbitTheme,
 ) -> Vec<TerminalStyledRun> {
     let (_, cols) = screen.size();
@@ -112,6 +193,7 @@ pub fn coalesce_screen_row(
         }
 
         let is_cursor = cursor_visible && cursor_pos == (row, col);
+        let is_selected = !is_cursor && selection.is_some_and(|s| s.contains(row, col));
         let mut fg = resolve_ansi_color(cell.fgcolor(), theme, true).unwrap_or(theme.text.primary);
         let mut bg = resolve_ansi_color(cell.bgcolor(), theme, false);
 
@@ -119,6 +201,9 @@ pub fn coalesce_screen_row(
             let orig_bg = bg.unwrap_or(theme.surface.bg_app);
             bg = Some(fg);
             fg = orig_bg;
+        }
+        if is_selected {
+            bg = Some(theme.surface.selection);
         }
         if is_cursor {
             fg = theme.surface.bg_app;
@@ -132,6 +217,7 @@ pub fn coalesce_screen_row(
             italic: cell.italic(),
             underline: cell.underline(),
             is_cursor,
+            is_selected,
         };
 
         let ch = cell.contents();
@@ -151,7 +237,11 @@ pub fn coalesce_screen_row(
 
     // Trim trailing unstyled whitespace so empty screen columns don't create unnecessary DOM/text runs
     while let Some(last) = runs.last_mut() {
-        if last.style.bg.is_none() && !last.style.is_cursor && !last.style.underline {
+        if last.style.bg.is_none()
+            && !last.style.is_cursor
+            && !last.style.is_selected
+            && !last.style.underline
+        {
             let trimmed_len = last.text.trim_end_matches(' ').len();
             last.text.truncate(trimmed_len);
             if last.text.is_empty() {
@@ -192,20 +282,28 @@ pub fn extract_visible_screen_text(screen: &vt100::Screen) -> String {
     lines.join("\n")
 }
 
+pub struct TerminalViewportCallbacks {
+    pub on_focus: TerminalActionCallback,
+    pub on_scroll_wheel: TerminalScrollCallback,
+    pub on_mouse_down_cell: TerminalCellCallback,
+    pub on_mouse_move_cell: TerminalCellCallback,
+    pub on_context_menu: TerminalPointCallback,
+}
+
 pub fn render_terminal_viewport(
     session: &TerminalSessionTab,
     is_focused: bool,
-    on_focus: TerminalActionCallback,
-    on_scroll_wheel: TerminalScrollCallback,
+    grid_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    callbacks: TerminalViewportCallbacks,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let screen = session.parser.screen();
-    let (rows, _) = screen.size();
+    let (rows, cols) = screen.size();
     let mono_font = theme.typography.mono_font(FontWeight::NORMAL);
 
     let mut row_elements: Vec<AnyElement> = Vec::with_capacity(usize::from(rows));
     for row in 0..rows {
-        let runs = coalesce_screen_row(screen, row, is_focused, theme);
+        let runs = coalesce_screen_row(screen, row, is_focused, session.selection, theme);
         let mut row_div = div()
             .flex()
             .flex_row()
@@ -305,6 +403,16 @@ pub fn render_terminal_viewport(
         TerminalSessionStatus::Running => None,
     };
 
+    let on_focus = callbacks.on_focus;
+    let on_scroll_wheel = callbacks.on_scroll_wheel;
+    let on_mouse_down_cell = callbacks.on_mouse_down_cell;
+    let on_mouse_move_cell = callbacks.on_mouse_move_cell;
+    let on_context_menu = callbacks.on_context_menu;
+    let is_dragging = session.selection.is_some_and(|s| s.is_dragging);
+    let bounds_for_canvas = Rc::clone(&grid_bounds);
+    let bounds_for_down = Rc::clone(&grid_bounds);
+    let bounds_for_move = grid_bounds;
+
     let mut container = div()
         .id(SharedString::from(format!("terminal-viewport-{}", session.id)))
         .flex()
@@ -316,6 +424,10 @@ pub fn render_terminal_viewport(
         .overflow_hidden()
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             on_focus(window, cx);
+        })
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            cx.stop_propagation();
+            on_context_menu(event.position, window, cx);
         })
         .on_scroll(move |event, window, cx| {
             let delta_lines = match event.delta {
@@ -334,6 +446,15 @@ pub fn render_terminal_viewport(
         container = container.child(banner);
     }
 
+    let bounds_tracker = canvas(
+        move |bounds, _window, _cx| {
+            bounds_for_canvas.set(Some(bounds));
+        },
+        |_bounds, (), _window, _cx| {},
+    )
+    .absolute()
+    .inset_0();
+
     container
         .child(
             div()
@@ -345,7 +466,33 @@ pub fn render_terminal_viewport(
                 .px(px(8.0))
                 .py(px(6.0))
                 .overflow_hidden()
-                .children(row_elements),
+                .child(
+                    div()
+                        .id(SharedString::from(format!("terminal-grid-{}", session.id)))
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                            if let Some(bounds) = bounds_for_down.get()
+                                && let Some(cell) =
+                                    point_to_terminal_cell(event.position, bounds, rows, cols)
+                            {
+                                on_mouse_down_cell(cell, window, cx);
+                            }
+                        })
+                        .on_mouse_move(move |event, window, cx| {
+                            if is_dragging
+                                && let Some(bounds) = bounds_for_move.get()
+                                && let Some(cell) =
+                                    point_to_terminal_cell(event.position, bounds, rows, cols)
+                            {
+                                on_mouse_move_cell(cell, window, cx);
+                            }
+                        })
+                        .child(bounds_tracker)
+                        .children(row_elements),
+                ),
         )
         .into_any_element()
 }

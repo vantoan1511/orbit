@@ -10,6 +10,9 @@ mod settings_ops;
 mod sidebar;
 mod tables;
 mod tabs;
+#[cfg(test)]
+pub(crate) mod terminal;
+#[cfg(not(test))]
 mod terminal;
 mod titlebar;
 mod workload_actions;
