@@ -8,12 +8,13 @@ use gpui::component::{
     clipboard::Clipboard,
     input::InputState,
     menu::{DropdownMenu as _, PopupMenuItem},
+    scroll::Scrollbar,
     toolbar::{Toolbar, ToolbarGroup},
 };
 use gpui::{
-    AnyElement, App, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, SharedString, Styled, UniformListScrollHandle, Window, div, prelude::*, px,
-    uniform_list,
+    AnyElement, App, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
+    ListHorizontalSizingBehavior, MouseButton, MouseDownEvent, SharedString, Styled,
+    UniformListScrollHandle, Window, div, point, prelude::*, px, uniform_list,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::logs::{LogExportRow, WorkloadPodTarget, parse_k8s_log_line};
@@ -226,6 +227,15 @@ impl LogEntry {
     }
 }
 
+/// Monospace display character estimate for a single unwrapped log row
+/// (timestamp + source label + message).
+pub fn log_entry_display_chars(entry: &LogEntry, show_container: bool) -> usize {
+    let ts_chars = entry.timestamp.as_ref().map_or(0, |ts| ts.chars().count());
+    let source_chars = entry.display_source_label(show_container).chars().count();
+    let msg_chars = entry.message.chars().count();
+    ts_chars + source_chars + msg_chars
+}
+
 fn push_wrapped_visual_rows(
     visual_rows: &mut VecDeque<VisualLogRow>,
     entry_seq: u64,
@@ -397,6 +407,8 @@ pub struct LogViewerState {
     pub next_visible_seq: u64,
     pub filtered_seqs: Rc<VecDeque<u64>>,
     pub visual_rows: Rc<VecDeque<VisualLogRow>>,
+    longest_unwrapped_visible_idx: Option<usize>,
+    longest_unwrapped_chars: usize,
     pub status_message: Option<String>,
     pub status_is_error: bool,
     pub search_query: String,
@@ -440,6 +452,8 @@ impl LogViewerState {
             next_visible_seq: 0,
             filtered_seqs: Rc::new(VecDeque::new()),
             visual_rows: Rc::new(VecDeque::new()),
+            longest_unwrapped_visible_idx: None,
+            longest_unwrapped_chars: 0,
             status_message: None,
             status_is_error: false,
             search_query: String::new(),
@@ -465,6 +479,9 @@ impl LogViewerState {
         self.next_visible_seq = 0;
         Rc::make_mut(&mut self.filtered_seqs).clear();
         Rc::make_mut(&mut self.visual_rows).clear();
+        self.longest_unwrapped_visible_idx = None;
+        self.longest_unwrapped_chars = 0;
+        self.reset_horizontal_scroll();
         if self.previous_container {
             self.status_message =
                 Some("Showing previous terminated container logs (snapshot).".to_string());
@@ -542,6 +559,9 @@ impl LogViewerState {
         let filter_error = self.filter_error;
         let filter_warn = self.filter_warn;
         let wrap_lines = self.wrap_lines;
+        let show_container = self.selected_container.is_some();
+        let mut longest_idx = self.longest_unwrapped_visible_idx;
+        let mut longest_chars = self.longest_unwrapped_chars;
         let entries = Rc::make_mut(&mut self.entries);
         let filtered = Rc::make_mut(&mut self.filtered_seqs);
         let visual_rows = Rc::make_mut(&mut self.visual_rows);
@@ -570,6 +590,12 @@ impl LogViewerState {
             if is_visible {
                 let visible_seq = self.next_visible_seq;
                 self.next_visible_seq += 1;
+                let visible_idx = visible_seq.saturating_sub(self.base_visible_seq) as usize;
+                let row_chars = log_entry_display_chars(&entry, show_container);
+                if longest_idx.is_none() || row_chars > longest_chars {
+                    longest_idx = Some(visible_idx);
+                    longest_chars = row_chars;
+                }
                 if wrap_lines {
                     push_wrapped_visual_rows(visual_rows, seq, visible_seq, &entry.message);
                 }
@@ -577,6 +603,9 @@ impl LogViewerState {
 
             entries.push_back(entry);
         }
+
+        self.longest_unwrapped_visible_idx = longest_idx;
+        self.longest_unwrapped_chars = longest_chars;
 
         if entries.len() > LOG_BUFFER_CAP {
             let overflow = entries.len() - LOG_BUFFER_CAP;
@@ -600,6 +629,13 @@ impl LogViewerState {
                     .is_some_and(|row| row.entry_seq < self.base_seq)
                 {
                     visual_rows.pop_front();
+                }
+            }
+            if let Some(idx) = self.longest_unwrapped_visible_idx {
+                if idx >= evicted_visible {
+                    self.longest_unwrapped_visible_idx = Some(idx - evicted_visible);
+                } else {
+                    self.recompute_longest_unwrapped_row();
                 }
             }
             self.clear_selection();
@@ -627,8 +663,47 @@ impl LogViewerState {
         }
     }
 
+    pub fn longest_unwrapped_row_idx(&self) -> Option<usize> {
+        self.longest_unwrapped_visible_idx
+    }
+
+    pub fn reset_horizontal_scroll(&self) {
+        let base_handle = &self.scroll_handle.0.borrow().base_handle;
+        let offset = base_handle.offset();
+        if offset.x != px(0.0) {
+            base_handle.set_offset(point(px(0.0), offset.y));
+        }
+    }
+
+    fn recompute_longest_unwrapped_row(&mut self) {
+        let show_container = self.selected_container.is_some();
+        let mut best: Option<(usize, usize)> = None;
+        let len = self.visible_len();
+        for visible_idx in 0..len {
+            if let Some(entry) = self.visible_entry(visible_idx) {
+                let chars = log_entry_display_chars(entry, show_container);
+                if best.is_none_or(|(_, best_chars)| chars > best_chars) {
+                    best = Some((visible_idx, chars));
+                }
+            }
+        }
+        match best {
+            Some((idx, chars)) => {
+                self.longest_unwrapped_visible_idx = Some(idx);
+                self.longest_unwrapped_chars = chars;
+            }
+            None => {
+                self.longest_unwrapped_visible_idx = None;
+                self.longest_unwrapped_chars = 0;
+            }
+        }
+    }
+
     pub fn toggle_wrap(&mut self) {
         self.wrap_lines = !self.wrap_lines;
+        if self.wrap_lines {
+            self.reset_horizontal_scroll();
+        }
         self.rebuild_visual_rows();
     }
 
@@ -688,6 +763,7 @@ impl LogViewerState {
         self.clear_selection();
         self.rebuild_filtered_seqs();
         self.rebuild_visual_rows();
+        self.recompute_longest_unwrapped_row();
         let visible_len = self.visible_len();
         if !self.has_active_filter() || visible_len == 0 {
             self.active_match_pos = None;
@@ -964,11 +1040,13 @@ impl LogViewerState {
             && !self.available_containers().contains(c)
         {
             self.selected_container = None;
+            self.recompute_longest_unwrapped_row();
         }
     }
 
     pub fn set_selected_container(&mut self, container: Option<String>) {
         self.selected_container = container;
+        self.recompute_longest_unwrapped_row();
     }
 
     pub fn set_tail_lines(&mut self, tail_lines: i64) {
@@ -1697,7 +1775,7 @@ pub fn render_logs_view(
         .font(theme.typography.mono_font(FontWeight::NORMAL))
         .on_scroll(move |event, window, cx| {
             let delta = event.delta.pixel_delta(px(16.0));
-            if delta.y > px(0.0) {
+            if !event.modifiers.shift && delta.y > px(0.0) {
                 on_scroll_wheel_up(window, cx);
             }
         });
@@ -1735,6 +1813,7 @@ pub fn render_logs_view(
         let base_visible_seq = state.base_visible_seq;
         let has_filter = has_active_filter;
         let wrap_lines = state.wrap_lines;
+        let longest_unwrapped_idx = state.longest_unwrapped_row_idx();
         let show_container = state.selected_container.is_some();
         let selected_range = state.selected_range;
         let is_dragging_selection = state.is_dragging_selection;
@@ -1875,7 +1954,30 @@ pub fn render_logs_view(
         .w_full()
         .min_h(px(0.0));
 
-        viewport = viewport.child(list);
+        let list = if wrap_lines {
+            list.with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::FitList)
+        } else {
+            list.with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+                .with_width_from_item(longest_unwrapped_idx)
+        };
+
+        let scrollbar = if wrap_lines {
+            Scrollbar::vertical(&scroll_handle)
+        } else {
+            Scrollbar::new(&scroll_handle)
+        };
+
+        viewport = viewport.child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(list)
+                .child(scrollbar),
+        );
     }
 
     div()

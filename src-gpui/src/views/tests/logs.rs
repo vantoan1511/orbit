@@ -699,61 +699,66 @@ fn test_direct_selection_setters_update_pod_container_tail_and_since() {
     assert_eq!(LOG_SINCE_PRESET_OPTIONS.len(), 5);
 }
 
+struct LogsHarness {
+    state: LogViewerState,
+    search_input: Entity<InputState>,
+    theme: OrbitTheme,
+}
+
+impl gpui::Render for LogsHarness {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement {
+        let callbacks = LogViewerCallbacks {
+            on_select_pod: Rc::new(|_, _, _| {}),
+            on_select_container: Rc::new(|_, _, _| {}),
+            on_toggle_include_unavailable: Rc::new(|_, _| {}),
+            on_toggle_previous: Rc::new(|_, _| {}),
+            on_select_since_preset: Rc::new(|_, _, _| {}),
+            on_toggle_filter_error: Rc::new(|_, _| {}),
+            on_toggle_filter_warn: Rc::new(|_, _| {}),
+            on_toggle_regex: Rc::new(|_, _| {}),
+            on_select_tail_lines: Rc::new(|_, _, _| {}),
+            on_focus_search: Rc::new(|_, _| {}),
+            on_clear_search: Rc::new(|_, _| {}),
+            on_prev_match: Rc::new(|_, _| {}),
+            on_next_match: Rc::new(|_, _| {}),
+            on_toggle_pause: Rc::new(|_, _| {}),
+            on_toggle_follow: Rc::new(|_, _| {}),
+            on_toggle_wrap: Rc::new(|_, _| {}),
+            copy_value_fn: Rc::new(|_, _| SharedString::default()),
+            on_copied: Rc::new(|_, _, _| {}),
+            on_export: Rc::new(|_, _, _| {}),
+            on_line_mouse_down: Rc::new(|_, _, _, _| {}),
+            on_line_mouse_move: Rc::new(|_, _, _| {}),
+            on_scroll_wheel_up: Rc::new(|_, _| {}),
+            on_reconnect: Rc::new(|_, _| {}),
+        };
+        render_logs_view(&mut self.state, &self.theme, &self.search_input, callbacks)
+    }
+}
+
+fn init_test_theme(cx: &mut App) -> OrbitTheme {
+    gpui::init(cx);
+    let theme = OrbitTheme::resolve(
+        crate::theme::ThemeMode::Dark,
+        crate::theme::UiStyle::Flat,
+        crate::theme::AccentColor::Blue,
+        crate::theme::SemanticColorsPreference::default(),
+        gpui::WindowAppearance::Dark,
+    );
+    crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+    theme
+}
+
 #[gpui::test]
 fn test_logs_view_renders_toolbar_and_dropdown_pickers(cx: &mut gpui::TestAppContext) {
     use gpui::test::TestWindowExt as _;
 
-    struct LogsHarness {
-        state: LogViewerState,
-        search_input: Entity<InputState>,
-        theme: OrbitTheme,
-    }
-
-    impl gpui::Render for LogsHarness {
-        fn render(
-            &mut self,
-            _window: &mut Window,
-            _cx: &mut gpui::Context<Self>,
-        ) -> impl IntoElement {
-            let callbacks = LogViewerCallbacks {
-                on_select_pod: Rc::new(|_, _, _| {}),
-                on_select_container: Rc::new(|_, _, _| {}),
-                on_toggle_include_unavailable: Rc::new(|_, _| {}),
-                on_toggle_previous: Rc::new(|_, _| {}),
-                on_select_since_preset: Rc::new(|_, _, _| {}),
-                on_toggle_filter_error: Rc::new(|_, _| {}),
-                on_toggle_filter_warn: Rc::new(|_, _| {}),
-                on_toggle_regex: Rc::new(|_, _| {}),
-                on_select_tail_lines: Rc::new(|_, _, _| {}),
-                on_focus_search: Rc::new(|_, _| {}),
-                on_clear_search: Rc::new(|_, _| {}),
-                on_prev_match: Rc::new(|_, _| {}),
-                on_next_match: Rc::new(|_, _| {}),
-                on_toggle_pause: Rc::new(|_, _| {}),
-                on_toggle_follow: Rc::new(|_, _| {}),
-                on_toggle_wrap: Rc::new(|_, _| {}),
-                copy_value_fn: Rc::new(|_, _| SharedString::default()),
-                on_copied: Rc::new(|_, _, _| {}),
-                on_export: Rc::new(|_, _, _| {}),
-                on_line_mouse_down: Rc::new(|_, _, _, _| {}),
-                on_line_mouse_move: Rc::new(|_, _, _| {}),
-                on_scroll_wheel_up: Rc::new(|_, _| {}),
-                on_reconnect: Rc::new(|_, _| {}),
-            };
-            render_logs_view(&mut self.state, &self.theme, &self.search_input, callbacks)
-        }
-    }
-
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        let theme = OrbitTheme::resolve(
-            crate::theme::ThemeMode::Dark,
-            crate::theme::UiStyle::Flat,
-            crate::theme::AccentColor::Blue,
-            crate::theme::SemanticColorsPreference::default(),
-            gpui::WindowAppearance::Dark,
-        );
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        let theme = init_test_theme(cx);
         gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
             let mut state = LogViewerState::new(sample_target(), 1);
             state.pods = vec![
@@ -788,5 +793,160 @@ fn test_logs_view_renders_toolbar_and_dropdown_pickers(cx: &mut gpui::TestAppCon
         let _ = window.update(cx, |_, window, cx| {
             window.render_frame(cx);
         });
+    });
+}
+
+#[test]
+fn test_longest_unwrapped_row_idx_tracks_appends_filters_and_evictions() {
+    let mut state = LogViewerState::new(sample_target(), 1);
+    assert_eq!(state.longest_unwrapped_row_idx(), None);
+
+    state.push_lines(
+        "pod-1",
+        "app",
+        vec![
+            "short".to_string(),
+            "a very long line that definitely wins the width check".to_string(),
+            "medium length line here".to_string(),
+        ],
+    );
+    assert_eq!(state.longest_unwrapped_row_idx(), Some(1));
+
+    // Filter out the longest line -> remaining visible are [0: "short", 1: "medium length line here"]
+    state.set_search_query("length".to_string());
+    assert_eq!(state.longest_unwrapped_row_idx(), Some(0));
+
+    // Clear filter -> restores original longest index
+    state.set_search_query(String::new());
+    assert_eq!(state.longest_unwrapped_row_idx(), Some(1));
+
+    // Evicting past LOG_BUFFER_CAP when widest row survives shifts its index
+    let mut filler = vec!["tiny".to_string(); LOG_BUFFER_CAP - 10];
+    filler.push("x".repeat(200)); // placed at index 3 + LOG_BUFFER_CAP - 10
+    state.push_lines("pod-1", "app", filler);
+    let expected_idx = 3 + (LOG_BUFFER_CAP - 10);
+    assert_eq!(state.longest_unwrapped_row_idx(), Some(expected_idx));
+
+    state.push_lines("pod-1", "app", vec!["small".to_string(); 10]);
+    assert_eq!(state.entries.len(), LOG_BUFFER_CAP);
+    assert_eq!(state.longest_unwrapped_row_idx(), Some(expected_idx - 4));
+
+    // Evicting past the widest row forces clean recompute within visible_len()
+    state.push_lines("pod-1", "app", vec!["z".to_string(); LOG_BUFFER_CAP - 1]);
+    let idx = state
+        .longest_unwrapped_row_idx()
+        .expect("non-empty buffer has widest row");
+    assert_eq!(idx, 0);
+    assert_eq!(
+        state
+            .visible_entry(idx)
+            .expect("surviving entry")
+            .message
+            .as_ref(),
+        "small"
+    );
+
+    // Restart clears widest row
+    state.reset_for_restart(2);
+    assert_eq!(state.longest_unwrapped_row_idx(), None);
+}
+
+#[test]
+fn test_toggle_wrap_and_restart_reset_horizontal_scroll_preserving_vertical() {
+    let mut state = LogViewerState::new(sample_target(), 1);
+    state.toggle_wrap(); // switch to No Wrap
+    assert!(!state.wrap_lines);
+
+    state
+        .scroll_handle
+        .0
+        .borrow()
+        .base_handle
+        .set_offset(gpui::point(gpui::px(-180.0), gpui::px(-40.0)));
+    assert_eq!(
+        state.scroll_handle.0.borrow().base_handle.offset().x,
+        gpui::px(-180.0)
+    );
+
+    // Switching back to Wrap resets x to 0 while preserving y
+    state.toggle_wrap();
+    assert!(state.wrap_lines);
+    let offset = state.scroll_handle.0.borrow().base_handle.offset();
+    assert_eq!(offset.x, gpui::px(0.0));
+    assert_eq!(offset.y, gpui::px(-40.0));
+
+    // Restart also resets horizontal scroll
+    state
+        .scroll_handle
+        .0
+        .borrow()
+        .base_handle
+        .set_offset(gpui::point(gpui::px(-120.0), gpui::px(-20.0)));
+    state.reset_for_restart(2);
+    assert_eq!(
+        state.scroll_handle.0.borrow().base_handle.offset().x,
+        gpui::px(0.0)
+    );
+}
+
+#[gpui::test]
+fn test_no_wrap_mode_enables_horizontal_scroll_for_overflowing_lines(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::test::TestWindowExt as _;
+
+    let opened = cx.update(|cx| {
+        let theme = init_test_theme(cx);
+        let opts = gpui::WindowOptions {
+            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                gpui::point(px(0.0), px(0.0)),
+                gpui::size(px(400.0), px(300.0)),
+            ))),
+            ..Default::default()
+        };
+        gpui::open_window(opts, cx, |window, cx| {
+            let mut state = LogViewerState::new(sample_target(), 1);
+            state.toggle_wrap(); // No Wrap
+            state.push_lines("pod-1", "app", vec!["short".to_string(), "x".repeat(300)]);
+            let search_input = cx.new(|cx| InputState::new(window, cx));
+            cx.new(|_| LogsHarness {
+                state,
+                search_input,
+                theme,
+            })
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+        });
+        let max_x = view
+            .read(cx)
+            .state
+            .scroll_handle
+            .0
+            .borrow()
+            .base_handle
+            .max_offset()
+            .x;
+        assert!(
+            max_x > px(0.0),
+            "expected horizontal overflow in No Wrap mode, got max_offset.x={max_x:?}"
+        );
+
+        view.update(cx, |harness, cx| {
+            harness.state.toggle_wrap();
+            cx.notify();
+        });
+        let _ = window.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+        });
+        let base_handle = &view.read(cx).state.scroll_handle.0.borrow().base_handle;
+        assert_eq!(base_handle.max_offset().x, px(0.0));
+        assert_eq!(base_handle.offset().x, px(0.0));
     });
 }
