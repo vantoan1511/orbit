@@ -6,6 +6,7 @@ use gpui::component::{
     button::{Button, ButtonVariants as _},
     dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle},
     input::InputState,
+    text::{SelectionFormat, TextView},
 };
 use gpui::{
     AnyElement, App, Entity, FontWeight, Rgba, SharedString, Window, div, prelude::*, px,
@@ -144,6 +145,22 @@ pub fn format_dialog_target(namespace: &str, name: &str) -> String {
     }
 }
 
+/// Escapes Markdown inline metacharacters so arbitrary resource names
+/// render literally and copy verbatim through `TextView::markdown`.
+pub(crate) fn escape_markdown_plain_text(input: &str) -> String {
+    let mut escaped = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if matches!(
+            ch,
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '~' | '#' | '!' | '|' | '(' | ')'
+        ) {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
+
 pub fn render_confirm_dialog(
     state: &ConfirmDialogState,
     typed_input: Option<&Entity<InputState>>,
@@ -183,6 +200,7 @@ pub fn render_confirm_dialog(
                     &state.spec.kind,
                     &state.spec.namespace,
                     &state.spec.name,
+                    state.spec.requires_typed_confirmation,
                     theme,
                 ))
                 .child(
@@ -203,15 +221,26 @@ pub fn render_confirm_dialog(
                             .flex()
                             .flex_col()
                             .gap_1p5()
-                            .child(
-                                div()
+                            .child({
+                                let prompt = div()
                                     .text_xs()
                                     .text_color(theme.text.secondary)
-                                    .child(format!(
-                                        "Type {} to confirm deletion:",
-                                        state.spec.name
-                                    )),
-                            )
+                                    .child(
+                                        TextView::markdown(
+                                            "confirm-dialog-typed-prompt",
+                                            format!(
+                                                "Type {} to confirm deletion:",
+                                                escape_markdown_plain_text(&state.spec.name)
+                                            ),
+                                        )
+                                        .selectable(true)
+                                        .selection_format(SelectionFormat::Plain),
+                                    );
+                                #[cfg(test)]
+                                let prompt =
+                                    prompt.debug_selector(|| "confirm-dialog-typed-prompt-wrap".into());
+                                prompt
+                            })
                             .child(
                                 div()
                                     .id("confirm-dialog-typed-input-box")
@@ -316,6 +345,7 @@ pub(crate) fn render_dialog_target_summary(
     kind: &str,
     namespace: &str,
     name: &str,
+    selectable_target: bool,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let trimmed_ns = namespace.trim();
@@ -373,14 +403,30 @@ pub(crate) fn render_dialog_target_summary(
                 .justify_between()
                 .text_xs()
                 .child(div().text_color(theme.text.muted).child(kind.to_string()))
-                .child(
-                    div()
+                .child({
+                    let target_text = format_dialog_target(namespace, name);
+                    let value_cell = div()
+                        .min_w_0()
                         .font_family(theme.typography.mono_family.clone())
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text.primary)
-                        .child(format_dialog_target(namespace, name)),
-                ),
+                        .text_color(theme.text.primary);
+                    #[cfg(test)]
+                    let value_cell =
+                        value_cell.debug_selector(|| "confirm-dialog-target-name-wrap".into());
+                    if selectable_target {
+                        value_cell.child(
+                            TextView::markdown(
+                                "confirm-dialog-target-name",
+                                escape_markdown_plain_text(&target_text),
+                            )
+                            .selectable(true)
+                            .selection_format(SelectionFormat::Plain),
+                        )
+                    } else {
+                        value_cell.child(target_text)
+                    }
+                }),
         )
         .into_any_element()
 }
@@ -559,6 +605,23 @@ mod tests {
         assert_eq!(
             non_destructive.handle_key_input("escape", None),
             ConfirmDialogKeyResult::Cancel
+        );
+    }
+
+    #[test]
+    fn test_escape_markdown_plain_text_preserves_literal_resource_names() {
+        assert_eq!(escape_markdown_plain_text("my-namespace-1"), "my-namespace-1");
+        assert_eq!(
+            escape_markdown_plain_text("my_cluster_role_name"),
+            r"my\_cluster\_role\_name"
+        );
+        assert_eq!(
+            escape_markdown_plain_text("system:controller:node-controller"),
+            "system:controller:node-controller"
+        );
+        assert_eq!(
+            escape_markdown_plain_text("a*b_c`d~e\\f[g]<h>#i!j|k(l)"),
+            r"a\*b\_c\`d\~e\\f\[g\]\<h\>\#i\!j\|k\(l\)"
         );
     }
 }

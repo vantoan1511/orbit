@@ -640,6 +640,7 @@ fn render_scale_modal_card(
                     &scale.kind,
                     &scale.namespace,
                     &scale.name,
+                    false,
                     theme,
                 ))
                 .child(

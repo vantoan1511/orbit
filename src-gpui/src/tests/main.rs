@@ -11621,4 +11621,160 @@ fn test_sheet_on_close_clears_orbit_drawer_state_and_stops_resize(
     });
 }
 
+#[gpui::test]
+fn test_confirm_dialog_typed_confirmation_allows_selecting_and_copying_name(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::components::confirm_dialog::{ConfirmDialogCallbacks, render_confirm_dialog};
+    use gpui::base::TextSelection;
+    use gpui::component::Root;
+    use std::rc::Rc;
+
+    struct ConfirmDialogHarness {
+        state: ConfirmDialogState,
+        typed_input: gpui::Entity<gpui::component::input::InputState>,
+        theme: OrbitTheme,
+    }
+
+    impl gpui::Render for ConfirmDialogHarness {
+        fn render(
+            &mut self,
+            _window: &mut Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let callbacks = ConfirmDialogCallbacks {
+                on_close: Rc::new(|_, _| {}),
+                on_submit: Rc::new(|_, _| {}),
+            };
+            div()
+                .debug_selector(|| "confirm-dialog-harness".into())
+                .w(px(520.0))
+                .h(px(360.0))
+                .bg(self.theme.surface.bg_card)
+                .child(render_confirm_dialog(
+                    &self.state,
+                    Some(&self.typed_input),
+                    &self.theme,
+                    &callbacks,
+                ))
+        }
+    }
+
+    let resource_name = "my_test_ns-1";
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::Flat,
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        gpui::WindowAppearance::Dark,
+    );
+
+    cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+    });
+
+    let (root, visual_cx) = cx.add_window_view(move |window, cx| {
+        let typed_input = cx.new(|cx| gpui::component::input::InputState::new(window, cx));
+        let state = ConfirmDialogState::new(crate::components::ConfirmDialogSpec {
+            cluster_name: "rancher-desktop".to_string(),
+            kind: "Namespace".to_string(),
+            namespace: String::new(),
+            name: resource_name.to_string(),
+            title: "Delete Namespace".to_string(),
+            description: "Permanently deletes this cluster-scoped resource.".to_string(),
+            submit_label: "Delete Namespace".to_string(),
+            submitting_label: "Deleting...".to_string(),
+            icon: Icon::Trash2,
+            destructive: true,
+            requires_typed_confirmation: true,
+        });
+        let content = cx.new(|_| ConfirmDialogHarness {
+            state,
+            typed_input,
+            theme: theme.clone(),
+        });
+        Root::new(content, window, cx)
+    });
+    let harness = root.read_with(visual_cx, |root, _| {
+        root.view()
+            .clone()
+            .downcast::<ConfirmDialogHarness>()
+            .expect("ConfirmDialogHarness")
+    });
+
+    // Draw once to initialize keyed TextViewState entities, let async markdown
+    // parse settle, then draw again so parsed runs register with TextSelection.
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+
+    let target_bounds = visual_cx.debug_bounds("confirm-dialog-target-name-wrap");
+    let prompt_bounds = visual_cx.debug_bounds("confirm-dialog-typed-prompt-wrap");
+    let bounds = visual_cx
+        .debug_bounds("confirm-dialog-harness")
+        .expect("confirm-dialog-harness bounds");
+
+    let drag_across = |cx: &mut gpui::VisualTestContext, b: Bounds<gpui::Pixels>| -> String {
+        let from = gpui::point(b.left() + px(2.0), b.center().y);
+        let to = gpui::point(b.right() - px(2.0), b.center().y);
+        cx.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), gpui::Modifiers::default());
+        cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::default());
+        cx.update(|window, cx| {
+            let text = TextSelection::selected_text(window, cx);
+            if !text.is_empty() {
+                window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-c").expect("ctrl-c"), cx);
+            }
+            text
+        })
+    };
+
+    let tb = target_bounds.expect("target wrapper bounds");
+    let pb = prompt_bounds.expect("prompt wrapper bounds");
+    let target_selected = drag_across(visual_cx, tb);
+    let target_clipboard = visual_cx.update(|_, cx| {
+        cx.read_from_clipboard().and_then(|item| item.text())
+    });
+    let prompt_selected = drag_across(visual_cx, pb);
+    let prompt_clipboard = visual_cx.update(|_, cx| {
+        cx.read_from_clipboard().and_then(|item| item.text())
+    });
+
+    assert_eq!(
+        target_selected.trim(),
+        resource_name,
+        "target_bounds={tb:?}; prompt_bounds={pb:?}; harness={bounds:?}; target_clipboard={target_clipboard:?}; prompt_selected={prompt_selected:?}; prompt_clipboard={prompt_clipboard:?}"
+    );
+    assert!(!target_selected.contains('\\'));
+    assert_eq!(
+        target_clipboard.as_deref().map(str::trim),
+        Some(resource_name)
+    );
+
+    let expected_prompt = format!("Type {resource_name} to confirm deletion:");
+    assert_eq!(prompt_selected.trim(), expected_prompt);
+    assert!(!prompt_selected.contains('\\'));
+    assert_eq!(
+        prompt_clipboard.as_deref().map(str::trim),
+        Some(expected_prompt.as_str())
+    );
+
+    // Pasting the copied target name satisfies typed confirmation & enables submit.
+    visual_cx.update(|_window, cx| {
+        harness.update(cx, |h, _| {
+            assert!(!h.state.can_submit());
+            h.state
+                .set_typed_confirmation(target_clipboard.expect("copied target name"));
+            assert!(h.state.is_typed_match());
+            assert!(h.state.can_submit());
+        });
+    });
+}
+
 mod render_perf;
