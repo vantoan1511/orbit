@@ -121,9 +121,11 @@ pub use tab_bar::{
     tab_item_presentation_for_pane,
 };
 pub use terminal::{
-    TERMINAL_HEADER_HEIGHT, TERMINAL_RESIZE_HANDLE_HEIGHT, TerminalPanelCallbacks,
+    TERMINAL_HEADER_HEIGHT, TERMINAL_RESIZE_HANDLE_HEIGHT, TerminalContextMenuCallbacks,
+    TerminalContextMenuState, TerminalPanelCallbacks, build_terminal_context_menu_entries,
     coalesce_screen_row, encode_paste_bytes, encode_terminal_keystroke,
-    extract_visible_screen_text, render_terminal_panel, resolve_ansi_color,
+    extract_selected_screen_text, extract_visible_screen_text, point_to_terminal_cell,
+    render_terminal_panel, resolve_ansi_color,
 };
 pub use text_input::{
     TextInputProps, clear_text_input, create_text_input_state, focus_and_select_all_text_input,

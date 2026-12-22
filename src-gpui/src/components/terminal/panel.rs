@@ -1,15 +1,19 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, CursorStyle, FocusHandle, MouseButton, SharedString, Styled, Window, div,
-    prelude::*, px,
+    AnyElement, App, Bounds, CursorStyle, FocusHandle, MouseButton, Pixels, Point, SharedString,
+    Styled, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 
-use super::viewport::render_terminal_viewport;
+use super::viewport::{TerminalViewportCallbacks, render_terminal_viewport};
 use crate::components::TextTooltip;
+use crate::components::context_menu::{ContextMenuEntry, ContextMenuItem};
 use crate::icons::render_icon;
-use crate::state::{TerminalPanelState, TerminalSessionKind, TerminalSessionStatus};
+use crate::state::{
+    TerminalCellPos, TerminalPanelState, TerminalSessionKind, TerminalSessionStatus,
+};
 use crate::theme::OrbitTheme;
 
 pub const TERMINAL_HEADER_HEIGHT: f32 = 32.0;
@@ -18,6 +22,91 @@ pub const TERMINAL_RESIZE_HANDLE_HEIGHT: f32 = 4.0;
 pub type TerminalActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type TerminalSessionCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type TerminalScrollCallback = Rc<dyn Fn(isize, &mut Window, &mut App)>;
+pub type TerminalCellCallback = Rc<dyn Fn(TerminalCellPos, &mut Window, &mut App)>;
+pub type TerminalPointCallback = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalContextMenuState {
+    pub has_selection: bool,
+    pub has_visible_output: bool,
+    pub can_write_input: bool,
+    pub has_clipboard_text: bool,
+}
+
+#[derive(Clone)]
+pub struct TerminalContextMenuCallbacks {
+    pub on_copy: TerminalActionCallback,
+    pub on_copy_visible: TerminalActionCallback,
+    pub on_paste: TerminalActionCallback,
+    pub on_select_all: TerminalActionCallback,
+    pub on_clear: TerminalActionCallback,
+    pub on_send_interrupt: TerminalActionCallback,
+}
+
+pub fn build_terminal_context_menu_entries(
+    menu_state: TerminalContextMenuState,
+    callbacks: &TerminalContextMenuCallbacks,
+) -> Vec<ContextMenuEntry> {
+    let copy_shortcut = if cfg!(target_os = "macos") {
+        "Cmd+C"
+    } else {
+        "Ctrl+C"
+    };
+    let paste_shortcut = if cfg!(target_os = "macos") {
+        "Cmd+V"
+    } else {
+        "Ctrl+V"
+    };
+
+    let on_copy = Rc::clone(&callbacks.on_copy);
+    let on_copy_visible = Rc::clone(&callbacks.on_copy_visible);
+    let on_paste = Rc::clone(&callbacks.on_paste);
+    let on_select_all = Rc::clone(&callbacks.on_select_all);
+    let on_clear = Rc::clone(&callbacks.on_clear);
+    let on_send_interrupt = Rc::clone(&callbacks.on_send_interrupt);
+
+    vec![
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("terminal-ctx-copy", "Copy")
+                .icon(Icon::Copy)
+                .shortcut(copy_shortcut)
+                .disabled(!menu_state.has_selection)
+                .on_select(move |window, cx| on_copy(window, cx)),
+        ),
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("terminal-ctx-copy-visible", "Copy Visible Output")
+                .icon(Icon::Copy)
+                .disabled(!menu_state.has_visible_output)
+                .on_select(move |window, cx| on_copy_visible(window, cx)),
+        ),
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("terminal-ctx-paste", "Paste")
+                .icon(Icon::ClipboardPaste)
+                .shortcut(paste_shortcut)
+                .disabled(!menu_state.can_write_input || !menu_state.has_clipboard_text)
+                .on_select(move |window, cx| on_paste(window, cx)),
+        ),
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("terminal-ctx-select-all", "Select All")
+                .icon(Icon::Square)
+                .disabled(!menu_state.has_visible_output)
+                .on_select(move |window, cx| on_select_all(window, cx)),
+        ),
+        ContextMenuEntry::Separator,
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("terminal-ctx-clear", "Clear Terminal")
+                .icon(Icon::Trash2)
+                .on_select(move |window, cx| on_clear(window, cx)),
+        ),
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("terminal-ctx-interrupt", "Send Interrupt")
+                .icon(Icon::TriangleAlert)
+                .shortcut("Ctrl+C")
+                .disabled(!menu_state.can_write_input)
+                .on_select(move |window, cx| on_send_interrupt(window, cx)),
+        ),
+    ]
+}
 
 pub struct TerminalPanelCallbacks {
     pub on_select_session: TerminalSessionCallback,
@@ -29,6 +118,9 @@ pub struct TerminalPanelCallbacks {
     pub on_focus_terminal: TerminalActionCallback,
     pub on_scroll_wheel: TerminalScrollCallback,
     pub on_copy_output: TerminalActionCallback,
+    pub on_mouse_down_cell: TerminalCellCallback,
+    pub on_mouse_move_cell: TerminalCellCallback,
+    pub on_context_menu: TerminalPointCallback,
 }
 
 pub fn render_terminal_panel(
@@ -36,6 +128,7 @@ pub fn render_terminal_panel(
     viewport_height: f32,
     is_focused: bool,
     focus_handle: &FocusHandle,
+    grid_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     callbacks: TerminalPanelCallbacks,
     theme: &OrbitTheme,
 ) -> AnyElement {
@@ -212,8 +305,14 @@ pub fn render_terminal_panel(
         render_terminal_viewport(
             session,
             is_focused,
-            callbacks.on_focus_terminal,
-            callbacks.on_scroll_wheel,
+            grid_bounds,
+            TerminalViewportCallbacks {
+                on_focus: callbacks.on_focus_terminal,
+                on_scroll_wheel: callbacks.on_scroll_wheel,
+                on_mouse_down_cell: callbacks.on_mouse_down_cell,
+                on_mouse_move_cell: callbacks.on_mouse_move_cell,
+                on_context_menu: callbacks.on_context_menu,
+            },
             theme,
         )
     } else {

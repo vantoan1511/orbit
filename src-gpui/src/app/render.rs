@@ -392,6 +392,11 @@ impl Render for OrbitShell {
                         });
                         this.sync_active_terminal_size(window, cx);
                     }
+                    this.terminal.update(cx, |store, cx| {
+                        if store.state.end_selection_drag() {
+                            store.emit_output_or_resize_changed(cx);
+                        }
+                    });
                     if this.tabs.clear_drag_state() {
                         changed = true;
                     }

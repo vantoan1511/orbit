@@ -1,6 +1,7 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{Context, Entity, Subscription, WeakEntity, Window, div, prelude::*};
+use gpui::{Bounds, Context, Entity, Pixels, Subscription, WeakEntity, Window, div, prelude::*};
 
 use crate::OrbitShell;
 use crate::components::{TerminalPanelCallbacks, render_terminal_panel};
@@ -10,6 +11,7 @@ use crate::theme::OrbitTheme;
 pub struct TerminalPanelView {
     shell: WeakEntity<OrbitShell>,
     terminal_store: Entity<TerminalStore>,
+    grid_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     _terminal_sub: Subscription,
 }
 
@@ -25,6 +27,7 @@ impl TerminalPanelView {
         Self {
             shell,
             terminal_store,
+            grid_bounds: Rc::new(Cell::new(None)),
             _terminal_sub,
         }
     }
@@ -54,6 +57,9 @@ impl Render for TerminalPanelView {
         let focus_e = shell_entity.clone();
         let scroll_e = shell_entity.clone();
         let copy_e = shell_entity.clone();
+        let down_cell_e = shell_entity.clone();
+        let move_cell_e = shell_entity.clone();
+        let ctx_menu_e = shell_entity.clone();
 
         let terminal_state = &self.terminal_store.read(cx).state;
         render_terminal_panel(
@@ -61,6 +67,7 @@ impl Render for TerminalPanelView {
             viewport_height,
             is_focused,
             &terminal_focus_handle,
+            Rc::clone(&self.grid_bounds),
             TerminalPanelCallbacks {
                 on_select_session: Rc::new(move |id, window, cx| {
                     select_e.update(cx, |shell, cx| {
@@ -132,6 +139,30 @@ impl Render for TerminalPanelView {
                 on_copy_output: Rc::new(move |_window, cx| {
                     copy_e.update(cx, |shell, cx| {
                         shell.copy_active_terminal_output(cx);
+                    });
+                }),
+                on_mouse_down_cell: Rc::new(move |pos, window, cx| {
+                    down_cell_e.update(cx, |shell, cx| {
+                        shell.terminal_focus_handle.focus(window, cx);
+                        shell.terminal.update(cx, |store, cx| {
+                            if store.state.start_selection_drag(pos) {
+                                store.emit_output_or_resize_changed(cx);
+                            }
+                        });
+                    });
+                }),
+                on_mouse_move_cell: Rc::new(move |pos, _window, cx| {
+                    move_cell_e.update(cx, |shell, cx| {
+                        shell.terminal.update(cx, |store, cx| {
+                            if store.state.update_selection_drag(pos) {
+                                store.emit_output_or_resize_changed(cx);
+                            }
+                        });
+                    });
+                }),
+                on_context_menu: Rc::new(move |anchor, window, cx| {
+                    ctx_menu_e.update(cx, |shell, cx| {
+                        shell.open_terminal_context_menu(anchor, window, cx);
                     });
                 }),
             },

@@ -28,6 +28,67 @@ pub enum TerminalSessionStatus {
     Error(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TerminalCellPos {
+    pub row: u16,
+    pub col: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalSelection {
+    pub anchor: TerminalCellPos,
+    pub focus: TerminalCellPos,
+    pub is_dragging: bool,
+    pub has_dragged: bool,
+}
+
+impl TerminalSelection {
+    pub fn new_drag(pos: TerminalCellPos) -> Self {
+        Self {
+            anchor: pos,
+            focus: pos,
+            is_dragging: true,
+            has_dragged: false,
+        }
+    }
+
+    pub fn select_all(rows: u16, cols: u16) -> Option<Self> {
+        if rows == 0 || cols == 0 {
+            return None;
+        }
+        Some(Self {
+            anchor: TerminalCellPos { row: 0, col: 0 },
+            focus: TerminalCellPos {
+                row: rows.saturating_sub(1),
+                col: cols.saturating_sub(1),
+            },
+            is_dragging: false,
+            has_dragged: true,
+        })
+    }
+
+    pub fn is_active(self) -> bool {
+        self.has_dragged || self.anchor != self.focus
+    }
+
+    pub fn ordered_bounds(self) -> (TerminalCellPos, TerminalCellPos) {
+        if self.anchor <= self.focus {
+            (self.anchor, self.focus)
+        } else {
+            (self.focus, self.anchor)
+        }
+    }
+
+    pub fn contains(self, row: u16, col: u16) -> bool {
+        if !self.is_active() {
+            return false;
+        }
+        let pos = TerminalCellPos { row, col };
+        let (start, end) = self.ordered_bounds();
+        pos >= start && pos <= end
+    }
+}
+
 pub struct TerminalSessionTab {
     pub id: String,
     pub title: String,
@@ -37,6 +98,7 @@ pub struct TerminalSessionTab {
     pub cols: u16,
     pub rows: u16,
     pub scrollback_offset: usize,
+    pub selection: Option<TerminalSelection>,
 }
 
 impl TerminalSessionTab {
@@ -158,6 +220,7 @@ impl TerminalPanelState {
             cols,
             rows,
             scrollback_offset: 0,
+            selection: None,
         });
         self.active_session_id = Some(id.clone());
         self.is_open = true;
@@ -192,6 +255,7 @@ impl TerminalPanelState {
             cols,
             rows,
             scrollback_offset: 0,
+            selection: None,
         });
         self.active_session_id = Some(id.clone());
         self.is_open = true;
@@ -270,6 +334,7 @@ impl TerminalPanelState {
         }
         session.cols = cols;
         session.rows = rows;
+        session.selection = None;
         session.parser.set_size(rows, cols);
         true
     }
@@ -291,6 +356,78 @@ impl TerminalPanelState {
             return false;
         }
         session.scrollback_offset = actual;
+        session.selection = None;
+        true
+    }
+
+    pub fn start_selection_drag(&mut self, pos: TerminalCellPos) -> bool {
+        let Some(session) = self.active_session_mut() else {
+            return false;
+        };
+        session.selection = Some(TerminalSelection::new_drag(pos));
+        true
+    }
+
+    pub fn update_selection_drag(&mut self, pos: TerminalCellPos) -> bool {
+        let Some(session) = self.active_session_mut() else {
+            return false;
+        };
+        let Some(sel) = session.selection.as_mut() else {
+            return false;
+        };
+        if !sel.is_dragging || sel.focus == pos {
+            return false;
+        }
+        sel.focus = pos;
+        sel.has_dragged = true;
+        true
+    }
+
+    pub fn end_selection_drag(&mut self) -> bool {
+        let Some(session) = self.active_session_mut() else {
+            return false;
+        };
+        let Some(mut sel) = session.selection else {
+            return false;
+        };
+        if !sel.is_dragging {
+            return false;
+        }
+        sel.is_dragging = false;
+        session.selection = sel.is_active().then_some(sel);
+        true
+    }
+
+    pub fn select_all_active(&mut self) -> bool {
+        let Some(session) = self.active_session_mut() else {
+            return false;
+        };
+        let (rows, cols) = session.parser.screen().size();
+        let Some(sel) = TerminalSelection::select_all(rows, cols) else {
+            return false;
+        };
+        if session.selection == Some(sel) {
+            return false;
+        }
+        session.selection = Some(sel);
+        true
+    }
+
+    pub fn clear_active_selection(&mut self) -> bool {
+        let Some(session) = self.active_session_mut() else {
+            return false;
+        };
+        session.selection.take().is_some()
+    }
+
+    pub fn clear_active_screen(&mut self) -> bool {
+        let Some(session) = self.active_session_mut() else {
+            return false;
+        };
+        session.scrollback_offset = 0;
+        session.parser.set_scrollback(0);
+        session.parser.process(b"\x1b[2J\x1b[3J\x1b[H");
+        session.selection = None;
         true
     }
 
