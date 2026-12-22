@@ -58,6 +58,7 @@
 - **Flexible cluster onboarding:** Import kubeconfigs from file, paste YAML, or configure manual endpoints with custom aliases, tags, and accent colors.
 
 ### Debug & Safety
+- **Production Safe Mode:** Mark clusters as Production / Read-Only to lock destructive actions behind an explicit timed unlock.
 - **Server-side dry-run YAML diff:** Preview live server-side dry-run diffs before applying resource edits so surprises are caught before mutation.
 - **Serious Pod & Workload logs:** Stream multi-pod logs with `--previous` container support, `--since` time-range presets, severity chips (`ERROR`, `WARN`), regex search, line wrapping or horizontal scroll, and JSON/CSV export.
 - **Native PTY terminal:** Built-in local and Pod shell sessions with drag selection, context menu, and smart copy/paste.
@@ -107,8 +108,8 @@ Measured on Windows 11 64-bit (`Intel i5-12450HX`, `27.7 GB RAM`, local `rancher
 | **UI runtime** | **Native GPUI (Rust)** | Electron | Electron / Web | Web UI + Go | Terminal (TUI) | Tauri (WebView) |
 | **Zero Electron / WebView overhead** | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
 | **Split panes & drag-to-split tabs** | ✅ | Tabs | ❌ | Separate windows | ❌ | Multi-cluster |
-| **Server-side dry-run YAML diff** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Rollout history & rollback** | ✅ | Partial | Plugin | ✅ | Partial | ❌ |
+| **Server-side dry-run YAML diff** | ✅ | — | — | — | — | — |
+| **Rollout history & rollback** | ✅ | — | Plugin | ✅ | — | — |
 | **Dynamic CRDs** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Helm management** | 🔜 Roadmap | ✅ | Plugin | ✅ | ✅ | ✅ |
 | **Built-in AI / MCP** | 🔜 Roadmap | ❌ | ❌ | ✅ AI chat | ❌ | ❌ |
@@ -161,7 +162,6 @@ Grab the latest packages from [GitHub Releases](https://github.com/vantoan1511/o
 
 Development is tracked publicly on [Orbit Project #5](https://github.com/users/vantoan1511/projects/5). Key upcoming milestones:
 
-- **Production Safety Guardrails:** Production Safe Mode with read-only cluster lock and timed unlock (`#744`).
 - **Deep Operations:** Node cordon, uncordon, and safe drain (`#750`); unified pod crash diagnostics & resource relationship map (`#747`); RBAC Explorer for ServiceAccounts, Roles, and Bindings (`#752`).
 - **Concurrent Multi-Cluster:** Pooled client registry so multiple clusters stay live side-by-side (`#754`).
 - **Helm & Cloud Discovery:** Helm v3/v4 release inspection, upgrade, rollback, and chart repos (`#520`); AWS EKS, GCP GKE, and Azure AKS discovery (`#518`).
