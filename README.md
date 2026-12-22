@@ -162,10 +162,10 @@ Grab the latest packages from [GitHub Releases](https://github.com/vantoan1511/o
 
 Development is tracked in [GitHub Issues](https://github.com/vantoan1511/orbit/issues). Key upcoming milestones:
 
-- **Deep Operations:** Node cordon, uncordon, and safe drain ([#750](https://github.com/vantoan1511/orbit/issues/750)); unified pod crash diagnostics & resource relationship map ([#747](https://github.com/vantoan1511/orbit/issues/747)); RBAC Explorer for ServiceAccounts, Roles, and Bindings ([#752](https://github.com/vantoan1511/orbit/issues/752)).
-- **Concurrent Multi-Cluster:** Pooled client registry so multiple clusters stay live side-by-side ([#754](https://github.com/vantoan1511/orbit/issues/754)).
-- **Helm & Cloud Discovery:** Helm v3/v4 release inspection, upgrade, rollback, and chart repos ([#520](https://github.com/vantoan1511/orbit/issues/520)); AWS EKS, GCP GKE, and Azure AKS discovery ([#518](https://github.com/vantoan1511/orbit/issues/518)).
-- **AI-Native & MCP:** Built-in read-safe MCP server for external coding agents ([#755](https://github.com/vantoan1511/orbit/issues/755)) and one-click BYOK/local-CLI root-cause triage ([#756](https://github.com/vantoan1511/orbit/issues/756)).
+- **Deep Operations:** Node cordon, uncordon, and safe drain; unified pod crash diagnostics & resource relationship map; RBAC Explorer for ServiceAccounts, Roles, and Bindings.
+- **Concurrent Multi-Cluster:** Pooled client registry so multiple clusters stay live side-by-side.
+- **Helm & Cloud Discovery:** Helm v3/v4 release inspection, upgrade, rollback, and chart repos; AWS EKS, GCP GKE, and Azure AKS discovery.
+- **AI-Native & MCP:** Built-in read-safe MCP server for external coding agents and one-click BYOK/local-CLI root-cause triage.
 - **Reproducible Benchmarks:** Cross-client startup, RAM, and frame-time benchmark suite against Freelens, Headlamp, and Kite Desktop.
 
 ---
