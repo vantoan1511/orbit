@@ -6,9 +6,10 @@ use gpui::component::{
     switch::Switch,
     tag::Tag,
 };
-use gpui::{Axis, Entity, StyleRefinement, div, prelude::*};
+use gpui::{Axis, Entity, StyleRefinement, div, prelude::*, px};
 
 use crate::OrbitShell;
+use crate::components::parse_hex_color;
 use crate::theme::{OrbitTheme, apply_text_step};
 
 pub(super) fn build_clusters_page(
@@ -76,8 +77,12 @@ pub(super) fn build_clusters_page(
                                     .filter(|a| !a.trim().is_empty())
                                     .unwrap_or_else(|| cluster.name.clone());
                                 let cluster_id = cluster.id.clone();
+                                let edit_cluster_id = cluster.id.clone();
+                                let color_dot = cluster.color.as_deref().and_then(parse_hex_color);
+                                let tags = cluster.tags;
                                 let safe_mode = cluster.safe_mode;
                                 let shell_toggle = shell_list.clone();
+                                let shell_edit = shell_list.clone();
 
                                 div()
                                     .flex()
@@ -88,34 +93,75 @@ pub(super) fn build_clusters_page(
                                         div()
                                             .flex()
                                             .items_center()
+                                            .flex_wrap()
                                             .gap_1p5()
+                                            .min_w_0()
+                                            .when_some(color_dot, |el, dot| {
+                                                el.child(
+                                                    div()
+                                                        .size(px(8.0))
+                                                        .rounded_full()
+                                                        .flex_shrink_0()
+                                                        .bg(dot),
+                                                )
+                                            })
                                             .child(super::render_mono_value(theme, display_name))
                                             .when(is_active, |el| {
                                                 el.child(Tag::success().xsmall().child("Active"))
                                             })
                                             .when(safe_mode, |el| {
                                                 el.child(Tag::warning().xsmall().child("Safe Mode"))
-                                            }),
+                                            })
+                                            .children(tags.into_iter().take(3).map(|tag| {
+                                                Tag::secondary().xsmall().child(tag)
+                                            })),
                                     )
                                     .child(
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap_1p5()
+                                            .gap_2()
                                             .child(
-                                                apply_text_step(div(), theme.typography.size_xs)
-                                                    .text_color(theme.text.muted)
-                                                    .child("Safe Mode"),
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        apply_text_step(
+                                                            div(),
+                                                            theme.typography.size_xs,
+                                                        )
+                                                        .text_color(theme.text.muted)
+                                                        .child("Safe Mode"),
+                                                    )
+                                                    .child(
+                                                        Switch::new((
+                                                            "cluster-safe-mode-switch",
+                                                            idx,
+                                                        ))
+                                                        .checked(safe_mode)
+                                                        .on_click(move |checked, _window, cx| {
+                                                            let enabled = *checked;
+                                                            let target_id = cluster_id.clone();
+                                                            shell_toggle.update(cx, |shell, cx| {
+                                                                shell.toggle_cluster_safe_mode(
+                                                                    &target_id, enabled, cx,
+                                                                );
+                                                            });
+                                                        }),
+                                                    ),
                                             )
                                             .child(
-                                                Switch::new(("cluster-safe-mode-switch", idx))
-                                                    .checked(safe_mode)
-                                                    .on_click(move |checked, _window, cx| {
-                                                        let enabled = *checked;
-                                                        let target_id = cluster_id.clone();
-                                                        shell_toggle.update(cx, |shell, cx| {
-                                                            shell.toggle_cluster_safe_mode(
-                                                                &target_id, enabled, cx,
+                                                Button::new(("settings-edit-cluster-btn", idx))
+                                                    .outline()
+                                                    .xsmall()
+                                                    .label("Edit")
+                                                    .on_click(move |_, window, cx| {
+                                                        let target_id = edit_cluster_id.clone();
+                                                        shell_edit.update(cx, |shell, cx| {
+                                                            shell.close_settings_dialog(window, cx);
+                                                            shell.open_edit_cluster_modal(
+                                                                &target_id, window, cx,
                                                             );
                                                         });
                                                     }),

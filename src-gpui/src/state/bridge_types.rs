@@ -1,5 +1,7 @@
 use orbit_core::kubernetes::crds::{CrdInfo, DynamicResourceItem, DynamicResourceSpec};
-use orbit_core::kubernetes::kubeconfig_import::AddClusterRequest;
+use orbit_core::kubernetes::kubeconfig_import::{
+    AddClusterRequest, ClusterEditDetails, UpdateClusterOutcome, UpdateClusterRequest,
+};
 use orbit_core::kubernetes::logs::WorkloadPodTarget;
 use orbit_core::kubernetes::manager::ClusterSwitchOutcome;
 use orbit_core::kubernetes::models::{
@@ -331,6 +333,10 @@ pub enum ClusterBridgeCommand {
         previous_version: Option<String>,
     },
     AddCluster(AddClusterRequest),
+    LoadClusterEditDetails {
+        cluster_id: String,
+    },
+    UpdateCluster(UpdateClusterRequest),
     ScaleWorkload {
         cluster_id: String,
         namespace: String,
@@ -553,6 +559,8 @@ impl ClusterBridgeCommand {
             | Self::SetLastSeenVersion { .. }
             | Self::FetchReleaseNotes { .. }
             | Self::AddCluster(_)
+            | Self::LoadClusterEditDetails { .. }
+            | Self::UpdateCluster(_)
             | Self::StartLogStream { .. }
             | Self::StopLogStream { .. }
             | Self::LoadPortForwards { .. }
@@ -1102,6 +1110,18 @@ pub enum ClusterBridgeEvent {
         profile: Option<UserProfileInfo>,
     },
     AddClusterFailed {
+        message: String,
+    },
+    ClusterEditDetailsLoaded {
+        details: ClusterEditDetails,
+    },
+    ClusterEditDetailsFailed {
+        cluster_id: String,
+        message: String,
+    },
+    ClusterUpdated(UpdateClusterOutcome),
+    ClusterUpdateFailed {
+        cluster_id: String,
         message: String,
     },
     WorkloadActionSucceeded {

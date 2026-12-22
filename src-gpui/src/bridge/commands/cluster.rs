@@ -410,6 +410,46 @@ pub(super) async fn handle(
                 }
             }
         }
+        ClusterBridgeCommand::LoadClusterEditDetails { cluster_id } => {
+            let result = {
+                let guard = manager.read().await;
+                guard.get_cluster_edit_details(&cluster_id)
+            };
+            match result {
+                Ok(details) => {
+                    let _ = event_tx.send(ClusterBridgeEvent::ClusterEditDetailsLoaded { details });
+                }
+                Err(message) => {
+                    let _ = event_tx.send(ClusterBridgeEvent::ClusterEditDetailsFailed {
+                        cluster_id,
+                        message,
+                    });
+                }
+            }
+        }
+        ClusterBridgeCommand::UpdateCluster(request) => {
+            let cluster_id = request.cluster_id.clone();
+            let result = {
+                let mut guard = manager.write().await;
+                guard.update_cluster(request).await
+            };
+            match result {
+                Ok(outcome) => {
+                    if outcome.reconnected {
+                        tracker.cancel_all();
+                        close_pod_terminals(tracker, event_tx);
+                        stop_all_active_port_forwards(manager).await;
+                    }
+                    let _ = event_tx.send(ClusterBridgeEvent::ClusterUpdated(outcome));
+                }
+                Err(message) => {
+                    let _ = event_tx.send(ClusterBridgeEvent::ClusterUpdateFailed {
+                        cluster_id,
+                        message,
+                    });
+                }
+            }
+        }
         other => return Some(other),
     }
     None

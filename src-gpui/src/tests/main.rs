@@ -11777,4 +11777,147 @@ fn test_confirm_dialog_typed_confirmation_allows_selecting_and_copying_name(
     });
 }
 
+#[gpui::test]
+fn test_edit_cluster_modal_mounts_in_dialog_layer_and_blocks_dismiss_while_submitting(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::component::WindowExt as _;
+
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        view.update(cx, |shell, _| {
+            shell.state.clusters = vec![orbit_core::kubernetes::models::ClusterInfo {
+                id: "prod-ctx".to_string(),
+                name: "prod-ctx".to_string(),
+                status: "healthy".to_string(),
+                alias: Some("Prod Primary".to_string()),
+                tags: vec!["prod".to_string()],
+                color: Some("#3b82f6".to_string()),
+                description: None,
+                server_url: Some("https://prod.example.com:6443".to_string()),
+                safe_mode: false,
+            }];
+            shell.state.active_cluster_id = Some("prod-ctx".to_string());
+        });
+    });
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.open_edit_cluster_modal("prod-ctx", window, cx);
+                });
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.has_active_dialog(cx));
+                assert_eq!(
+                    view.read(cx).desired_active_dialog(),
+                    Some(ActiveShellDialog::EditCluster)
+                );
+                assert_eq!(
+                    view.read(cx).mounted_dialog,
+                    Some(ActiveShellDialog::EditCluster)
+                );
+                view.update(cx, |shell, _| {
+                    shell.edit_cluster.is_submitting = true;
+                });
+                assert!(!view.read(cx).can_dismiss_dialog(ActiveShellDialog::EditCluster));
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("keystroke"), cx);
+            })
+            .expect("window update");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, _window, cx| {
+                assert!(
+                    view.read(cx).edit_cluster.is_open,
+                    "submitting EditCluster must block Escape dismissal"
+                );
+                view.update(cx, |shell, _| {
+                    shell.edit_cluster.is_submitting = false;
+                    let outcome = orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome {
+                        cluster_id: "prod-ctx".to_string(),
+                        clusters: vec![orbit_core::kubernetes::models::ClusterInfo {
+                            id: "prod-ctx".to_string(),
+                            name: "prod-ctx".to_string(),
+                            status: "healthy".to_string(),
+                            alias: Some("Prod Renamed".to_string()),
+                            tags: vec!["tier-1".to_string()],
+                            color: Some("#10b981".to_string()),
+                            description: Some("Renamed".to_string()),
+                            server_url: Some("https://prod.example.com:6443".to_string()),
+                            safe_mode: true,
+                        }],
+                        reconnected: false,
+                        switch_outcome: None,
+                        profile: None,
+                    };
+                    let event = ClusterBridgeEvent::ClusterUpdated(outcome);
+                    apply_edit_cluster_modal_event(&mut shell.edit_cluster, &event);
+                    let _ = apply_cluster_event_with_tabs(
+                        &mut shell.state,
+                        &mut shell.sidebar,
+                        &mut shell.resources,
+                        &mut shell.tabs,
+                        event,
+                    );
+                });
+                assert!(!view.read(cx).edit_cluster.is_open);
+                assert_eq!(
+                    view.read(cx).state.clusters[0].alias.as_deref(),
+                    Some("Prod Renamed")
+                );
+                assert!(view.read(cx).state.clusters[0].safe_mode);
+            })
+            .expect("window update");
+    });
+}
+
+#[gpui::test]
+fn test_profile_drawer_and_settings_clusters_expose_edit_cluster_callbacks(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (window, view, _rx) = open_inline_edit_test_shell(cx);
+
+    cx.update(|cx| {
+        view.update(cx, |shell, _| {
+            shell.state.clusters = vec![orbit_core::kubernetes::models::ClusterInfo {
+                id: "dev-ctx".to_string(),
+                name: "dev-ctx".to_string(),
+                status: "offline".to_string(),
+                alias: Some("Dev".to_string()),
+                tags: vec!["dev".to_string()],
+                color: Some("#8b5cf6".to_string()),
+                description: None,
+                server_url: Some("https://dev.example.com:6443".to_string()),
+                safe_mode: false,
+            }];
+        });
+    });
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.active_shell_drawer = crate::components::ActiveShellDrawer::UserProfile;
+                    let rendered = shell.render_shell_drawer_overlay(1280.0, cx);
+                    assert!(rendered.is_some());
+                    shell.open_edit_cluster_modal("dev-ctx", window, cx);
+                    assert!(shell.edit_cluster.is_open);
+                    assert_eq!(shell.edit_cluster.cluster_id, "dev-ctx");
+                });
+            })
+            .expect("window update");
+    });
+}
+
 mod render_perf;

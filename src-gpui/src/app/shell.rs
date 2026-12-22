@@ -8,8 +8,8 @@ use super::*;
 use crate::bridge::{ClusterBridge, create_cluster_bridge_channels, spawn_cluster_bridge_thread};
 use crate::components::{
     ActionToastState, ActiveShellDrawer, AddClusterInputs, CommandPaletteState, ConfirmDialogState,
-    ContextMenuState, InlineEditState, NotificationCenterState, PortForwardInputs,
-    PortForwardModalState, ResourceDrawerState, WorkloadActionDialogState,
+    ContextMenuState, EditClusterInputs, InlineEditState, NotificationCenterState,
+    PortForwardInputs, PortForwardModalState, ResourceDrawerState, WorkloadActionDialogState,
     WorkloadActionModalState, create_text_input_state,
 };
 use crate::navigation::{EditTabTarget, LogsTabTarget, SidebarLayoutState};
@@ -17,10 +17,10 @@ use crate::shell::coordinator::*;
 use crate::shell::dialog::ActiveShellDialog;
 use crate::state::{
     AddClusterModalState, AppUpdateState, ClusterBridgeCommand, ClusterBridgeEvent,
-    ClusterSwitcherState, DrawerStore, KUBECONFIG_ERROR_BANNER_ID, OptimisticSettingsState,
-    OrbitSettingsState, ResourcesStore, SearchFilterStore, SettingsSaveTarget, TerminalStore,
-    WatchResourceKind, WorkspaceBannerState, WorkspaceResourcesState, WorkspaceTabsState,
-    kubeconfig_error_banner,
+    ClusterSwitcherState, DrawerStore, EditClusterModalState, KUBECONFIG_ERROR_BANNER_ID,
+    OptimisticSettingsState, OrbitSettingsState, ResourcesStore, SearchFilterStore,
+    SettingsSaveTarget, TerminalStore, WatchResourceKind, WorkspaceBannerState,
+    WorkspaceResourcesState, WorkspaceTabsState, kubeconfig_error_banner,
 };
 use crate::theme::{OrbitTheme, ThemeMode, ThemePreset, sync_native_titlebar_appearance};
 
@@ -78,6 +78,9 @@ pub struct OrbitShell {
     pub(crate) add_cluster: AddClusterModalState,
     pub(crate) add_cluster_inputs: Option<AddClusterInputs>,
     pub(crate) add_cluster_subscriptions: Vec<gpui::Subscription>,
+    pub(crate) edit_cluster: EditClusterModalState,
+    pub(crate) edit_cluster_inputs: Option<EditClusterInputs>,
+    pub(crate) edit_cluster_subscriptions: Vec<gpui::Subscription>,
     pub(crate) workload_action_modal: WorkloadActionModalState,
     pub(crate) safe_mode: crate::state::SafeModeState,
     pub(crate) port_forward_modal: Option<PortForwardModalState>,
@@ -281,6 +284,11 @@ impl OrbitShell {
                                 shell.add_cluster_inputs = None;
                                 shell.add_cluster_subscriptions.clear();
                             }
+                            apply_edit_cluster_modal_event(&mut shell.edit_cluster, &event);
+                            if !shell.edit_cluster.is_open && shell.edit_cluster_inputs.is_some() {
+                                shell.edit_cluster_inputs = None;
+                                shell.edit_cluster_subscriptions.clear();
+                            }
                             apply_drawer_lifecycle_for_event(&mut shell.drawer, &event);
                             if let Some((_, _, refresh_cmds)) = apply_workload_action_event(
                                 shell.state.active_cluster_id.as_deref(),
@@ -301,6 +309,13 @@ impl OrbitShell {
                                         switch_outcome: Some(_),
                                         ..
                                     }
+                                    | ClusterBridgeEvent::ClusterUpdated(
+                                        orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome {
+                                            reconnected: true,
+                                            switch_outcome: Some(_),
+                                            ..
+                                        },
+                                    )
                                     | ClusterBridgeEvent::ClusterDisconnected { .. }
                                     | ClusterBridgeEvent::ClusterUnreachable { .. }
                             ) {
@@ -495,7 +510,14 @@ impl OrbitShell {
                                         ClusterBridgeEvent::ClusterAdded {
                                             switch_outcome: Some(outcome),
                                             ..
-                                        } if outcome.healthy
+                                        }
+                                        | ClusterBridgeEvent::ClusterUpdated(
+                                            orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome {
+                                                reconnected: true,
+                                                switch_outcome: Some(outcome),
+                                                ..
+                                            },
+                                        ) if outcome.healthy
                                     );
                             let is_cluster_disconnected =
                                 matches!(event, ClusterBridgeEvent::ClusterDisconnected { .. });
@@ -1060,6 +1082,9 @@ impl OrbitShell {
             add_cluster: AddClusterModalState::default(),
             add_cluster_inputs: None,
             add_cluster_subscriptions: Vec::new(),
+            edit_cluster: EditClusterModalState::default(),
+            edit_cluster_inputs: None,
+            edit_cluster_subscriptions: Vec::new(),
             workload_action_modal: WorkloadActionModalState::default(),
             safe_mode: crate::state::SafeModeState::default(),
             port_forward_modal: None,

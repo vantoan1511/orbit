@@ -3,8 +3,9 @@ use http::Uri;
 use kube::{Client, config::{Kubeconfig, KubeConfigOptions, Config}};
 use serde::{Deserialize, Serialize};
 use crate::kubernetes::kubeconfig_import::{
-    AddClusterOutcome, AddClusterRequest, AddClusterSource, filter_kubeconfig_yaml,
-    parse_kubeconfig_contexts,
+    AddClusterOutcome, AddClusterRequest, AddClusterSource, ClusterConfigSource,
+    ClusterEditDetails, UpdateClusterOutcome, UpdateClusterRequest, extract_cluster_edit_details,
+    filter_kubeconfig_yaml, parse_kubeconfig_contexts, patch_kubeconfig_context_yaml,
 };
 use crate::kubernetes::crds::CrdInfo;
 use crate::kubernetes::models::{ClusterInfo, UserProfileInfo};
@@ -37,6 +38,7 @@ pub struct KubeManager {
     pub config: OrbitConfig,
     pub kubeconfig_error: Option<String>,
     pub crd_cache: HashMap<String, Vec<CrdInfo>>,
+    pub context_sources: HashMap<String, ClusterConfigSource>,
 }
 
 impl KubeManager {
@@ -56,7 +58,44 @@ impl KubeManager {
             config,
             kubeconfig_error: None,
             crd_cache: HashMap::new(),
+            context_sources: HashMap::new(),
         }
+    }
+
+    pub fn classify_kubeconfig_path(file_path: &str) -> ClusterConfigSource {
+        let normalized = OrbitConfig::normalize_path(file_path);
+        if let Some(config_dir) = OrbitConfig::config_dir() {
+            let managed_dir = OrbitConfig::normalize_path(
+                &config_dir.join("kubeconfigs").to_string_lossy(),
+            );
+            let is_managed = if cfg!(windows) {
+                let norm_lc = normalized.to_ascii_lowercase();
+                let dir_lc = managed_dir.to_ascii_lowercase();
+                norm_lc.starts_with(&format!("{dir_lc}/"))
+            } else {
+                normalized.starts_with(&format!("{managed_dir}/"))
+            };
+            if is_managed {
+                return ClusterConfigSource::OrbitManaged {
+                    file_path: normalized,
+                };
+            }
+        }
+        ClusterConfigSource::External {
+            file_path: Some(normalized),
+        }
+    }
+
+    fn default_kubeconfig_path() -> Option<String> {
+        if let Some(val) = std::env::var_os("KUBECONFIG").filter(|v| !v.is_empty()) {
+            return Some(OrbitConfig::normalize_path(&val.to_string_lossy()));
+        }
+        std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(|home| {
+                let p = std::path::PathBuf::from(home).join(".kube").join("config");
+                OrbitConfig::normalize_path(&p.to_string_lossy())
+            })
     }
 
     pub fn kubeconfig_load_error(&self) -> Option<&str> {
@@ -75,9 +114,19 @@ impl KubeManager {
     pub fn reload_kubeconfigs(&mut self) {
         self.kubeconfig = None;
         self.kubeconfig_error = None;
+        self.context_sources.clear();
 
         match Kubeconfig::read() {
             Ok(config) => {
+                let default_path = Self::default_kubeconfig_path();
+                for ctx in &config.contexts {
+                    self.context_sources.insert(
+                        ctx.name.clone(),
+                        ClusterConfigSource::External {
+                            file_path: default_path.clone(),
+                        },
+                    );
+                }
                 self.kubeconfig = Some(config);
                 // Intentionally do not connect — user must explicitly select a cluster
             }
@@ -429,6 +478,7 @@ impl KubeManager {
 
         let new_config = Kubeconfig::read_from(file_path)
             .map_err(|e| format!("Failed to read custom kubeconfig: {}", e))?;
+        let source = Self::classify_kubeconfig_path(file_path);
             
         if let Some(ref mut current) = self.kubeconfig {
             let new_contexts: Vec<_> = new_config
@@ -516,9 +566,17 @@ impl KubeManager {
                         inner.user = Some(renamed.clone());
                     }
                 }
+                self.context_sources
+                    .entry(ctx.name.clone())
+                    .or_insert_with(|| source.clone());
                 current.contexts.push(ctx);
             }
         } else {
+            for ctx in &new_config.contexts {
+                self.context_sources
+                    .entry(ctx.name.clone())
+                    .or_insert_with(|| source.clone());
+            }
             self.kubeconfig = Some(new_config);
         }
 
@@ -679,6 +737,112 @@ impl KubeManager {
         Ok(AddClusterOutcome {
             added_contexts: selected,
             clusters: self.get_clusters(),
+            switch_outcome,
+            profile,
+        })
+    }
+
+    pub fn get_cluster_edit_details(&self, cluster_id: &str) -> Result<ClusterEditDetails, String> {
+        let config = self
+            .kubeconfig
+            .as_ref()
+            .ok_or_else(|| "No kubeconfig loaded".to_string())?;
+        let source = self
+            .context_sources
+            .get(cluster_id)
+            .cloned()
+            .unwrap_or(ClusterConfigSource::External { file_path: None });
+        extract_cluster_edit_details(config, cluster_id, source)
+    }
+
+    fn write_file_atomic(file_path: &str, content: &str) -> Result<(), String> {
+        let target = std::path::Path::new(file_path);
+        let mut tmp_os = target.as_os_str().to_os_string();
+        tmp_os.push(".tmp");
+        let tmp_path = std::path::PathBuf::from(tmp_os);
+
+        std::fs::write(&tmp_path, content)
+            .map_err(|e| format!("Failed to write temporary kubeconfig '{file_path}': {e}"))?;
+        if let Err(e) = std::fs::rename(&tmp_path, target) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("Failed to replace kubeconfig '{file_path}': {e}"));
+        }
+        Ok(())
+    }
+
+    pub async fn update_cluster(
+        &mut self,
+        request: UpdateClusterRequest,
+    ) -> Result<UpdateClusterOutcome, String> {
+        let exists = self
+            .kubeconfig
+            .as_ref()
+            .is_some_and(|cfg| cfg.contexts.iter().any(|c| c.name == request.cluster_id));
+        if !exists {
+            return Err(format!("Context '{}' not found in kubeconfig", request.cluster_id));
+        }
+
+        let mut kubeconfig_changed = false;
+        if let Some(ref patch) = request.connection_patch {
+            let source = self
+                .context_sources
+                .get(&request.cluster_id)
+                .cloned()
+                .unwrap_or(ClusterConfigSource::External { file_path: None });
+            match source {
+                ClusterConfigSource::OrbitManaged { file_path } => {
+                    let raw_yaml = std::fs::read_to_string(&file_path)
+                        .map_err(|e| format!("Failed to read kubeconfig '{file_path}': {e}"))?;
+                    let patched_yaml =
+                        patch_kubeconfig_context_yaml(&raw_yaml, &request.cluster_id, patch)?;
+                    Self::write_file_atomic(&file_path, &patched_yaml)?;
+                    kubeconfig_changed = true;
+                }
+                ClusterConfigSource::External { .. } => {
+                    return Err(
+                        "Cannot modify connection settings for an external kubeconfig. Edit the external file directly."
+                            .to_string(),
+                    );
+                }
+            }
+        }
+
+        self.config
+            .set_cluster_customization(&request.cluster_id, request.customization);
+        self.config
+            .save()
+            .map_err(|e| format!("Failed to save cluster customization: {e}"))?;
+
+        if kubeconfig_changed {
+            self.reload_kubeconfigs();
+        }
+
+        let is_active = self.active_context.as_deref() == Some(request.cluster_id.as_str());
+        let (reconnected, switch_outcome, profile) = if kubeconfig_changed && is_active {
+            let outcome = match self.switch_context_with_status(&request.cluster_id).await {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.cancel_active_tasks();
+                    self.active_client = None;
+                    self.active_context_healthy = false;
+                    ClusterSwitchOutcome {
+                        context_name: request.cluster_id.clone(),
+                        healthy: false,
+                        k8s_version: None,
+                        error_message: Some(err),
+                    }
+                }
+            };
+            (true, Some(outcome), Some(self.get_user_profile()))
+        } else {
+            let profile = is_active.then(|| self.get_user_profile());
+            (false, None, profile)
+        };
+
+        Ok(UpdateClusterOutcome {
+            cluster_id: request.cluster_id,
+            clusters: self.get_clusters(),
+            reconnected,
             switch_outcome,
             profile,
         })
@@ -967,6 +1131,208 @@ users:
         let switch = outcome.switch_outcome.expect("switch_outcome should be present");
         assert!(!switch.healthy);
         assert!(switch.error_message.as_deref().is_some_and(|m| !m.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn test_context_source_classifies_orbit_managed_vs_external_kubeconfigs() {
+        let _guard = crate::config::TestConfigDirGuard::new("context_source_classification");
+        let mut manager = KubeManager::new_empty(OrbitConfig::load());
+
+        let managed_yaml = r#"
+apiVersion: v1
+kind: Config
+clusters:
+  - name: m-cl
+    cluster:
+      server: https://10.0.1.1:6443
+contexts:
+  - name: managed-ctx
+    context:
+      cluster: m-cl
+      user: m-u
+users:
+  - name: m-u
+    user:
+      token: m-tok
+"#;
+        manager
+            .add_kubeconfig_content_without_switch(managed_yaml)
+            .expect("managed kubeconfig should be added");
+
+        let external_path = std::env::temp_dir().join("orbit_external_source_test.yaml");
+        let external_yaml = r#"
+apiVersion: v1
+kind: Config
+clusters:
+  - name: e-cl
+    cluster:
+      server: https://10.0.2.1:6443
+contexts:
+  - name: external-ctx
+    context:
+      cluster: e-cl
+      user: e-u
+users:
+  - name: e-u
+    user:
+      token: e-tok
+"#;
+        std::fs::write(&external_path, external_yaml).unwrap();
+        manager
+            .merge_kubeconfig_from_path(external_path.to_str().unwrap())
+            .expect("external kubeconfig should merge");
+
+        let managed_details = manager
+            .get_cluster_edit_details("managed-ctx")
+            .expect("managed details");
+        assert!(matches!(
+            managed_details.source,
+            ClusterConfigSource::OrbitManaged { .. }
+        ));
+        assert!(managed_details.has_token);
+
+        let external_details = manager
+            .get_cluster_edit_details("external-ctx")
+            .expect("external details");
+        assert!(matches!(
+            external_details.source,
+            ClusterConfigSource::External { .. }
+        ));
+
+        let _ = std::fs::remove_file(external_path);
+    }
+
+    #[tokio::test]
+    async fn test_update_cluster_updates_customization_for_external_and_rejects_connection_patch() {
+        let _guard = crate::config::TestConfigDirGuard::new("update_external_cluster");
+        let mut manager = KubeManager::new_empty(OrbitConfig::load());
+
+        let external_path = std::env::temp_dir().join("orbit_external_update_test.yaml");
+        let external_yaml = r#"
+apiVersion: v1
+kind: Config
+clusters:
+  - name: ext-cl
+    cluster:
+      server: https://10.0.3.1:6443
+contexts:
+  - name: ext-ctx
+    context:
+      cluster: ext-cl
+      user: ext-u
+users:
+  - name: ext-u
+    user:
+      token: ext-tok
+"#;
+        std::fs::write(&external_path, external_yaml).unwrap();
+        manager
+            .merge_kubeconfig_from_path(external_path.to_str().unwrap())
+            .expect("merge external");
+
+        let ok_outcome = manager
+            .update_cluster(UpdateClusterRequest {
+                cluster_id: "ext-ctx".to_string(),
+                customization: crate::kubernetes::models::ClusterCustomization {
+                    alias: Some("External Prod".to_string()),
+                    tags: vec!["prod".to_string()],
+                    color: Some("#f43f5e".to_string()),
+                    description: Some("Owned by infra".to_string()),
+                    safe_mode: true,
+                },
+                connection_patch: None,
+            })
+            .await
+            .expect("metadata update for external should succeed");
+        assert!(!ok_outcome.reconnected);
+        let updated = ok_outcome
+            .clusters
+            .iter()
+            .find(|c| c.id == "ext-ctx")
+            .expect("ext-ctx present");
+        assert_eq!(updated.alias.as_deref(), Some("External Prod"));
+        assert_eq!(updated.tags, vec!["prod".to_string()]);
+        assert_eq!(updated.color.as_deref(), Some("#f43f5e"));
+        assert_eq!(updated.description.as_deref(), Some("Owned by infra"));
+        assert!(updated.safe_mode);
+
+        let err = manager
+            .update_cluster(UpdateClusterRequest {
+                cluster_id: "ext-ctx".to_string(),
+                customization: crate::kubernetes::models::ClusterCustomization::default(),
+                connection_patch: Some(crate::kubernetes::kubeconfig_import::ClusterConnectionPatch {
+                    server_url: Some("https://evil.example.com".to_string()),
+                    ..Default::default()
+                }),
+            })
+            .await
+            .unwrap_err();
+        assert!(err.to_lowercase().contains("external"), "got: {err}");
+        let on_disk = std::fs::read_to_string(&external_path).unwrap();
+        assert!(on_disk.contains("https://10.0.3.1:6443"));
+
+        let _ = std::fs::remove_file(external_path);
+    }
+
+    #[tokio::test]
+    async fn test_update_cluster_updates_orbit_managed_kubeconfig_atomically_and_reloads() {
+        let _guard = crate::config::TestConfigDirGuard::new("update_managed_cluster");
+        let mut manager = KubeManager::new_empty(OrbitConfig::load());
+
+        let yaml = r#"
+apiVersion: v1
+kind: Config
+clusters:
+  - name: m-cl
+    cluster:
+      server: https://10.0.4.1:6443
+contexts:
+  - name: m-ctx
+    context:
+      cluster: m-cl
+      user: m-u
+users:
+  - name: m-u
+    user:
+      token: old-tok
+"#;
+        let file_path = manager
+            .add_kubeconfig_content_without_switch(yaml)
+            .expect("managed kubeconfig added");
+
+        let outcome = manager
+            .update_cluster(UpdateClusterRequest {
+                cluster_id: "m-ctx".to_string(),
+                customization: crate::kubernetes::models::ClusterCustomization {
+                    alias: Some("Managed Staging".to_string()),
+                    tags: vec!["staging".to_string()],
+                    color: Some("#10b981".to_string()),
+                    description: None,
+                    safe_mode: false,
+                },
+                connection_patch: Some(crate::kubernetes::kubeconfig_import::ClusterConnectionPatch {
+                    server_url: Some("https://10.0.4.2:6443".to_string()),
+                    auth_type: Some(crate::kubernetes::kubeconfig_import::ManualAuthType::Token),
+                    token: Some("new-tok".to_string()),
+                    ..Default::default()
+                }),
+            })
+            .await
+            .expect("managed update should succeed");
+
+        assert!(!outcome.reconnected);
+        let updated = outcome
+            .clusters
+            .iter()
+            .find(|c| c.id == "m-ctx")
+            .expect("m-ctx present");
+        assert_eq!(updated.server_url.as_deref(), Some("https://10.0.4.2:6443"));
+        assert_eq!(updated.alias.as_deref(), Some("Managed Staging"));
+        assert_eq!(updated.tags, vec!["staging".to_string()]);
+
+        let on_disk = std::fs::read_to_string(&file_path).unwrap();
+        assert!(on_disk.contains("https://10.0.4.2:6443"));
+        assert!(on_disk.contains("new-tok"));
     }
 
     #[test]

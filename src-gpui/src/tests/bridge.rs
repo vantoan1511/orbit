@@ -1258,6 +1258,194 @@ users:
 }
 
 #[tokio::test]
+async fn test_handle_bridge_command_load_cluster_edit_details_returns_loaded_or_failed() {
+    let _guard = orbit_core::config::TestConfigDirGuard::new("bridge_load_edit_details");
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(
+        orbit_core::config::OrbitConfig::load(),
+    )));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    let yaml = r#"
+apiVersion: v1
+kind: Config
+clusters:
+  - name: det-cl
+    cluster:
+      server: https://10.0.5.1:6443
+contexts:
+  - name: det-ctx
+    context:
+      cluster: det-cl
+      user: det-u
+users:
+  - name: det-u
+    user:
+      token: det-tok
+"#;
+    {
+        let mut guard = manager.write().await;
+        guard
+            .add_kubeconfig_content_without_switch(yaml)
+            .expect("add managed kubeconfig");
+    }
+
+    handle_bridge_command(
+        ClusterBridgeCommand::LoadClusterEditDetails {
+            cluster_id: "det-ctx".to_string(),
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+
+    match event_rx.recv().await.expect("details loaded") {
+        ClusterBridgeEvent::ClusterEditDetailsLoaded { details } => {
+            assert_eq!(details.cluster_id, "det-ctx");
+            assert_eq!(
+                details.server_url.as_deref(),
+                Some("https://10.0.5.1:6443")
+            );
+            assert!(details.has_token);
+            assert!(matches!(
+                details.source,
+                orbit_core::kubernetes::kubeconfig_import::ClusterConfigSource::OrbitManaged { .. }
+            ));
+        }
+        other => panic!("expected ClusterEditDetailsLoaded, got {other:?}"),
+    }
+
+    handle_bridge_command(
+        ClusterBridgeCommand::LoadClusterEditDetails {
+            cluster_id: "missing-ctx".to_string(),
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+
+    match event_rx.recv().await.expect("details failed") {
+        ClusterBridgeEvent::ClusterEditDetailsFailed {
+            cluster_id,
+            message,
+        } => {
+            assert_eq!(cluster_id, "missing-ctx");
+            assert!(message.contains("not found"), "got: {message}");
+        }
+        other => panic!("expected ClusterEditDetailsFailed, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn test_handle_bridge_command_update_cluster_persists_metadata_and_token() {
+    let _guard = orbit_core::config::TestConfigDirGuard::new("bridge_update_cluster");
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(
+        orbit_core::config::OrbitConfig::load(),
+    )));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    let yaml = r#"
+apiVersion: v1
+kind: Config
+clusters:
+  - name: upd-cl
+    cluster:
+      server: https://10.0.6.1:6443
+contexts:
+  - name: upd-ctx
+    context:
+      cluster: upd-cl
+      user: upd-u
+users:
+  - name: upd-u
+    user:
+      token: old-tok
+"#;
+    let file_path = {
+        let mut guard = manager.write().await;
+        guard
+            .add_kubeconfig_content_without_switch(yaml)
+            .expect("add managed kubeconfig")
+    };
+
+    handle_bridge_command(
+        ClusterBridgeCommand::UpdateCluster(
+            orbit_core::kubernetes::kubeconfig_import::UpdateClusterRequest {
+                cluster_id: "upd-ctx".to_string(),
+                customization: orbit_core::kubernetes::models::ClusterCustomization {
+                    alias: Some("Updated Alias".to_string()),
+                    tags: vec!["prod".to_string()],
+                    color: Some("#3b82f6".to_string()),
+                    description: Some("Updated desc".to_string()),
+                    safe_mode: true,
+                },
+                connection_patch: Some(
+                    orbit_core::kubernetes::kubeconfig_import::ClusterConnectionPatch {
+                        server_url: Some("https://10.0.6.2:6443".to_string()),
+                        auth_type: Some(
+                            orbit_core::kubernetes::kubeconfig_import::ManualAuthType::Token,
+                        ),
+                        token: Some("new-secret-tok".to_string()),
+                        ..Default::default()
+                    },
+                ),
+            },
+        ),
+        &manager,
+        &event_tx,
+    )
+    .await;
+
+    match event_rx.recv().await.expect("cluster updated") {
+        ClusterBridgeEvent::ClusterUpdated(outcome) => {
+            assert_eq!(outcome.cluster_id, "upd-ctx");
+            assert!(!outcome.reconnected);
+            let cluster = outcome
+                .clusters
+                .iter()
+                .find(|c| c.id == "upd-ctx")
+                .expect("upd-ctx in clusters");
+            assert_eq!(cluster.alias.as_deref(), Some("Updated Alias"));
+            assert_eq!(cluster.server_url.as_deref(), Some("https://10.0.6.2:6443"));
+            assert!(cluster.safe_mode);
+        }
+        other => panic!("expected ClusterUpdated, got {other:?}"),
+    }
+
+    let on_disk = std::fs::read_to_string(&file_path).unwrap();
+    assert!(on_disk.contains("new-secret-tok"));
+
+    // Invalid URL returns ClusterUpdateFailed
+    handle_bridge_command(
+        ClusterBridgeCommand::UpdateCluster(
+            orbit_core::kubernetes::kubeconfig_import::UpdateClusterRequest {
+                cluster_id: "upd-ctx".to_string(),
+                customization: orbit_core::kubernetes::models::ClusterCustomization::default(),
+                connection_patch: Some(
+                    orbit_core::kubernetes::kubeconfig_import::ClusterConnectionPatch {
+                        server_url: Some("ftp://invalid".to_string()),
+                        ..Default::default()
+                    },
+                ),
+            },
+        ),
+        &manager,
+        &event_tx,
+    )
+    .await;
+
+    match event_rx.recv().await.expect("update failed") {
+        ClusterBridgeEvent::ClusterUpdateFailed {
+            cluster_id,
+            message,
+        } => {
+            assert_eq!(cluster_id, "upd-ctx");
+            assert!(!message.is_empty());
+        }
+        other => panic!("expected ClusterUpdateFailed, got {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn test_handle_bridge_command_disconnect_clears_active_context_and_emits_event() {
     let manager = Arc::new(RwLock::new(KubeManager::new_from_kubeconfig(
         Some(sample_kubeconfig()),

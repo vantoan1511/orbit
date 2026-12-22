@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod add_cluster_state;
+mod edit_cluster_state;
 mod app;
 mod bridge;
 pub mod components;

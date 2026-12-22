@@ -7,6 +7,7 @@ use crate::{OrbitShell, views};
 impl OrbitShell {
     pub(crate) fn is_text_input_focused(&self) -> bool {
         if self.add_cluster.is_open
+            || self.edit_cluster.is_open
             || self.port_forward_modal.is_some()
             || self.workload_action_modal.is_open()
             || self.pending_edit_close.is_some()

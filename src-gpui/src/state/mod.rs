@@ -1,4 +1,5 @@
 pub use crate::add_cluster_state::*;
+pub use crate::edit_cluster_state::*;
 pub use crate::watch_state::*;
 
 mod banners;
@@ -48,3 +49,7 @@ pub use workloads_overview::*;
 #[cfg(test)]
 #[path = "../tests/state.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/edit_cluster.rs"]
+mod edit_cluster_tests;

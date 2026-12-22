@@ -59,7 +59,9 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::DismissBanner { .. }
         | ClusterBridgeCommand::SetLastSeenVersion { .. }
         | ClusterBridgeCommand::FetchReleaseNotes { .. }
-        | ClusterBridgeCommand::AddCluster(_)) => {
+        | ClusterBridgeCommand::AddCluster(_)
+        | ClusterBridgeCommand::LoadClusterEditDetails { .. }
+        | ClusterBridgeCommand::UpdateCluster(_)) => {
             let _ = cluster::handle(cmd, manager, event_tx, tracker).await;
         }
         cmd @ (ClusterBridgeCommand::LoadOverview { .. }

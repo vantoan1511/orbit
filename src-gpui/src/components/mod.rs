@@ -6,6 +6,7 @@ pub mod confirm_dialog;
 pub mod context_menu;
 pub mod data_table;
 pub mod dry_run_diff_modal;
+pub mod edit_cluster_modal;
 pub mod inline_edit;
 pub mod overview_charts;
 pub mod port_forward_modal;
@@ -45,6 +46,9 @@ pub use context_menu::{
 pub use dry_run_diff_modal::{
     DryRunDiffModalCallbacks, DryRunDiffModalState, DryRunDiffStatus, DryRunDiffViewMode,
     render_dry_run_diff_modal,
+};
+pub use edit_cluster_modal::{
+    EditClusterInputs, EditClusterModalCallbacks, render_edit_cluster_modal,
 };
 
 pub use data_table::{

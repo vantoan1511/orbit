@@ -7,8 +7,8 @@ use crate::components::{
 use crate::navigation::{EditTabTarget, LogsTabTarget, SidebarLayoutState, WorkspaceView};
 use crate::state::{
     AddClusterModalState, ClusterBridgeCommand, ClusterBridgeEvent, ClusterConnectionState,
-    ClusterSwitcherState, PortForwardsState, ResourceWatchPayload, WatchResourceKind,
-    WorkloadActionKind, WorkspaceResourcesState, WorkspaceTabsState,
+    ClusterSwitcherState, EditClusterModalState, PortForwardsState, ResourceWatchPayload,
+    WatchResourceKind, WorkloadActionKind, WorkspaceResourcesState, WorkspaceTabsState,
 };
 use crate::views;
 use crate::{PortForwardModalState, ResourceDrawerState, WorkloadActionModalState};
@@ -352,6 +352,16 @@ pub fn apply_cluster_event_with_tabs(
                 }),
                 ..
             }
+            | ClusterBridgeEvent::ClusterUpdated(
+                orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome {
+                    reconnected: true,
+                    switch_outcome: Some(orbit_core::kubernetes::manager::ClusterSwitchOutcome {
+                        healthy: true,
+                        ..
+                    }),
+                    ..
+                },
+            )
     );
     let is_disconnected = matches!(&event, ClusterBridgeEvent::ClusterDisconnected { .. });
     let mut commands = apply_cluster_event_with_workspace(state, sidebar, resources, event);
@@ -441,7 +451,18 @@ pub fn apply_cluster_event_with_workspace(
             switch_outcome:
                 Some(orbit_core::kubernetes::manager::ClusterSwitchOutcome { healthy: true, .. }),
             ..
-        } => {
+        }
+        | ClusterBridgeEvent::ClusterUpdated(
+            orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome {
+                reconnected: true,
+                switch_outcome:
+                    Some(orbit_core::kubernetes::manager::ClusterSwitchOutcome {
+                        healthy: true,
+                        ..
+                    }),
+                ..
+            },
+        ) => {
             state.apply_event(event);
             sidebar.on_cluster_connected();
             resources.namespaces_view.reset_for_cluster();
@@ -506,7 +527,18 @@ pub fn apply_cluster_event_with_workspace(
             switch_outcome:
                 Some(orbit_core::kubernetes::manager::ClusterSwitchOutcome { healthy: false, .. }),
             ..
-        } => {
+        }
+        | ClusterBridgeEvent::ClusterUpdated(
+            orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome {
+                reconnected: true,
+                switch_outcome:
+                    Some(orbit_core::kubernetes::manager::ClusterSwitchOutcome {
+                        healthy: false,
+                        ..
+                    }),
+                ..
+            },
+        ) => {
             state.apply_event(event);
             reset_all_workspace_states_for_disconnect(resources);
         }
@@ -1020,6 +1052,9 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::DryRunPreviewReady { .. }
         | ClusterBridgeEvent::DryRunPreviewFailed { .. }
         | ClusterBridgeEvent::AddClusterFailed { .. }
+        | ClusterBridgeEvent::ClusterEditDetailsLoaded { .. }
+        | ClusterBridgeEvent::ClusterEditDetailsFailed { .. }
+        | ClusterBridgeEvent::ClusterUpdateFailed { .. }
         | ClusterBridgeEvent::SettingsSaved { .. }
         | ClusterBridgeEvent::AutostartStatusUpdated { .. }
         | ClusterBridgeEvent::SettingsSaveFailed { .. }
@@ -1052,7 +1087,7 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::TerminalOutput { .. }
         | ClusterBridgeEvent::TerminalClosed { .. }
         | ClusterBridgeEvent::TerminalError { .. } => {}
-        ClusterBridgeEvent::ClusterAdded { .. } => {
+        ClusterBridgeEvent::ClusterAdded { .. } | ClusterBridgeEvent::ClusterUpdated(_) => {
             state.apply_event(event);
         }
     }
@@ -1072,7 +1107,14 @@ pub fn apply_port_forward_event(
         | ClusterBridgeEvent::ClusterAdded {
             switch_outcome: Some(outcome),
             ..
-        } => {
+        }
+        | ClusterBridgeEvent::ClusterUpdated(
+            orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome {
+                reconnected: true,
+                switch_outcome: Some(outcome),
+                ..
+            },
+        ) => {
             *modal = None;
             if outcome.healthy {
                 let cmd = port_forwards.begin_load_for_cluster(&outcome.context_name);
@@ -1925,6 +1967,34 @@ pub fn apply_add_cluster_modal_event(modal: &mut AddClusterModalState, event: &C
     }
 }
 
+pub fn apply_edit_cluster_modal_event(
+    modal: &mut EditClusterModalState,
+    event: &ClusterBridgeEvent,
+) -> bool {
+    match event {
+        ClusterBridgeEvent::ClusterEditDetailsLoaded { details } => modal.apply_details(details),
+        ClusterBridgeEvent::ClusterEditDetailsFailed {
+            cluster_id,
+            message,
+        } => modal.apply_details_failed(cluster_id, message),
+        ClusterBridgeEvent::ClusterUpdated(outcome)
+            if modal.is_open && outcome.cluster_id == modal.cluster_id =>
+        {
+            modal.close();
+            true
+        }
+        ClusterBridgeEvent::ClusterUpdateFailed {
+            cluster_id,
+            message,
+        } if modal.is_open && cluster_id == &modal.cluster_id => {
+            modal.is_submitting = false;
+            modal.submit_error = Some(message.clone());
+            true
+        }
+        _ => false,
+    }
+}
+
 pub fn apply_workload_action_event(
     active_cluster_id: Option<&str>,
     modal: &mut WorkloadActionModalState,
@@ -1939,6 +2009,13 @@ pub fn apply_workload_action_event(
             switch_outcome: Some(_),
             ..
         }
+        | ClusterBridgeEvent::ClusterUpdated(
+            orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome {
+                reconnected: true,
+                switch_outcome: Some(_),
+                ..
+            },
+        )
         | ClusterBridgeEvent::ClusterUnreachable { .. }
         | ClusterBridgeEvent::ConnectionError { .. }
         | ClusterBridgeEvent::ClusterDisconnected { .. } => {
@@ -2214,7 +2291,14 @@ pub fn apply_drawer_lifecycle_for_event(
         | ClusterBridgeEvent::ClusterAdded {
             switch_outcome: Some(_),
             ..
-        } => {
+        }
+        | ClusterBridgeEvent::ClusterUpdated(
+            orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome {
+                reconnected: true,
+                switch_outcome: Some(_),
+                ..
+            },
+        ) => {
             drawer.reset_for_context_change();
         }
         ClusterBridgeEvent::ResourceYamlLoaded {
@@ -2418,6 +2502,11 @@ pub fn notification_from_bridge_event(
         ClusterBridgeEvent::AddClusterFailed { message } => Some((
             NotificationSeverity::Error,
             "Add Cluster Failed".to_string(),
+            message.clone(),
+        )),
+        ClusterBridgeEvent::ClusterUpdateFailed { message, .. } => Some((
+            NotificationSeverity::Error,
+            "Update Cluster Failed".to_string(),
             message.clone(),
         )),
         _ => None,
