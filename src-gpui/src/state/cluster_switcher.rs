@@ -302,7 +302,66 @@ impl ClusterSwitcherState {
                 self.connection_state = ClusterConnectionState::Disconnected;
                 self.dropdown_open = false;
             }
+            ClusterBridgeEvent::ClusterUpdated(outcome) => {
+                self.clusters = outcome.clusters;
+                if outcome.reconnected
+                    && let Some(switch_outcome) = outcome.switch_outcome
+                {
+                    self.active_cluster_id = Some(switch_outcome.context_name.clone());
+                    let display_name = self.cluster_display_name(&switch_outcome.context_name);
+                    if let Some(profile) = outcome.profile {
+                        self.active_profile = Some(profile);
+                    }
+                    if switch_outcome.healthy {
+                        self.connection_state = ClusterConnectionState::Connected {
+                            cluster_id: switch_outcome.context_name,
+                            display_name,
+                            k8s_version: switch_outcome.k8s_version,
+                        };
+                    } else {
+                        let server_url = self
+                            .active_profile
+                            .as_ref()
+                            .and_then(|p| p.server_url.clone())
+                            .or_else(|| {
+                                self.clusters
+                                    .iter()
+                                    .find(|c| c.id == switch_outcome.context_name)
+                                    .and_then(|c| c.server_url.clone())
+                            });
+                        self.connection_state = ClusterConnectionState::Unreachable {
+                            cluster_id: switch_outcome.context_name,
+                            display_name,
+                            server_url,
+                            error_message: switch_outcome
+                                .error_message
+                                .unwrap_or_else(|| "Cluster API server is unreachable".to_string()),
+                        };
+                    }
+                    self.error_banner_dismissed = false;
+                } else if self.active_cluster_id.as_deref() == Some(outcome.cluster_id.as_str()) {
+                    if let Some(profile) = outcome.profile {
+                        self.active_profile = Some(profile);
+                    }
+                    let display_name = self.cluster_display_name(&outcome.cluster_id);
+                    match &mut self.connection_state {
+                        ClusterConnectionState::Connected {
+                            display_name: dn, ..
+                        }
+                        | ClusterConnectionState::Unreachable {
+                            display_name: dn, ..
+                        } => *dn = display_name,
+                        ClusterConnectionState::Error {
+                            display_name: dn, ..
+                        } => *dn = Some(display_name),
+                        _ => {}
+                    }
+                }
+            }
             ClusterBridgeEvent::AddClusterFailed { .. }
+            | ClusterBridgeEvent::ClusterEditDetailsLoaded { .. }
+            | ClusterBridgeEvent::ClusterEditDetailsFailed { .. }
+            | ClusterBridgeEvent::ClusterUpdateFailed { .. }
             | ClusterBridgeEvent::SettingsSaved { .. }
             | ClusterBridgeEvent::AutostartStatusUpdated { .. }
             | ClusterBridgeEvent::SettingsSaveFailed { .. }

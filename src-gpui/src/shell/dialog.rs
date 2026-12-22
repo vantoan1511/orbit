@@ -22,6 +22,7 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveShellDialog {
     AddCluster,
+    EditCluster,
     PortForward,
     PendingEditClose,
     DryRunDiff,
@@ -52,7 +53,7 @@ pub struct ShellDialogLayoutSpec {
 
 pub fn dialog_layout_spec(kind: ActiveShellDialog) -> ShellDialogLayoutSpec {
     match kind {
-        ActiveShellDialog::AddCluster => ShellDialogLayoutSpec {
+        ActiveShellDialog::AddCluster | ActiveShellDialog::EditCluster => ShellDialogLayoutSpec {
             width_px: 640.0,
             centered: true,
             margin_top_px: None,
@@ -185,6 +186,8 @@ impl OrbitShell {
     pub(crate) fn desired_active_dialog(&self) -> Option<ActiveShellDialog> {
         if self.add_cluster.is_open {
             Some(ActiveShellDialog::AddCluster)
+        } else if self.edit_cluster.is_open {
+            Some(ActiveShellDialog::EditCluster)
         } else if self.port_forward_modal.is_some() {
             Some(ActiveShellDialog::PortForward)
         } else if self.pending_edit_close.is_some() {
@@ -217,6 +220,7 @@ impl OrbitShell {
     pub(crate) fn can_dismiss_dialog(&self, kind: ActiveShellDialog) -> bool {
         match kind {
             ActiveShellDialog::AddCluster => !self.add_cluster.is_submitting,
+            ActiveShellDialog::EditCluster => !self.edit_cluster.is_submitting,
             ActiveShellDialog::PortForward => !self
                 .port_forward_modal
                 .as_ref()
@@ -255,6 +259,7 @@ impl OrbitShell {
     ) {
         match kind {
             ActiveShellDialog::AddCluster => self.close_add_cluster_modal(window, cx),
+            ActiveShellDialog::EditCluster => self.close_edit_cluster_modal(window, cx),
             ActiveShellDialog::PortForward => {
                 self.close_port_forward_modal();
                 self.focus_handle.focus(window, cx);
@@ -308,6 +313,7 @@ impl OrbitShell {
     ) -> Option<AnyElement> {
         match kind {
             ActiveShellDialog::AddCluster => self.render_add_cluster_modal_overlay(cx),
+            ActiveShellDialog::EditCluster => self.render_edit_cluster_modal_overlay(cx),
             ActiveShellDialog::PortForward => self.render_port_forward_modal_overlay(cx),
             ActiveShellDialog::PendingEditClose => self.render_pending_edit_close_overlay(cx),
             ActiveShellDialog::DryRunDiff => self.render_dry_run_diff_modal_overlay(cx),
@@ -361,6 +367,9 @@ impl OrbitShell {
                 window,
                 cx,
             ),
+            ActiveShellDialog::EditCluster => {
+                self.handle_edit_cluster_dialog_key(&key, window, cx)
+            }
             ActiveShellDialog::PortForward => {
                 self.handle_port_forward_dialog_key(&key, key_char, window, cx)
             }
@@ -393,6 +402,9 @@ impl OrbitShell {
         match kind {
             ActiveShellDialog::AddCluster => {
                 self.handle_add_cluster_dialog_key("enter", false, window, cx)
+            }
+            ActiveShellDialog::EditCluster => {
+                self.handle_edit_cluster_dialog_key("enter", window, cx)
             }
             ActiveShellDialog::PortForward => {
                 self.handle_port_forward_dialog_key("enter", None, window, cx)
@@ -681,6 +693,7 @@ impl OrbitShell {
                 focus_text_input(&self.scale_modal_input, window, cx);
             }
             ActiveShellDialog::AddCluster
+            | ActiveShellDialog::EditCluster
             | ActiveShellDialog::DryRunDiff
             | ActiveShellDialog::RollbackDiff
             | ActiveShellDialog::SafeModeUnlock
@@ -697,6 +710,11 @@ impl OrbitShell {
                 self.add_cluster_inputs = None;
                 self.add_cluster_subscriptions.clear();
             }
+            ActiveShellDialog::EditCluster => {
+                self.edit_cluster.close();
+                self.edit_cluster_inputs = None;
+                self.edit_cluster_subscriptions.clear();
+            }
             ActiveShellDialog::PortForward => self.close_port_forward_modal(),
             ActiveShellDialog::PendingEditClose => self.pending_edit_close = None,
             ActiveShellDialog::DryRunDiff => self.dry_run_diff_modal = None,
@@ -712,6 +730,12 @@ impl OrbitShell {
     }
 
     pub(crate) fn sync_window_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit_cluster.details_sync_pending {
+            self.edit_cluster.details_sync_pending = false;
+            if let Some(inputs) = &self.edit_cluster_inputs {
+                inputs.sync_from_details(&self.edit_cluster, window, cx);
+            }
+        }
         if window.root::<gpui::base::Root>().is_none() {
             return;
         }

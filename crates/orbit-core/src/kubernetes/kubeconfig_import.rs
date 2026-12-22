@@ -83,6 +83,79 @@ pub struct AddClusterOutcome {
     pub profile: Option<UserProfileInfo>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ClusterConfigSource {
+    OrbitManaged { file_path: String },
+    External { file_path: Option<String> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClusterEditDetails {
+    pub cluster_id: String,
+    pub source: ClusterConfigSource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_url: Option<String>,
+    pub auth_type_label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub editable_auth_type: Option<ManualAuthType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    pub insecure_skip_tls_verify: bool,
+    pub has_token: bool,
+    pub has_client_cert: bool,
+    pub has_client_key: bool,
+    pub has_password: bool,
+    pub has_ca_cert: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClusterConnectionPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_type: Option<ManualAuthType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_cert_data: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_key_data: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub insecure_skip_tls_verify: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ca_cert_data: Option<String>,
+    #[serde(default)]
+    pub clear_ca_cert: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateClusterRequest {
+    pub cluster_id: String,
+    pub customization: ClusterCustomization,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection_patch: Option<ClusterConnectionPatch>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateClusterOutcome {
+    pub cluster_id: String,
+    pub clusters: Vec<ClusterInfo>,
+    pub reconnected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch_outcome: Option<ClusterSwitchOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<UserProfileInfo>,
+}
+
 pub fn detect_auth_type(auth: Option<&AuthInfo>) -> &'static str {
     let Some(auth) = auth else {
         return "None";
@@ -340,6 +413,271 @@ pub fn build_kubeconfig_from_endpoint(config: &ManualEndpointConfig) -> Result<S
         .map_err(|e| format!("Failed to serialize kubeconfig: {e}"))
 }
 
+fn detect_editable_auth_type(auth: Option<&AuthInfo>) -> Option<ManualAuthType> {
+    let Some(auth) = auth else {
+        return Some(ManualAuthType::None);
+    };
+    if auth.client_certificate.is_some() || auth.client_certificate_data.is_some() {
+        Some(ManualAuthType::Certificate)
+    } else if auth.token.is_some() || auth.token_file.is_some() {
+        Some(ManualAuthType::Token)
+    } else if auth.exec.is_some() || auth.auth_provider.is_some() {
+        None
+    } else if auth.username.is_some() {
+        Some(ManualAuthType::Basic)
+    } else {
+        None
+    }
+}
+
+pub fn extract_cluster_edit_details(
+    config: &Kubeconfig,
+    cluster_id: &str,
+    source: ClusterConfigSource,
+) -> Result<ClusterEditDetails, String> {
+    let named_ctx = config
+        .contexts
+        .iter()
+        .find(|c| c.name == cluster_id)
+        .ok_or_else(|| format!("Context '{cluster_id}' not found in kubeconfig"))?;
+    let ctx = named_ctx.context.as_ref();
+    let cluster = ctx
+        .and_then(|c| config.clusters.iter().find(|cl| cl.name == c.cluster))
+        .and_then(|cl| cl.cluster.as_ref());
+    let auth = ctx
+        .and_then(|c| c.user.as_deref())
+        .and_then(|uname| config.auth_infos.iter().find(|a| a.name == uname))
+        .and_then(|a| a.auth_info.as_ref());
+
+    Ok(ClusterEditDetails {
+        cluster_id: cluster_id.to_string(),
+        source,
+        server_url: cluster.and_then(|c| c.server.clone()),
+        auth_type_label: detect_auth_type(auth).to_string(),
+        editable_auth_type: detect_editable_auth_type(auth),
+        username: auth.and_then(|a| a.username.clone()),
+        insecure_skip_tls_verify: cluster.is_some_and(|c| c.insecure_skip_tls_verify.unwrap_or(false)),
+        has_token: auth.is_some_and(|a| a.token.is_some() || a.token_file.is_some()),
+        has_client_cert: auth
+            .is_some_and(|a| a.client_certificate_data.is_some() || a.client_certificate.is_some()),
+        has_client_key: auth
+            .is_some_and(|a| a.client_key_data.is_some() || a.client_key.is_some()),
+        has_password: auth.is_some_and(|a| a.password.is_some()),
+        has_ca_cert: cluster
+            .is_some_and(|c| c.certificate_authority_data.is_some() || c.certificate_authority.is_some()),
+    })
+}
+
+fn unique_entry_name<T>(base: &str, items: &[T], name_of: impl Fn(&T) -> &str) -> String {
+    if !items.iter().any(|item| name_of(item) == base) {
+        return base.to_string();
+    }
+    let mut suffix = 2usize;
+    loop {
+        let candidate = format!("{base}--{suffix}");
+        if !items.iter().any(|item| name_of(item) == candidate) {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
+pub fn patch_kubeconfig_context_yaml(
+    yaml: &str,
+    context_name: &str,
+    patch: &ClusterConnectionPatch,
+) -> Result<String, String> {
+    if yaml.trim().is_empty() {
+        return Err("Kubeconfig YAML is empty".to_string());
+    }
+    let mut config = Kubeconfig::from_yaml(yaml)
+        .map_err(|e| format!("Invalid kubeconfig YAML: {e}"))?;
+
+    let ctx_idx = config
+        .contexts
+        .iter()
+        .position(|c| c.name == context_name)
+        .ok_or_else(|| format!("Context '{context_name}' not found in kubeconfig"))?;
+
+    let old_cluster_name = config.contexts[ctx_idx]
+        .context
+        .as_ref()
+        .map(|c| c.cluster.clone())
+        .ok_or_else(|| format!("Context '{context_name}' is missing cluster reference"))?;
+    let old_user_name = config.contexts[ctx_idx]
+        .context
+        .as_ref()
+        .and_then(|c| c.user.clone());
+
+    let cluster_shared = config
+        .contexts
+        .iter()
+        .enumerate()
+        .any(|(i, c)| i != ctx_idx && c.context.as_ref().is_some_and(|inner| inner.cluster == old_cluster_name));
+
+    let target_cluster_name = if cluster_shared {
+        let base_name = format!("{old_cluster_name}--{context_name}");
+        let new_name = unique_entry_name(&base_name, &config.clusters, |c| &c.name);
+        let cloned_cluster = config
+            .clusters
+            .iter()
+            .find(|c| c.name == old_cluster_name)
+            .and_then(|c| c.cluster.clone())
+            .ok_or_else(|| format!("Cluster '{old_cluster_name}' not found in kubeconfig"))?;
+        config.clusters.push(NamedCluster {
+            name: new_name.clone(),
+            cluster: Some(cloned_cluster),
+        });
+        if let Some(ref mut inner) = config.contexts[ctx_idx].context {
+            inner.cluster = new_name.clone();
+        }
+        new_name
+    } else {
+        old_cluster_name
+    };
+
+    let cluster_entry = config
+        .clusters
+        .iter_mut()
+        .find(|c| c.name == target_cluster_name)
+        .ok_or_else(|| format!("Cluster '{target_cluster_name}' not found in kubeconfig"))?;
+    let cluster = cluster_entry.cluster.get_or_insert_with(Cluster::default);
+
+    if let Some(ref raw_url) = patch.server_url {
+        cluster.server = Some(normalize_server_url(raw_url)?);
+    }
+    if let Some(skip_tls) = patch.insecure_skip_tls_verify {
+        cluster.insecure_skip_tls_verify = if skip_tls { Some(true) } else { None };
+    }
+    if patch.clear_ca_cert {
+        cluster.certificate_authority_data = None;
+        cluster.certificate_authority = None;
+    } else if let Some(ca_raw) = non_empty_trimmed(patch.ca_cert_data.as_deref()) {
+        cluster.certificate_authority_data = Some(normalize_cert_data(&ca_raw));
+        cluster.certificate_authority = None;
+    }
+
+    if let Some(target_auth_type) = patch.auth_type {
+        let user_shared = old_user_name.as_deref().is_some_and(|uname| {
+            config.contexts.iter().enumerate().any(|(i, c)| {
+                i != ctx_idx && c.context.as_ref().and_then(|inner| inner.user.as_deref()) == Some(uname)
+            })
+        });
+
+        let existing_auth = old_user_name
+            .as_deref()
+            .and_then(|uname| config.auth_infos.iter().find(|a| a.name == uname))
+            .and_then(|a| a.auth_info.as_ref())
+            .cloned();
+
+        if target_auth_type == ManualAuthType::None {
+            if let Some(ref mut inner) = config.contexts[ctx_idx].context {
+                inner.user = None;
+            }
+            if !user_shared && let Some(ref uname) = old_user_name {
+                config.auth_infos.retain(|a| a.name != *uname);
+            }
+        } else {
+            let staying_same = detect_editable_auth_type(existing_auth.as_ref()) == Some(target_auth_type);
+            let mut updated_auth = AuthInfo::default();
+
+            match target_auth_type {
+                ManualAuthType::Token => {
+                    if let Some(token) = non_empty_trimmed(patch.token.as_deref()) {
+                        updated_auth.token = Some(token.into());
+                    } else if staying_same {
+                        if let Some(prev) = existing_auth {
+                            updated_auth.token = prev.token;
+                            updated_auth.token_file = prev.token_file;
+                        }
+                    } else {
+                        return Err("Bearer token is required for Token authentication".to_string());
+                    }
+                }
+                ManualAuthType::Certificate => {
+                    let prev = if staying_same { existing_auth } else { None };
+                    let new_cert = non_empty_trimmed(patch.client_cert_data.as_deref())
+                        .map(|raw| normalize_cert_data(&raw));
+                    let new_key = non_empty_trimmed(patch.client_key_data.as_deref())
+                        .map(|raw| normalize_cert_data(&raw));
+
+                    if let Some(cert) = new_cert {
+                        updated_auth.client_certificate_data = Some(cert);
+                    } else if let Some(ref p) = prev
+                        && (p.client_certificate_data.is_some() || p.client_certificate.is_some())
+                    {
+                        updated_auth.client_certificate_data = p.client_certificate_data.clone();
+                        updated_auth.client_certificate = p.client_certificate.clone();
+                    } else {
+                        return Err("Client certificate is required for Certificate authentication".to_string());
+                    }
+
+                    if let Some(key) = new_key {
+                        updated_auth.client_key_data = Some(key.into());
+                    } else if let Some(ref p) = prev
+                        && (p.client_key_data.is_some() || p.client_key.is_some())
+                    {
+                        updated_auth.client_key_data = p.client_key_data.clone();
+                        updated_auth.client_key = p.client_key.clone();
+                    } else {
+                        return Err("Client key is required for Certificate authentication".to_string());
+                    }
+                }
+                ManualAuthType::Basic => {
+                    let prev = if staying_same { existing_auth } else { None };
+                    let new_user = non_empty_trimmed(patch.username.as_deref());
+                    let new_pass = non_empty_trimmed(patch.password.as_deref());
+
+                    if let Some(user) = new_user {
+                        updated_auth.username = Some(user);
+                    } else if let Some(ref p) = prev
+                        && p.username.is_some()
+                    {
+                        updated_auth.username = p.username.clone();
+                    } else {
+                        return Err("Username is required for Basic authentication".to_string());
+                    }
+
+                    if let Some(pass) = new_pass {
+                        updated_auth.password = Some(pass.into());
+                    } else if let Some(ref p) = prev
+                        && p.password.is_some()
+                    {
+                        updated_auth.password = p.password.clone();
+                    } else {
+                        return Err("Password is required for Basic authentication".to_string());
+                    }
+                }
+                ManualAuthType::None => unreachable!(),
+            }
+
+            let target_user_name = match old_user_name {
+                Some(ref uname) if !user_shared => uname.clone(),
+                _ => {
+                    let base_name = format!("{context_name}-user");
+                    unique_entry_name(&base_name, &config.auth_infos, |a| &a.name)
+                }
+            };
+
+            if let Some(existing_entry) = config.auth_infos.iter_mut().find(|a| a.name == target_user_name) {
+                existing_entry.auth_info = Some(updated_auth);
+            } else {
+                config.auth_infos.push(NamedAuthInfo {
+                    name: target_user_name.clone(),
+                    auth_info: Some(updated_auth),
+                });
+            }
+
+            if let Some(ref mut inner) = config.contexts[ctx_idx].context {
+                inner.user = Some(target_user_name);
+            }
+        }
+    }
+
+    serde_yaml_ng::to_string(&config)
+        .map_err(|e| format!("Failed to serialize patched kubeconfig: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,5 +870,216 @@ users:
             ..Default::default()
         };
         assert!(build_kubeconfig_from_endpoint(&bad_cfg).is_err());
+    }
+
+    #[test]
+    fn test_extract_cluster_edit_details_masks_secrets_and_detects_auth_types() {
+        let config = Kubeconfig::from_yaml(MULTI_CONTEXT_YAML).expect("valid yaml");
+        let source = ClusterConfigSource::OrbitManaged {
+            file_path: "/tmp/orbit.yaml".to_string(),
+        };
+
+        let prod = extract_cluster_edit_details(&config, "prod-ctx", source.clone())
+            .expect("prod-ctx details");
+        assert_eq!(prod.server_url.as_deref(), Some("https://prod.k8s.example.com:6443"));
+        assert_eq!(prod.auth_type_label, "Token");
+        assert_eq!(prod.editable_auth_type, Some(ManualAuthType::Token));
+        assert!(prod.has_token);
+        assert!(!prod.has_client_cert);
+        assert!(!prod.has_password);
+
+        let dev = extract_cluster_edit_details(&config, "dev-ctx", source.clone())
+            .expect("dev-ctx details");
+        assert_eq!(dev.auth_type_label, "Certificate");
+        assert_eq!(dev.editable_auth_type, Some(ManualAuthType::Certificate));
+        assert!(dev.has_client_cert);
+        assert!(dev.has_client_key);
+
+        let exec = extract_cluster_edit_details(&config, "exec-ctx", source.clone())
+            .expect("exec-ctx details");
+        assert_eq!(exec.auth_type_label, "Exec Plugin");
+        assert_eq!(exec.editable_auth_type, None);
+
+        let oidc = extract_cluster_edit_details(&config, "oidc-ctx", source.clone())
+            .expect("oidc-ctx details");
+        assert_eq!(oidc.auth_type_label, "OIDC");
+        assert_eq!(oidc.editable_auth_type, None);
+
+        let basic = extract_cluster_edit_details(&config, "basic-ctx", source)
+            .expect("basic-ctx details");
+        assert_eq!(basic.auth_type_label, "Basic Auth");
+        assert_eq!(basic.editable_auth_type, Some(ManualAuthType::Basic));
+        assert_eq!(basic.username.as_deref(), Some("admin"));
+        assert!(basic.has_password);
+
+        let no_user_yaml = r#"
+apiVersion: v1
+kind: Config
+clusters:
+  - name: open-cluster
+    cluster:
+      server: https://open.k8s.example.com
+contexts:
+  - name: open-ctx
+    context:
+      cluster: open-cluster
+users: []
+"#;
+        let open_cfg = Kubeconfig::from_yaml(no_user_yaml).expect("open yaml");
+        let open = extract_cluster_edit_details(
+            &open_cfg,
+            "open-ctx",
+            ClusterConfigSource::External { file_path: None },
+        )
+        .expect("open-ctx details");
+        assert_eq!(open.auth_type_label, "None");
+        assert_eq!(open.editable_auth_type, Some(ManualAuthType::None));
+    }
+
+    #[test]
+    fn test_patch_kubeconfig_context_yaml_updates_token_preserves_untouched_secrets_and_switches_auth() {
+        let base_yaml = r#"
+apiVersion: v1
+kind: Config
+current-context: prod-ctx
+clusters:
+  - name: shared-cluster
+    cluster:
+      server: https://prod.k8s.example.com:6443
+      certificate-authority-data: Y2EtZGF0YQ==
+contexts:
+  - name: prod-ctx
+    context:
+      cluster: shared-cluster
+      user: prod-user
+  - name: mirror-ctx
+    context:
+      cluster: shared-cluster
+      user: prod-user
+users:
+  - name: prod-user
+    user:
+      token: old-token
+"#;
+
+        // (a) Replacing token preserves CA cert and isolates shared cluster/user from mirror-ctx
+        let patched_a = patch_kubeconfig_context_yaml(
+            base_yaml,
+            "prod-ctx",
+            &ClusterConnectionPatch {
+                auth_type: Some(ManualAuthType::Token),
+                token: Some("new-token".to_string()),
+                ..Default::default()
+            },
+        )
+        .expect("token replace should succeed");
+        let parsed_a = Kubeconfig::from_yaml(&patched_a).expect("valid yaml");
+        assert_eq!(parsed_a.clusters.len(), 2, "shared cluster should be cloned");
+        assert_eq!(parsed_a.auth_infos.len(), 2, "shared user should be cloned");
+        let prod_ctx_a = parsed_a.contexts.iter().find(|c| c.name == "prod-ctx").unwrap().context.as_ref().unwrap();
+        let prod_cluster_a = parsed_a.clusters.iter().find(|c| c.name == prod_ctx_a.cluster).unwrap().cluster.as_ref().unwrap();
+        assert_eq!(prod_cluster_a.certificate_authority_data.as_deref(), Some("Y2EtZGF0YQ=="));
+        let prod_user_a = parsed_a.auth_infos.iter().find(|u| Some(&u.name) == prod_ctx_a.user.as_ref()).unwrap().auth_info.as_ref().unwrap();
+        assert!(prod_user_a.token.is_some());
+        let mirror_ctx_a = parsed_a.contexts.iter().find(|c| c.name == "mirror-ctx").unwrap().context.as_ref().unwrap();
+        assert_eq!(mirror_ctx_a.cluster, "shared-cluster");
+
+        // (b) Leaving token blank keeps existing token while updating server_url
+        let patched_b = patch_kubeconfig_context_yaml(
+            &patched_a,
+            "prod-ctx",
+            &ClusterConnectionPatch {
+                server_url: Some("api.new.example.com:6443".to_string()),
+                auth_type: Some(ManualAuthType::Token),
+                token: Some("   ".to_string()),
+                insecure_skip_tls_verify: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("blank token should preserve existing");
+        let parsed_b = Kubeconfig::from_yaml(&patched_b).expect("valid yaml");
+        let prod_ctx_b = parsed_b.contexts.iter().find(|c| c.name == "prod-ctx").unwrap().context.as_ref().unwrap();
+        let prod_cluster_b = parsed_b.clusters.iter().find(|c| c.name == prod_ctx_b.cluster).unwrap().cluster.as_ref().unwrap();
+        assert_eq!(prod_cluster_b.server.as_deref(), Some("https://api.new.example.com:6443"));
+        assert_eq!(prod_cluster_b.insecure_skip_tls_verify, Some(true));
+        let prod_user_b = parsed_b.auth_infos.iter().find(|u| Some(&u.name) == prod_ctx_b.user.as_ref()).unwrap().auth_info.as_ref().unwrap();
+        assert!(prod_user_b.token.is_some());
+
+        // (c) Switching from Token to Basic removes token and sets username/password
+        let patched_c = patch_kubeconfig_context_yaml(
+            &patched_b,
+            "prod-ctx",
+            &ClusterConnectionPatch {
+                auth_type: Some(ManualAuthType::Basic),
+                username: Some("admin".to_string()),
+                password: Some("secret123".to_string()),
+                clear_ca_cert: true,
+                ..Default::default()
+            },
+        )
+        .expect("switch to basic should succeed");
+        let parsed_c = Kubeconfig::from_yaml(&patched_c).expect("valid yaml");
+        let prod_ctx_c = parsed_c.contexts.iter().find(|c| c.name == "prod-ctx").unwrap().context.as_ref().unwrap();
+        let prod_cluster_c = parsed_c.clusters.iter().find(|c| c.name == prod_ctx_c.cluster).unwrap().cluster.as_ref().unwrap();
+        assert!(prod_cluster_c.certificate_authority_data.is_none());
+        let prod_user_c = parsed_c.auth_infos.iter().find(|u| Some(&u.name) == prod_ctx_c.user.as_ref()).unwrap().auth_info.as_ref().unwrap();
+        assert!(prod_user_c.token.is_none());
+        assert_eq!(prod_user_c.username.as_deref(), Some("admin"));
+        assert!(prod_user_c.password.is_some());
+
+        // (d) Switching to Certificate normalizes PEM to base64
+        let patched_d = patch_kubeconfig_context_yaml(
+            &patched_c,
+            "prod-ctx",
+            &ClusterConnectionPatch {
+                auth_type: Some(ManualAuthType::Certificate),
+                client_cert_data: Some("-----BEGIN CERTIFICATE-----\nCERT\n-----END CERTIFICATE-----".to_string()),
+                client_key_data: Some("-----BEGIN TEST KEY-----\nKEY\n-----END TEST KEY-----".to_string()),
+                ..Default::default()
+            },
+        )
+        .expect("switch to cert should succeed");
+        let parsed_d = Kubeconfig::from_yaml(&patched_d).expect("valid yaml");
+        let prod_ctx_d = parsed_d.contexts.iter().find(|c| c.name == "prod-ctx").unwrap().context.as_ref().unwrap();
+        let prod_user_d = parsed_d.auth_infos.iter().find(|u| Some(&u.name) == prod_ctx_d.user.as_ref()).unwrap().auth_info.as_ref().unwrap();
+        assert!(prod_user_d.username.is_none());
+        let cert_data = prod_user_d.client_certificate_data.as_deref().unwrap();
+        assert!(!cert_data.starts_with("-----BEGIN"));
+
+        // (e) Invalid server URL or missing required creds on auth switch returns Err
+        assert!(patch_kubeconfig_context_yaml(
+            &patched_d,
+            "prod-ctx",
+            &ClusterConnectionPatch {
+                server_url: Some("ftp://bad.example.com".to_string()),
+                ..Default::default()
+            },
+        )
+        .is_err());
+        assert!(patch_kubeconfig_context_yaml(
+            &patched_d,
+            "prod-ctx",
+            &ClusterConnectionPatch {
+                auth_type: Some(ManualAuthType::Token),
+                token: None,
+                ..Default::default()
+            },
+        )
+        .is_err());
+
+        // (f) Exec Plugin auth is preserved when auth_type is None
+        let patched_f = patch_kubeconfig_context_yaml(
+            MULTI_CONTEXT_YAML,
+            "exec-ctx",
+            &ClusterConnectionPatch {
+                server_url: Some("https://exec-new.k8s.example.com".to_string()),
+                auth_type: None,
+                ..Default::default()
+            },
+        )
+        .expect("exec patch with auth_type None should succeed");
+        let parsed_f = Kubeconfig::from_yaml(&patched_f).expect("valid yaml");
+        let exec_user = parsed_f.auth_infos.iter().find(|u| u.name == "exec-user").unwrap().auth_info.as_ref().unwrap();
+        assert!(exec_user.exec.is_some());
     }
 }

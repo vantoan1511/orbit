@@ -193,6 +193,7 @@ pub struct NotificationDrawerCallbacks {
 pub struct ProfileDrawerCallbacks {
     pub on_close: ShellDrawerVoidCallback,
     pub on_switch_cluster: ShellDrawerTextCallback,
+    pub on_edit_cluster: ShellDrawerTextCallback,
     pub on_add_cluster: ShellDrawerVoidCallback,
     pub on_refresh: ShellDrawerVoidCallback,
     pub on_open_settings: ShellDrawerVoidCallback,
@@ -751,7 +752,13 @@ pub fn render_profile_drawer(
                         .unwrap_or(&cluster.name)
                         .to_string();
                     let cluster_id = cluster.id.clone();
+                    let edit_cluster_id = cluster.id.clone();
+                    let color_dot = cluster
+                        .color
+                        .as_deref()
+                        .and_then(crate::components::parse_hex_color);
                     let on_switch = callbacks.on_switch_cluster.clone();
+                    let on_edit = callbacks.on_edit_cluster.clone();
 
                     div()
                         .id(("profile-cluster-row", idx))
@@ -786,6 +793,15 @@ pub fn render_profile_drawer(
                                 .items_center()
                                 .gap_2()
                                 .min_w_0()
+                                .when_some(color_dot, |el, dot| {
+                                    el.child(
+                                        div()
+                                            .size(px(8.0))
+                                            .rounded_full()
+                                            .flex_shrink_0()
+                                            .bg(dot),
+                                    )
+                                })
                                 .child(render_icon(
                                     Icon::Server,
                                     px(13.0),
@@ -807,9 +823,39 @@ pub fn render_profile_drawer(
                                         .child(display_name),
                                 ),
                         )
-                        .when(is_active, |el| {
-                            el.child(Tag::primary().small().child("Active"))
-                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .flex_shrink_0()
+                                .when(is_active, |el| {
+                                    el.child(Tag::primary().small().child("Active"))
+                                })
+                                .child(
+                                    div()
+                                        .id(("profile-edit-cluster-btn", idx))
+                                        .p_1()
+                                        .rounded(theme.style.radius_control)
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(theme.surface.bg_hover))
+                                        .tooltip(|window, cx| {
+                                            crate::components::tooltip::TextTooltip::new(
+                                                "Edit cluster",
+                                            )
+                                            .build(window, cx)
+                                        })
+                                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                            cx.stop_propagation();
+                                            on_edit(edit_cluster_id.clone(), window, cx);
+                                        })
+                                        .child(render_icon(
+                                            Icon::Pencil,
+                                            px(12.0),
+                                            theme.text.muted,
+                                        )),
+                                ),
+                        )
                 }))
                 .into_any_element()
         });
@@ -1160,6 +1206,7 @@ mod tests {
                     ProfileDrawerCallbacks {
                         on_close: Rc::new(|_, _| {}),
                         on_switch_cluster: Rc::new(|_, _, _| {}),
+                        on_edit_cluster: Rc::new(|_, _, _| {}),
                         on_add_cluster: Rc::new(|_, _| {}),
                         on_refresh: Rc::new(|_, _| {}),
                         on_open_settings: Rc::new(|_, _| {}),

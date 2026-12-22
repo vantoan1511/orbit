@@ -118,6 +118,7 @@ impl OrbitShell {
             ActiveShellDrawer::UserProfile => {
                 let close_e = cx.entity().clone();
                 let switch_e = cx.entity().clone();
+                let edit_e = cx.entity().clone();
                 let add_e = cx.entity().clone();
                 let refresh_e = cx.entity().clone();
                 let settings_e = cx.entity().clone();
@@ -139,6 +140,12 @@ impl OrbitShell {
                             switch_e.update(cx, |shell, cx| {
                                 shell.active_shell_drawer.close();
                                 shell.select_cluster(&cluster_id, cx);
+                            });
+                        }),
+                        on_edit_cluster: std::rc::Rc::new(move |cluster_id, window, cx| {
+                            edit_e.update(cx, |shell, cx| {
+                                shell.active_shell_drawer.close();
+                                shell.open_edit_cluster_modal(&cluster_id, window, cx);
                             });
                         }),
                         on_add_cluster: std::rc::Rc::new(move |window, cx| {

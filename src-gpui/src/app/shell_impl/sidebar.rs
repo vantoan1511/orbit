@@ -88,7 +88,8 @@ impl OrbitShell {
                 (c.id.clone(), cluster_display_label(c), is_active)
             })
             .collect();
-        let has_active_cluster = self.state.active_cluster_id.is_some();
+        let active_cluster_id_for_menu = self.state.active_cluster_id.clone();
+        let has_active_cluster = active_cluster_id_for_menu.is_some();
         let can_reconnect = has_active_cluster
             && !matches!(
                 self.state.connection_state,
@@ -162,8 +163,9 @@ impl OrbitShell {
                     );
                 }
 
-                if has_active_cluster {
+                if let Some(active_id) = active_cluster_id_for_menu.clone() {
                     let reconnect_entity = entity.clone();
+                    let edit_entity = entity.clone();
                     let disconnect_entity = entity.clone();
                     menu = menu
                         .separator()
@@ -174,6 +176,16 @@ impl OrbitShell {
                                 .on_click(move |_, _window, cx| {
                                     reconnect_entity.update(cx, |shell, cx| {
                                         shell.reconnect_cluster(cx);
+                                    });
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new("Edit Active Cluster")
+                                .icon(IconName::Settings)
+                                .on_click(move |_, window, cx| {
+                                    let target_id = active_id.clone();
+                                    edit_entity.update(cx, |shell, cx| {
+                                        shell.open_edit_cluster_modal(&target_id, window, cx);
                                     });
                                 }),
                         )

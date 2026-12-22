@@ -1,4 +1,5 @@
 mod add_cluster;
+mod edit_cluster;
 mod cluster_ops;
 mod dock;
 mod logs;
