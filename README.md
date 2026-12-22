@@ -1,64 +1,112 @@
-# Orbit 🛰️
+<div align="center">
 
-<p align="center">
-  <strong>A lightweight, pure-Rust native Kubernetes desktop dashboard built with GPUI.</strong>
-</p>
+<h1>Orbit 🛰️</h1>
 
-<p align="center">
-  <a href="https://github.com/vantoan1511/orbit/releases"><img src="https://img.shields.io/github/v/release/vantoan1511/orbit?style=flat-square&color=4f8cff" alt="Latest Release"></a>
+<p><strong>A pure-Rust, GPU-accelerated Kubernetes desktop workspace built with GPUI.</strong></p>
+
+<p>Desktop Kubernetes clients shouldn't burn a gigabyte of RAM on Chromium just to check a Pod or tail a log.<br />Orbit ships as a single native binary—<strong>zero Electron, zero WebView2, zero account required</strong>.</p>
+
+<p>
+  <a href="https://github.com/vantoan1511/orbit/releases/latest"><img src="https://img.shields.io/github/v/release/vantoan1511/orbit?style=flat-square&color=4f8cff&label=Release" alt="Latest Release"></a>
+  <a href="https://github.com/vantoan1511/orbit/stargazers"><img src="https://img.shields.io/github/stars/vantoan1511/orbit?style=flat-square&label=Stars" alt="Stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-emerald?style=flat-square&logo=mit" alt="License"></a>
-  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Language-Rust-orange?style=flat-square&logo=rust" alt="Rust"></a>
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-1.85%2B-orange?style=flat-square&logo=rust" alt="Rust"></a>
   <a href="https://www.gpui.rs/"><img src="https://img.shields.io/badge/UI-GPUI-purple?style=flat-square" alt="GPUI"></a>
 </p>
 
----
-
-Desktop Kubernetes management shouldn't require running a dedicated Chromium instance consuming 1–2 GB of RAM just to check a Pod status or inspect an ingress rule.
-
-**Orbit** is built for engineers who want a snappy, GPU-accelerated native desktop experience without Electron or WebView overhead. By pairing a shared **Rust core engine (`orbit-core`)** with a pure-Rust **GPUI desktop shell (`orbit-gpui`)**, Orbit starts instantly, sips memory, and keeps cluster operations isolated and fast.
-
-<p align="center">
-  <img src="screenshots/screenshot.png" alt="Orbit Preview" width="850" />
-  <br />
-  <em>Fast, compact, and designed for day-to-day cluster navigation.</em>
+<p>
+  <strong>
+    <a href="#installation">Install</a> ·
+    <a href="#features">Features</a> ·
+    <a href="#comparison">Comparison</a> ·
+    <a href="#how-orbit-works">Architecture</a> ·
+    <a href="#roadmap">Roadmap</a> ·
+    <a href="#local-development">Development</a>
+  </strong>
 </p>
 
+<img src="screenshots/screenshot.png" alt="Orbit split-pane workspace showing Deployments and live Pod logs" width="880" />
+<br />
+<em>Native GPUI split-pane workspace: Deployments on top, live Pod logs below with severity filters, regex search, and JSON/CSV export.</em>
+
+</div>
+
+<details>
+<summary><strong>More screenshots (Cluster Overview & Deployments)</strong></summary>
+<br />
+
+| Cluster Overview | Deployments |
+| :---: | :---: |
+| <img src="screenshots/overview.png" alt="Orbit Cluster Overview with live CPU/memory telemetry, top consumers, and health charts" /> | <img src="screenshots/deployments.png" alt="Orbit Deployments table with namespace filtering and dynamic CRDs sidebar" /> |
+
+</details>
+
 ---
 
-## ⚡ Why Orbit?
+## Features
 
-- **Pure-Rust Native UI**: Built on [GPUI](https://www.gpui.rs/) for GPU-accelerated rendering, instant startup, and minimal memory footprint—zero Electron and zero WebView2 dependency.
-- **Compiled Rust Core**: High-throughput Kubernetes communication, real-time watchers, streaming log parsers, and batch resource fetching run in native Rust via `kube-rs` and `tokio`.
-- **Security by Isolation**: Kubeconfig credentials, certificates, and cluster tokens stay exclusively inside the local Rust process.
-- **IDE-Grade Density**: Technical, information-dense monochrome/noir interface with multi-tab workflows, customizable keyboard shortcuts, and selectable UI style presets.
+### Observe
+- **Live cluster telemetry:** Real-time CPU and memory utilization gauges and top consumers on Overview (graceful fallback when Metrics Server isn't installed).
+- **Coalesced live watchers:** Real-time Kubernetes watch updates via `kube-rs` with batched UI updates to keep scrolling smooth during cluster churn.
+- **Scoped events & health views:** Overview dashboards for Cluster, Workloads, Storage, and Security with per-resource event inspection and retry.
+
+### Operate
+- **Full core & dynamic CRD coverage:** Browse Pods, Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs, CronJobs, HPAs, Services, Ingresses, NetworkPolicies, PVs/PVCs, StorageClasses, ConfigMaps, Secrets, Quotas, Admission Webhooks, Nodes, Namespaces, and dynamic **CRDs** grouped in the sidebar with `additionalPrinterColumns`.
+- **Rollout lifecycle:** Inspect workload rollout history, pause or resume rollouts, and roll back revisions directly from the detail drawer.
+- **Fast day-to-day edits:** Create resources from templates, inline-edit replicas and images, scale, restart, clone, bulk-act on selected rows, and manage local **port forwarding**.
+- **Flexible cluster onboarding:** Import kubeconfigs from file, paste YAML, or configure manual endpoints with custom aliases, tags, and accent colors.
+
+### Debug & Safety
+- **Server-side dry-run YAML diff:** Preview live server-side dry-run diffs before applying resource edits so surprises are caught before mutation.
+- **Serious Pod & Workload logs:** Stream multi-pod logs with `--previous` container support, `--since` time-range presets, severity chips (`ERROR`, `WARN`), regex search, line wrapping or horizontal scroll, and JSON/CSV export.
+- **Native PTY terminal:** Built-in local and Pod shell sessions with drag selection, context menu, and smart copy/paste.
+- **Local-only credentials:** Kubeconfig credentials, certificates, and tokens never leave the local Rust process (`~/.orbit/config.json`).
+
+### Workspace & Speed
+- **GPU-accelerated native shell:** Built on [GPUI](https://www.gpui.rs/) and `gpui-kit`—no embedded browser, no Node.js runtime, no WebView2 dependency.
+- **Split-pane IDE ergonomics:** Resizable split panes, drag-to-split, cross-pane tab drops, folder tabs, Command Palette, customizable shortcuts, appearance presets, and native system tray integration.
 
 ---
 
-## 🏗️ Architecture
+## Comparison
 
-Orbit is organized as a two-crate Rust workspace:
+| | **Orbit** | Freelens | Headlamp (Desktop) | Kite (Desktop) | K9s | Aptakube |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Open source** | ✅ MIT | ✅ MIT | ✅ Apache-2.0 | ✅ Apache-2.0 | ✅ Apache-2.0 | ❌ |
+| **Free for work use** | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ Paid |
+| **No account / login required** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **UI runtime** | **Native GPUI (Rust)** | Electron | Electron / Web | Web UI + Go | Terminal (TUI) | Tauri (WebView) |
+| **Zero Electron / WebView overhead** | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| **Split panes & drag-to-split tabs** | ✅ | Tabs | ❌ | Separate windows | ❌ | Multi-cluster |
+| **Server-side dry-run YAML diff** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Rollout history & rollback** | ✅ | Partial | Plugin | ✅ | Partial | ❌ |
+| **Dynamic CRDs** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Helm management** | 🔜 Roadmap | ✅ | Plugin | ✅ | ✅ | ✅ |
+| **Built-in AI / MCP** | 🔜 Roadmap | ❌ | ❌ | ✅ AI chat | ❌ | ❌ |
+| **Self-hosted team web console** | ❌ Desktop-first | ❌ | ✅ | ✅ | ❌ | ❌ |
 
+> **Why not a benchmark table yet?** We refuse to publish hand-waved numbers. A reproducible benchmark suite measuring **cold start (p50/p99), idle RAM, 1,000-pod RAM, and log-scroll FPS** against Freelens, Headlamp, and Kite Desktop on identical hardware is tracked on our roadmap.
+
+---
+
+## How Orbit Works
+
+```text
+kubeconfig / OS env ──► orbit-core (kube-rs + tokio) ──► coalesced bridge ──► orbit-gpui (GPUI)
+                        • typed models & watchers        • log streams        • GPU-rendered tables
+                        • dry-run diff & rollout ops     • PTY & port-fwd     • split panes & drawers
+                        • config & self-updater
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Native GPUI Desktop Shell                    │
-│  src-gpui/ — Pure-Rust GPU-accelerated desktop UI (orbit-gpui)  │
-└───────────────────────────────┬─────────────────────────────────┘
-                                │
-┌───────────────────────────────▼─────────────────────────────────┐
-│                        Shared Core Crate                        │
-│  crates/orbit-core/ — kube-rs client, models, batch fetchers,   │
-│                       PTY terminal, port-forward, OrbitConfig,  │
-│                       self-updater                              │
-└─────────────────────────────────────────────────────────────────┘
-```
 
-- **`crates/orbit-core/`**: Shared Kubernetes client (`kube-rs`, `k8s-openapi`), typed resource models, batch fetchers, PTY sessions, port forwarding, self-updater, and centralized configuration stored at `~/.orbit/config.json`.
-- **`src-gpui/`**: Pure-Rust native desktop application (`orbit`) built with GPUI and `gpui-kit`.
-- **`packaging/` & `scripts/`**: Standalone Windows NSIS installer (`packaging/windows/nsis/installer.nsi`) and zero-dependency Python 3 release/verification scripts.
+| Path | Responsibility |
+| :--- | :--- |
+| **`crates/orbit-core/`** | Shared Kubernetes engine (`kube-rs`, `k8s-openapi`), resource models, batch fetchers, real-time watchers, dry-run diff, PTY terminal (`portable-pty`), port forwarding, self-updater, and `~/.orbit/config.json`. |
+| **`src-gpui/`** | Pure-Rust native desktop app (`orbit`) built with GPUI and `gpui-kit`. |
+| **`packaging/` & `scripts/`** | Per-user elevation-free Windows NSIS installer and Python 3 release/verification scripts. |
 
 ---
 
-## 💾 Installation
+## Installation
 
 ### Windows (WinGet)
 
@@ -66,25 +114,41 @@ Orbit is organized as a two-crate Rust workspace:
 winget install vantoan1511.Orbit
 ```
 
-### Windows, macOS & Linux (GitHub Releases)
+### Download Release Binaries (Windows, macOS & Linux)
 
-1. Visit the [GitHub Releases](https://github.com/vantoan1511/orbit/releases) page.
-2. Download the artifact for your platform:
-   - **Windows x64 Installer**: `orbit-native-<version>-windows-x64-setup.exe` (per-user, elevation-free NSIS installer)
-   - **Windows x64 Portable**: `orbit-<version>-windows-x64-portable.exe`
-   - **macOS Apple Silicon**: `orbit-<version>-macos-arm64`
-   - **macOS Intel**: `orbit-<version>-macos-x64`
-   - **Linux x64**: `orbit-<version>-linux-x64`
-3. Verify checksums against `SHA256SUMS.txt` if desired.
+Grab the latest packages from [GitHub Releases](https://github.com/vantoan1511/orbit/releases/latest) (verify with `SHA256SUMS.txt`):
+
+| Platform | Artifact |
+| :--- | :--- |
+| **Windows x64 Installer** | `orbit-native-<version>-windows-x64-setup.exe` *(per-user, elevation-free NSIS)* |
+| **Windows x64 Portable** | `orbit-<version>-windows-x64-portable.exe` |
+| **macOS Apple Silicon** | `orbit-<version>-macos-arm64` |
+| **macOS Intel** | `orbit-<version>-macos-x64` |
+| **Linux x64** | `orbit-<version>-linux-x64` |
+
+*(Orbit also includes built-in update checking against GitHub Releases.)*
 
 ---
 
-## 💻 Local Development
+## Roadmap
+
+Development is tracked publicly on [Orbit Project #5](https://github.com/users/vantoan1511/projects/5). Key upcoming milestones:
+
+- **Production Safety Guardrails:** Production Safe Mode with read-only cluster lock and timed unlock (`#744`).
+- **Deep Operations:** Node cordon, uncordon, and safe drain (`#750`); unified pod crash diagnostics & resource relationship map (`#747`); RBAC Explorer for ServiceAccounts, Roles, and Bindings (`#752`).
+- **Concurrent Multi-Cluster:** Pooled client registry so multiple clusters stay live side-by-side (`#754`).
+- **Helm & Cloud Discovery:** Helm v3/v4 release inspection, upgrade, rollback, and chart repos (`#520`); AWS EKS, GCP GKE, and Azure AKS discovery (`#518`).
+- **AI-Native & MCP:** Built-in read-safe MCP server for external coding agents (`#755`) and one-click BYOK/local-CLI root-cause triage (`#756`).
+- **Reproducible Benchmarks:** Cross-client startup, RAM, and frame-time benchmark suite against Freelens, Headlamp, and Kite Desktop.
+
+---
+
+## Local Development
 
 ### Prerequisites
 
 - [Rust](https://www.rust-lang.org/) (`>= 1.85`, stable toolchain, Edition 2024)
-- [Python 3](https://www.python.org/) (for shift-left checks and packaging/release scripts)
+- [Python 3](https://www.python.org/) (for shift-left verification, packaging, and release scripts)
 
 ### Quickstart
 
@@ -97,11 +161,11 @@ cargo run -p orbit-gpui --bin orbit
 ### Verification Commands
 
 | Command | Description |
-| --- | --- |
-| `cargo test --workspace` | Runs unit tests across `orbit-core` and `orbit-gpui` |
-| `cargo clippy --workspace --all-targets -- -D warnings` | Runs strict Clippy lints across all Rust crates |
-| `python -m unittest discover -s scripts/tests -v` | Runs packaging, elevation-guard, and release script tests |
-| `python .agents/scripts/verify_gpui.py --crate all --clippy` | Runs shift-left pre-flight, Rust tests, and Clippy |
+| :--- | :--- |
+| `cargo test --workspace` | Run unit tests across `orbit-core` and `orbit-gpui` |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Run strict Clippy lints across all Rust crates |
+| `python -m unittest discover -s scripts/tests -v` | Run packaging, elevation-guard, and release script tests |
+| `python .agents/scripts/verify_gpui.py --crate all --clippy` | Run shift-left pre-flight, Rust tests, and Clippy |
 
 ### Releasing
 
@@ -111,6 +175,6 @@ python scripts/release.py <version>
 
 ---
 
-## ⚖️ License
+## License
 
 Distributed under the [MIT License](LICENSE). Copyright &copy; 2026 Toan Nguyen.
