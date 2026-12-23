@@ -47,9 +47,11 @@ where
             table_id.as_ref(),
             search_placeholder,
             filter_groups,
+            columns,
             state,
             theme,
             enh.toolbar,
+            enh.column_config,
         )
     };
     let table = render_data_table(
@@ -60,17 +62,6 @@ where
         theme,
         callbacks,
     );
-    let popover = if state.config_popover_open {
-        Some(render_column_config_popover(
-            table_id.as_ref(),
-            columns,
-            state,
-            theme,
-            enh.column_config,
-        ))
-    } else {
-        None
-    };
 
     div()
         .relative()
@@ -80,7 +71,6 @@ where
         .flex_col()
         .child(toolbar)
         .child(table)
-        .when_some(popover, |el, pop| el.child(pop))
         .into_any_element()
 }
 

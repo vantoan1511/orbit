@@ -2,10 +2,11 @@ use gpui::component::{
     Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonGroup, ButtonVariants as _},
     input::InputState,
+    popover::Popover,
 };
 use gpui::{
-    AnyElement, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    Anchor, AnyElement, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 
@@ -124,13 +125,16 @@ pub fn render_bulk_actions_toolbar(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_table_toolbar(
     table_id: &str,
     search_placeholder: &str,
     filter_groups: &[TableFilterChipGroup],
+    columns: &[TableColumn],
     state: &DataTableState,
     theme: &OrbitTheme,
     callbacks: TableToolbarCallbacks,
+    column_config: ColumnConfigCallbacks,
 ) -> AnyElement {
     let defaults: Vec<(&str, &str)> = filter_groups
         .iter()
@@ -183,12 +187,8 @@ pub fn render_table_toolbar(
         );
     }
 
-    let cols_btn = render_toolbar_columns_button(
-        table_id,
-        state.config_popover_open,
-        theme,
-        callbacks.on_toggle_columns_popover,
-    );
+    let cols_btn =
+        render_columns_popover_button(table_id, columns, state, theme, column_config);
 
     div()
         .id(SharedString::from(format!("{table_id}-toolbar")))
@@ -366,21 +366,73 @@ pub(super) fn render_toolbar_filter_group(
     .into_any_element()
 }
 
-pub(super) fn render_toolbar_columns_button(
+#[derive(Debug, Clone)]
+pub(crate) struct ColumnPopoverItem {
+    pub id: SharedString,
+    pub header: SharedString,
+    pub locked: bool,
+    pub is_visible: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ColumnPopoverSnapshot {
+    pub items: Vec<ColumnPopoverItem>,
+    pub all_unlocked_visible: bool,
+    pub visible_count: usize,
+    pub total_count: usize,
+    pub has_custom: bool,
+}
+
+impl ColumnPopoverSnapshot {
+    pub(crate) fn from_state(columns: &[TableColumn], state: &DataTableState) -> Self {
+        let mut items = Vec::with_capacity(columns.len());
+        let mut all_unlocked_visible = true;
+        let mut visible_count = 0usize;
+
+        for col in columns {
+            let is_visible = col.locked || !state.hidden_columns.contains(col.id.as_ref());
+            if !col.locked && !is_visible {
+                all_unlocked_visible = false;
+            }
+            if is_visible {
+                visible_count += 1;
+            }
+            items.push(ColumnPopoverItem {
+                id: col.id.clone(),
+                header: col.header.clone(),
+                locked: col.locked,
+                is_visible,
+            });
+        }
+
+        Self {
+            items,
+            all_unlocked_visible,
+            visible_count,
+            total_count: columns.len(),
+            has_custom: state.has_custom_columns(columns),
+        }
+    }
+}
+
+pub fn render_columns_popover_button(
     table_id: &str,
-    cols_open: bool,
+    columns: &[TableColumn],
+    state: &DataTableState,
     theme: &OrbitTheme,
-    on_toggle_cols: TableActionCallback,
+    callbacks: ColumnConfigCallbacks,
 ) -> AnyElement {
-    Button::new(SharedString::from(format!("{table_id}-columns-btn")))
+    let cols_open = state.config_popover_open;
+    let snapshot = ColumnPopoverSnapshot::from_state(columns, state);
+    let table_id_owned = table_id.to_string();
+    let theme_for_content = theme.clone();
+
+    let trigger = Button::new(SharedString::from(format!("{table_id}-columns-btn")))
         .outline()
         .small()
         .selected(cols_open)
+        .dropdown_caret(true)
         .tooltip("Configure columns")
-        .on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            on_toggle_cols(window, cx);
-        })
         .child(
             div()
                 .flex()
@@ -396,193 +448,173 @@ pub(super) fn render_toolbar_columns_button(
                     },
                 ))
                 .child("Columns"),
-        )
-        .into_any_element()
-}
+        );
 
-pub fn render_column_config_popover(
-    table_id: &str,
-    columns: &[TableColumn],
-    state: &DataTableState,
-    theme: &OrbitTheme,
-    callbacks: ColumnConfigCallbacks,
-) -> AnyElement {
-    let all_unlocked_visible = columns
-        .iter()
-        .filter(|c| !c.locked)
-        .all(|c| !state.hidden_columns.contains(c.id.as_ref()));
-    let has_custom = state.has_custom_columns(columns);
+    let on_open_change = callbacks.on_open_change;
+    let on_toggle_all = callbacks.on_toggle_all;
+    let on_toggle_column = callbacks.on_toggle_column;
+    let on_reset_defaults = callbacks.on_reset_defaults;
 
-    let on_close = callbacks.on_close.clone();
-    let on_toggle_all = callbacks.on_toggle_all.clone();
-    let on_reset = callbacks.on_reset_defaults.clone();
-    let hover_bg = theme.surface.bg_hover;
-
-    let mut panel = div()
-        .id(SharedString::from(format!("{table_id}-col-popover")))
-        .absolute()
-        .top(px(40.0))
-        .right(px(16.0))
-        .w(px(COLUMN_POPOVER_WIDTH))
-        .rounded(theme.style.radius_card)
-        .bg(theme.surface.bg_panel)
-        .border_1()
-        .border_color(theme.border.strong)
-        .shadow_lg()
+    let popover = Popover::new(SharedString::from(format!("{table_id}-col-popover")))
+        .anchor(Anchor::TopRight)
         .p_2()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-            cx.stop_propagation();
-        });
+        .open(cols_open)
+        .trigger(trigger)
+        .on_open_change(move |open, window, cx| {
+            on_open_change(*open, window, cx);
+        })
+        .content(move |_, _, _| {
+            let table_id = table_id_owned.as_str();
+            let theme = &theme_for_content;
+            let all_unlocked_visible = snapshot.all_unlocked_visible;
+            let hover_bg = theme.surface.bg_hover;
+            let on_toggle_all = on_toggle_all.clone();
+            let on_reset = on_reset_defaults.clone();
 
-    // All Columns toggle row
-    panel = panel.child(
-        div()
-            .id(SharedString::from(format!("{table_id}-col-all")))
-            .h(px(28.0))
-            .px_2()
-            .rounded(theme.style.radius_control)
-            .flex()
-            .items_center()
-            .justify_between()
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
-            .on_click(move |_, window, cx| {
-                on_toggle_all(!all_unlocked_visible, window, cx);
-            })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(render_checkbox(
-                        CheckboxProps::new(SharedString::from(format!("{table_id}-col-all-cb")))
-                            .checked(all_unlocked_visible),
-                    ))
-                    .child(
-                        apply_text_step(div(), theme.typography.size_xs)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text.primary)
-                            .child("All Columns"),
-                    ),
-            )
-            .child(
-                apply_text_step(div(), theme.typography.size_xs)
-                    .text_color(theme.text.muted)
-                    .child(format!(
-                        "{}/{}",
-                        state.visible_columns(columns).len(),
-                        columns.len()
-                    )),
-            ),
-    );
-
-    let mut list = div()
-        .id(SharedString::from(format!("{table_id}-col-list")))
-        .max_h(px(COLUMN_POPOVER_MAX_HEIGHT))
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .gap_0p5()
-        .py_1()
-        .border_t_1()
-        .border_b_1()
-        .border_color(theme.border.subtle);
-
-    for (idx, col) in columns.iter().enumerate() {
-        let is_visible = col.locked || !state.hidden_columns.contains(col.id.as_ref());
-        let col_id = col.id.to_string();
-        let locked = col.locked;
-        let on_toggle_col = callbacks.on_toggle_column.clone();
-        let row_hover = theme.surface.bg_hover;
-
-        list = list.child(
-            div()
-                .id(ElementId::NamedInteger(
-                    SharedString::from(format!("{table_id}-col-opt")),
-                    idx as u64,
-                ))
-                .h(px(26.0))
-                .px_2()
-                .rounded(theme.style.radius_control)
+            let mut list = div()
+                .id(SharedString::from(format!("{table_id}-col-list")))
+                .max_h(px(COLUMN_POPOVER_MAX_HEIGHT))
+                .overflow_y_scroll()
                 .flex()
-                .items_center()
-                .justify_between()
-                .when(!locked, |el| {
-                    el.cursor_pointer().hover(move |s| s.bg(row_hover))
-                })
-                .when(!locked, |el| {
-                    el.on_click(move |_, window, cx| {
-                        on_toggle_col(col_id.clone(), locked, window, cx);
-                    })
-                })
-                .child(
+                .flex_col()
+                .gap_0p5()
+                .py_1()
+                .border_t_1()
+                .border_b_1()
+                .border_color(theme.border.subtle);
+
+            for (idx, item) in snapshot.items.iter().enumerate() {
+                let col_id = item.id.to_string();
+                let locked = item.locked;
+                let is_visible = item.is_visible;
+                let on_toggle_col = on_toggle_column.clone();
+                let row_hover = theme.surface.bg_hover;
+
+                list = list.child(
                     div()
+                        .id(ElementId::NamedInteger(
+                            SharedString::from(format!("{table_id}-col-opt")),
+                            idx as u64,
+                        ))
+                        .h(px(26.0))
+                        .px_2()
+                        .rounded(theme.style.radius_control)
                         .flex()
                         .items_center()
-                        .gap_2()
-                        .child(render_checkbox(
-                            CheckboxProps::new(ElementId::NamedInteger(
-                                SharedString::from(format!("{table_id}-col-opt-cb")),
-                                idx as u64,
-                            ))
-                            .checked(is_visible)
-                            .disabled(locked),
-                        ))
+                        .justify_between()
+                        .when(!locked, |el| {
+                            el.cursor_pointer().hover(move |s| s.bg(row_hover))
+                        })
+                        .when(!locked, |el| {
+                            el.on_click(move |_, window, cx| {
+                                on_toggle_col(col_id.clone(), locked, window, cx);
+                            })
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(render_checkbox(
+                                    CheckboxProps::new(ElementId::NamedInteger(
+                                        SharedString::from(format!("{table_id}-col-opt-cb")),
+                                        idx as u64,
+                                    ))
+                                    .checked(is_visible)
+                                    .disabled(locked),
+                                ))
+                                .child(
+                                    apply_text_step(div(), theme.typography.size_xs)
+                                        .text_color(if locked {
+                                            theme.text.muted
+                                        } else {
+                                            theme.text.primary
+                                        })
+                                        .child(item.header.clone()),
+                                ),
+                        )
+                        .when(locked, |el| {
+                            el.child(render_icon(Icon::Lock, px(11.0), theme.text.muted))
+                        }),
+                );
+            }
+
+            div()
+                .w(px(COLUMN_POPOVER_WIDTH))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{table_id}-col-all")))
+                        .h(px(28.0))
+                        .px_2()
+                        .rounded(theme.style.radius_control)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_click(move |_, window, cx| {
+                            on_toggle_all(!all_unlocked_visible, window, cx);
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(render_checkbox(
+                                    CheckboxProps::new(SharedString::from(format!(
+                                        "{table_id}-col-all-cb"
+                                    )))
+                                    .checked(all_unlocked_visible),
+                                ))
+                                .child(
+                                    apply_text_step(div(), theme.typography.size_xs)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.text.primary)
+                                        .child("All Columns"),
+                                ),
+                        )
                         .child(
                             apply_text_step(div(), theme.typography.size_xs)
-                                .text_color(if locked {
-                                    theme.text.muted
-                                } else {
-                                    theme.text.primary
-                                })
-                                .child(col.header.clone()),
+                                .text_color(theme.text.muted)
+                                .child(format!(
+                                    "{}/{}",
+                                    snapshot.visible_count, snapshot.total_count
+                                )),
                         ),
                 )
-                .when(locked, |el| {
-                    el.child(render_icon(Icon::Lock, px(11.0), theme.text.muted))
-                }),
-        );
-    }
-
-    panel = panel.child(list);
-
-    panel = panel.child(
-        Button::new(SharedString::from(format!("{table_id}-col-reset")))
-            .ghost()
-            .xsmall()
-            .disabled(!has_custom)
-            .on_click(move |_, window, cx| on_reset(window, cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .child(render_icon(
-                        Icon::RotateCcw,
-                        px(12.0),
-                        if has_custom {
-                            theme.text.secondary
-                        } else {
-                            theme.text.disabled
-                        },
-                    ))
-                    .child("Reset to Defaults"),
-            ),
-    );
+                .child(list)
+                .child(
+                    Button::new(SharedString::from(format!("{table_id}-col-reset")))
+                        .ghost()
+                        .xsmall()
+                        .disabled(!snapshot.has_custom)
+                        .on_click(move |_, window, cx| on_reset(window, cx))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(render_icon(
+                                    Icon::RotateCcw,
+                                    px(12.0),
+                                    if snapshot.has_custom {
+                                        theme.text.secondary
+                                    } else {
+                                        theme.text.disabled
+                                    },
+                                ))
+                                .child("Reset to Defaults"),
+                        ),
+                )
+        });
 
     div()
-        .id(SharedString::from(format!(
-            "{table_id}-col-popover-backdrop"
-        )))
-        .absolute()
-        .inset_0()
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
             cx.stop_propagation();
-            on_close(window, cx);
         })
-        .child(panel)
+        .child(popover)
         .into_any_element()
 }

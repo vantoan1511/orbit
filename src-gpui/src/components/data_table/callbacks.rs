@@ -172,11 +172,10 @@ pub struct TableToolbarCallbacks {
     pub on_clear_search: TableActionCallback,
     pub on_extra_filter: TableExtraFilterCallback,
     pub on_clear_filters: TableActionCallback,
-    pub on_toggle_columns_popover: TableActionCallback,
 }
 
 pub struct ColumnConfigCallbacks {
-    pub on_close: TableActionCallback,
+    pub on_open_change: TableBoolCallback,
     pub on_toggle_column: TableColumnToggleCallback,
     pub on_toggle_all: TableBoolCallback,
     pub on_reset_defaults: TableActionCallback,

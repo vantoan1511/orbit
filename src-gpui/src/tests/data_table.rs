@@ -1438,3 +1438,104 @@ fn test_orbit_table_delegate_loading_and_empty_state_fields() {
     assert!(!delegate.loading);
     assert_eq!(delegate.row_count, 0);
 }
+
+#[test]
+fn test_column_popover_snapshot_counts_and_locked_columns() {
+    let columns = vec![
+        TableColumn::new("name", "Name").locked(true),
+        TableColumn::new("namespace", "Namespace"),
+        TableColumn::new("strategy", "Strategy"),
+    ];
+    let mut state = DataTableState::new();
+    // Even if a locked column id is present in hidden_columns, it must remain visible.
+    state.hidden_columns.insert("name".to_string());
+    state.hidden_columns.insert("strategy".to_string());
+
+    let snapshot = ColumnPopoverSnapshot::from_state(&columns, &state);
+    assert!(!snapshot.all_unlocked_visible);
+    assert_eq!(snapshot.visible_count, 2);
+    assert_eq!(snapshot.total_count, 3);
+    assert!(snapshot.has_custom);
+
+    assert_eq!(snapshot.items.len(), 3);
+    assert_eq!(snapshot.items[0].id.as_ref(), "name");
+    assert!(snapshot.items[0].locked);
+    assert!(snapshot.items[0].is_visible);
+
+    assert_eq!(snapshot.items[1].id.as_ref(), "namespace");
+    assert!(!snapshot.items[1].locked);
+    assert!(snapshot.items[1].is_visible);
+
+    assert_eq!(snapshot.items[2].id.as_ref(), "strategy");
+    assert!(!snapshot.items[2].locked);
+    assert!(!snapshot.items[2].is_visible);
+}
+
+struct ColumnsPopoverTestView {
+    columns: Vec<TableColumn>,
+    state: DataTableState,
+    theme: OrbitTheme,
+}
+
+impl gpui::Render for ColumnsPopoverTestView {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement {
+        let callbacks = ColumnConfigCallbacks {
+            on_open_change: Rc::new(|_, _, _| {}),
+            on_toggle_column: Rc::new(|_, _, _, _| {}),
+            on_toggle_all: Rc::new(|_, _, _| {}),
+            on_reset_defaults: Rc::new(|_, _| {}),
+        };
+        div()
+            .size_full()
+            .child(render_columns_popover_button(
+                "test-table",
+                &self.columns,
+                &self.state,
+                &self.theme,
+                callbacks,
+            ))
+    }
+}
+
+#[gpui::test]
+fn test_render_columns_popover_button_closed_and_open(cx: &mut gpui::TestAppContext) {
+    let columns = vec![
+        TableColumn::new("name", "Name").locked(true),
+        TableColumn::new("namespace", "Namespace"),
+        TableColumn::new("strategy", "Strategy"),
+    ];
+    let theme = OrbitTheme::resolve(
+        crate::theme::ThemeMode::Dark,
+        crate::theme::UiStyle::Flat,
+        crate::theme::AccentColor::Blue,
+        crate::theme::SemanticColorsPreference::default(),
+        gpui::WindowAppearance::Dark,
+    );
+
+    cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+    });
+
+    let mut closed_state = DataTableState::new();
+    closed_state.config_popover_open = false;
+
+    let (view, visual_cx) = cx.add_window_view(|_window, _cx| ColumnsPopoverTestView {
+        columns: columns.clone(),
+        state: closed_state,
+        theme: theme.clone(),
+    });
+    visual_cx.refresh().expect("closed popover should render");
+
+    visual_cx.update(|_window, cx| {
+        view.update(cx, |v, cx| {
+            v.state.config_popover_open = true;
+            cx.notify();
+        });
+    });
+    visual_cx.refresh().expect("open popover should render");
+}

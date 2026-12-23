@@ -63,7 +63,7 @@ pub use data_table::{
     TableExtraFilterCallback, TableFilterChipGroup, TableFilterChipOption, TableFilterState,
     TablePaginationState, TableToolbarCallbacks, apply_column_alignment, apply_column_width,
     clamp_column_width, format_paginator_report, hydrated_column_max_width, paginate_rows_range,
-    render_bulk_actions_toolbar, render_column_config_popover, render_data_table,
+    render_bulk_actions_toolbar, render_columns_popover_button, render_data_table,
     render_empty_state, render_enhanced_data_table, render_loading_skeleton, render_table_cell,
     render_table_header, render_table_paginator, render_table_toolbar,
     resolve_data_table_surface_style, resolve_row_hover_actions, resolve_selection_header_state,

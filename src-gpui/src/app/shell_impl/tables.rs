@@ -610,6 +610,20 @@ impl OrbitShell {
                 });
             });
 
+        let popover_open_entity = cx.entity().clone();
+        let on_open_change: crate::components::TableBoolCallback =
+            Rc::new(move |open, _window, cx| {
+                popover_open_entity.update(cx, |shell, cx| {
+                    if let Some((_, table, _)) = shell.exemplar_table_mut(view) {
+                        table.config_popover_open = open;
+                        if open {
+                            table.filters.search_focused = false;
+                        }
+                        cx.notify();
+                    }
+                });
+            });
+
         crate::components::DataTableEnhancementCallbacks {
             on_page_change,
             toolbar: crate::components::TableToolbarCallbacks {
@@ -624,15 +638,9 @@ impl OrbitShell {
                     table.clear_filters();
                     shell.persist_cluster_table_filters(table_id, table.to_persisted_filters());
                 }),
-                on_toggle_columns_popover: self.table_action_cb(view, cx, |_, _, table, _| {
-                    table.config_popover_open = !table.config_popover_open;
-                    table.filters.search_focused = false;
-                }),
             },
             column_config: crate::components::ColumnConfigCallbacks {
-                on_close: self.table_action_cb(view, cx, |_, _, table, _| {
-                    table.config_popover_open = false;
-                }),
+                on_open_change,
                 on_toggle_column,
                 on_toggle_all,
                 on_reset_defaults: self.table_action_cb(
