@@ -257,6 +257,11 @@ impl OrbitShell {
                         on_stop_all,
                         on_refresh,
                     },
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::PortForward,
+                        Some(pf_search_input.clone()),
+                        cx,
+                    )),
                 )
             }
             WorkspaceView::NetworkPolicies => {
@@ -454,7 +459,11 @@ impl OrbitShell {
                         "NetworkPolicy",
                         cx,
                     ),
-                    self.build_bulk_actions_bar(WorkspaceView::NetworkPolicies, cx),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::NetworkPolicies,
+                        panel_search_input,
+                        cx,
+                    )),
                 )
             }
             _ => div().into_any_element(),

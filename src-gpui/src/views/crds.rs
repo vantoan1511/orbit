@@ -15,7 +15,8 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::crds::CrdInfo;
 
 use crate::components::data_table::{
-    DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
+    DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
+    render_enhanced_data_table, sort_rows_stable,
 };
 use crate::components::{ContextMenuEntry, ContextMenuItem};
 use crate::icons::render_icon;
@@ -38,7 +39,8 @@ pub fn crd_columns() -> Vec<TableColumn> {
     vec![
         TableColumn::new("name", "Name")
             .flex_width(1.8, px(180.0))
-            .monospace(true),
+            .monospace(true)
+            .locked(true),
         TableColumn::new("group", "Group").flex_width(1.5, px(150.0)),
         TableColumn::new("version", "Version").fixed_width(px(100.0)),
         TableColumn::new("scope", "Scope").fixed_width(px(110.0)),
@@ -192,6 +194,7 @@ pub fn render_crds_view(
     state: &CrdsState,
     theme: &OrbitTheme,
     callbacks: CrdsViewCallbacks,
+    enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let filtered = cached_filtered_crds(state);
     let total_count = state.crds.len();
@@ -271,6 +274,14 @@ pub fn render_crds_view(
             let on_row_click = callbacks.on_row_click;
             let on_row_context_menu = callbacks.on_row_context_menu;
 
+            let has_table_filters = !state.table.filters.search_query.trim().is_empty();
+            let empty_action = crate::views::build_empty_state_action(
+                has_table_filters,
+                enhancements
+                    .as_ref()
+                    .map(|e| e.toolbar.on_clear_filters.clone()),
+                callbacks.on_refresh,
+            );
             let table_callbacks = DataTableCallbacks::new(
                 move |idx| {
                     key_rows
@@ -322,15 +333,19 @@ pub fn render_crds_view(
             .on_row_click(move |idx, key, ev, w, cx| on_row_click(idx, key, ev, w, cx))
             .on_row_context_menu(move |_idx, key, ev, w, cx| {
                 on_row_context_menu(key, ev, w, cx);
-            });
+            })
+            .on_empty_action(empty_action);
 
-            render_data_table(
+            render_enhanced_data_table(
                 "crds-table",
+                "Filter custom resource definitions...",
+                &[],
                 &columns,
                 visible_count,
                 &table_state,
                 theme,
                 table_callbacks,
+                enhancements,
             )
         }
     };

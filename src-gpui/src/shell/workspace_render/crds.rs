@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
-use gpui::{AnyElement, Context};
+use gpui::component::input::InputState;
+use gpui::{AnyElement, Context, Entity};
 use orbit_core::kubernetes::crds::{CrdScope, DynamicResourceSpec};
 
 use super::*;
@@ -17,6 +18,7 @@ use crate::views::custom_resources::{
 impl OrbitShell {
     pub(super) fn render_crds_workspace(
         &self,
+        panel_search_input: Option<Entity<InputState>>,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -135,6 +137,11 @@ impl OrbitShell {
                 on_row_context_menu,
                 on_sort,
             },
+            Some(self.table_enhancement_callbacks(
+                WorkspaceView::CustomResourceDefinitions,
+                panel_search_input,
+                cx,
+            )),
         )
     }
 

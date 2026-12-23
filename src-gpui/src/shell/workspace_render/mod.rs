@@ -134,18 +134,22 @@ impl OrbitShell {
                     self.render_network_policies_workspace(*view, panel_search_input, theme, cx)
                 }
                 WorkspaceView::ConfigMaps | WorkspaceView::Secrets => {
-                    self.render_config_workspace(*view, theme, cx)
+                    self.render_config_workspace(*view, panel_search_input, theme, cx)
                 }
                 WorkspaceView::PersistentVolumes
                 | WorkspaceView::PersistentVolumeClaims
-                | WorkspaceView::StorageClasses => self.render_storage_workspace(*view, theme, cx),
+                | WorkspaceView::StorageClasses => {
+                    self.render_storage_workspace(*view, panel_search_input, theme, cx)
+                }
                 WorkspaceView::PodSecurity
                 | WorkspaceView::ResourceQuotas
                 | WorkspaceView::AdmissionWebhooks
                 | WorkspaceView::SecurityOverview => {
-                    self.render_security_workspace(*view, theme, cx)
+                    self.render_security_workspace(*view, panel_search_input, theme, cx)
                 }
-                WorkspaceView::CustomResourceDefinitions => self.render_crds_workspace(theme, cx),
+                WorkspaceView::CustomResourceDefinitions => {
+                    self.render_crds_workspace(panel_search_input, theme, cx)
+                }
                 _ => self.render_cluster_workspace(
                     *view,
                     panel_search_input,

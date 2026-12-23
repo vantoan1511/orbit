@@ -405,13 +405,36 @@ impl NamespaceFilterState {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct NamespacesViewState {
     pub table: DataTableState,
     pub row_cache: FilteredRowsCache<NamespaceInfo>,
 }
 
+impl Default for NamespacesViewState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl NamespacesViewState {
+    pub fn new() -> Self {
+        Self {
+            table: DataTableState::new().with_pagination(),
+            row_cache: FilteredRowsCache::default(),
+        }
+    }
+
+    pub fn hydrate_table_preferences(
+        &mut self,
+        cluster_id: Option<&str>,
+        prefs: &orbit_core::config::PersistedTablePreferences,
+        columns: &[crate::components::TableColumn],
+    ) {
+        self.table
+            .hydrate_from_preferences("namespaces", cluster_id, prefs, columns);
+    }
+
     pub fn reset_for_cluster(&mut self) {
         self.table.selected_row_key = None;
         self.table.clear_checked_rows();

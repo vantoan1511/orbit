@@ -27,21 +27,21 @@ impl OrbitShell {
         {
             return true;
         }
-        match self.sidebar.active_view {
-            WorkspaceView::Pods => self.resources.pods.table.filters.search_focused,
-            WorkspaceView::Deployments => self.resources.deployments.table.filters.search_focused,
-            WorkspaceView::DaemonSets => self.resources.daemonsets.table.filters.search_focused,
-            WorkspaceView::StatefulSets => self.resources.statefulsets.table.filters.search_focused,
-            WorkspaceView::ReplicaSets => self.resources.replicasets.table.filters.search_focused,
-            WorkspaceView::Jobs => self.resources.jobs.table.filters.search_focused,
-            WorkspaceView::CronJobs => self.resources.cronjobs.table.filters.search_focused,
-            WorkspaceView::Hpas => self.resources.list_views.hpas.table.filters.search_focused,
-            WorkspaceView::Nodes => self.resources.nodes.table.filters.search_focused,
-            WorkspaceView::Services => self.resources.services.table.filters.search_focused,
-            WorkspaceView::Events => self.resources.events.table.filters.search_focused,
-            WorkspaceView::PortForward => self.resources.port_forwards.search_focused,
-            _ => false,
+        if let Some(WorkspaceTab::CustomResource(_)) = self.tabs.active_tab()
+            && self
+                .resources
+                .dynamic_resources
+                .table
+                .filters
+                .search_focused
+        {
+            return true;
         }
+        if self.sidebar.active_view == WorkspaceView::PortForward {
+            return self.resources.port_forwards.search_focused;
+        }
+        self.table_ref_for_view(self.sidebar.active_view)
+            .is_some_and(|table| table.filters.search_focused)
     }
 
     pub(crate) fn focus_active_view_search(
@@ -60,16 +60,16 @@ impl OrbitShell {
             }
             return false;
         }
-        if let Some((_, table, _)) = self.exemplar_table_mut(self.sidebar.active_view) {
-            table.filters.search_focused = true;
-            let input = dock_input.unwrap_or_else(|| self.table_search_input.clone());
+        if self.sidebar.active_view == WorkspaceView::PortForward {
+            self.resources.port_forwards.search_focused = true;
+            let input = dock_input.unwrap_or_else(|| self.port_forward_search_input.clone());
             focus_text_input(&input, window, cx);
             cx.notify();
             return true;
         }
-        if self.sidebar.active_view == WorkspaceView::PortForward {
-            self.resources.port_forwards.search_focused = true;
-            let input = dock_input.unwrap_or_else(|| self.port_forward_search_input.clone());
+        if let Some((_, table, _)) = self.exemplar_table_mut(self.sidebar.active_view) {
+            table.filters.search_focused = true;
+            let input = dock_input.unwrap_or_else(|| self.table_search_input.clone());
             focus_text_input(&input, window, cx);
             cx.notify();
             return true;
@@ -294,12 +294,14 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::Ingresses => {
+                let query = &self.resources.ingresses.table.filters.search_query;
                 let keys: Vec<String> = views::ingresses::filter_and_sort_ingresses(
                     &self.resources.ingresses.ingresses,
                     &self.resources.namespaces,
                     self.resources.ingresses.table.sort.as_ref(),
                 )
                 .into_iter()
+                .filter(|i| views::ingresses::ingress_matches_search(i, query))
                 .map(|i| format!("{}/{}", i.namespace, i.name))
                 .collect();
                 self.resources
@@ -309,11 +311,13 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::PersistentVolumes => {
+                let query = &self.resources.persistent_volumes.table.filters.search_query;
                 let keys: Vec<String> = views::persistent_volumes::sort_persistent_volumes(
                     &self.resources.persistent_volumes.persistent_volumes,
                     self.resources.persistent_volumes.table.sort.as_ref(),
                 )
                 .into_iter()
+                .filter(|pv| views::persistent_volumes::persistent_volume_matches_search(pv, query))
                 .map(|pv| pv.name.clone())
                 .collect();
                 self.resources
@@ -323,6 +327,12 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::PersistentVolumeClaims => {
+                let query = &self
+                    .resources
+                    .persistent_volume_claims
+                    .table
+                    .filters
+                    .search_query;
                 let keys: Vec<String> =
                     views::persistent_volume_claims::filter_and_sort_persistent_volume_claims(
                         &self
@@ -333,6 +343,11 @@ impl OrbitShell {
                         self.resources.persistent_volume_claims.table.sort.as_ref(),
                     )
                     .into_iter()
+                    .filter(|pvc| {
+                        views::persistent_volume_claims::persistent_volume_claim_matches_search(
+                            pvc, query,
+                        )
+                    })
                     .map(|pvc| format!("{}/{}", pvc.namespace, pvc.name))
                     .collect();
                 self.resources
@@ -342,9 +357,16 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::StorageClasses => {
+                let query = &self
+                    .resources
+                    .list_views
+                    .storage_classes
+                    .table
+                    .filters
+                    .search_query;
                 let keys: Vec<String> = views::storage_classes::filter_and_sort_storage_classes(
                     &self.resources.list_views.storage_classes.classes,
-                    "",
+                    query,
                     self.resources
                         .list_views
                         .storage_classes
@@ -363,12 +385,14 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::ConfigMaps => {
+                let query = &self.resources.configmaps.table.filters.search_query;
                 let keys: Vec<String> = views::configmaps::filter_and_sort_configmaps(
                     &self.resources.configmaps.configmaps,
                     &self.resources.namespaces,
                     self.resources.configmaps.table.sort.as_ref(),
                 )
                 .into_iter()
+                .filter(|cm| views::configmaps::configmap_matches_search(cm, query))
                 .map(|cm| format!("{}/{}", cm.namespace, cm.name))
                 .collect();
                 self.resources
@@ -378,12 +402,14 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::Secrets => {
+                let query = &self.resources.secrets.table.filters.search_query;
                 let keys: Vec<String> = views::secrets::filter_and_sort_secrets(
                     &self.resources.secrets.secrets,
                     &self.resources.namespaces,
                     self.resources.secrets.table.sort.as_ref(),
                 )
                 .into_iter()
+                .filter(|s| views::secrets::secret_matches_search(s, query))
                 .map(|s| format!("{}/{}", s.namespace, s.name))
                 .collect();
                 self.resources
@@ -393,12 +419,14 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::NetworkPolicies => {
+                let query = &self.resources.network_policies.table.filters.search_query;
                 let keys: Vec<String> = views::network_policies::filter_and_sort_network_policies(
                     &self.resources.network_policies.network_policies,
                     &self.resources.namespaces,
                     self.resources.network_policies.table.sort.as_ref(),
                 )
                 .into_iter()
+                .filter(|np| views::network_policies::network_policy_matches_search(np, query))
                 .map(|np| format!("{}/{}", np.namespace, np.name))
                 .collect();
                 self.resources
@@ -408,12 +436,14 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::PodSecurity => {
+                let query = &self.resources.pod_security.table.filters.search_query;
                 let keys: Vec<String> = views::pod_security::filter_and_sort_pod_security_policies(
                     &self.resources.pod_security.policies,
                     &self.resources.namespaces,
                     self.resources.pod_security.table.sort.as_ref(),
                 )
                 .into_iter()
+                .filter(|p| views::pod_security::pod_security_matches_search(p, query))
                 .map(|p| format!("{}/{}", p.namespace, p.name))
                 .collect();
                 self.resources
@@ -423,6 +453,7 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::ResourceQuotas => {
+                let query = &self.resources.resource_quotas.table.filters.search_query;
                 let keys: Vec<String> = views::resource_quotas::filter_and_sort_resource_policies(
                     &self.resources.resource_quotas.policies,
                     &self.resources.namespaces,
@@ -430,6 +461,7 @@ impl OrbitShell {
                     self.resources.resource_quotas.table.sort.as_ref(),
                 )
                 .into_iter()
+                .filter(|p| views::resource_quotas::resource_policy_matches_search(p, query))
                 .map(|p| format!("{}/{}/{}", p.kind, p.namespace, p.name))
                 .collect();
                 self.resources
@@ -439,6 +471,13 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::AdmissionWebhooks => {
+                let query = &self
+                    .resources
+                    .list_views
+                    .admission_webhooks
+                    .table
+                    .filters
+                    .search_query;
                 let keys: Vec<String> =
                     views::admission_webhooks::filter_and_sort_admission_webhooks(
                         &self.resources.list_views.admission_webhooks.policies,
@@ -450,6 +489,9 @@ impl OrbitShell {
                             .as_ref(),
                     )
                     .into_iter()
+                    .filter(|w| {
+                        views::admission_webhooks::admission_webhook_matches_search(w, query)
+                    })
                     .map(|w| format!("{}/{}", w.kind, w.name))
                     .collect();
                 self.resources
@@ -460,6 +502,13 @@ impl OrbitShell {
                     .is_some()
             }
             WorkspaceView::SecurityOverview => {
+                let query = &self
+                    .resources
+                    .list_views
+                    .security_overview
+                    .table
+                    .filters
+                    .search_query;
                 let keys: Vec<String> =
                     views::security_overview::filter_and_sort_security_policies(
                         &self.resources.list_views.security_overview.policies,
@@ -472,6 +521,7 @@ impl OrbitShell {
                             .as_ref(),
                     )
                     .into_iter()
+                    .filter(|p| views::security_overview::security_policy_matches_search(p, query))
                     .map(|p| format!("{}/{}/{}", p.kind, p.namespace, p.name))
                     .collect();
                 self.resources

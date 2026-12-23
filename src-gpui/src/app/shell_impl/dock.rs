@@ -391,6 +391,8 @@ impl OrbitShell {
 
         if let Some(view) = tab.as_view() {
             self.ensure_kit_table_for_view(view, &theme, window, cx);
+        } else if matches!(tab, WorkspaceTab::CustomResource(_)) {
+            self.ensure_kit_table_for_custom_resource(&theme, window, cx);
         }
 
         let body = self.render_workspace_tab_body(

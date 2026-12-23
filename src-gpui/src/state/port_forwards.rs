@@ -60,7 +60,7 @@ impl PortForwardKindFilter {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct PortForwardsState {
     pub cluster_id: Option<String>,
     pub generation: u64,
@@ -80,7 +80,45 @@ pub struct PortForwardsState {
     pending_load_changes: HashMap<String, Option<PersistedPortForward>>,
 }
 
+impl Default for PortForwardsState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PortForwardsState {
+    pub fn new() -> Self {
+        Self {
+            cluster_id: None,
+            generation: 0,
+            data_revision: 0,
+            status: PortForwardsLoadStatus::Idle,
+            port_forwards: Vec::new(),
+            row_cache: FilteredRowsCache::default(),
+            stopping_ids: HashSet::new(),
+            selected_ids: HashSet::new(),
+            kind_filter: PortForwardKindFilter::All,
+            search_query: String::new(),
+            search_focused: false,
+            table: DataTableState::new().with_pagination(),
+            error_message: None,
+            pending_load_generation: None,
+            pending_load_cleared: false,
+            pending_load_changes: HashMap::new(),
+        }
+    }
+
+    pub fn hydrate_table_preferences(
+        &mut self,
+        cluster_id: Option<&str>,
+        prefs: &orbit_core::config::PersistedTablePreferences,
+        columns: &[crate::components::TableColumn],
+    ) {
+        self.table
+            .hydrate_from_preferences("port_forwards", cluster_id, prefs, columns);
+        self.search_query = self.table.filters.search_query.clone();
+    }
+
     pub fn needs_load_for_cluster(&self, cluster_id: &str) -> bool {
         self.cluster_id.as_deref() != Some(cluster_id)
             || self.status == PortForwardsLoadStatus::Idle

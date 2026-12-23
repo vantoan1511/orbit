@@ -9,7 +9,8 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{EventInfo, PersistentVolumeClaimInfo};
 
 use crate::components::data_table::{
-    DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
+    DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
+    render_enhanced_data_table, sort_rows_stable,
 };
 use crate::components::{
     ContextMenuEntry, ContextMenuItem, StatusBadgeVariant, TextTooltip,
@@ -36,7 +37,9 @@ pub enum PersistentVolumeClaimsPresentationMode {
 
 pub fn persistent_volume_claim_columns() -> Vec<TableColumn> {
     vec![
-        TableColumn::new("name", "Name").flex_width(1.6, px(150.0)),
+        TableColumn::new("name", "Name")
+            .flex_width(1.6, px(150.0))
+            .locked(true),
         TableColumn::new("namespace", "Namespace").flex_width(1.0, px(105.0)),
         TableColumn::new("volume", "Volume")
             .flex_width(1.4, px(130.0))
@@ -116,6 +119,19 @@ pub fn compare_persistent_volume_claims_by_col(
             .then_with(tie_break),
         _ => tie_break(),
     }
+}
+
+pub fn persistent_volume_claim_matches_search(
+    pvc: &PersistentVolumeClaimInfo,
+    query: &str,
+) -> bool {
+    let q = query.trim().to_ascii_lowercase();
+    q.is_empty()
+        || pvc.name.to_ascii_lowercase().contains(&q)
+        || pvc.namespace.to_ascii_lowercase().contains(&q)
+        || pvc.volume.to_ascii_lowercase().contains(&q)
+        || pvc.storage_class.to_ascii_lowercase().contains(&q)
+        || pvc.status.to_ascii_lowercase().contains(&q)
 }
 
 pub fn filter_and_sort_persistent_volume_claims<'a>(
@@ -348,11 +364,12 @@ pub fn render_persistent_volume_claims_view(
     ),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
-    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
+    enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = persistent_volume_claim_columns();
     let ns_filter =
         namespaces.view_filter(crate::navigation::WorkspaceView::PersistentVolumeClaims);
+    let search_query = state.table.filters.search_query.clone();
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
         ns_filter.selection_revision,
@@ -366,6 +383,7 @@ pub fn render_persistent_volume_claims_view(
             state.table.sort.as_ref(),
         )
         .into_iter()
+        .filter(|pvc| persistent_volume_claim_matches_search(pvc, &search_query))
         .cloned()
         .collect()
     });
@@ -428,6 +446,14 @@ pub fn render_persistent_volume_claims_view(
             let key_rows = filtered_rows.clone();
             let cell_rows = filtered_rows.clone();
             let ctx_rows = filtered_rows.clone();
+            let has_table_filters = !state.table.filters.search_query.trim().is_empty();
+            let empty_action = crate::views::build_empty_state_action(
+                has_table_filters,
+                enhancements
+                    .as_ref()
+                    .map(|e| e.toolbar.on_clear_filters.clone()),
+                on_refresh_rc,
+            );
             let callbacks = DataTableCallbacks::new(
                 move |idx| {
                     key_rows
@@ -450,15 +476,18 @@ pub fn render_persistent_volume_claims_view(
                     on_row_context_menu(row_key, pvc, event, window, cx);
                 }
             })
-            .bulk_actions(bulk_actions);
+            .on_empty_action(empty_action);
 
-            render_data_table(
+            render_enhanced_data_table(
                 "persistent-volume-claims-table",
+                "Filter volume claims...",
+                &[],
                 &columns,
                 visible_count,
                 &table_state,
                 theme,
                 callbacks,
+                enhancements,
             )
         }
     };

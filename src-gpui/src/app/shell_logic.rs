@@ -297,6 +297,7 @@ pub const fn is_full_bleed_table_view(view: WorkspaceView) -> bool {
             | WorkspaceView::AdmissionWebhooks
             | WorkspaceView::Nodes
             | WorkspaceView::Events
+            | WorkspaceView::CustomResourceDefinitions
     )
 }
 

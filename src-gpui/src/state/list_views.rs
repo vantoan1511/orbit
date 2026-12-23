@@ -221,6 +221,18 @@ macro_rules! cluster_list_state {
         }
     };
     (paginated: $table_id:literal, $state:ident, $status:ident, $field:ident, $item:ty, $cmd:ident $(, formatted_cache: $formatted_field:ident : $formatted_ty:ty)?) => {
+        cluster_list_state!(
+            paginated: $table_id,
+            $state,
+            $status,
+            $field,
+            $item,
+            $cmd,
+            IndexedResourceKey::indexed_key
+            $(, formatted_cache: $formatted_field : $formatted_ty)?
+        );
+    };
+    (paginated: $table_id:literal, $state:ident, $status:ident, $field:ident, $item:ty, $cmd:ident, $row_key:expr $(, formatted_cache: $formatted_field:ident : $formatted_ty:ty)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
         pub enum $status {
             #[default]
@@ -284,7 +296,7 @@ macro_rules! cluster_list_state {
                 $field,
                 $item,
                 $cmd,
-                IndexedResourceKey::indexed_key
+                $row_key
                 $(, extra_cache: $formatted_field)?
             );
         }
@@ -435,6 +447,7 @@ impl PodsState {
 }
 
 cluster_list_state!(
+    paginated: "ingresses",
     IngressesState,
     IngressesLoadStatus,
     ingresses,
@@ -442,6 +455,7 @@ cluster_list_state!(
     LoadIngresses
 );
 cluster_list_state!(
+    paginated: "configmaps",
     ConfigMapsState,
     ConfigMapsLoadStatus,
     configmaps,
@@ -449,6 +463,7 @@ cluster_list_state!(
     LoadConfigMaps
 );
 cluster_list_state!(
+    paginated: "secrets",
     SecretsState,
     SecretsLoadStatus,
     secrets,
@@ -456,6 +471,7 @@ cluster_list_state!(
     LoadSecrets
 );
 cluster_list_state!(
+    paginated: "persistent_volumes",
     PersistentVolumesState,
     PersistentVolumesLoadStatus,
     persistent_volumes,
@@ -463,6 +479,7 @@ cluster_list_state!(
     LoadPersistentVolumes
 );
 cluster_list_state!(
+    paginated: "persistent_volume_claims",
     PersistentVolumeClaimsState,
     PersistentVolumeClaimsLoadStatus,
     persistent_volume_claims,
@@ -470,6 +487,7 @@ cluster_list_state!(
     LoadPersistentVolumeClaims
 );
 cluster_list_state!(
+    paginated: "network_policies",
     NetworkPoliciesState,
     NetworkPoliciesLoadStatus,
     network_policies,
@@ -478,6 +496,7 @@ cluster_list_state!(
     |policy: &PolicyInfo| format!("{}/{}", policy.namespace, policy.name)
 );
 cluster_list_state!(
+    paginated: "pod_security",
     PodSecurityState,
     PodSecurityLoadStatus,
     policies,
@@ -494,6 +513,7 @@ cluster_list_state!(
     LoadHpas
 );
 cluster_list_state!(
+    paginated: "storage_classes",
     StorageClassesState,
     StorageClassesLoadStatus,
     classes,
@@ -501,6 +521,7 @@ cluster_list_state!(
     LoadStorageClasses
 );
 cluster_list_state!(
+    paginated: "security_overview",
     SecurityOverviewState,
     SecurityOverviewLoadStatus,
     policies,
@@ -509,6 +530,7 @@ cluster_list_state!(
     |policy: &PolicyInfo| format!("{}/{}/{}", policy.kind, policy.namespace, policy.name)
 );
 cluster_list_state!(
+    paginated: "admission_webhooks",
     AdmissionWebhooksState,
     AdmissionWebhooksLoadStatus,
     policies,

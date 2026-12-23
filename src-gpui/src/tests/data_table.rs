@@ -1403,3 +1403,38 @@ fn delegate_header_selection_caches_non_empty_checked_state() {
         SelectionHeaderState::Unchecked
     );
 }
+
+#[test]
+fn test_orbit_table_delegate_loading_and_empty_state_fields() {
+    let mut state = DataTableState::new();
+    state.loading = true;
+    state.empty_message = "No jobs found".into();
+
+    let cols = vec![TableColumn::new("name", "Name").fixed_width(px(160.0))];
+    let theme = OrbitTheme::resolve(
+        crate::theme::ThemeMode::Dark,
+        crate::theme::UiStyle::Flat,
+        crate::theme::AccentColor::Blue,
+        crate::theme::SemanticColorsPreference::default(),
+        gpui::WindowAppearance::Dark,
+    );
+
+    let mut delegate = OrbitTableDelegate::new(
+        cols,
+        0,
+        0,
+        Rc::new(|i| format!("default/job-{i}")),
+        Rc::new(|_, _, _| div().into_any_element()),
+        &state,
+        theme,
+    );
+
+    assert!(delegate.loading);
+    assert_eq!(delegate.empty_message.as_ref(), "No jobs found");
+    assert_eq!(delegate.table_id.as_ref(), "data-table");
+
+    delegate.loading = false;
+    delegate.row_count = 0;
+    assert!(!delegate.loading);
+    assert_eq!(delegate.row_count, 0);
+}

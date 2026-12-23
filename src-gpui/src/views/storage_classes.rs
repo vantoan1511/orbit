@@ -9,7 +9,8 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{EventInfo, StorageClassInfo};
 
 use crate::components::data_table::{
-    DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
+    DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
+    render_enhanced_data_table, sort_rows_stable,
 };
 use crate::components::{ContextMenuEntry, ContextMenuItem};
 use crate::state::{StorageClassesLoadStatus, StorageClassesState};
@@ -29,7 +30,9 @@ pub enum StorageClassesPresentationMode {
 
 pub fn storage_class_columns() -> Vec<TableColumn> {
     vec![
-        TableColumn::new("name", "Name").flex_width(1.5, px(150.0)),
+        TableColumn::new("name", "Name")
+            .flex_width(1.5, px(150.0))
+            .locked(true),
         TableColumn::new("provisioner", "Provisioner")
             .flex_width(1.8, px(180.0))
             .monospace(true),
@@ -260,15 +263,20 @@ pub fn render_storage_classes_view(
     ),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
-    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
+    enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = storage_class_columns();
+    let search_query = state.table.filters.search_query.clone();
     let cache_key = crate::state::RowCacheKey::from_table(state.data_revision, 0, &state.table, 0);
     let filtered_rows = state.row_cache.get_or_compute(cache_key, || {
-        filter_and_sort_storage_classes(&state.classes, "", state.table.sort.as_ref())
-            .into_iter()
-            .cloned()
-            .collect()
+        filter_and_sort_storage_classes(
+            &state.classes,
+            &search_query,
+            state.table.sort.as_ref(),
+        )
+        .into_iter()
+        .cloned()
+        .collect()
     });
     let total_count = state.classes.len();
     let visible_count = filtered_rows.len();
@@ -322,6 +330,14 @@ pub fn render_storage_classes_view(
             let key_rows = filtered_rows.clone();
             let cell_rows = filtered_rows.clone();
             let ctx_rows = filtered_rows.clone();
+            let has_table_filters = !state.table.filters.search_query.trim().is_empty();
+            let empty_action = crate::views::build_empty_state_action(
+                has_table_filters,
+                enhancements
+                    .as_ref()
+                    .map(|e| e.toolbar.on_clear_filters.clone()),
+                on_refresh_rc,
+            );
             let callbacks = DataTableCallbacks::new(
                 move |idx| {
                     key_rows
@@ -344,15 +360,18 @@ pub fn render_storage_classes_view(
                     on_row_context_menu(row_key, sc, event, window, cx);
                 }
             })
-            .bulk_actions(bulk_actions);
+            .on_empty_action(empty_action);
 
-            render_data_table(
+            render_enhanced_data_table(
                 "storage-classes-table",
+                "Filter storage classes...",
+                &[],
                 &columns,
                 visible_count,
                 &table_state,
                 theme,
                 callbacks,
+                enhancements,
             )
         }
     };

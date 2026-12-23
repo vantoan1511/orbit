@@ -16,11 +16,15 @@ pub type RowKeyFn = Rc<dyn Fn(usize) -> String>;
 pub type RenderCellFn = Rc<dyn Fn(usize, &TableColumn, &OrbitTheme) -> AnyElement>;
 
 pub struct OrbitTableDelegate {
+    pub table_id: SharedString,
     pub columns: Vec<TableColumn>,
     pub kit_columns: Vec<KitColumn>,
     pub row_count: usize,
     pub row_offset: usize,
     pub data_revision: u64,
+    pub loading: bool,
+    pub empty_message: SharedString,
+    pub on_empty_action: Option<EmptyStateAction>,
     pub row_key: RowKeyFn,
     pub render_cell: RenderCellFn,
     pub selected_row_key: Option<String>,
@@ -52,11 +56,15 @@ impl OrbitTableDelegate {
     ) -> Self {
         let kit_columns = build_kit_columns(&columns, state);
         let mut delegate = Self {
+            table_id: "data-table".into(),
             columns,
             kit_columns,
             row_count,
             row_offset,
             data_revision: state.data_revision,
+            loading: state.loading,
+            empty_message: state.empty_message.clone(),
+            on_empty_action: None,
             row_key,
             render_cell,
             selected_row_key: state.selected_row_key.clone(),
@@ -381,6 +389,23 @@ impl TableDelegate for OrbitTableDelegate {
         if let Some(on_sort) = self.on_sort.clone() {
             (on_sort)(col_id, mapped, window, cx);
         }
+    }
+
+    fn loading(&self, _cx: &App) -> bool {
+        self.loading
+    }
+
+    fn render_empty(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        render_empty_state_with_action(
+            self.table_id.as_ref(),
+            self.empty_message.clone(),
+            self.on_empty_action.as_ref(),
+            &self.theme,
+        )
     }
 
     fn fit_column(

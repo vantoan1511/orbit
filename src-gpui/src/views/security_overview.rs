@@ -10,7 +10,8 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{EventInfo, PolicyInfo};
 
 use crate::components::data_table::{
-    DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
+    DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
+    render_enhanced_data_table, sort_rows_stable,
 };
 use crate::components::{
     ChartBarDatum, ChartSliceDatum, ContextMenuEntry, ContextMenuItem, SemanticStatus,
@@ -33,7 +34,9 @@ pub enum SecurityOverviewPresentationMode {
 
 pub fn security_policy_columns() -> Vec<TableColumn> {
     vec![
-        TableColumn::new("name", "Name").flex_width(1.4, px(140.0)),
+        TableColumn::new("name", "Name")
+            .flex_width(1.4, px(140.0))
+            .locked(true),
         TableColumn::new("type", "Type").fixed_width(px(136.0)),
         TableColumn::new("namespace", "Namespace").flex_width(0.9, px(104.0)),
         TableColumn::new("status", "Status").fixed_width(px(100.0)),
@@ -90,6 +93,16 @@ pub fn compare_security_policies_by_col(a: &PolicyInfo, b: &PolicyInfo, col_id: 
             .then_with(tie_break),
         _ => tie_break(),
     }
+}
+
+pub fn security_policy_matches_search(policy: &PolicyInfo, query: &str) -> bool {
+    let q = query.trim().to_ascii_lowercase();
+    q.is_empty()
+        || policy.name.to_ascii_lowercase().contains(&q)
+        || policy.r#type.to_ascii_lowercase().contains(&q)
+        || policy.namespace.to_ascii_lowercase().contains(&q)
+        || policy.status.to_ascii_lowercase().contains(&q)
+        || policy.mode.to_ascii_lowercase().contains(&q)
 }
 
 pub fn filter_and_sort_security_policies<'a>(
@@ -363,9 +376,11 @@ pub fn render_security_overview_view(
     on_row_context_menu: impl 'static
     + Fn(SharedString, &PolicyInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = security_policy_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::SecurityOverview);
+    let search_query = state.table.filters.search_query.clone();
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
         ns_filter.selection_revision,
@@ -375,6 +390,7 @@ pub fn render_security_overview_view(
     let filtered_rows = state.row_cache.get_or_compute(cache_key, || {
         filter_and_sort_security_policies(&state.policies, namespaces, state.table.sort.as_ref())
             .into_iter()
+            .filter(|policy| security_policy_matches_search(policy, &search_query))
             .cloned()
             .collect()
     });
@@ -430,6 +446,14 @@ pub fn render_security_overview_view(
             let key_rows = filtered_rows.clone();
             let cell_rows = filtered_rows.clone();
             let ctx_rows = filtered_rows.clone();
+            let has_table_filters = !state.table.filters.search_query.trim().is_empty();
+            let empty_action = crate::views::build_empty_state_action(
+                has_table_filters,
+                enhancements
+                    .as_ref()
+                    .map(|e| e.toolbar.on_clear_filters.clone()),
+                on_refresh_rc,
+            );
             let callbacks = DataTableCallbacks::new(
                 move |idx| {
                     key_rows
@@ -453,15 +477,19 @@ pub fn render_security_overview_view(
                 if let Some(policy) = ctx_rows.get(idx) {
                     on_row_context_menu(row_key, policy, event, window, cx);
                 }
-            });
+            })
+            .on_empty_action(empty_action);
 
-            let table_el = render_data_table(
+            let table_el = render_enhanced_data_table(
                 "security-overview-table",
+                "Filter security policies...",
+                &[],
                 &columns,
                 visible_count,
                 &table_state,
                 theme,
                 callbacks,
+                enhancements,
             );
 
             if filtered_rows.is_empty() {
