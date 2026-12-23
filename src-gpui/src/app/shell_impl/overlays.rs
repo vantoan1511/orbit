@@ -195,6 +195,8 @@ impl OrbitShell {
 
     pub(crate) fn close_settings_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_open = false;
+        self.settings.editing_shortcut_id = None;
+        self.settings.shortcut_error = None;
         self.focus_handle.focus(window, cx);
         cx.notify();
     }

@@ -865,3 +865,346 @@ fn test_settings_dialog_height_scales_with_viewport() {
     assert_eq!(settings_dialog_height_px(1440.0), 920.0);
     assert_eq!(settings_dialog_height_px(600.0), 504.0);
 }
+
+#[gpui::test]
+fn test_shortcut_recording_auto_saves_valid_combo_and_stays_listening_on_conflict(
+    cx: &mut gpui::TestAppContext,
+) {
+    let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            let shell =
+                cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
+            cx.new(|_| SettingsDialogHarness { shell })
+        })
+    });
+    let Ok((_window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let shell_entity = view.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            shell.begin_shortcut_recording("open_command_palette", cx);
+            assert_eq!(
+                shell.settings.editing_shortcut_id.as_deref(),
+                Some("open_command_palette")
+            );
+            assert!(shell.settings.shortcut_error.is_none());
+
+            // Bare modifier is ignored
+            let bare_ctrl = gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke {
+                    key: "control".to_string(),
+                    ..Default::default()
+                },
+                is_held: false,
+                prefer_character_input: false,
+            };
+            shell.handle_shortcut_capture_key_down(&bare_ctrl, cx);
+            assert_eq!(
+                shell.settings.editing_shortcut_id.as_deref(),
+                Some("open_command_palette")
+            );
+            assert!(shell.settings.shortcut_error.is_none());
+
+            // Conflicting binding stays listening and shows conflict error
+            let conflict = gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("ctrl-b").expect("ctrl-b"),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            shell.handle_shortcut_capture_key_down(&conflict, cx);
+            assert_eq!(
+                shell.settings.editing_shortcut_id.as_deref(),
+                Some("open_command_palette")
+            );
+            assert_eq!(
+                shell.settings.shortcut_error.as_deref(),
+                Some("Conflicts with \"Toggle Sidebar\" (ctrl-b). Press another or Esc.")
+            );
+
+            // Unmodified escape cancels recording
+            let escape = gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("escape").expect("escape"),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            shell.handle_shortcut_capture_key_down(&escape, cx);
+            assert!(shell.settings.editing_shortcut_id.is_none());
+            assert!(shell.settings.shortcut_error.is_none());
+
+            // Valid combo saves immediately and exits listening mode
+            shell.begin_shortcut_recording("open_command_palette", cx);
+            let combo = gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("ctrl-shift-k").expect("ctrl-shift-k"),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            shell.handle_shortcut_capture_key_down(&combo, cx);
+            assert!(shell.settings.editing_shortcut_id.is_none());
+            assert!(shell.settings.shortcut_error.is_none());
+            assert_eq!(
+                shell
+                    .settings
+                    .keyboard_shortcuts
+                    .get("open_command_palette")
+                    .map(String::as_str),
+                Some("ctrl-shift-k")
+            );
+
+            // Single key also saves immediately
+            shell.begin_shortcut_recording("open_command_palette", cx);
+            let single = gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("k").expect("k"),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            shell.handle_shortcut_capture_key_down(&single, cx);
+            assert!(shell.settings.editing_shortcut_id.is_none());
+            assert_eq!(
+                shell
+                    .settings
+                    .keyboard_shortcuts
+                    .get("open_command_palette")
+                    .map(String::as_str),
+                Some("k")
+            );
+        });
+    });
+
+    let mut saved_bindings = Vec::new();
+    while let Ok(cmd) = command_rx.try_recv() {
+        if let crate::state::ClusterBridgeCommand::SaveKeyboardShortcuts { shortcuts } = cmd
+            && let Some(binding) = shortcuts.get("open_command_palette")
+        {
+            saved_bindings.push(binding.clone());
+        }
+    }
+    assert!(saved_bindings.contains(&"ctrl-shift-k".to_string()));
+    assert!(saved_bindings.contains(&"k".to_string()));
+}
+
+#[gpui::test]
+fn test_shortcut_recording_re_capturing_default_removes_override_and_exits_edit(
+    cx: &mut gpui::TestAppContext,
+) {
+    let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
+    let (command_tx, _command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            let shell =
+                cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
+            cx.new(|_| SettingsDialogHarness { shell })
+        })
+    });
+    let Ok((_window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let shell_entity = view.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            shell.update_shortcut_binding("open_command_palette", "ctrl-shift-k", cx);
+            assert!(shell
+                .settings
+                .keyboard_shortcuts
+                .contains_key("open_command_palette"));
+
+            // Re-capture default binding ("ctrl-k")
+            shell.begin_shortcut_recording("open_command_palette", cx);
+            let default_ks = gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("ctrl-k").expect("ctrl-k"),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            shell.handle_shortcut_capture_key_down(&default_ks, cx);
+            assert!(!shell
+                .settings
+                .keyboard_shortcuts
+                .contains_key("open_command_palette"));
+            assert!(shell.settings.editing_shortcut_id.is_none());
+            assert!(shell.settings.shortcut_error.is_none());
+        });
+    });
+}
+
+struct ShortcutsPageHarness {
+    shell: gpui::Entity<crate::OrbitShell>,
+    _shell_obs: gpui::Subscription,
+}
+
+impl ShortcutsPageHarness {
+    fn new(shell: gpui::Entity<crate::OrbitShell>, cx: &mut gpui::Context<Self>) -> Self {
+        let _shell_obs = cx.observe(&shell, |_, _, cx| cx.notify());
+        Self { shell, _shell_obs }
+    }
+}
+
+impl gpui::Render for ShortcutsPageHarness {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let settings = Settings::new("orbit-settings-shortcuts-test")
+            .sidebar_width(px(220.0))
+            .with_group_variant(GroupBoxVariant::Outline)
+            .pages([shortcuts::build_shortcuts_page(
+                self.shell.clone(),
+                &StyleRefinement::default(),
+            )]);
+
+        div().w(px(1280.0)).h(px(820.0)).child(settings)
+    }
+}
+
+#[gpui::test]
+fn test_settings_dialog_shortcut_capture_escape_cancels_recording_without_closing_dialog(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::test::TestWindowExt as _;
+
+    let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+            let config = OrbitConfig::default();
+            let shell = cx.new(|cx| crate::OrbitShell::new_for_test(&config, window, cx));
+            cx.new(|cx| gpui::base::Root::new(shell, window, cx))
+        })
+    });
+    let Ok((window, root)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let shell_entity = root
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<crate::OrbitShell>()
+            .expect("root view is OrbitShell");
+        let _ = window.update(cx, |_, window, cx| {
+            shell_entity.update(cx, |shell, cx| {
+                shell.open_settings_dialog(window, cx);
+                shell.sync_window_dialog(window, cx);
+            });
+            window.render_frame(cx);
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let shell_entity = root
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<crate::OrbitShell>()
+            .expect("root view is OrbitShell");
+        let _ = window.update(cx, |_, window, cx| {
+            shell_entity.update(cx, |shell, cx| {
+                shell.begin_shortcut_recording("open_command_palette", cx);
+                shell.dialog_focus_handle.focus(window, cx);
+            });
+            window.render_frame(cx);
+
+            window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("escape"), cx);
+            window.render_frame(cx);
+        });
+        assert!(shell_entity.read(cx).settings_open);
+        assert!(shell_entity.read(cx).settings.editing_shortcut_id.is_none());
+        assert!(shell_entity.read(cx).settings.shortcut_error.is_none());
+    });
+}
+
+#[gpui::test]
+fn test_shortcuts_page_inline_capture_ui_replaces_free_text_editor(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::test::{TestQueryExt as _, TestWindowExt as _};
+
+    let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+            let config = OrbitConfig::default();
+            let shell = cx.new(|cx| crate::OrbitShell::new_for_test(&config, window, cx));
+            cx.new(|cx| ShortcutsPageHarness::new(shell, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let shell_entity = view.read(cx).shell.clone();
+        let _ = window.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find_by_label("Shortcut Binding Editor").is_none(),
+                "Legacy free-text Shortcut Binding Editor should be removed"
+            );
+
+            window.click("edit-shortcut-open_command_palette", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                shell_entity
+                    .read(cx)
+                    .settings
+                    .editing_shortcut_id
+                    .as_deref(),
+                Some("open_command_palette"),
+                "Clicking Edit should enter shortcut recording mode"
+            );
+            assert!(
+                window
+                    .try_find("cancel-shortcut-open_command_palette")
+                    .is_some(),
+                "Cancel button should render while listening"
+            );
+            assert!(
+                window
+                    .try_find("shortcut-recorder-open_command_palette")
+                    .is_some(),
+                "Recorder pill should render while listening"
+            );
+            assert!(
+                window
+                    .try_find("save-shortcut-open_command_palette")
+                    .is_none(),
+                "Legacy Save button should be removed"
+            );
+
+            window.click("cancel-shortcut-open_command_palette", cx);
+            window.render_frame(cx);
+            assert!(
+                window
+                    .try_find("shortcut-recorder-open_command_palette")
+                    .is_none(),
+                "Recorder pill should disappear after cancel"
+            );
+            assert!(
+                window
+                    .try_find("edit-shortcut-open_command_palette")
+                    .is_some(),
+                "Edit button should return after cancel"
+            );
+        });
+    });
+}

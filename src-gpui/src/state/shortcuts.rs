@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use gpui::{App, KeyBinding};
+use gpui::{App, KeyBinding, Keystroke};
 
 use crate::{
     CommandPaletteNextCategory, CommandPalettePrevCategory, OpenCommandPalette, OpenSettings,
@@ -89,21 +89,91 @@ pub const ORBIT_SHORTCUT_DEFINITIONS: &[ShortcutDefinition] = &[
     },
 ];
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShortcutCaptureOutcome {
+    Ignore,
+    Cancel,
+    Captured(String),
+}
+
+/// Classifies a captured GPUI keystroke into ignore, cancel, or canonical shortcut binding.
+pub fn format_captured_keystroke(keystroke: &Keystroke) -> ShortcutCaptureOutcome {
+    let key = keystroke.key.trim().to_ascii_lowercase();
+    if key.is_empty()
+        || matches!(
+            key.as_str(),
+            "control"
+                | "ctrl"
+                | "shift"
+                | "alt"
+                | "option"
+                | "platform"
+                | "cmd"
+                | "command"
+                | "meta"
+                | "super"
+                | "win"
+                | "function"
+                | "fn"
+                | "capslock"
+        )
+    {
+        return ShortcutCaptureOutcome::Ignore;
+    }
+
+    let mods = &keystroke.modifiers;
+    let has_modifier =
+        mods.control || mods.alt || mods.shift || mods.platform || mods.function;
+    if key == "escape" && !has_modifier {
+        return ShortcutCaptureOutcome::Cancel;
+    }
+
+    let mut parts = Vec::with_capacity(6);
+    if mods.control {
+        parts.push("ctrl");
+    }
+    if mods.alt {
+        parts.push("alt");
+    }
+    if mods.shift {
+        parts.push("shift");
+    }
+    if mods.platform {
+        parts.push("cmd");
+    }
+    if mods.function {
+        parts.push("fn");
+    }
+    parts.push(key.as_str());
+
+    let binding = parts.join("-");
+    if Keystroke::parse_with_os(&binding, gpui::OperatingSystem::Unknown).is_ok() {
+        ShortcutCaptureOutcome::Captured(binding)
+    } else {
+        ShortcutCaptureOutcome::Ignore
+    }
+}
+
 /// Normalizes a user-entered shortcut binding into lowercase GPUI keystroke syntax
-/// (e.g. `"Ctrl + Shift + K"` -> `"ctrl-shift-k"`).
+/// (e.g. `"Ctrl + Shift + K"` -> `"ctrl-shift-k"`), preserving a literal `-` key.
 pub fn normalize_shortcut_binding(raw: &str) -> String {
     let trimmed = raw.trim().to_ascii_lowercase();
     if trimmed.is_empty() {
         return String::new();
     }
-    let normalized = trimmed
-        .replace(" + ", "-")
-        .replace(['+', ' '], "-");
-    normalized
+    let normalized = trimmed.replace(" + ", "-").replace(['+', ' '], "-");
+    if normalized == "-" {
+        return "-".to_string();
+    }
+    let has_literal_dash_key = normalized.ends_with("--");
+    let mut parts: Vec<&str> = normalized
         .split('-')
         .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
+        .collect();
+    if has_literal_dash_key {
+        parts.push("-");
+    }
+    parts.join("-")
 }
 
 /// Resolves the active binding for a shortcut ID, falling back to its default binding.

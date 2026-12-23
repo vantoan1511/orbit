@@ -129,6 +129,7 @@ impl Render for ShellDialogHostView {
         let shell_for_next_cat = self.shell.clone();
         let shell_for_prev_cat = self.shell.clone();
         let shell_for_settings = self.shell.clone();
+        let shell_for_shortcut_capture = self.shell.clone();
         let kind = self.kind;
 
         div()
@@ -138,7 +139,25 @@ impl Render for ShellDialogHostView {
             .when(kind == ActiveShellDialog::Settings, |el| {
                 el.on_action(move |_: &OpenSettings, window, cx| {
                     shell_for_settings.update(cx, |shell, cx| {
+                        if shell.settings.editing_shortcut_id.is_some() {
+                            return;
+                        }
                         shell.close_settings_dialog(window, cx);
+                    });
+                })
+                .capture_key_down(move |event: &KeyDownEvent, window, cx| {
+                    if shell_for_shortcut_capture
+                        .read(cx)
+                        .settings
+                        .editing_shortcut_id
+                        .is_none()
+                    {
+                        return;
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    shell_for_shortcut_capture.update(cx, |shell, cx| {
+                        shell.handle_shortcut_capture_key_down(event, cx);
                     });
                 })
             })
@@ -886,6 +905,12 @@ fn configure_shell_dialog(
         })
         .on_cancel(move |_, window, cx| {
             shell_cancel.update(cx, |shell, cx| {
+                if kind == ActiveShellDialog::Settings
+                    && shell.settings.editing_shortcut_id.is_some()
+                {
+                    shell.cancel_shortcut_recording(cx);
+                    return false;
+                }
                 if !shell.can_dismiss_dialog(kind) {
                     return false;
                 }
