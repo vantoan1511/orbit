@@ -76,3 +76,61 @@ fn test_command_palette_tab_bindings_not_in_user_definitions() {
             && def.context != Some(COMMAND_PALETTE_KEY_CONTEXT)
     }));
 }
+
+#[test]
+fn test_format_captured_keystroke_ignores_bare_modifiers_and_empty_key() {
+    for raw in ["control", "shift", "alt", "cmd", ""] {
+        let ks = gpui::Keystroke {
+            key: raw.to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            format_captured_keystroke(&ks),
+            ShortcutCaptureOutcome::Ignore,
+            "expected bare modifier or empty key {raw:?} to be ignored"
+        );
+    }
+}
+
+#[test]
+fn test_format_captured_keystroke_cancels_on_unmodified_escape() {
+    let bare_escape = gpui::Keystroke::parse("escape").expect("valid escape keystroke");
+    assert_eq!(
+        format_captured_keystroke(&bare_escape),
+        ShortcutCaptureOutcome::Cancel
+    );
+
+    let ctrl_escape = gpui::Keystroke::parse("ctrl-escape").expect("valid ctrl-escape keystroke");
+    assert_eq!(
+        format_captured_keystroke(&ctrl_escape),
+        ShortcutCaptureOutcome::Captured("ctrl-escape".to_string())
+    );
+}
+
+#[test]
+fn test_format_captured_keystroke_captures_single_keys_and_combinations() {
+    let single = gpui::Keystroke::parse("k").expect("valid k keystroke");
+    assert_eq!(
+        format_captured_keystroke(&single),
+        ShortcutCaptureOutcome::Captured("k".to_string())
+    );
+
+    let ctrl_shift_k = gpui::Keystroke::parse("ctrl-shift-k").expect("valid ctrl-shift-k");
+    assert_eq!(
+        format_captured_keystroke(&ctrl_shift_k),
+        ShortcutCaptureOutcome::Captured("ctrl-shift-k".to_string())
+    );
+
+    let ctrl_alt_f2 = gpui::Keystroke::parse("ctrl-alt-f2").expect("valid ctrl-alt-f2");
+    assert_eq!(
+        format_captured_keystroke(&ctrl_alt_f2),
+        ShortcutCaptureOutcome::Captured("ctrl-alt-f2".to_string())
+    );
+
+    let ctrl_dash = gpui::Keystroke::parse("ctrl--").expect("valid ctrl--");
+    assert_eq!(
+        format_captured_keystroke(&ctrl_dash),
+        ShortcutCaptureOutcome::Captured("ctrl--".to_string())
+    );
+    assert_eq!(normalize_shortcut_binding("ctrl--"), "ctrl--");
+}

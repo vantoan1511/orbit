@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use gpui::Context;
+use gpui::{Context, KeyDownEvent};
 use orbit_core::config::{
     MAX_MAX_LOG_FILES, MIN_MAX_LOG_FILES, NotificationPreferences, ProxySettings,
 };
@@ -8,7 +8,8 @@ use orbit_core::kubernetes::models::ClusterCustomization;
 
 use crate::app::OrbitShell;
 use crate::state::{
-    ClusterBridgeCommand, SettingsSaveTarget, apply_orbit_keybindings, detect_shortcut_conflict,
+    ClusterBridgeCommand, ORBIT_SHORTCUT_DEFINITIONS, SettingsSaveTarget, ShortcutCaptureOutcome,
+    apply_orbit_keybindings, detect_shortcut_conflict, format_captured_keystroke,
     normalize_shortcut_binding,
 };
 use crate::theme::{DEFAULT_MONO_FONT_FAMILY, OrbitTheme, kit_bridge::sync_kit_theme};
@@ -257,6 +258,37 @@ impl OrbitShell {
         cx.notify();
     }
 
+    pub(crate) fn begin_shortcut_recording(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.settings.editing_shortcut_id = Some(id.to_string());
+        self.settings.shortcut_error = None;
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_shortcut_recording(&mut self, cx: &mut Context<Self>) {
+        if self.settings.editing_shortcut_id.is_some() || self.settings.shortcut_error.is_some() {
+            self.settings.editing_shortcut_id = None;
+            self.settings.shortcut_error = None;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn handle_shortcut_capture_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.settings.editing_shortcut_id.clone() else {
+            return;
+        };
+        match format_captured_keystroke(&event.keystroke) {
+            ShortcutCaptureOutcome::Ignore => {}
+            ShortcutCaptureOutcome::Cancel => self.cancel_shortcut_recording(cx),
+            ShortcutCaptureOutcome::Captured(binding) => {
+                self.update_shortcut_binding(&id, &binding, cx);
+            }
+        }
+    }
+
     pub(crate) fn update_shortcut_binding(
         &mut self,
         id: &str,
@@ -274,24 +306,35 @@ impl OrbitShell {
             detect_shortcut_conflict(id, &normalized, &self.settings.keyboard_shortcuts)
         {
             self.settings.shortcut_error = Some(format!(
-                "Conflicts with \"{}\" ({}).",
-                conflict.name, normalized
+                "Conflicts with \"{}\" ({normalized}). Press another or Esc.",
+                conflict.name
             ));
             cx.notify();
             return;
         }
+        let is_default = ORBIT_SHORTCUT_DEFINITIONS
+            .iter()
+            .find(|def| def.id == id)
+            .is_some_and(|def| def.default_binding == normalized);
         let mut next = self.settings.keyboard_shortcuts.clone();
-        next.insert(id.to_string(), normalized);
+        if is_default {
+            next.remove(id);
+        } else {
+            next.insert(id.to_string(), normalized);
+        }
         self.settings.editing_shortcut_id = None;
-        self.settings.shortcut_draft.clear();
+        self.settings.shortcut_error = None;
+        let unchanged = next == self.settings.keyboard_shortcuts;
         self.set_keyboard_shortcuts(next, cx);
+        if unchanged {
+            cx.notify();
+        }
     }
 
     pub(crate) fn reset_shortcut_binding(&mut self, id: &str, cx: &mut Context<Self>) {
         let mut next = self.settings.keyboard_shortcuts.clone();
         next.remove(id);
         self.settings.editing_shortcut_id = None;
-        self.settings.shortcut_draft.clear();
         self.settings.shortcut_error = None;
         self.set_keyboard_shortcuts(next, cx);
     }
