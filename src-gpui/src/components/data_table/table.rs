@@ -1,22 +1,10 @@
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
-    table::{Column as KitColumn, DataTable as KitDataTable, TableState},
-};
-use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Entity, InteractiveElement, IntoElement, MouseButton,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
-    uniform_list,
-};
-use lucide_icons::Icon;
+use gpui::component::table::{Column as KitColumn, DataTable as KitDataTable, TableState};
+use gpui::{AnyElement, App, ClickEvent, Entity, IntoElement, RenderOnce, SharedString, Styled, Window, div, prelude::*, px};
 
 use super::*;
-use crate::components::checkbox::CheckboxProps;
-use crate::icons::render_icon;
 use crate::theme::OrbitTheme;
 
 #[allow(clippy::too_many_arguments)]
@@ -99,11 +87,15 @@ where
 #[derive(IntoElement)]
 struct KitDataTableSync {
     entity: Entity<TableState<OrbitTableDelegate>>,
+    table_id: SharedString,
     columns: Vec<TableColumn>,
     kit_columns: Vec<KitColumn>,
     row_count: usize,
     row_offset: usize,
     data_revision: u64,
+    loading: bool,
+    empty_message: SharedString,
+    on_empty_action: Option<EmptyStateAction>,
     row_key: RowKeyFn,
     render_cell: RenderCellFn,
     selected_row_key: Option<String>,
@@ -165,12 +157,20 @@ impl RenderOnce for KitDataTableSync {
             let state_changed = selection_inputs_changed
                 || delegate.selected_row_key != self.selected_row_key
                 || delegate.selection_enabled != self.selection_enabled
-                || delegate.pending_rows != self.pending_rows;
+                || delegate.pending_rows != self.pending_rows
+                || delegate.loading != self.loading
+                || delegate.empty_message != self.empty_message
+                || delegate.on_empty_action.as_ref().map(|a| &a.label)
+                    != self.on_empty_action.as_ref().map(|a| &a.label);
+            delegate.table_id = self.table_id;
             delegate.kit_columns = self.kit_columns;
             delegate.columns = self.columns;
             delegate.row_count = self.row_count;
             delegate.row_offset = self.row_offset;
             delegate.data_revision = self.data_revision;
+            delegate.loading = self.loading;
+            delegate.empty_message = self.empty_message;
+            delegate.on_empty_action = self.on_empty_action;
             delegate.row_key = self.row_key;
             delegate.render_cell = self.render_cell;
             delegate.selected_row_key = self.selected_row_key;
@@ -256,11 +256,7 @@ where
     };
 
     let body_mode = state.body_mode(render_count);
-    let uses_kit_table = state.kit_table.is_some()
-        && matches!(
-            body_mode,
-            TableBodyMode::Rows | TableBodyMode::RefreshingRows
-        );
+    let uses_kit_table = state.kit_table.is_some();
     let fallback_cols = if uses_kit_table {
         Vec::new()
     } else {
@@ -302,307 +298,56 @@ where
         ))
     };
 
-    let body = match body_mode {
-        TableBodyMode::LoadingSkeleton => render_loading_skeleton_with_selection(
-            table_id_str.as_ref(),
-            &fallback_cols,
-            DEFAULT_SKELETON_ROWS,
-            state.selection_enabled,
-            theme,
-        ),
-        TableBodyMode::Empty => render_empty_state_with_action(
-            table_id_str.as_ref(),
-            state.empty_message.clone(),
-            callbacks.on_empty_action.as_ref(),
-            theme,
-        ),
-        TableBodyMode::Rows | TableBodyMode::RefreshingRows => {
-            if let Some(kit_table) = state.kit_table.clone() {
-                let visible_cols = state.resolved_visible_columns(columns);
-                let kit_columns = build_kit_columns(&visible_cols, state);
-                KitDataTableSync {
-                    entity: kit_table,
-                    columns: visible_cols,
-                    kit_columns,
-                    row_count: render_count,
-                    row_offset,
-                    data_revision: state.data_revision,
-                    row_key: row_key_fn,
-                    render_cell: Rc::new(callbacks.render_cell),
-                    selected_row_key: state.selected_row_key.clone(),
-                    selection_enabled: state.selection_enabled,
-                    checked_row_keys: state.checked_row_keys.clone(),
-                    pending_rows: state.pending_rows.clone(),
-                    sort: state.sort.clone(),
-                    theme: theme.clone(),
-                    on_sort: callbacks.on_sort.clone(),
-                    on_row_click: callbacks.on_row_click.clone(),
-                    on_row_context_menu: callbacks.on_row_context_menu.clone(),
-                    on_row_quick_yaml: callbacks.on_row_quick_yaml.clone(),
-                    on_toggle_row_select: callbacks.on_toggle_row_select.clone(),
-                    on_toggle_select_all: callbacks.on_toggle_select_all.clone(),
-                }
-                .into_any_element()
+    let body = if let Some(kit_table) = state.kit_table.clone() {
+        let visible_cols = state.resolved_visible_columns(columns);
+        let kit_columns = build_kit_columns(&visible_cols, state);
+        KitDataTableSync {
+            entity: kit_table,
+            table_id: table_id_str.clone(),
+            columns: visible_cols,
+            kit_columns,
+            row_count: if body_mode == TableBodyMode::Empty {
+                0
             } else {
-                let cols: Rc<[TableColumn]> = Rc::from(fallback_cols);
-                let render_cell_fn = Rc::new(callbacks.render_cell);
-                let on_row_click = callbacks.on_row_click.clone();
-                let on_row_context_menu = callbacks.on_row_context_menu.clone();
-                let on_row_quick_yaml = callbacks.on_row_quick_yaml.clone();
-                let on_toggle_row_select = callbacks.on_toggle_row_select.clone();
-                let selection_enabled = state.selection_enabled;
-                let checked_row_keys = state.checked_row_keys.clone();
-                let pending_rows = state.pending_rows.clone();
-                let hover_actions = resolve_row_hover_actions(
-                    on_row_quick_yaml.is_some(),
-                    on_row_context_menu.is_some(),
-                );
-                let selected_key = state.selected_row_key.clone();
-                let theme_snapshot = theme.clone();
-                let list_id = SharedString::from(format!("{table_id_str}-rows"));
-                let row_prefix = SharedString::from(format!("{table_id_str}-row"));
-                let row_group_prefix = SharedString::from(format!("{table_id_str}-row-grp"));
-                let row_select_cb_prefix = SharedString::from(format!("{table_id_str}-row-sel-cb"));
-                let row_select_cell_prefix =
-                    SharedString::from(format!("{table_id_str}-row-sel-cell"));
-                let yaml_btn_prefix = SharedString::from(format!("{table_id_str}-row-yaml"));
-                let more_btn_prefix = SharedString::from(format!("{table_id_str}-row-more"));
-
-                uniform_list(
-                    ElementId::Name(list_id),
-                    render_count,
-                    move |range: Range<usize>, _window: &mut Window, _cx: &mut App| {
-                        let mut items = Vec::with_capacity(range.len());
-                        let surface = resolve_data_table_surface_style(&theme_snapshot);
-                        let hover_bg = theme_snapshot.surface.bg_hover;
-                        let selected_bg = theme_snapshot.accent.soft;
-                        let border_subtle = surface.row_separator;
-                        let accent_bar = theme_snapshot.accent.accent;
-
-                        for local_idx in range {
-                            let row_idx = row_offset + local_idx;
-                            let key = (row_key_fn)(row_idx);
-                            let pending_action = if pending_rows.is_empty() {
-                                None
-                            } else {
-                                pending_rows.get(&key).copied()
-                            };
-                            let dims_row = pending_action.is_some_and(|kind| kind.dims_row());
-                            let is_selected = selected_key.as_deref() == Some(key.as_str());
-                            let key_shared = SharedString::from(key);
-                            let row_group =
-                                SharedString::from(format!("{row_group_prefix}-{row_idx}"));
-
-                            let mut row_el = div()
-                                .id(ElementId::NamedInteger(row_prefix.clone(), row_idx as u64))
-                                .group(row_group.clone())
-                                .relative()
-                                .h(px(TABLE_ROW_HEIGHT))
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .border_b_1()
-                                .border_color(border_subtle)
-                                .cursor_pointer()
-                                .when(dims_row, |el| el.opacity(0.55))
-                                .when(is_selected, |el| el.bg(selected_bg))
-                                .hover(move |style| {
-                                    style.bg(if is_selected { selected_bg } else { hover_bg })
-                                })
-                                .when(is_selected, |el| {
-                                    el.child(
-                                        div()
-                                            .absolute()
-                                            .left_0()
-                                            .top_0()
-                                            .bottom_0()
-                                            .w(px(2.0))
-                                            .bg(accent_bar),
-                                    )
-                                });
-
-                            if let Some(click_cb) = on_row_click.clone() {
-                                let row_key_for_click = key_shared.clone();
-                                row_el = row_el
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation();
-                                    })
-                                    .on_click(move |event, window, cx| {
-                                        if event.click_count() == 2 {
-                                            click_cb(
-                                                row_idx,
-                                                row_key_for_click.clone(),
-                                                event,
-                                                window,
-                                                cx,
-                                            );
-                                        }
-                                    });
-                            }
-
-                            if let Some(ctx_cb) = on_row_context_menu.clone() {
-                                let row_key_for_ctx = key_shared.clone();
-                                row_el = row_el.on_mouse_down(
-                                    MouseButton::Right,
-                                    move |event, window, cx| {
-                                        cx.stop_propagation();
-                                        ctx_cb(row_idx, row_key_for_ctx.clone(), event, window, cx);
-                                    },
-                                );
-                            }
-
-                            if selection_enabled {
-                                let is_checked = !checked_row_keys.is_empty()
-                                    && checked_row_keys.contains(key_shared.as_ref());
-                                let mut props = CheckboxProps::new(ElementId::NamedInteger(
-                                    row_select_cb_prefix.clone(),
-                                    row_idx as u64,
-                                ))
-                                .checked(is_checked)
-                                .accessibility_label(format!("Select row {key_shared}"));
-                                if let Some(toggle_cb) = on_toggle_row_select.clone() {
-                                    let key_for_sel = key_shared.clone();
-                                    props = props.on_change(move |next_checked, window, cx| {
-                                        (toggle_cb)(
-                                            row_idx,
-                                            key_for_sel.clone(),
-                                            next_checked,
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                }
-                                row_el = row_el.child(
-                                    div()
-                                        .w(px(SELECTION_COLUMN_WIDTH))
-                                        .flex_shrink_0()
-                                        .h_full()
-                                        .child(render_selection_checkbox_cell(
-                                            ElementId::NamedInteger(
-                                                row_select_cell_prefix.clone(),
-                                                row_idx as u64,
-                                            ),
-                                            props,
-                                        )),
-                                );
-                            }
-
-                            for (col_idx, col) in cols.iter().enumerate() {
-                                let raw_content = (render_cell_fn)(row_idx, col, &theme_snapshot);
-                                let cell_content = if col_idx == 0 && pending_action.is_some() {
-                                    render_pending_cell_content(raw_content, &theme_snapshot)
-                                } else {
-                                    raw_content
-                                };
-                                row_el = row_el.child(render_table_cell(
-                                    col,
-                                    &theme_snapshot,
-                                    cell_content,
-                                ));
-                            }
-
-                            if hover_actions.is_visible() {
-                                let pill_bg = theme_snapshot.surface.bg_hover;
-                                let pill_border = theme_snapshot.border.default;
-                                let icon_color = theme_snapshot.text.secondary;
-
-                                let mut pill = div()
-                                    .h(px(24.0))
-                                    .px_1()
-                                    .gap_1()
-                                    .flex()
-                                    .items_center()
-                                    .rounded(theme_snapshot.style.radius_control)
-                                    .bg(pill_bg)
-                                    .border_1()
-                                    .border_color(pill_border)
-                                    .opacity(0.0)
-                                    .group_hover(row_group, |s| s.opacity(1.0));
-
-                                if let Some(yaml_cb) = on_row_quick_yaml.clone() {
-                                    let row_key_for_yaml = key_shared.clone();
-                                    pill = pill.child(
-                                        Button::new(ElementId::NamedInteger(
-                                            yaml_btn_prefix.clone(),
-                                            row_idx as u64,
-                                        ))
-                                        .ghost()
-                                        .xsmall()
-                                        .tooltip("View YAML")
-                                        .on_click(move |event, window, cx| {
-                                            cx.stop_propagation();
-                                            yaml_cb(
-                                                row_idx,
-                                                row_key_for_yaml.clone(),
-                                                event,
-                                                window,
-                                                cx,
-                                            );
-                                        })
-                                        .child(render_icon(
-                                            Icon::FileCode,
-                                            px(13.0),
-                                            icon_color,
-                                        )),
-                                    );
-                                }
-
-                                if let Some(ctx_cb) = on_row_context_menu.clone() {
-                                    let row_key_for_more = key_shared.clone();
-                                    pill = pill.child(
-                                        div()
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                move |event, window, cx| {
-                                                    cx.stop_propagation();
-                                                    ctx_cb(
-                                                        row_idx,
-                                                        row_key_for_more.clone(),
-                                                        event,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                },
-                                            )
-                                            .child(
-                                                Button::new(ElementId::NamedInteger(
-                                                    more_btn_prefix.clone(),
-                                                    row_idx as u64,
-                                                ))
-                                                .ghost()
-                                                .xsmall()
-                                                .tooltip("More actions")
-                                                .child(render_icon(
-                                                    Icon::Ellipsis,
-                                                    px(13.0),
-                                                    icon_color,
-                                                )),
-                                            ),
-                                    );
-                                }
-
-                                row_el = row_el.child(
-                                    div()
-                                        .absolute()
-                                        .right_2()
-                                        .top_0()
-                                        .bottom_0()
-                                        .flex()
-                                        .items_center()
-                                        .child(pill),
-                                );
-                            }
-
-                            items.push(row_el);
-                        }
-                        items
-                    },
+                render_count
+            },
+            row_offset,
+            data_revision: state.data_revision,
+            loading: body_mode == TableBodyMode::LoadingSkeleton,
+            empty_message: state.empty_message.clone(),
+            on_empty_action: callbacks.on_empty_action.clone(),
+            row_key: row_key_fn,
+            render_cell: Rc::new(callbacks.render_cell),
+            selected_row_key: state.selected_row_key.clone(),
+            selection_enabled: state.selection_enabled,
+            checked_row_keys: state.checked_row_keys.clone(),
+            pending_rows: state.pending_rows.clone(),
+            sort: state.sort.clone(),
+            theme: theme.clone(),
+            on_sort: callbacks.on_sort.clone(),
+            on_row_click: callbacks.on_row_click.clone(),
+            on_row_context_menu: callbacks.on_row_context_menu.clone(),
+            on_row_quick_yaml: callbacks.on_row_quick_yaml.clone(),
+            on_toggle_row_select: callbacks.on_toggle_row_select.clone(),
+            on_toggle_select_all: callbacks.on_toggle_select_all.clone(),
+        }
+        .into_any_element()
+    } else {
+        match body_mode {
+            TableBodyMode::LoadingSkeleton => render_loading_skeleton_with_selection(
+                table_id_str.as_ref(),
+                &fallback_cols,
+                DEFAULT_SKELETON_ROWS,
+                state.selection_enabled,
+                theme,
+            ),
+            TableBodyMode::Empty | TableBodyMode::Rows | TableBodyMode::RefreshingRows => {
+                render_empty_state_with_action(
+                    table_id_str.as_ref(),
+                    state.empty_message.clone(),
+                    callbacks.on_empty_action.as_ref(),
+                    theme,
                 )
-                .track_scroll(&state.scroll_handle)
-                .flex_1()
-                .w_full()
-                .min_h(px(0.0))
-                .into_any_element()
             }
         }
     };

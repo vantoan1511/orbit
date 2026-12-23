@@ -10,7 +10,8 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::models::NamespaceInfo;
 
 use crate::components::data_table::{
-    DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
+    DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
+    render_enhanced_data_table, sort_rows_stable,
 };
 use crate::components::{
     ContextMenuEntry, ContextMenuItem, SemanticStatus, StatusBadgeVariant, render_status_badge,
@@ -50,7 +51,9 @@ pub fn format_labels_summary(labels: &BTreeMap<String, String>) -> LabelsSummary
 
 pub fn namespace_columns() -> Vec<TableColumn> {
     vec![
-        TableColumn::new("name", "Name").flex_width(1.8, px(170.0)),
+        TableColumn::new("name", "Name")
+            .flex_width(1.8, px(170.0))
+            .locked(true),
         TableColumn::new("status", "Status").fixed_width(px(130.0)),
         TableColumn::new("system", "System").fixed_width(px(110.0)),
         TableColumn::new("labels", "Labels").flex_width(2.0, px(200.0)),
@@ -86,6 +89,17 @@ fn compare_namespaces_by_col(a: &NamespaceInfo, b: &NamespaceInfo, col_id: &str)
             .then_with(tie_break),
         _ => tie_break(),
     }
+}
+
+pub fn namespace_matches_search(ns: &NamespaceInfo, query: &str) -> bool {
+    let q = query.trim().to_ascii_lowercase();
+    q.is_empty()
+        || ns.name.to_ascii_lowercase().contains(&q)
+        || ns.status.to_ascii_lowercase().contains(&q)
+        || ns
+            .labels
+            .iter()
+            .any(|(k, v)| k.to_ascii_lowercase().contains(&q) || v.to_ascii_lowercase().contains(&q))
 }
 
 pub fn sort_namespaces<'a>(
@@ -266,14 +280,16 @@ pub fn render_namespaces_view(
     + Fn(SharedString, &NamespaceInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
-    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
+    enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = namespace_columns();
+    let search_query = view_state.table.filters.search_query.clone();
     let cache_key =
         crate::state::RowCacheKey::from_table(state.data_revision, 0, &view_state.table, 0);
     let sorted_rows = view_state.row_cache.get_or_compute(cache_key, || {
         sort_namespaces(&state.namespaces, view_state.table.sort.as_ref())
             .into_iter()
+            .filter(|ns| namespace_matches_search(ns, &search_query))
             .cloned()
             .collect()
     });
@@ -323,6 +339,14 @@ pub fn render_namespaces_view(
             let key_rows = sorted_rows.clone();
             let cell_rows = sorted_rows.clone();
             let ctx_rows = sorted_rows.clone();
+            let has_table_filters = !view_state.table.filters.search_query.trim().is_empty();
+            let empty_action = crate::views::build_empty_state_action(
+                has_table_filters,
+                enhancements
+                    .as_ref()
+                    .map(|e| e.toolbar.on_clear_filters.clone()),
+                on_refresh_rc,
+            );
             let callbacks = DataTableCallbacks::new(
                 move |idx| {
                     key_rows
@@ -345,15 +369,18 @@ pub fn render_namespaces_view(
                     on_row_context_menu(row_key, ns, event, window, cx);
                 }
             })
-            .bulk_actions(bulk_actions);
+            .on_empty_action(empty_action);
 
-            render_data_table(
+            render_enhanced_data_table(
                 "namespaces-table",
+                "Filter namespaces...",
+                &[],
                 &columns,
                 total_count,
                 &table_state,
                 theme,
                 callbacks,
+                enhancements,
             )
         }
     };

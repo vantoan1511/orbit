@@ -16,7 +16,7 @@ pub enum CrdsLoadStatus {
     Error,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct CrdsState {
     pub cluster_id: Option<String>,
     pub generation: u64,
@@ -29,7 +29,37 @@ pub struct CrdsState {
     pub table: DataTableState,
 }
 
+impl Default for CrdsState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CrdsState {
+    pub fn new() -> Self {
+        Self {
+            cluster_id: None,
+            generation: 0,
+            data_revision: 0,
+            status: CrdsLoadStatus::Idle,
+            crds: Vec::new(),
+            row_cache: FilteredRowsCache::default(),
+            error_message: None,
+            sidebar_filter: String::new(),
+            table: DataTableState::new().with_pagination(),
+        }
+    }
+
+    pub fn hydrate_table_preferences(
+        &mut self,
+        cluster_id: Option<&str>,
+        prefs: &orbit_core::config::PersistedTablePreferences,
+        columns: &[crate::components::TableColumn],
+    ) {
+        self.table
+            .hydrate_from_preferences("crds", cluster_id, prefs, columns);
+    }
+
     pub fn reset_for_disconnected(&mut self) {
         self.cluster_id = None;
         self.generation = self.generation.wrapping_add(1);

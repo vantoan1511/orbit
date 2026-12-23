@@ -9,7 +9,8 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{EventInfo, PolicyInfo};
 
 use crate::components::data_table::{
-    DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
+    DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
+    render_enhanced_data_table, sort_rows_stable,
 };
 use crate::components::{
     ContextMenuEntry, ContextMenuItem, StatusBadgeVariant, render_status_badge_from_str,
@@ -42,7 +43,9 @@ pub enum AdmissionWebhooksPresentationMode {
 
 pub fn admission_webhook_columns() -> Vec<TableColumn> {
     vec![
-        TableColumn::new("name", "Name").flex_width(1.6, px(160.0)),
+        TableColumn::new("name", "Name")
+            .flex_width(1.6, px(160.0))
+            .locked(true),
         TableColumn::new("kind", "Kind").fixed_width(px(108.0)),
         TableColumn::new("mode", "Failure Policy")
             .fixed_width(px(120.0))
@@ -113,6 +116,15 @@ pub fn compare_admission_webhooks_by_col(a: &PolicyInfo, b: &PolicyInfo, col_id:
             .then_with(tie_break),
         _ => tie_break(),
     }
+}
+
+pub fn admission_webhook_matches_search(policy: &PolicyInfo, query: &str) -> bool {
+    let q = query.trim().to_ascii_lowercase();
+    q.is_empty()
+        || policy.name.to_ascii_lowercase().contains(&q)
+        || policy.kind.to_ascii_lowercase().contains(&q)
+        || policy.mode.to_ascii_lowercase().contains(&q)
+        || policy.description.to_ascii_lowercase().contains(&q)
 }
 
 pub fn filter_and_sort_admission_webhooks<'a>(
@@ -272,13 +284,15 @@ pub fn render_admission_webhooks_view(
     + Fn(SharedString, &PolicyInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::AddMenuCallback>,
-    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
+    enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = admission_webhook_columns();
+    let search_query = state.table.filters.search_query.clone();
     let cache_key = crate::state::RowCacheKey::from_table(state.data_revision, 0, &state.table, 0);
     let filtered_rows = state.row_cache.get_or_compute(cache_key, || {
         filter_and_sort_admission_webhooks(&state.policies, state.table.sort.as_ref())
             .into_iter()
+            .filter(|policy| admission_webhook_matches_search(policy, &search_query))
             .cloned()
             .collect()
     });
@@ -333,6 +347,14 @@ pub fn render_admission_webhooks_view(
             let key_rows = filtered_rows.clone();
             let cell_rows = filtered_rows.clone();
             let ctx_rows = filtered_rows.clone();
+            let has_table_filters = !state.table.filters.search_query.trim().is_empty();
+            let empty_action = crate::views::build_empty_state_action(
+                has_table_filters,
+                enhancements
+                    .as_ref()
+                    .map(|e| e.toolbar.on_clear_filters.clone()),
+                on_refresh_rc,
+            );
             let callbacks = DataTableCallbacks::new(
                 move |idx| {
                     key_rows
@@ -355,15 +377,18 @@ pub fn render_admission_webhooks_view(
                     on_row_context_menu(row_key, policy, event, window, cx);
                 }
             })
-            .bulk_actions(bulk_actions);
+            .on_empty_action(empty_action);
 
-            render_data_table(
+            render_enhanced_data_table(
                 "admission-webhooks-table",
+                "Filter admission webhooks...",
+                &[],
                 &columns,
                 total_count,
                 &table_state,
                 theme,
                 callbacks,
+                enhancements,
             )
         }
     };

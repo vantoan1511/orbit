@@ -5052,6 +5052,7 @@ fn test_is_full_bleed_table_view_covers_all_24_resource_table_views() {
         WorkspaceView::AdmissionWebhooks,
         WorkspaceView::Nodes,
         WorkspaceView::Events,
+        WorkspaceView::CustomResourceDefinitions,
     ];
     for view in table_views {
         assert!(
@@ -11917,6 +11918,260 @@ fn test_profile_drawer_and_settings_clusters_expose_edit_cluster_callbacks(
                 });
             })
             .expect("window update");
+    });
+}
+
+#[gpui::test]
+fn test_kit_table_renders_empty_and_loading_states_via_delegate(cx: &mut gpui::TestAppContext) {
+    struct TestJobsHost {
+        state: crate::state::JobsState,
+        namespaces: crate::state::NamespaceFilterState,
+        theme: OrbitTheme,
+    }
+    impl Render for TestJobsHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            views::jobs::render_jobs_view(
+                &self.state,
+                &self.namespaces,
+                None,
+                &self.theme,
+                |_, _, _, _| {},
+                |_, _, _, _, _| {},
+                |_, _, _, _, _| {},
+                |_, _, _, _, _| {},
+                |_, _| {},
+                None,
+                None,
+            )
+        }
+    }
+
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1200.0), px(720.0)),
+        ),
+        &initial_theme,
+    );
+    let theme_for_window = initial_theme.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let mut state = crate::state::JobsState::new();
+            state.status = crate::state::JobsLoadStatus::Loading;
+            state.table.loading = true;
+            state.table.empty_message = "No jobs found in cluster.".into();
+            let delegate = crate::components::data_table::OrbitTableDelegate::new(
+                Vec::new(),
+                0,
+                0,
+                std::rc::Rc::new(|_| String::new()),
+                std::rc::Rc::new(|_, _, _| div().into_any_element()),
+                &state.table,
+                theme_for_window.clone(),
+            );
+            let kit_table = cx.new(|cx| {
+                gpui::component::table::TableState::new(delegate, window, cx)
+                    .col_movable(false)
+                    .col_selectable(false)
+            });
+            state.table.kit_table = Some(kit_table);
+            apply_theme(theme_for_window.clone(), window, cx);
+            cx.new(|_| TestJobsHost {
+                state,
+                namespaces: crate::state::NamespaceFilterState::default(),
+                theme: theme_for_window,
+            })
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open TestJobsHost test window");
+    };
+
+    let jobs_entity = cx.update(|cx| {
+        view.read(cx)
+            .state
+            .table
+            .kit_table
+            .clone()
+            .expect("jobs kit_table should be created")
+    });
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                let _ = window.draw(cx);
+            })
+            .expect("window draw");
+        use gpui::component::table::TableDelegate as _;
+        let delegate = jobs_entity.read(cx).delegate();
+        assert!(delegate.loading(cx));
+        assert_eq!(delegate.empty_message.as_ref(), "No jobs found in this cluster.");
+    });
+
+    cx.update(|cx| {
+        view.update(cx, |host, cx| {
+            host.state.status = crate::state::JobsLoadStatus::Loaded;
+            host.state.table.loading = false;
+            cx.notify();
+        });
+        window
+            .update(cx, |_, window, cx| {
+                let _ = window.draw(cx);
+            })
+            .expect("window draw");
+        use gpui::component::table::TableDelegate as _;
+        let delegate = jobs_entity.read(cx).delegate();
+        assert!(!delegate.loading(cx));
+        assert_eq!(delegate.row_count, 0);
+        assert_eq!(delegate.empty_message.as_ref(), "No jobs found in this cluster.");
+    });
+}
+
+#[gpui::test]
+fn test_custom_resource_tab_initializes_kit_table_and_handles_column_changes(
+    cx: &mut gpui::TestAppContext,
+) {
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1200.0), px(720.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |shell, cx| {
+                    shell.ensure_kit_table_for_custom_resource(&initial_theme, window, cx);
+                    let first_id = shell
+                        .resources
+                        .dynamic_resources
+                        .table
+                        .kit_table
+                        .as_ref()
+                        .expect("custom resource kit_table should be created")
+                        .entity_id();
+                    let sub_count_first = shell.table_subscriptions.len();
+
+                    shell.ensure_kit_table_for_custom_resource(&initial_theme, window, cx);
+                    let second_id = shell
+                        .resources
+                        .dynamic_resources
+                        .table
+                        .kit_table
+                        .as_ref()
+                        .expect("custom resource kit_table should remain present")
+                        .entity_id();
+                    assert_eq!(first_id, second_id);
+                    assert_eq!(shell.table_subscriptions.len(), sub_count_first);
+                });
+            })
+            .expect("window update");
+    });
+}
+
+#[gpui::test]
+fn test_exemplar_table_mut_covers_all_resource_views_with_locked_name_column(
+    cx: &mut gpui::TestAppContext,
+) {
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1200.0), px(720.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((_window, view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    let all_resource_views = [
+        WorkspaceView::Pods,
+        WorkspaceView::Deployments,
+        WorkspaceView::DaemonSets,
+        WorkspaceView::StatefulSets,
+        WorkspaceView::ReplicaSets,
+        WorkspaceView::Jobs,
+        WorkspaceView::CronJobs,
+        WorkspaceView::Hpas,
+        WorkspaceView::Nodes,
+        WorkspaceView::Services,
+        WorkspaceView::Events,
+        WorkspaceView::Ingresses,
+        WorkspaceView::ConfigMaps,
+        WorkspaceView::Secrets,
+        WorkspaceView::PersistentVolumes,
+        WorkspaceView::PersistentVolumeClaims,
+        WorkspaceView::StorageClasses,
+        WorkspaceView::NetworkPolicies,
+        WorkspaceView::PodSecurity,
+        WorkspaceView::SecurityOverview,
+        WorkspaceView::AdmissionWebhooks,
+        WorkspaceView::Namespaces,
+        WorkspaceView::ResourceQuotas,
+        WorkspaceView::CustomResourceDefinitions,
+        WorkspaceView::PortForward,
+    ];
+
+    cx.update(|cx| {
+        view.update(cx, |shell, _| {
+            for view in all_resource_views {
+                let Some((table_id, _table, cols)) = shell.exemplar_table_mut(view) else {
+                    panic!("{view:?} must be registered in exemplar_table_mut");
+                };
+                assert!(
+                    !cols.is_empty(),
+                    "{view:?} ({table_id}) must define at least one column"
+                );
+                let primary_id = if view == WorkspaceView::Events {
+                    "reason"
+                } else {
+                    "name"
+                };
+                let primary_col = cols
+                    .iter()
+                    .find(|c| c.id.as_ref() == primary_id)
+                    .unwrap_or_else(|| {
+                        panic!("{view:?} ({table_id}) must define a {primary_id} column")
+                    });
+                assert!(
+                    primary_col.locked,
+                    "{view:?} ({table_id}) {primary_id} column must be locked"
+                );
+            }
+        });
     });
 }
 

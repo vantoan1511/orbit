@@ -1,5 +1,7 @@
+use gpui::component::input::InputState;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div, prelude::*,
+    AnyElement, App, ClipboardItem, Context, Entity, MouseDownEvent, SharedString, Window, div,
+    prelude::*,
 };
 
 use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
@@ -14,6 +16,7 @@ impl OrbitShell {
     pub(super) fn render_security_workspace(
         &mut self,
         view: WorkspaceView,
+        panel_search_input: Option<Entity<InputState>>,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -186,7 +189,11 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
-                    self.build_bulk_actions_bar(WorkspaceView::PodSecurity, cx),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::PodSecurity,
+                        panel_search_input,
+                        cx,
+                    )),
                 )
             }
             WorkspaceView::ResourceQuotas => {
@@ -421,7 +428,11 @@ impl OrbitShell {
                         &views::resource_quotas::RESOURCE_QUOTA_CREATE_KINDS,
                         cx,
                     ),
-                    self.build_bulk_actions_bar(WorkspaceView::ResourceQuotas, cx),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::ResourceQuotas,
+                        panel_search_input,
+                        cx,
+                    )),
                 )
             }
             WorkspaceView::AdmissionWebhooks => {
@@ -599,7 +610,11 @@ impl OrbitShell {
                         &views::admission_webhooks::ADMISSION_WEBHOOK_CREATE_KINDS,
                         cx,
                     ),
-                    self.build_bulk_actions_bar(WorkspaceView::AdmissionWebhooks, cx),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::AdmissionWebhooks,
+                        panel_search_input,
+                        cx,
+                    )),
                 )
             }
             WorkspaceView::SecurityOverview => {
@@ -797,6 +812,11 @@ impl OrbitShell {
                     on_row_quick_yaml,
                     on_row_context_menu,
                     on_refresh,
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::SecurityOverview,
+                        panel_search_input,
+                        cx,
+                    )),
                 )
             }
             _ => div().into_any_element(),

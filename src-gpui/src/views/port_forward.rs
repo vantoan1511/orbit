@@ -16,8 +16,9 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::port_forward::PersistedPortForward;
 
 use crate::components::data_table::{
-    DataTableCallbacks, SortState, TOOLBAR_CONTROL_HEIGHT, TOOLBAR_SEARCH_WIDTH, TableColumn,
-    render_data_table, sort_rows_stable,
+    DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TOOLBAR_CONTROL_HEIGHT,
+    TOOLBAR_SEARCH_WIDTH, TableColumn, render_column_config_popover, render_data_table,
+    sort_rows_stable,
 };
 use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::components::{
@@ -40,7 +41,9 @@ pub fn format_port_forward_url(local_port: u16) -> String {
 
 pub fn port_forward_columns() -> Vec<TableColumn> {
     vec![
-        TableColumn::new("name", "Resource").flex_width(1.8, px(160.0)),
+        TableColumn::new("name", "Resource")
+            .flex_width(1.8, px(160.0))
+            .locked(true),
         TableColumn::new("namespace", "Namespace").flex_width(1.0, px(110.0)),
         TableColumn::new("kind", "Kind").fixed_width(px(110.0)),
         TableColumn::new("local_port", "Local Port")
@@ -216,6 +219,7 @@ pub fn render_port_forward_view(
     search_input: &Entity<InputState>,
     theme: &OrbitTheme,
     callbacks: PortForwardViewCallbacks,
+    enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = port_forward_columns();
     let filtered_rows = cached_filtered_port_forwards(state, namespaces);
@@ -244,6 +248,9 @@ pub fn render_port_forward_view(
         search_input,
         all_visible_selected,
         &visible_ids,
+        enhancements
+            .as_ref()
+            .map(|e| e.toolbar.on_toggle_columns_popover.clone()),
         theme,
         &callbacks,
     );
@@ -291,7 +298,22 @@ pub fn render_port_forward_view(
     let rows_for_ctx = filtered_rows.clone();
     let rows_for_cell = filtered_rows.clone();
 
-    let dt_callbacks = DataTableCallbacks::new(
+    let on_page_change = enhancements.as_ref().map(|e| e.on_page_change.clone());
+    let popover = if state.table.config_popover_open {
+        enhancements.map(|enh| {
+            render_column_config_popover(
+                "port-forward-table",
+                &columns,
+                &table_state,
+                theme,
+                enh.column_config,
+            )
+        })
+    } else {
+        None
+    };
+
+    let mut dt_callbacks = DataTableCallbacks::new(
         move |idx| {
             rows_for_key
                 .get(idx)
@@ -323,6 +345,11 @@ pub fn render_port_forward_view(
     .on_toggle_select_all(move |_select_all, window, cx| {
         on_toggle_select_all_cb(visible_ids_for_select_all.clone(), window, cx);
     });
+    if let Some(on_page_change) = on_page_change {
+        dt_callbacks = dt_callbacks.on_page_change(move |first, size, window, cx| {
+            on_page_change(first, size, window, cx);
+        });
+    }
 
     let table = render_data_table(
         "port-forward-table",
@@ -333,7 +360,17 @@ pub fn render_port_forward_view(
         dt_callbacks,
     );
 
-    render_resource_table_layout(header, Some(toolbar), error_banner, table)
+    let body = div()
+        .relative()
+        .flex_1()
+        .min_h(px(0.0))
+        .flex()
+        .flex_col()
+        .child(table)
+        .when_some(popover, |el, pop| el.child(pop))
+        .into_any_element();
+
+    render_resource_table_layout(header, Some(toolbar), error_banner, body)
 }
 
 fn render_port_forward_toolbar(
@@ -341,6 +378,7 @@ fn render_port_forward_toolbar(
     search_input: &Entity<InputState>,
     all_visible_selected: bool,
     visible_ids: &[String],
+    on_toggle_columns: Option<crate::components::data_table::TableActionCallback>,
     theme: &OrbitTheme,
     callbacks: &PortForwardViewCallbacks,
 ) -> AnyElement {
@@ -475,6 +513,18 @@ fn render_port_forward_toolbar(
                             .text_color(theme.semantic.danger.solid)
                             .child("Stop All"),
                     ),
+            )
+        })
+        .when_some(on_toggle_columns, |el, on_toggle| {
+            let active = state.table.config_popover_open;
+            el.child(
+                Button::new("pf-columns-btn")
+                    .xsmall()
+                    .outline()
+                    .selected(active)
+                    .tooltip("Configure columns")
+                    .on_click(move |_, window, cx| on_toggle(window, cx))
+                    .child(render_icon(Icon::Columns3, px(13.0), theme.text.secondary)),
             )
         })
         .child(

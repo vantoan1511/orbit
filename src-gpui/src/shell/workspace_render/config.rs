@@ -1,5 +1,7 @@
+use gpui::component::input::InputState;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, MouseDownEvent, SharedString, Window, div, prelude::*,
+    AnyElement, App, ClipboardItem, Context, Entity, MouseDownEvent, SharedString, Window, div,
+    prelude::*,
 };
 
 use crate::components::{ResourceDrawerTabId, ResourceDrawerTarget};
@@ -14,6 +16,7 @@ impl OrbitShell {
     pub(super) fn render_config_workspace(
         &mut self,
         view: WorkspaceView,
+        panel_search_input: Option<Entity<InputState>>,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -219,7 +222,11 @@ impl OrbitShell {
                     on_row_context_menu,
                     on_refresh,
                     self.namespaced_add_callback(WorkspaceView::ConfigMaps, "ConfigMap", cx),
-                    self.build_bulk_actions_bar(WorkspaceView::ConfigMaps, cx),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::ConfigMaps,
+                        panel_search_input,
+                        cx,
+                    )),
                 )
             }
             WorkspaceView::Secrets => {
@@ -412,7 +419,11 @@ impl OrbitShell {
                     on_row_context_menu,
                     on_refresh,
                     self.namespaced_add_callback(WorkspaceView::Secrets, "Secret", cx),
-                    self.build_bulk_actions_bar(WorkspaceView::Secrets, cx),
+                    Some(self.table_enhancement_callbacks(
+                        WorkspaceView::Secrets,
+                        panel_search_input,
+                        cx,
+                    )),
                 )
             }
             _ => div().into_any_element(),

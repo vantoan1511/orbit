@@ -33,7 +33,7 @@ impl ResourceQuotaKindFilter {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ResourceQuotasState {
     pub cluster_id: Option<String>,
     pub generation: u64,
@@ -48,7 +48,39 @@ pub struct ResourceQuotasState {
     pub table: DataTableState,
 }
 
+impl Default for ResourceQuotasState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ResourceQuotasState {
+    pub fn new() -> Self {
+        Self {
+            cluster_id: None,
+            generation: 0,
+            watch_generation: 0,
+            data_revision: 0,
+            status: ResourceQuotasLoadStatus::Idle,
+            policies: Vec::new(),
+            key_index: KeyIndex::default(),
+            row_cache: FilteredRowsCache::default(),
+            kind_filter: ResourceQuotaKindFilter::All,
+            error_message: None,
+            table: DataTableState::new().with_pagination(),
+        }
+    }
+
+    pub fn hydrate_table_preferences(
+        &mut self,
+        cluster_id: Option<&str>,
+        prefs: &orbit_core::config::PersistedTablePreferences,
+        columns: &[crate::components::TableColumn],
+    ) {
+        self.table
+            .hydrate_from_preferences("resource_quotas", cluster_id, prefs, columns);
+    }
+
     pub fn set_kind_filter(&mut self, filter: ResourceQuotaKindFilter) {
         self.kind_filter = filter;
     }

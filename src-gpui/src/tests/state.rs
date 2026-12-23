@@ -4826,3 +4826,80 @@ fn crds_dynamic_resources_and_port_forwards_use_row_cache() {
     assert_eq!(pf_state.row_cache.recompute_count(), 2);
     assert!(p3.is_empty());
 }
+
+#[test]
+fn test_all_remaining_resource_states_enable_pagination_and_hydrate_table_preferences() {
+    use crate::components::TableColumn;
+    use orbit_core::config::{
+        PersistedClusterTableFilters, PersistedTableConfig, PersistedTablePreferences,
+    };
+
+    let mut prefs = PersistedTablePreferences::default();
+    let table_ids = [
+        "ingresses",
+        "configmaps",
+        "secrets",
+        "persistent_volumes",
+        "persistent_volume_claims",
+        "storage_classes",
+        "network_policies",
+        "pod_security",
+        "security_overview",
+        "admission_webhooks",
+        "namespaces",
+        "resource_quotas",
+        "crds",
+        "port_forwards",
+    ];
+    for id in table_ids {
+        let mut widths = std::collections::HashMap::new();
+        widths.insert("name".to_string(), 280);
+        prefs.tables.insert(
+            id.to_string(),
+            PersistedTableConfig {
+                column_widths: widths,
+                hidden_columns: vec!["age".to_string()],
+                page_size: Some(50),
+                ..Default::default()
+            },
+        );
+        prefs.clusters.entry("ctx-a".to_string()).or_default().insert(
+            id.to_string(),
+            PersistedClusterTableFilters {
+                search_query: "demo".to_string(),
+                ..Default::default()
+            },
+        );
+    }
+    let cols = [
+        TableColumn::new("name", "Name"),
+        TableColumn::new("age", "Age"),
+    ];
+
+    macro_rules! check_state {
+        ($st:expr, $id:literal) => {{
+            let mut st = $st;
+            assert!(st.table.pagination.enabled, "{} should enable pagination", $id);
+            st.hydrate_table_preferences(Some("ctx-a"), &prefs, &cols);
+            assert_eq!(st.table.pagination.page_size, 50, "{}", $id);
+            assert_eq!(st.table.column_widths.get("name").copied(), Some(280.0), "{}", $id);
+            assert!(st.table.hidden_columns.contains("age"), "{}", $id);
+            assert_eq!(st.table.filters.search_query, "demo", "{}", $id);
+        }};
+    }
+
+    check_state!(IngressesState::default(), "ingresses");
+    check_state!(ConfigMapsState::default(), "configmaps");
+    check_state!(SecretsState::default(), "secrets");
+    check_state!(PersistentVolumesState::default(), "persistent_volumes");
+    check_state!(PersistentVolumeClaimsState::default(), "persistent_volume_claims");
+    check_state!(StorageClassesState::default(), "storage_classes");
+    check_state!(NetworkPoliciesState::default(), "network_policies");
+    check_state!(PodSecurityState::default(), "pod_security");
+    check_state!(SecurityOverviewState::default(), "security_overview");
+    check_state!(AdmissionWebhooksState::default(), "admission_webhooks");
+    check_state!(NamespacesViewState::default(), "namespaces");
+    check_state!(ResourceQuotasState::default(), "resource_quotas");
+    check_state!(CrdsState::default(), "crds");
+    check_state!(PortForwardsState::default(), "port_forwards");
+}

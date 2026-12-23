@@ -161,6 +161,87 @@ impl OrbitShell {
             &self.table_preferences,
             &views::events::event_columns(),
         );
+        self.resources.ingresses.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::ingresses::ingress_columns(),
+        );
+        self.resources.configmaps.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::configmaps::configmap_columns(),
+        );
+        self.resources.secrets.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::secrets::secret_columns(),
+        );
+        self.resources.persistent_volumes.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::persistent_volumes::persistent_volume_columns(),
+        );
+        self.resources
+            .persistent_volume_claims
+            .hydrate_table_preferences(
+                cluster_id,
+                &self.table_preferences,
+                &views::persistent_volume_claims::persistent_volume_claim_columns(),
+            );
+        self.resources
+            .list_views
+            .storage_classes
+            .hydrate_table_preferences(
+                cluster_id,
+                &self.table_preferences,
+                &views::storage_classes::storage_class_columns(),
+            );
+        self.resources.network_policies.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::network_policies::network_policy_columns(),
+        );
+        self.resources.pod_security.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::pod_security::pod_security_columns(),
+        );
+        self.resources
+            .list_views
+            .security_overview
+            .hydrate_table_preferences(
+                cluster_id,
+                &self.table_preferences,
+                &views::security_overview::security_policy_columns(),
+            );
+        self.resources
+            .list_views
+            .admission_webhooks
+            .hydrate_table_preferences(
+                cluster_id,
+                &self.table_preferences,
+                &views::admission_webhooks::admission_webhook_columns(),
+            );
+        self.resources.namespaces_view.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::namespaces::namespace_columns(),
+        );
+        self.resources.resource_quotas.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::resource_quotas::resource_quota_columns(),
+        );
+        self.resources.crds.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::crds::crd_columns(),
+        );
+        self.resources.port_forwards.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::port_forward::port_forward_columns(),
+        );
     }
 
     pub(crate) fn exemplar_table_mut(
@@ -226,6 +307,76 @@ impl OrbitShell {
                 "events",
                 &mut self.resources.events.table,
                 views::events::event_columns(),
+            )),
+            WorkspaceView::Ingresses => Some((
+                "ingresses",
+                &mut self.resources.ingresses.table,
+                views::ingresses::ingress_columns(),
+            )),
+            WorkspaceView::ConfigMaps => Some((
+                "configmaps",
+                &mut self.resources.configmaps.table,
+                views::configmaps::configmap_columns(),
+            )),
+            WorkspaceView::Secrets => Some((
+                "secrets",
+                &mut self.resources.secrets.table,
+                views::secrets::secret_columns(),
+            )),
+            WorkspaceView::PersistentVolumes => Some((
+                "persistent_volumes",
+                &mut self.resources.persistent_volumes.table,
+                views::persistent_volumes::persistent_volume_columns(),
+            )),
+            WorkspaceView::PersistentVolumeClaims => Some((
+                "persistent_volume_claims",
+                &mut self.resources.persistent_volume_claims.table,
+                views::persistent_volume_claims::persistent_volume_claim_columns(),
+            )),
+            WorkspaceView::StorageClasses => Some((
+                "storage_classes",
+                &mut self.resources.list_views.storage_classes.table,
+                views::storage_classes::storage_class_columns(),
+            )),
+            WorkspaceView::NetworkPolicies => Some((
+                "network_policies",
+                &mut self.resources.network_policies.table,
+                views::network_policies::network_policy_columns(),
+            )),
+            WorkspaceView::PodSecurity => Some((
+                "pod_security",
+                &mut self.resources.pod_security.table,
+                views::pod_security::pod_security_columns(),
+            )),
+            WorkspaceView::SecurityOverview => Some((
+                "security_overview",
+                &mut self.resources.list_views.security_overview.table,
+                views::security_overview::security_policy_columns(),
+            )),
+            WorkspaceView::AdmissionWebhooks => Some((
+                "admission_webhooks",
+                &mut self.resources.list_views.admission_webhooks.table,
+                views::admission_webhooks::admission_webhook_columns(),
+            )),
+            WorkspaceView::Namespaces => Some((
+                "namespaces",
+                &mut self.resources.namespaces_view.table,
+                views::namespaces::namespace_columns(),
+            )),
+            WorkspaceView::ResourceQuotas => Some((
+                "resource_quotas",
+                &mut self.resources.resource_quotas.table,
+                views::resource_quotas::resource_quota_columns(),
+            )),
+            WorkspaceView::CustomResourceDefinitions => Some((
+                "crds",
+                &mut self.resources.crds.table,
+                views::crds::crd_columns(),
+            )),
+            WorkspaceView::PortForward => Some((
+                "port_forwards",
+                &mut self.resources.port_forwards.table,
+                views::port_forward::port_forward_columns(),
             )),
             _ => None,
         }
@@ -614,10 +765,44 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ensure_kit_table_for_target(KitTableTarget::View(view), theme, window, cx);
+    }
+
+    pub(crate) fn ensure_kit_table_for_custom_resource(
+        &mut self,
+        theme: &OrbitTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_kit_table_for_target(KitTableTarget::CustomResource, theme, window, cx);
+    }
+
+    fn kit_table_mut(
+        &mut self,
+        target: KitTableTarget,
+    ) -> Option<(&'static str, &mut crate::components::DataTableState)> {
+        match target {
+            KitTableTarget::View(view) => self.table_mut_for_view(view),
+            KitTableTarget::CustomResource => {
+                Some(("custom_resources", &mut self.resources.dynamic_resources.table))
+            }
+        }
+    }
+
+    fn ensure_kit_table_for_target(
+        &mut self,
+        target: KitTableTarget,
+        theme: &OrbitTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let container_width =
             table_container_width(f32::from(window.viewport_size().width), &self.sidebar);
-        let view_columns = self.exemplar_table_mut(view).map(|(_, _, cols)| cols);
-        let Some((table_id, table)) = self.table_mut_for_view(view) else {
+        let view_columns = match target {
+            KitTableTarget::View(view) => self.exemplar_table_mut(view).map(|(_, _, cols)| cols),
+            KitTableTarget::CustomResource => None,
+        };
+        let Some((table_id, table)) = self.kit_table_mut(target) else {
             return;
         };
         if table.kit_table.is_some() {
@@ -645,7 +830,7 @@ impl OrbitShell {
         let default_on_toggle_row: crate::components::RowSelectToggleCallback =
             std::rc::Rc::new(move |_abs_row_ix, row_key, checked, _window, cx| {
                 shell_for_row.update(cx, |shell, cx| {
-                    if let Some((_, table)) = shell.table_mut_for_view(view) {
+                    if let Some((_, table)) = shell.kit_table_mut(target) {
                         table.set_row_checked(row_key.to_string(), checked);
                         cx.notify();
                     }
@@ -660,7 +845,7 @@ impl OrbitShell {
                     .map(|t| t.read(cx).delegate().visible_row_keys())
                     .unwrap_or_default();
                 shell_for_all.update(cx, |shell, cx| {
-                    if let Some((_, table)) = shell.table_mut_for_view(view) {
+                    if let Some((_, table)) = shell.kit_table_mut(target) {
                         table.set_all_rows_checked(&visible_keys, select_all);
                         cx.notify();
                     }
@@ -681,7 +866,7 @@ impl OrbitShell {
                 match event {
                     TableEvent::ColumnWidthsChanged(widths) => {
                         let columns = table_entity.read(cx).delegate().columns.clone();
-                        let updated_cfg = shell.table_mut_for_view(view).and_then(|(id, table)| {
+                        let updated_cfg = shell.kit_table_mut(target).and_then(|(id, table)| {
                             if table.apply_kit_column_widths(&columns, widths) {
                                 Some((id, table.to_persisted_config()))
                             } else {
@@ -696,7 +881,7 @@ impl OrbitShell {
                     TableEvent::SelectRow(local_ix) => {
                         let row_info = table_entity.read(cx).delegate().row_key_at(*local_ix);
                         if let Some((_abs_row_ix, row_key)) = row_info
-                            && let Some((_, table)) = shell.table_mut_for_view(view)
+                            && let Some((_, table)) = shell.kit_table_mut(target)
                         {
                             table.selected_row_key = Some(row_key.to_string());
                             cx.notify();
@@ -712,7 +897,7 @@ impl OrbitShell {
                             )
                         };
                         if let Some((abs_row_ix, row_key)) = row_info {
-                            if let Some((_, table)) = shell.table_mut_for_view(view) {
+                            if let Some((_, table)) = shell.kit_table_mut(target) {
                                 table.selected_row_key = Some(row_key.to_string());
                             }
                             if let Some(cb) = on_row_click {
@@ -751,7 +936,7 @@ impl OrbitShell {
                         }
                     }
                     TableEvent::ClearSelection => {
-                        if let Some((_, table)) = shell.table_mut_for_view(view) {
+                        if let Some((_, table)) = shell.kit_table_mut(target) {
                             table.clear_selection();
                             cx.notify();
                         }
@@ -763,4 +948,10 @@ impl OrbitShell {
         self.table_subscriptions.push(sub);
         let _ = table_id;
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KitTableTarget {
+    View(WorkspaceView),
+    CustomResource,
 }

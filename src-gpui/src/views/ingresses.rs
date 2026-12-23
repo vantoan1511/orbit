@@ -10,7 +10,8 @@ use orbit_core::kubernetes::ingresses::parse_ingress_rule_summary;
 use orbit_core::kubernetes::models::{EventInfo, IngressInfo};
 
 use crate::components::data_table::{
-    DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
+    DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
+    render_enhanced_data_table, sort_rows_stable,
 };
 use crate::components::{ContextMenuEntry, ContextMenuItem, TextTooltip};
 use crate::state::{IngressesLoadStatus, IngressesState, NamespaceFilterState};
@@ -29,7 +30,9 @@ pub enum IngressesPresentationMode {
 
 pub fn ingress_columns() -> Vec<TableColumn> {
     vec![
-        TableColumn::new("name", "Name").flex_width(1.6, px(150.0)),
+        TableColumn::new("name", "Name")
+            .flex_width(1.6, px(150.0))
+            .locked(true),
         TableColumn::new("namespace", "Namespace").flex_width(1.0, px(105.0)),
         TableColumn::new("class_name", "Class").fixed_width(px(116.0)),
         TableColumn::new("hosts", "Hosts")
@@ -110,6 +113,19 @@ pub fn compare_ingresses_by_col(a: &IngressInfo, b: &IngressInfo, col_id: &str) 
             .then_with(tie_break),
         _ => tie_break(),
     }
+}
+
+pub fn ingress_matches_search(ing: &IngressInfo, query: &str) -> bool {
+    let q = query.trim().to_ascii_lowercase();
+    q.is_empty()
+        || ing.name.to_ascii_lowercase().contains(&q)
+        || ing.namespace.to_ascii_lowercase().contains(&q)
+        || ing.hosts.to_ascii_lowercase().contains(&q)
+        || ing.address.to_ascii_lowercase().contains(&q)
+        || ing
+            .class_name
+            .as_deref()
+            .is_some_and(|c| c.to_ascii_lowercase().contains(&q))
 }
 
 pub fn filter_and_sort_ingresses<'a>(
@@ -347,10 +363,11 @@ pub fn render_ingresses_view(
     + Fn(SharedString, &IngressInfo, &MouseDownEvent, &mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_add: Option<super::ActionCallback>,
-    bulk_actions: Option<crate::components::BulkActionsBarConfig>,
+    enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
     let columns = ingress_columns();
     let ns_filter = namespaces.view_filter(crate::navigation::WorkspaceView::Ingresses);
+    let search_query = state.table.filters.search_query.clone();
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
         ns_filter.selection_revision,
@@ -360,6 +377,7 @@ pub fn render_ingresses_view(
     let filtered_rows = state.row_cache.get_or_compute(cache_key, || {
         filter_and_sort_ingresses(&state.ingresses, namespaces, state.table.sort.as_ref())
             .into_iter()
+            .filter(|ing| ingress_matches_search(ing, &search_query))
             .cloned()
             .collect()
     });
@@ -417,6 +435,14 @@ pub fn render_ingresses_view(
             let key_rows = filtered_rows.clone();
             let cell_rows = filtered_rows.clone();
             let ctx_rows = filtered_rows.clone();
+            let has_table_filters = !state.table.filters.search_query.trim().is_empty();
+            let empty_action = crate::views::build_empty_state_action(
+                has_table_filters,
+                enhancements
+                    .as_ref()
+                    .map(|e| e.toolbar.on_clear_filters.clone()),
+                on_refresh_rc,
+            );
             let callbacks = DataTableCallbacks::new(
                 move |idx| {
                     key_rows
@@ -439,15 +465,18 @@ pub fn render_ingresses_view(
                     on_row_context_menu(row_key, ing, event, window, cx);
                 }
             })
-            .bulk_actions(bulk_actions);
+            .on_empty_action(empty_action);
 
-            render_data_table(
+            render_enhanced_data_table(
                 "ingresses-table",
+                "Filter ingresses...",
+                &[],
                 &columns,
                 visible_count,
                 &table_state,
                 theme,
                 callbacks,
+                enhancements,
             )
         }
     };
