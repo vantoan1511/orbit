@@ -1,0 +1,206 @@
+name: Publish to Microsoft Store
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v1.2.1). If empty, the latest release will be used.'
+        required: false
+        type: string
+      dry_run:
+        description: 'Validate MSIX artifact and credentials without submitting to Partner Center'
+        required: false
+        default: false
+        type: boolean
+  workflow_run:
+    workflows: ["Release"]
+    types:
+      - completed
+
+concurrency:
+  group: publish-msstore
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publish-msstore:
+    name: Submit MSIX to Microsoft Store
+    runs-on: windows-latest
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve Release Tag & Store Eligibility
+        id: resolve
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          GITHUB_REPOSITORY_NAME: ${{ github.repository }}
+          MS_STORE_TENANT_ID: ${{ secrets.MS_STORE_TENANT_ID }}
+          MS_STORE_CLIENT_ID: ${{ secrets.MS_STORE_CLIENT_ID }}
+          MS_STORE_CLIENT_SECRET: ${{ secrets.MS_STORE_CLIENT_SECRET }}
+          MS_STORE_SELLER_ID: ${{ secrets.MS_STORE_SELLER_ID }}
+          MS_STORE_PRODUCT_ID: ${{ vars.MS_STORE_PRODUCT_ID }}
+        run: |
+          $headers = @{
+            "Accept" = "application/vnd.github.v3+json"
+            "Authorization" = "Bearer $env:GITHUB_TOKEN"
+          }
+
+          $Tag = if ($null -ne $env:INPUT_TAG) { $env:INPUT_TAG.Trim() } else { "" }
+          $EventName = $env:GITHUB_EVENT_NAME
+          $IsDryRun = ($EventName -eq "workflow_dispatch" -and $env:INPUT_DRY_RUN -eq "true")
+          "dry_run=$($IsDryRun.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+          if ($EventName -eq "workflow_run") {
+            $WorkflowRunId = if ($null -ne $env:WORKFLOW_RUN_ID) { $env:WORKFLOW_RUN_ID.Trim() } else { "" }
+            if ([string]::IsNullOrWhiteSpace($WorkflowRunId)) {
+              Write-Error "workflow_run.id is missing; cannot verify Release publish job status."
+              exit 1
+            }
+            $runJobs = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY_NAME/actions/runs/$WorkflowRunId/jobs?per_page=100" -Headers $headers
+            $publishJob = $runJobs.jobs | Where-Object { $_.name -eq "Publish GitHub Release" } | Select-Object -First 1
+            if ($null -eq $publishJob -or $publishJob.conclusion -ne "success") {
+              $conclusion = if ($null -ne $publishJob) { $publishJob.conclusion } else { "not-found" }
+              Write-Output "Release run $WorkflowRunId did not publish a GitHub Release (Publish GitHub Release conclusion: $conclusion). Skipping Microsoft Store submission."
+              "should_publish=false" >> $env:GITHUB_OUTPUT
+              exit 0
+            }
+
+            if ([string]::IsNullOrWhiteSpace($Tag)) {
+              $HeadSha = if ($null -ne $env:WORKFLOW_RUN_HEAD_SHA) { $env:WORKFLOW_RUN_HEAD_SHA.Trim() } else { "" }
+              $cargoContent = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY_NAME/contents/Cargo.toml?ref=$HeadSha" -Headers $headers
+              $decodedToml = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String(($cargoContent.content -replace '\s', '')))
+              $versionMatch = [regex]::Match($decodedToml, '(?ms)\[workspace\.package\].*?^\s*version\s*=\s*"([^"]+)"')
+              if (-not $versionMatch.Success) {
+                throw "Cargo.toml at $HeadSha has no [workspace.package] version field."
+              }
+              $Tag = "v$($versionMatch.Groups[1].Value.Trim())"
+            }
+
+            if ($Tag -match '^v?\d+\.\d+\.\d+-[0-9A-Za-z.-]+$') {
+              Write-Output "Release $Tag is a prerelease. Skipping automatic Microsoft Store submission."
+              "should_publish=false" >> $env:GITHUB_OUTPUT
+              exit 0
+            }
+          } elseif ([string]::IsNullOrWhiteSpace($Tag)) {
+            $latestRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY_NAME/releases/latest" -Headers $headers
+            $Tag = $latestRelease.tag_name
+          }
+
+          $Version = $Tag -replace '^v', ''
+          "tag=$Tag" >> $env:GITHUB_OUTPUT
+          "version=$Version" >> $env:GITHUB_OUTPUT
+
+          $missing = @()
+          foreach ($entry in @(
+            @("MS_STORE_TENANT_ID", $env:MS_STORE_TENANT_ID),
+            @("MS_STORE_CLIENT_ID", $env:MS_STORE_CLIENT_ID),
+            @("MS_STORE_CLIENT_SECRET", $env:MS_STORE_CLIENT_SECRET),
+            @("MS_STORE_SELLER_ID", $env:MS_STORE_SELLER_ID),
+            @("MS_STORE_PRODUCT_ID", $env:MS_STORE_PRODUCT_ID)
+          )) {
+            if ([string]::IsNullOrWhiteSpace($entry[1])) {
+              $missing += $entry[0]
+            }
+          }
+
+          if ($missing.Count -gt 0) {
+            $msg = "Microsoft Store Partner Center credentials not configured ($($missing -join ', ')). See packaging/windows/msix/STORE_LISTING.md."
+            if ($EventName -eq "workflow_run" -or $IsDryRun) {
+              Write-Output $msg
+              "should_publish=false" >> $env:GITHUB_OUTPUT
+              exit 0
+            }
+            Write-Error $msg
+            exit 1
+          }
+
+          "should_publish=true" >> $env:GITHUB_OUTPUT
+
+      - name: Download MSIX Artifact from Release Run
+        if: steps.resolve.outputs.should_publish == 'true' && github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v4
+        with:
+          name: msix-windows-x64-${{ steps.resolve.outputs.tag }}
+          path: dist
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Build MSIX Locally from Release Binary (Manual Dispatch)
+        if: steps.resolve.outputs.should_publish == 'true' && github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $portableName = "orbit-$env:VERSION-windows-x64-portable.exe"
+          gh release download $env:TAG --pattern $portableName --dir dist --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $argsList = @(
+            'scripts/package_msix.py',
+            '--version', $env:VERSION,
+            '--binary', "dist/$portableName",
+            '--output', "dist/orbit-native-$env:VERSION-windows-x64.msix"
+          )
+          if (-not [string]::IsNullOrWhiteSpace($env:MSIX_IDENTITY_NAME)) {
+            $argsList += @('--identity-name', $env:MSIX_IDENTITY_NAME)
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:MSIX_PUBLISHER)) {
+            $argsList += @('--publisher', $env:MSIX_PUBLISHER)
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:MSIX_PUBLISHER_DISPLAY_NAME)) {
+            $argsList += @('--publisher-display-name', $env:MSIX_PUBLISHER_DISPLAY_NAME)
+          }
+          python @argsList
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Setup Microsoft Store CLI
+        if: steps.resolve.outputs.should_publish == 'true'
+        uses: microsoft/setup-msstore-cli@v1
+
+      - name: Configure and Publish to Microsoft Store
+        if: steps.resolve.outputs.should_publish == 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          DRY_RUN: ${{ steps.resolve.outputs.dry_run }}
+          MS_STORE_TENANT_ID: ${{ secrets.MS_STORE_TENANT_ID }}
+          MS_STORE_CLIENT_ID: ${{ secrets.MS_STORE_CLIENT_ID }}
+          MS_STORE_CLIENT_SECRET: ${{ secrets.MS_STORE_CLIENT_SECRET }}
+          MS_STORE_SELLER_ID: ${{ secrets.MS_STORE_SELLER_ID }}
+          MS_STORE_PRODUCT_ID: ${{ vars.MS_STORE_PRODUCT_ID }}
+        run: |
+          $msixPath = "dist/orbit-native-$env:VERSION-windows-x64.msix"
+          if (-not (Test-Path $msixPath)) {
+            Write-Error "Expected MSIX artifact not found: $msixPath"
+            exit 1
+          }
+          if ($env:DRY_RUN -eq "true") {
+            Write-Output "Dry run succeeded: validated $msixPath for product $env:MS_STORE_PRODUCT_ID."
+            exit 0
+          }
+          msstore reconfigure `
+            --tenantId $env:MS_STORE_TENANT_ID `
+            --sellerId $env:MS_STORE_SELLER_ID `
+            --clientId $env:MS_STORE_CLIENT_ID `
+            --clientSecret $env:MS_STORE_CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          msstore publish $msixPath --appId $env:MS_STORE_PRODUCT_ID
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

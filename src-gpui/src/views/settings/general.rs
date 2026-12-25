@@ -12,6 +12,7 @@ use crate::theme::{OrbitTheme, apply_text_step};
 
 pub(super) fn build_general_page(
     shell_entity: Entity<OrbitShell>,
+    is_store_managed: bool,
     page_header_style: &StyleRefinement,
 ) -> SettingPage {
     let shell_log_get = shell_entity.clone();
@@ -227,7 +228,18 @@ pub(super) fn build_general_page(
         .group(
             SettingGroup::new()
                 .title("Updates & Startup")
-                .item(
+                .item(if is_store_managed {
+                    SettingItem::new(
+                        "Automatically Check for Updates",
+                        SettingField::render(move |_, _, cx| {
+                            super::render_mono_value(
+                                OrbitTheme::get(cx),
+                                "Managed by Store".to_string(),
+                            )
+                        }),
+                    )
+                    .description("Automatic updates are managed by the Microsoft Store.")
+                } else {
                     SettingItem::new(
                         "Automatically Check for Updates",
                         SettingField::switch(
@@ -240,8 +252,8 @@ pub(super) fn build_general_page(
                         )
                         .default_value(true),
                     )
-                    .description("Periodically check for new Orbit releases in the background."),
-                )
+                    .description("Periodically check for new Orbit releases in the background.")
+                })
                 .item(
                     SettingItem::new(
                         "Launch on Startup",

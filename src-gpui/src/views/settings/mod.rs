@@ -38,7 +38,11 @@ pub fn render_settings_dialog_content(
     page_header_style.padding.right = Some(px(44.0).into());
 
     let pages = [
-        general::build_general_page(shell_entity.clone(), &page_header_style),
+        general::build_general_page(
+            shell_entity.clone(),
+            shell.install_channel.is_store_managed(),
+            &page_header_style,
+        ),
         appearance::build_appearance_page(
             shell_entity.clone(),
             &shell.installed_font_names,

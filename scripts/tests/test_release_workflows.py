@@ -11,12 +11,13 @@ CI_YML = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 RELEASE_YML = REPO_ROOT / ".github" / "workflows" / "release.yml"
 RELEASE_OPTIONAL_OS_YML = REPO_ROOT / ".github" / "workflows" / "release-optional-os.yml"
 WINGET_YML = REPO_ROOT / ".github" / "workflows" / "winget.yml"
+MSSTORE_YML = REPO_ROOT / ".github" / "workflows" / "msstore.yml"
 RUST_ACTION_YML = REPO_ROOT / ".github" / "actions" / "setup-rust-env" / "action.yml"
 
 
 class TestReleaseWorkflows(unittest.TestCase):
     def test_no_legacy_node_or_tauri_references(self) -> None:
-        for path in (CI_YML, RELEASE_YML, RELEASE_OPTIONAL_OS_YML, WINGET_YML, RUST_ACTION_YML):
+        for path in (CI_YML, RELEASE_YML, RELEASE_OPTIONAL_OS_YML, WINGET_YML, MSSTORE_YML, RUST_ACTION_YML):
             content = path.read_text(encoding="utf-8")
             for forbidden in ("package.json", "npm ", "src-tauri", "tauri:build"):
                 self.assertNotIn(
@@ -312,6 +313,34 @@ class TestReleaseWorkflows(unittest.TestCase):
             "should_publish=false",
         ):
             self.assertIn(expected, content, f"Missing '{expected}' duplicate-submission guard in winget.yml")
+
+    def test_release_workflow_builds_msix_artifact_without_polluting_github_release_assets(self) -> None:
+        content = RELEASE_YML.read_text(encoding="utf-8")
+        self.assertIn("ORBIT_MS_STORE_PRODUCT_ID: ${{ vars.MS_STORE_PRODUCT_ID }}", content)
+        self.assertIn("scripts/package_msix.py", content)
+        self.assertIn("msix-windows-x64-", content)
+
+        verify_section = content.split("  verify-release:", 1)[1].split("  publish:", 1)[0]
+        required_block = verify_section.split("required_files=(", 1)[1].split(")", 1)[0]
+        self.assertNotIn(".msix", required_block, "Unsigned .msix must not be attached to public GitHub Releases")
+
+    def test_msstore_workflow_mirrors_winget_guards_and_skips_cleanly_without_secrets(self) -> None:
+        self.assertTrue(MSSTORE_YML.is_file(), ".github/workflows/msstore.yml must exist")
+        content = MSSTORE_YML.read_text(encoding="utf-8")
+        for expected in (
+            "workflow_dispatch:",
+            "workflow_run:",
+            'workflows: ["Release"]',
+            "Publish GitHub Release",
+            "should_publish=false",
+            "MS_STORE_TENANT_ID",
+            "MS_STORE_CLIENT_ID",
+            "MS_STORE_CLIENT_SECRET",
+            "MS_STORE_SELLER_ID",
+            "MS_STORE_PRODUCT_ID",
+            "microsoft/setup-msstore-cli",
+        ):
+            self.assertIn(expected, content, f"Missing '{expected}' in msstore.yml")
 
     def test_legacy_update_manifest_points_to_v1_windows_installer(self) -> None:
         self.assertTrue(

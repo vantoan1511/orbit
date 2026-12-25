@@ -41,6 +41,9 @@ pub(super) fn spawn_check_and_download(
     manual: bool,
     event_tx: mpsc::UnboundedSender<ClusterBridgeEvent>,
 ) {
+    if orbit_core::updater::detect_install_channel().is_store_managed() {
+        return;
+    }
     tokio::spawn(async move {
         let candidate = match check_for_update(&current_version).await {
             Ok(Some((candidate, true))) => candidate,
@@ -111,6 +114,9 @@ pub(super) fn spawn_apply(
     staged: StagedUpdate,
     event_tx: mpsc::UnboundedSender<ClusterBridgeEvent>,
 ) {
+    if orbit_core::updater::detect_install_channel().is_store_managed() {
+        return;
+    }
     tokio::spawn(async move {
         let result = tokio::task::spawn_blocking(move || apply_and_relaunch(&staged)).await;
         let event = match result {

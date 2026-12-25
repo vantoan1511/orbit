@@ -31,6 +31,7 @@ pub(super) fn build_about_page(
     let arch = format!("{} / {}", std::env::consts::OS, std::env::consts::ARCH);
     let is_dev_mode = OrbitConfig::is_dev_mode();
 
+    let is_store_managed = shell.install_channel.is_store_managed();
     let shell_whats_new = shell_entity.clone();
     let shell_update = shell_entity.clone();
     let shell_diag = shell_entity;
@@ -85,6 +86,29 @@ pub(super) fn build_about_page(
                         "Updates",
                         SettingField::render(move |_, _, cx| {
                             let theme = OrbitTheme::get(cx);
+                            if is_store_managed {
+                                let shell_store = shell_update.clone();
+                                return div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(super::render_mono_value(
+                                        theme,
+                                        "Managed by Microsoft Store".to_string(),
+                                    ))
+                                    .child(
+                                        Button::new("settings-open-ms-store-btn")
+                                            .label("Open Microsoft Store")
+                                            .ghost()
+                                            .xsmall()
+                                            .on_click(move |_, _, cx| {
+                                                shell_store.update(cx, |shell, cx| {
+                                                    shell.open_microsoft_store(cx);
+                                                });
+                                            }),
+                                    );
+                            }
+
                             let update_state = shell_update.read(cx).app_update.clone();
                             let shell_check = shell_update.clone();
 
@@ -134,7 +158,11 @@ pub(super) fn build_about_page(
                                 )
                         }),
                     )
-                    .description("Check GitHub Releases for a newer Orbit version."),
+                    .description(if is_store_managed {
+                        "Updates are installed automatically via Microsoft Store."
+                    } else {
+                        "Check GitHub Releases for a newer Orbit version."
+                    }),
                 ),
         )
         .group(

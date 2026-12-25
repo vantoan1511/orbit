@@ -1015,3 +1015,89 @@ fn trusted_update_url_and_request_reject_traversal_and_invalid_versions() {
         Err(UpdaterError::InvalidVersion(_))
     ));
 }
+
+#[test]
+fn resolve_install_channel_prefers_env_override_and_falls_back_to_package_identity() {
+    assert_eq!(
+        resolve_install_channel(Some("ms-store"), false),
+        InstallChannel::MicrosoftStore
+    );
+    assert_eq!(
+        resolve_install_channel(Some("Microsoft-Store"), false),
+        InstallChannel::MicrosoftStore
+    );
+    assert_eq!(
+        resolve_install_channel(Some("  store  "), false),
+        InstallChannel::MicrosoftStore
+    );
+    assert_eq!(
+        resolve_install_channel(Some("standalone"), true),
+        InstallChannel::Standalone
+    );
+    assert_eq!(
+        resolve_install_channel(Some(""), true),
+        InstallChannel::MicrosoftStore
+    );
+    assert_eq!(
+        resolve_install_channel(Some("unknown-channel"), true),
+        InstallChannel::MicrosoftStore
+    );
+    assert_eq!(
+        resolve_install_channel(None, true),
+        InstallChannel::MicrosoftStore
+    );
+    assert_eq!(
+        resolve_install_channel(None, false),
+        InstallChannel::Standalone
+    );
+    assert!(InstallChannel::MicrosoftStore.is_store_managed());
+    assert!(!InstallChannel::Standalone.is_store_managed());
+}
+
+#[test]
+fn microsoft_store_uri_uses_pdp_for_valid_product_id_and_falls_back_to_updates() {
+    assert_eq!(
+        microsoft_store_uri(Some("9NBLGGH4NNS1")),
+        "ms-windows-store://pdp/?productid=9NBLGGH4NNS1"
+    );
+    assert_eq!(
+        microsoft_store_uri(Some("  9NBLGGH4NNS1  ")),
+        "ms-windows-store://pdp/?productid=9NBLGGH4NNS1"
+    );
+    assert_eq!(
+        microsoft_store_uri(None),
+        MICROSOFT_STORE_UPDATES_URI
+    );
+    assert_eq!(
+        microsoft_store_uri(Some("")),
+        MICROSOFT_STORE_UPDATES_URI
+    );
+    assert_eq!(
+        microsoft_store_uri(Some("   ")),
+        MICROSOFT_STORE_UPDATES_URI
+    );
+    assert_eq!(
+        microsoft_store_uri(Some("bad/id?x=1")),
+        MICROSOFT_STORE_UPDATES_URI
+    );
+}
+
+#[test]
+fn select_platform_asset_ignores_msix_artifacts() {
+    let assets = vec![
+        asset(
+            "orbit-native-1.2.0-windows-x64.msix",
+            "https://example.com/orbit.msix",
+        ),
+        asset(
+            "orbit-native-1.2.0-windows-x64.msixbundle",
+            "https://example.com/orbit.msixbundle",
+        ),
+        asset(
+            "orbit-native-1.2.0-windows-x64.msixupload",
+            "https://example.com/orbit.msixupload",
+        ),
+    ];
+    let v1 = semver::Version::new(1, 2, 0);
+    assert!(select_platform_asset(&assets, Platform::WindowsX64, &v1).is_none());
+}

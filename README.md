@@ -130,11 +130,15 @@ kubeconfig / OS env ──► orbit-core (kube-rs + tokio) ──► coalesced b
 | :--- | :--- |
 | **`crates/orbit-core/`** | Shared Kubernetes engine (`kube-rs`, `k8s-openapi`), resource models, batch fetchers, real-time watchers, dry-run diff, PTY terminal (`portable-pty`), port forwarding, self-updater, and `~/.orbit/config.json`. |
 | **`src-gpui/`** | Pure-Rust native desktop app (`orbit`) built with GPUI and `gpui-kit`. |
-| **`packaging/` & `scripts/`** | Per-user elevation-free Windows NSIS installer and Python 3 release/verification scripts. |
+| **`packaging/` & `scripts/`** | Per-user elevation-free Windows NSIS installer, Microsoft Store MSIX packaging assets/manifest, and Python 3 release/verification scripts. |
 
 ---
 
 ## Installation
+
+### Windows (Microsoft Store)
+
+Microsoft Store (MSIX) builds provide automatic updates and Microsoft-signed packages with zero SmartScreen warnings. *(Store listing preparation and Partner Center setup live in [`packaging/windows/msix/STORE_LISTING.md`](packaging/windows/msix/STORE_LISTING.md).)*
 
 ### Windows (WinGet)
 

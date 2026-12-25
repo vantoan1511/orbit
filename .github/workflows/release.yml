@@ -137,6 +137,7 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          ORBIT_MS_STORE_PRODUCT_ID: ${{ vars.MS_STORE_PRODUCT_ID }}
         run: |
           cargo build --release -p orbit-gpui --bin orbit
           New-Item -ItemType Directory -Force -Path dist | Out-Null
@@ -200,12 +201,44 @@ jobs:
             packaging\windows\nsis\installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/verify_installer_elevation.py "dist/orbit-native-$env:VERSION-windows-x64-setup.exe"
+      - name: Build and Verify Windows MSIX Package
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $argsList = @(
+            'scripts/package_msix.py',
+            '--version', $env:VERSION,
+            '--binary', "dist/orbit-$env:VERSION-windows-x64-portable.exe",
+            '--output', "dist/orbit-native-$env:VERSION-windows-x64.msix"
+          )
+          if (-not [string]::IsNullOrWhiteSpace($env:MSIX_IDENTITY_NAME)) {
+            $argsList += @('--identity-name', $env:MSIX_IDENTITY_NAME)
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:MSIX_PUBLISHER)) {
+            $argsList += @('--publisher', $env:MSIX_PUBLISHER)
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:MSIX_PUBLISHER_DISPLAY_NAME)) {
+            $argsList += @('--publisher-display-name', $env:MSIX_PUBLISHER_DISPLAY_NAME)
+          }
+          python @argsList
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4
         with:
           name: package-windows-x64
           path: dist/orbit-native-*-windows-x64-setup.exe
           retention-days: 1
+          if-no-files-found: error
+      - name: Upload Windows MSIX Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: msix-windows-x64-${{ needs.prepare.outputs.tag }}
+          path: dist/orbit-native-*-windows-x64.msix
+          retention-days: 30
           if-no-files-found: error
 
   verify-release:

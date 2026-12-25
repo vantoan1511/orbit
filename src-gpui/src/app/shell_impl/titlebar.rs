@@ -197,6 +197,9 @@ impl OrbitShell {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if self.install_channel.is_store_managed() {
+            return None;
+        }
         let version = self.app_update.staged_version()?.to_string();
         let applying = self.app_update.is_applying();
         let theme = OrbitTheme::get(cx).clone();
