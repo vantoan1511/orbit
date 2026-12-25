@@ -4,6 +4,7 @@ use orbit_core::kubernetes::batch::execute_trigger_cronjob;
 use orbit_core::kubernetes::delete::{execute_delete_resource, format_target_label};
 use orbit_core::kubernetes::manager::KubeManager;
 use orbit_core::kubernetes::models::ContainerImageInfo;
+use orbit_core::kubernetes::nodes::{drain_node, execute_cordon_node, execute_uncordon_node};
 use orbit_core::kubernetes::rollouts::{
     execute_fetch_rollout_history, execute_rollback_workload, execute_set_deployment_paused,
 };
@@ -665,6 +666,144 @@ pub(super) async fn handle(
                     message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
                 });
             }
+        }
+        ClusterBridgeCommand::CordonNode { cluster_id, name } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    match execute_cordon_node(&client, &name).await {
+                        Ok(()) => {
+                            let _ = tx.send(ClusterBridgeEvent::WorkloadActionSucceeded {
+                                cluster_id,
+                                action: WorkloadActionKind::CordonNode,
+                                kind: "Node".to_string(),
+                                namespace: String::new(),
+                                name: name.clone(),
+                                message: format!("Cordoned Node '{name}' (unschedulable)."),
+                            });
+                        }
+                        Err(message) => {
+                            let _ = tx.send(ClusterBridgeEvent::WorkloadActionFailed {
+                                cluster_id,
+                                action: WorkloadActionKind::CordonNode,
+                                kind: "Node".to_string(),
+                                namespace: String::new(),
+                                name,
+                                message,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::WorkloadActionFailed {
+                    cluster_id: cluster_id.clone(),
+                    action: WorkloadActionKind::CordonNode,
+                    kind: "Node".to_string(),
+                    namespace: String::new(),
+                    name,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                });
+            }
+        }
+        ClusterBridgeCommand::UncordonNode { cluster_id, name } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    match execute_uncordon_node(&client, &name).await {
+                        Ok(()) => {
+                            let _ = tx.send(ClusterBridgeEvent::WorkloadActionSucceeded {
+                                cluster_id,
+                                action: WorkloadActionKind::UncordonNode,
+                                kind: "Node".to_string(),
+                                namespace: String::new(),
+                                name: name.clone(),
+                                message: format!("Uncordoned Node '{name}' (schedulable)."),
+                            });
+                        }
+                        Err(message) => {
+                            let _ = tx.send(ClusterBridgeEvent::WorkloadActionFailed {
+                                cluster_id,
+                                action: WorkloadActionKind::UncordonNode,
+                                kind: "Node".to_string(),
+                                namespace: String::new(),
+                                name,
+                                message,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::WorkloadActionFailed {
+                    cluster_id: cluster_id.clone(),
+                    action: WorkloadActionKind::UncordonNode,
+                    kind: "Node".to_string(),
+                    namespace: String::new(),
+                    name,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                });
+            }
+        }
+        ClusterBridgeCommand::DrainNode {
+            cluster_id,
+            drain_id,
+            name,
+            options,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+            if let Some(client) = client {
+                let cancel_rx = tracker.register_drain(drain_id);
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    let tx_progress = tx.clone();
+                    let cluster_progress = cluster_id.clone();
+                    let node_progress = name.clone();
+                    let report = drain_node(&client, &name, &options, cancel_rx, |update| {
+                        let _ = tx_progress.send(ClusterBridgeEvent::NodeDrainProgress {
+                            cluster_id: cluster_progress.clone(),
+                            drain_id,
+                            node_name: node_progress.clone(),
+                            update,
+                        });
+                    })
+                    .await;
+                    let _ = tx.send(ClusterBridgeEvent::NodeDrainFinished {
+                        cluster_id,
+                        drain_id,
+                        report,
+                    });
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::NodeDrainFinished {
+                    cluster_id: cluster_id.clone(),
+                    drain_id,
+                    report: orbit_core::kubernetes::nodes::DrainReport {
+                        node_name: name,
+                        cordoned: false,
+                        cancelled: false,
+                        evicted: 0,
+                        skipped: 0,
+                        failed: 0,
+                        pods: Vec::new(),
+                        error: Some(format!(
+                            "No active Kubernetes client for cluster '{cluster_id}'"
+                        )),
+                    },
+                });
+            }
+        }
+        ClusterBridgeCommand::CancelNodeDrain { drain_id } => {
+            tracker.cancel_drain(drain_id);
         }
         other => return Some(other),
     }

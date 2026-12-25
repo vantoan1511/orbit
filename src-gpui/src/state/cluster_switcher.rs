@@ -442,7 +442,9 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::TerminalStarted { .. }
             | ClusterBridgeEvent::TerminalOutput { .. }
             | ClusterBridgeEvent::TerminalClosed { .. }
-            | ClusterBridgeEvent::TerminalError { .. } => {}
+            | ClusterBridgeEvent::TerminalError { .. }
+            | ClusterBridgeEvent::NodeDrainProgress { .. }
+            | ClusterBridgeEvent::NodeDrainFinished { .. } => {}
         }
         true
     }

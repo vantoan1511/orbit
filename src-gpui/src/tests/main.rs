@@ -2095,6 +2095,8 @@ fn test_resource_row_context_menu_builders_include_actions_separators_and_danger
         |_, _| {},
         |_, _| {},
         |_, _| {},
+        |_, _| {},
+        |_, _| {},
     );
     assert!(
         node_entries

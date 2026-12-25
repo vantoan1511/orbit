@@ -462,6 +462,41 @@ impl OrbitShell {
                                 );
                             });
                         };
+                        let cordon_entity = ctx_entity.clone();
+                        let cordon_node_name = node.name.clone();
+                        let is_cordoned = node.is_cordoned;
+                        let toggle_cordon = move |w: &mut Window, cx: &mut App| {
+                            cordon_entity.update(cx, |shell, cx| {
+                                if is_cordoned {
+                                    shell.open_uncordon_confirm_modal(
+                                        cordon_node_name.clone(),
+                                        w,
+                                        cx,
+                                    );
+                                } else {
+                                    shell.open_cordon_confirm_modal(
+                                        cordon_node_name.clone(),
+                                        w,
+                                        cx,
+                                    );
+                                }
+                            });
+                        };
+                        let drain_entity = ctx_entity.clone();
+                        let drain_node_name = node.name.clone();
+                        let drain_node_status = node.status.clone();
+                        let drain_pods_count = node.pods_count;
+                        let drain_action = move |w: &mut Window, cx: &mut App| {
+                            drain_entity.update(cx, |shell, cx| {
+                                shell.open_node_drain_modal(
+                                    drain_node_name.clone(),
+                                    drain_node_status.clone(),
+                                    drain_pods_count,
+                                    w,
+                                    cx,
+                                );
+                            });
+                        };
                         let entries = views::nodes::build_node_context_menu_entries(
                             node,
                             copy_name,
@@ -469,6 +504,8 @@ impl OrbitShell {
                             view_details,
                             view_yaml,
                             edit_resource,
+                            toggle_cordon,
+                            drain_action,
                             delete_action,
                         );
                         ctx_entity.update(cx, |shell, cx| {

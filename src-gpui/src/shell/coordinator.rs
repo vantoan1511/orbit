@@ -1092,7 +1092,9 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::TerminalStarted { .. }
         | ClusterBridgeEvent::TerminalOutput { .. }
         | ClusterBridgeEvent::TerminalClosed { .. }
-        | ClusterBridgeEvent::TerminalError { .. } => {}
+        | ClusterBridgeEvent::TerminalError { .. }
+        | ClusterBridgeEvent::NodeDrainProgress { .. }
+        | ClusterBridgeEvent::NodeDrainFinished { .. } => {}
         ClusterBridgeEvent::ClusterAdded { .. } | ClusterBridgeEvent::ClusterUpdated(_) => {
             state.apply_event(event);
         }
@@ -2057,6 +2059,8 @@ pub fn apply_workload_action_event(
                 WorkloadActionKind::PauseRollout => format!("Paused {kind} Rollout"),
                 WorkloadActionKind::ResumeRollout => format!("Resumed {kind} Rollout"),
                 WorkloadActionKind::Rollback => format!("Rolled Back {kind}"),
+                WorkloadActionKind::CordonNode => "Cordoned Node".to_string(),
+                WorkloadActionKind::UncordonNode => "Uncordoned Node".to_string(),
             };
             let toast_id = toast.show_success(title, message.clone());
             let refresh_commands = refresh_commands_for_kind(resources, kind);
@@ -2145,6 +2149,8 @@ pub fn apply_workload_action_event(
                 WorkloadActionKind::PauseRollout => format!("Pause {kind} Rollout Failed"),
                 WorkloadActionKind::ResumeRollout => format!("Resume {kind} Rollout Failed"),
                 WorkloadActionKind::Rollback => format!("Rollback {kind} Failed"),
+                WorkloadActionKind::CordonNode => "Cordon Node Failed".to_string(),
+                WorkloadActionKind::UncordonNode => "Uncordon Node Failed".to_string(),
             };
             let toast_id = toast.show_error(title, message.clone());
             Some((toast_id, ActionToastKind::Error, Vec::new()))

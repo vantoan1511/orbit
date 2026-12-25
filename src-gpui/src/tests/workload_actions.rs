@@ -461,3 +461,95 @@ fn test_cluster_switch_clears_port_forward_and_workload_modals_and_bulk_delete_c
     );
     assert!(!drawer.is_open);
 }
+
+#[test]
+fn test_apply_workload_action_event_handles_cordon_and_uncordon_success_and_refreshes_nodes() {
+    let mut modal = WorkloadActionModalState::default();
+    let mut toast = ActionToastState::default();
+    let mut drawer = ResourceDrawerState::default();
+    let mut resources = WorkspaceResourcesState::default();
+    resources.nodes.reset_for_cluster("ctx-a");
+    resources.nodes.begin_refresh();
+    resources.nodes.apply_loaded("ctx-a", 1, Vec::new());
+
+    modal.open_confirm(
+        "ctx-a",
+        WorkloadActionKind::CordonNode,
+        "Node",
+        "",
+        "worker-1",
+    );
+    modal.set_submitting(true);
+
+    let (toast_id, toast_kind, refresh_cmds) = apply_workload_action_event(
+        Some("ctx-a"),
+        &mut modal,
+        &mut toast,
+        &mut drawer,
+        &mut resources,
+        &ClusterBridgeEvent::WorkloadActionSucceeded {
+            cluster_id: "ctx-a".to_string(),
+            action: WorkloadActionKind::CordonNode,
+            kind: "Node".to_string(),
+            namespace: String::new(),
+            name: "worker-1".to_string(),
+            message: "Cordoned Node 'worker-1' (unschedulable).".to_string(),
+        },
+    )
+    .expect("cordon event should be handled");
+
+    assert!(!modal.is_open());
+    assert_eq!(toast_kind, ActionToastKind::Success);
+    assert!(
+        toast
+            .current()
+            .is_some_and(|t| t.id == toast_id && t.title == "Cordoned Node")
+    );
+    assert!(
+        refresh_cmds
+            .iter()
+            .any(|cmd| matches!(cmd, ClusterBridgeCommand::LoadNodes { .. })),
+        "expected LoadNodes refresh command after cordon"
+    );
+
+    resources.nodes.apply_loaded("ctx-a", 1, Vec::new());
+    modal.open_confirm(
+        "ctx-a",
+        WorkloadActionKind::UncordonNode,
+        "Node",
+        "",
+        "worker-1",
+    );
+    modal.set_submitting(true);
+
+    let (_, toast_kind, refresh_cmds) = apply_workload_action_event(
+        Some("ctx-a"),
+        &mut modal,
+        &mut toast,
+        &mut drawer,
+        &mut resources,
+        &ClusterBridgeEvent::WorkloadActionSucceeded {
+            cluster_id: "ctx-a".to_string(),
+            action: WorkloadActionKind::UncordonNode,
+            kind: "Node".to_string(),
+            namespace: String::new(),
+            name: "worker-1".to_string(),
+            message: "Uncordoned Node 'worker-1' (schedulable).".to_string(),
+        },
+    )
+    .expect("uncordon event should be handled");
+
+    assert!(!modal.is_open());
+    assert_eq!(toast_kind, ActionToastKind::Success);
+    assert!(
+        toast
+            .current()
+            .is_some_and(|t| t.title == "Uncordoned Node")
+    );
+    assert!(
+        refresh_cmds
+            .iter()
+            .any(|cmd| matches!(cmd, ClusterBridgeCommand::LoadNodes { .. })),
+        "expected LoadNodes refresh command after uncordon"
+    );
+}

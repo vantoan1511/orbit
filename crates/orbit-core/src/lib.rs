@@ -22,6 +22,7 @@ pub mod kubernetes {
     pub mod metrics;
     pub mod models;
     pub mod namespaces;
+    pub mod node_drain;
     pub mod nodes;
     pub mod overview;
     pub mod policies;

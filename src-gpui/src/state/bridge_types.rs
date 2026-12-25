@@ -479,6 +479,23 @@ pub enum ClusterBridgeCommand {
         session_id: String,
     },
     Shutdown,
+    CordonNode {
+        cluster_id: String,
+        name: String,
+    },
+    UncordonNode {
+        cluster_id: String,
+        name: String,
+    },
+    DrainNode {
+        cluster_id: String,
+        drain_id: u64,
+        name: String,
+        options: orbit_core::kubernetes::nodes::NodeDrainOptions,
+    },
+    CancelNodeDrain {
+        drain_id: u64,
+    },
 }
 
 impl ClusterBridgeCommand {
@@ -497,6 +514,9 @@ impl ClusterBridgeCommand {
             | Self::ApplyResource { cluster_id, .. }
             | Self::ApplyDynamicResource { cluster_id, .. }
             | Self::CreateResource { cluster_id, .. }
+            | Self::CordonNode { cluster_id, .. }
+            | Self::UncordonNode { cluster_id, .. }
+            | Self::DrainNode { cluster_id, .. }
             | Self::OpenPodTerminal { cluster_id, .. } => Some(cluster_id.as_str()),
             Self::LoadContexts
             | Self::SwitchCluster { .. }
@@ -578,6 +598,7 @@ impl ClusterBridgeCommand {
             | Self::SendTerminalInput { .. }
             | Self::ResizeTerminal { .. }
             | Self::CloseTerminal { .. }
+            | Self::CancelNodeDrain { .. }
             | Self::Shutdown => None,
         }
     }
@@ -598,6 +619,8 @@ pub enum WorkloadActionKind {
     PauseRollout,
     ResumeRollout,
     Rollback,
+    CordonNode,
+    UncordonNode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1148,6 +1171,17 @@ pub enum ClusterBridgeEvent {
         namespace: String,
         name: String,
         message: String,
+    },
+    NodeDrainProgress {
+        cluster_id: String,
+        drain_id: u64,
+        node_name: String,
+        update: orbit_core::kubernetes::nodes::DrainProgressUpdate,
+    },
+    NodeDrainFinished {
+        cluster_id: String,
+        drain_id: u64,
+        report: orbit_core::kubernetes::nodes::DrainReport,
     },
     RolloutHistoryLoaded {
         cluster_id: String,

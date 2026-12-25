@@ -27,6 +27,7 @@ pub enum ActiveShellDialog {
     PendingEditClose,
     DryRunDiff,
     RollbackDiff,
+    NodeDrain,
     WorkloadScale,
     WorkloadConfirm,
     StopAllPortForwards,
@@ -65,6 +66,11 @@ pub fn dialog_layout_spec(kind: ActiveShellDialog) -> ShellDialogLayoutSpec {
         },
         ActiveShellDialog::DryRunDiff | ActiveShellDialog::RollbackDiff => ShellDialogLayoutSpec {
             width_px: 780.0,
+            centered: true,
+            margin_top_px: None,
+        },
+        ActiveShellDialog::NodeDrain => ShellDialogLayoutSpec {
+            width_px: 520.0,
             centered: true,
             margin_top_px: None,
         },
@@ -219,6 +225,8 @@ impl OrbitShell {
             Some(ActiveShellDialog::DryRunDiff)
         } else if self.rollback_diff_modal.is_some() {
             Some(ActiveShellDialog::RollbackDiff)
+        } else if self.node_drain_modal.is_some() {
+            Some(ActiveShellDialog::NodeDrain)
         } else {
             match &self.workload_action_modal.dialog {
                 WorkloadActionDialogState::Scale(_) => Some(ActiveShellDialog::WorkloadScale),
@@ -263,6 +271,10 @@ impl OrbitShell {
                 .rollback_diff_modal
                 .as_ref()
                 .is_some_and(|m| m.submitting),
+            ActiveShellDialog::NodeDrain => !self
+                .node_drain_modal
+                .as_ref()
+                .is_some_and(|m| m.is_running()),
             ActiveShellDialog::SafeModeUnlock
             | ActiveShellDialog::DryRunDiff
             | ActiveShellDialog::CommandPalette
@@ -305,6 +317,17 @@ impl OrbitShell {
                     cx.notify();
                 }
             }
+            ActiveShellDialog::NodeDrain => {
+                if self
+                    .node_drain_modal
+                    .as_ref()
+                    .is_some_and(|m| m.can_dismiss())
+                {
+                    self.node_drain_modal = None;
+                    self.focus_handle.focus(window, cx);
+                    cx.notify();
+                }
+            }
             ActiveShellDialog::StopAllPortForwards => {
                 self.pending_stop_all_port_forwards = None;
                 self.focus_handle.focus(window, cx);
@@ -337,6 +360,7 @@ impl OrbitShell {
             ActiveShellDialog::PendingEditClose => self.render_pending_edit_close_overlay(cx),
             ActiveShellDialog::DryRunDiff => self.render_dry_run_diff_modal_overlay(cx),
             ActiveShellDialog::RollbackDiff => self.render_rollback_diff_modal_overlay(cx),
+            ActiveShellDialog::NodeDrain => self.render_node_drain_modal_overlay(cx),
             ActiveShellDialog::StopAllPortForwards => {
                 self.render_stop_all_port_forwards_overlay(cx)
             }
@@ -404,6 +428,7 @@ impl OrbitShell {
             ActiveShellDialog::SafeModeUnlock
             | ActiveShellDialog::DryRunDiff
             | ActiveShellDialog::RollbackDiff
+            | ActiveShellDialog::NodeDrain
             | ActiveShellDialog::CommandPalette
             | ActiveShellDialog::Settings => {
                 // CommandPalette navigation keys are intercepted in capture_key_down above
@@ -457,6 +482,18 @@ impl OrbitShell {
             ActiveShellDialog::RollbackDiff => {
                 self.confirm_rollback_diff_modal(cx);
                 self.focus_handle.focus(window, cx);
+            }
+            ActiveShellDialog::NodeDrain => {
+                if self
+                    .node_drain_modal
+                    .as_ref()
+                    .is_some_and(|m| m.is_finished())
+                {
+                    self.close_node_drain_modal(cx);
+                    self.focus_handle.focus(window, cx);
+                } else {
+                    self.submit_node_drain_modal(cx);
+                }
             }
             ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {
                 self.handle_workload_action_dialog_key(kind, "enter", None, window, cx)
@@ -715,6 +752,7 @@ impl OrbitShell {
             | ActiveShellDialog::EditCluster
             | ActiveShellDialog::DryRunDiff
             | ActiveShellDialog::RollbackDiff
+            | ActiveShellDialog::NodeDrain
             | ActiveShellDialog::SafeModeUnlock
             | ActiveShellDialog::Settings => {
                 self.dialog_focus_handle.focus(window, cx);
@@ -738,6 +776,7 @@ impl OrbitShell {
             ActiveShellDialog::PendingEditClose => self.pending_edit_close = None,
             ActiveShellDialog::DryRunDiff => self.dry_run_diff_modal = None,
             ActiveShellDialog::RollbackDiff => self.rollback_diff_modal = None,
+            ActiveShellDialog::NodeDrain => self.node_drain_modal = None,
             ActiveShellDialog::StopAllPortForwards => self.pending_stop_all_port_forwards = None,
             ActiveShellDialog::SafeModeUnlock => self.safe_mode.close_modal(),
             ActiveShellDialog::WorkloadScale | ActiveShellDialog::WorkloadConfirm => {

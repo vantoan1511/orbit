@@ -3,13 +3,21 @@ use std::time::Duration;
 
 use k8s_openapi::api::core::v1::{Node, Pod};
 use kube::{
-    api::{Api, ApiResource, DynamicObject, GroupVersionKind, ListParams},
+    api::{Api, ApiResource, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams},
     Client,
 };
 
-use crate::kubernetes::{models, namespaces::format_age};
+use crate::kubernetes::{models, namespaces::format_age, workloads::format_mutation_result};
+pub use crate::kubernetes::node_drain::{
+    build_eviction_body, classify_pod_for_drain, drain_node, is_not_found_error,
+    is_pdb_retryable_error, validate_drain_options, DrainPhase, DrainPodProgress,
+    DrainProgressUpdate, DrainReport, NodeDrainOptions, PodDrainDisposition, PodEvictionStatus,
+    DEFAULT_DRAIN_TIMEOUT_SECS, MAX_DRAIN_TIMEOUT_SECS, MAX_GRACE_PERIOD_SECS,
+    MIN_DRAIN_TIMEOUT_SECS,
+};
 
 pub const NODE_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+pub const NODE_MUTATION_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Formats a float up to `max_decimals` places, stripping unnecessary trailing zeros and decimal point.
 pub fn format_decimal(val: f64, max_decimals: usize) -> String {
@@ -400,6 +408,45 @@ pub async fn fetch_nodes(client: &Client) -> Result<Vec<models::NodeInfo>, Strin
         Ok(Err(err)) => Err(err.to_string()),
         Err(_) => Err("Timed out fetching nodes after 10s".to_string()),
     }
+}
+
+pub fn build_cordon_patch(unschedulable: bool) -> serde_json::Value {
+    serde_json::json!({
+        "spec": {
+            "unschedulable": unschedulable
+        }
+    })
+}
+
+async fn set_node_unschedulable(
+    client: &Client,
+    node_name: &str,
+    unschedulable: bool,
+) -> Result<(), kube::Error> {
+    let nodes_api: Api<Node> = Api::all(client.clone());
+    let patch = build_cordon_patch(unschedulable);
+    nodes_api
+        .patch(node_name, &PatchParams::default(), &Patch::Merge(&patch))
+        .await?;
+    Ok(())
+}
+
+pub async fn cordon_node(client: &Client, node_name: &str) -> Result<(), kube::Error> {
+    set_node_unschedulable(client, node_name, true).await
+}
+
+pub async fn uncordon_node(client: &Client, node_name: &str) -> Result<(), kube::Error> {
+    set_node_unschedulable(client, node_name, false).await
+}
+
+pub async fn execute_cordon_node(client: &Client, node_name: &str) -> Result<(), String> {
+    let res = tokio::time::timeout(NODE_MUTATION_TIMEOUT, cordon_node(client, node_name)).await;
+    format_mutation_result(res, &format!("Timed out cordoning node '{node_name}' after 15s"))
+}
+
+pub async fn execute_uncordon_node(client: &Client, node_name: &str) -> Result<(), String> {
+    let res = tokio::time::timeout(NODE_MUTATION_TIMEOUT, uncordon_node(client, node_name)).await;
+    format_mutation_result(res, &format!("Timed out uncordoning node '{node_name}' after 15s"))
 }
 
 #[cfg(test)]
