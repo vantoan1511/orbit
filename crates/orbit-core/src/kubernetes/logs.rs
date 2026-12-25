@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::time::Duration;
 
 use futures_util::{AsyncBufReadExt, StreamExt};
@@ -17,6 +19,7 @@ const HTTP_STATUS_NOT_FOUND: u16 = 404;
 const CONTAINER_WAITING_TO_START_SUBSTRING: &str = "waiting to start";
 const LOG_BATCH_INTERVAL_MS: u64 = 100;
 const LOG_BATCH_MAX_LINES: usize = 500;
+const MAX_DEDUP_LINES_PER_TIMESTAMP: usize = 1_024;
 pub const LOG_RECONNECT_INITIAL_BACKOFF_SECS: u64 = 1;
 pub const LOG_RECONNECT_MAX_BACKOFF_SECS: u64 = 15;
 pub const LOG_RECONNECT_STABLE_RESET_SECS: u64 = 5;
@@ -90,6 +93,129 @@ pub struct LogExportRow {
     pub pod: String,
     pub container: String,
     pub message: String,
+}
+
+enum StreamEofAction {
+    EndStream,
+    Reconnect,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LogReconnectCursor {
+    last_timestamp: Option<chrono::DateTime<chrono::Utc>>,
+    lines_at_last_timestamp: HashMap<String, usize>,
+    lines_at_last_timestamp_total: usize,
+}
+
+impl LogReconnectCursor {
+    #[must_use]
+    pub fn since_time(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.last_timestamp
+    }
+
+    pub fn record_delivered(&mut self, line: &str) {
+        let (Some(ts), msg) = parse_k8s_log_line_utc(line) else {
+            return;
+        };
+        if self.last_timestamp.is_none_or(|prev| ts > prev) {
+            self.last_timestamp = Some(ts);
+            self.lines_at_last_timestamp.clear();
+            self.lines_at_last_timestamp.insert(msg.to_string(), 1);
+            self.lines_at_last_timestamp_total = 1;
+        } else if self.last_timestamp == Some(ts)
+            && self.lines_at_last_timestamp_total < MAX_DEDUP_LINES_PER_TIMESTAMP
+        {
+            *self
+                .lines_at_last_timestamp
+                .entry(msg.to_string())
+                .or_insert(0) += 1;
+            self.lines_at_last_timestamp_total += 1;
+        }
+    }
+
+    #[must_use]
+    pub fn begin_reconnect_filter(&self) -> LogReconnectFilter {
+        LogReconnectFilter {
+            cutoff: self.last_timestamp,
+            remaining_at_cutoff: self.lines_at_last_timestamp.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LogReconnectFilter {
+    cutoff: Option<chrono::DateTime<chrono::Utc>>,
+    remaining_at_cutoff: HashMap<String, usize>,
+}
+
+impl LogReconnectFilter {
+    pub fn should_emit(&mut self, line: &str) -> bool {
+        let Some(cutoff) = self.cutoff else {
+            return true;
+        };
+        let (Some(ts), msg) = parse_k8s_log_line_utc(line) else {
+            return true;
+        };
+        match ts.cmp(&cutoff) {
+            Ordering::Less => false,
+            Ordering::Equal => {
+                if let Some(count) = self.remaining_at_cutoff.get_mut(msg)
+                    && *count > 0
+                {
+                    *count -= 1;
+                    return false;
+                }
+                true
+            }
+            Ordering::Greater => {
+                self.cutoff = None;
+                self.remaining_at_cutoff.clear();
+                true
+            }
+        }
+    }
+}
+
+fn parse_k8s_log_line_utc(line: &str) -> (Option<chrono::DateTime<chrono::Utc>>, &str) {
+    if let Some((head, rest)) = line.split_once(' ')
+        && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(head)
+    {
+        return (Some(dt.with_timezone(&chrono::Utc)), rest);
+    }
+    (None, line)
+}
+
+#[must_use]
+pub fn is_terminal_pod_phase(pod: &Pod) -> bool {
+    matches!(
+        pod.status.as_ref().and_then(|s| s.phase.as_deref()),
+        Some("Succeeded" | "Failed")
+    )
+}
+
+async fn classify_eof_action(pods: &Api<Pod>, pod_name: &str) -> StreamEofAction {
+    match pods.get(pod_name).await {
+        Ok(pod) if is_terminal_pod_phase(&pod) => StreamEofAction::EndStream,
+        Ok(pod) => {
+            tracing::debug!(
+                pod = %pod_name,
+                phase = ?pod.status.as_ref().and_then(|s| s.phase.as_deref()),
+                "Pod is non-terminal after log EOF; will reconnect"
+            );
+            StreamEofAction::Reconnect
+        }
+        Err(kube::Error::Api(api_err)) if api_err.code == HTTP_STATUS_NOT_FOUND => {
+            StreamEofAction::EndStream
+        }
+        Err(err) => {
+            tracing::debug!(
+                pod = %pod_name,
+                error = %err,
+                "Failed to check pod phase after log EOF; falling back to reconnect"
+            );
+            StreamEofAction::Reconnect
+        }
+    }
 }
 
 #[must_use]
@@ -272,10 +398,8 @@ pub async fn resolve_workload_pods(
         ListParams::default().labels(&selector_str)
     };
     let list = pods_api.list(&lp).await?;
-    let mut targets: Vec<WorkloadPodTarget> = list
-        .iter()
-        .filter_map(pod_to_workload_target)
-        .collect();
+    let mut targets: Vec<WorkloadPodTarget> =
+        list.iter().filter_map(pod_to_workload_target).collect();
     targets.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(targets)
 }
@@ -283,12 +407,9 @@ pub async fn resolve_workload_pods(
 fn build_log_params(
     container: &Option<String>,
     options: LogStreamOptions,
-    last_timestamp: Option<&str>,
+    since_time: Option<chrono::DateTime<chrono::Utc>>,
     follow: bool,
 ) -> LogParams {
-    let since_time = last_timestamp
-        .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
-        .map(|dt| dt.with_timezone(&chrono::Utc));
     let (since_seconds, tail_lines) = if since_time.is_some() {
         (None, None)
     } else if options.since_seconds.is_some() {
@@ -384,11 +505,11 @@ pub async fn stream_pod_logs(
     }
 
     let mut attempt: u32 = 0;
-    let mut last_timestamp: Option<String> = None;
+    let mut cursor = LogReconnectCursor::default();
     let mut fetched_watcher_limit_snapshot = false;
 
     loop {
-        let lp = build_log_params(&container, options, last_timestamp.as_deref(), true);
+        let lp = build_log_params(&container, options, cursor.since_time(), true);
         let log_stream = match pods.log_stream(&pod_name, &lp).await {
             Ok(s) => s,
             Err(e) => {
@@ -414,20 +535,17 @@ pub async fn stream_pod_logs(
                     }
                     LogStreamErrorKind::FileWatcherLimit => {
                         if !fetched_watcher_limit_snapshot {
-                            let snapshot_lp = build_log_params(
-                                &container,
-                                options,
-                                last_timestamp.as_deref(),
-                                false,
-                            );
+                            let snapshot_lp =
+                                build_log_params(&container, options, cursor.since_time(), false);
                             match pods.logs(&pod_name, &snapshot_lp).await {
                                 Ok(text) => {
+                                    let mut overlap_filter = cursor.begin_reconnect_filter();
                                     let snap_lines: Vec<String> = text
                                         .lines()
                                         .filter(|l| !l.is_empty())
+                                        .filter(|l| overlap_filter.should_emit(l))
                                         .map(|l| {
-                                            last_timestamp =
-                                                next_since_timestamp(last_timestamp.as_deref(), l);
+                                            cursor.record_delivered(l);
                                             l.to_string()
                                         })
                                         .collect();
@@ -451,11 +569,9 @@ pub async fn stream_pod_logs(
                         }
                         "Container file watcher limit reached (showing latest snapshot)".to_string()
                     }
-                    LogStreamErrorKind::ContainerWaiting => {
-                        extract_waiting_container_message(&e)
-                            .unwrap_or("Container is waiting to start")
-                            .to_string()
-                    }
+                    LogStreamErrorKind::ContainerWaiting => extract_waiting_container_message(&e)
+                        .unwrap_or("Container is waiting to start")
+                        .to_string(),
                     LogStreamErrorKind::Transient => {
                         tracing::warn!(pod = %pod_name, error = %e, "Log stream open failed, will retry");
                         format!("Failed to stream logs for pod {pod_name}: {e}")
@@ -485,10 +601,12 @@ pub async fn stream_pod_logs(
             container: container_label.clone(),
         });
 
+        let mut overlap_filter = cursor.begin_reconnect_filter();
         let mut lines = log_stream.lines();
         let mut buffer: Vec<String> = Vec::new();
         let mut interval = tokio::time::interval(Duration::from_millis(LOG_BATCH_INTERVAL_MS));
         let mut cancelled = false;
+        let mut clean_eof = false;
         let disconnect_reason: String;
 
         loop {
@@ -504,7 +622,10 @@ pub async fn stream_pod_logs(
                 res = lines.next() => {
                     match res {
                         Some(Ok(line)) => {
-                            last_timestamp = next_since_timestamp(last_timestamp.as_deref(), &line);
+                            if !overlap_filter.should_emit(&line) {
+                                continue;
+                            }
+                            cursor.record_delivered(&line);
                             buffer.push(line);
                             if buffer.len() >= LOG_BATCH_MAX_LINES {
                                 flush_log_buffer(&mut buffer, &tx, &pod_name, &container_label);
@@ -516,6 +637,7 @@ pub async fn stream_pod_logs(
                             break;
                         }
                         None => {
+                            clean_eof = true;
                             disconnect_reason = "Log stream ended".to_string();
                             break;
                         }
@@ -527,6 +649,16 @@ pub async fn stream_pod_logs(
         flush_log_buffer(&mut buffer, &tx, &pod_name, &container_label);
         if cancelled {
             break;
+        }
+
+        if clean_eof {
+            let action = tokio::select! {
+                _ = &mut cancel_rx => break,
+                action = classify_eof_action(&pods, &pod_name) => action,
+            };
+            if matches!(action, StreamEofAction::EndStream) {
+                break;
+            }
         }
 
         attempt = next_reconnect_attempt(attempt, stream_opened_at.elapsed());
@@ -632,7 +764,9 @@ pub fn parse_k8s_log_line(line: &str) -> (Option<&str>, &str) {
 pub fn extract_waiting_container_message(err: &kube::Error) -> Option<&str> {
     if let kube::Error::Api(api_err) = err
         && api_err.code == HTTP_STATUS_BAD_REQUEST
-        && api_err.message.contains(CONTAINER_WAITING_TO_START_SUBSTRING)
+        && api_err
+            .message
+            .contains(CONTAINER_WAITING_TO_START_SUBSTRING)
     {
         return Some(&api_err.message);
     }
@@ -670,394 +804,5 @@ pub fn format_logs_as_csv(rows: &[LogExportRow]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use k8s_openapi::api::core::v1::{
-        Container, ContainerState, ContainerStateRunning, ContainerStateWaiting, ContainerStatus,
-        PodSpec, PodStatus,
-    };
-    use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
-    use kube::error::ErrorResponse;
-
-    fn make_pod(name: &str, phase: &str, terminating: bool, waiting_only: bool) -> Pod {
-        let container_statuses = if waiting_only {
-            Some(vec![ContainerStatus {
-                name: "app".to_string(),
-                state: Some(ContainerState {
-                    waiting: Some(ContainerStateWaiting {
-                        reason: Some("ContainerCreating".to_string()),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }])
-        } else {
-            Some(vec![ContainerStatus {
-                name: "app".to_string(),
-                state: Some(ContainerState {
-                    running: Some(ContainerStateRunning::default()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }])
-        };
-
-        Pod {
-            metadata: ObjectMeta {
-                name: Some(name.to_string()),
-                deletion_timestamp: if terminating {
-                    Some(Time(chrono::Utc::now()))
-                } else {
-                    None
-                },
-                ..Default::default()
-            },
-            spec: Some(PodSpec {
-                containers: vec![Container {
-                    name: "app".to_string(),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            }),
-            status: Some(PodStatus {
-                phase: Some(phase.to_string()),
-                container_statuses,
-                ..Default::default()
-            }),
-        }
-    }
-
-    #[test]
-    fn test_is_pod_log_available_excludes_terminating_and_pending_pods() {
-        let running = make_pod("pod-run", "Running", false, false);
-        assert!(is_pod_log_available(&running));
-
-        let succeeded = make_pod("pod-done", "Succeeded", false, false);
-        assert!(is_pod_log_available(&succeeded));
-
-        let terminating = make_pod("pod-term", "Running", true, false);
-        assert!(!is_pod_log_available(&terminating));
-
-        let pending = make_pod("pod-pend", "Pending", false, false);
-        assert!(!is_pod_log_available(&pending));
-
-        let waiting = make_pod("pod-wait", "Running", false, true);
-        assert!(!is_pod_log_available(&waiting));
-    }
-
-    #[test]
-    fn test_select_streamable_pods_respects_include_unavailable_and_pod_filter() {
-        let targets = vec![
-            WorkloadPodTarget {
-                name: "pod-a".to_string(),
-                containers: vec!["app".to_string()],
-                phase: "Running".to_string(),
-                is_terminating: false,
-                is_available: true,
-            },
-            WorkloadPodTarget {
-                name: "pod-b".to_string(),
-                containers: vec!["app".to_string()],
-                phase: "Pending".to_string(),
-                is_terminating: false,
-                is_available: false,
-            },
-            WorkloadPodTarget {
-                name: "pod-c".to_string(),
-                containers: vec!["app".to_string()],
-                phase: "Running".to_string(),
-                is_terminating: false,
-                is_available: true,
-            },
-        ];
-
-        let (selected, excluded) = select_streamable_pods(&targets, None, false);
-        assert_eq!(excluded, 1);
-        assert_eq!(selected.len(), 2);
-        assert_eq!(selected[0].name, "pod-a");
-        assert_eq!(selected[1].name, "pod-c");
-
-        let (selected_all, excluded_all) = select_streamable_pods(&targets, None, true);
-        assert_eq!(excluded_all, 0);
-        assert_eq!(selected_all.len(), 3);
-
-        let (filtered, excluded_filtered) = select_streamable_pods(&targets, Some("pod-a"), false);
-        assert_eq!(excluded_filtered, 1);
-        assert_eq!(filtered.len(), 1);
-        assert_eq!(filtered[0].name, "pod-a");
-    }
-
-    #[test]
-    fn test_parse_k8s_log_line_splits_rfc3339_timestamp_and_message() {
-        let (ts, msg) = parse_k8s_log_line("2026-11-25T12:00:00.123456Z hello world");
-        assert_eq!(ts, Some("2026-11-25T12:00:00.123456Z"));
-        assert_eq!(msg, "hello world");
-
-        let (ts2, msg2) = parse_k8s_log_line("plain line without timestamp");
-        assert_eq!(ts2, None);
-        assert_eq!(msg2, "plain line without timestamp");
-    }
-
-    #[test]
-    fn test_format_logs_as_json_and_csv_escapes_special_characters() {
-        let rows = vec![
-            LogExportRow {
-                timestamp: Some("2026-11-25T12:00:00Z".to_string()),
-                pod: "pod-a".to_string(),
-                container: "app".to_string(),
-                message: "hello, \"world\"\nline2".to_string(),
-            },
-            LogExportRow {
-                timestamp: None,
-                pod: "pod-b".to_string(),
-                container: "sidecar".to_string(),
-                message: "ok".to_string(),
-            },
-        ];
-
-        let Ok(json) = format_logs_as_json(&rows) else {
-            panic!("json serialization failed");
-        };
-        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json) else {
-            panic!("invalid json output");
-        };
-        assert_eq!(parsed.as_array().map(Vec::len), Some(2));
-        assert_eq!(parsed[0]["pod"], "pod-a");
-
-        let csv = format_logs_as_csv(&rows);
-        assert!(csv.starts_with("timestamp,pod,container,message\n"));
-        assert!(csv.contains("\"hello, \"\"world\"\"\nline2\""));
-        assert!(csv.contains(",pod-b,sidecar,ok\n"));
-    }
-
-    #[test]
-    fn test_extract_waiting_container_message() {
-        let err = kube::Error::Api(ErrorResponse {
-            status: "Failure".to_string(),
-            message: "container \"app\" in pod \"p\" is waiting to start: ImagePullBackOff"
-                .to_string(),
-            reason: "BadRequest".to_string(),
-            code: 400,
-        });
-        assert!(extract_waiting_container_message(&err).is_some());
-
-        let other = kube::Error::Api(ErrorResponse {
-            status: "Failure".to_string(),
-            message: "pods \"p\" not found".to_string(),
-            reason: "NotFound".to_string(),
-            code: 404,
-        });
-        assert!(extract_waiting_container_message(&other).is_none());
-    }
-
-    #[test]
-    fn test_reconnect_backoff_delay_exponential_with_cap() {
-        use std::time::Duration;
-
-        assert_eq!(reconnect_backoff_delay(0), Duration::from_secs(1));
-        assert_eq!(reconnect_backoff_delay(1), Duration::from_secs(1));
-        assert_eq!(reconnect_backoff_delay(2), Duration::from_secs(2));
-        assert_eq!(reconnect_backoff_delay(3), Duration::from_secs(4));
-        assert_eq!(reconnect_backoff_delay(4), Duration::from_secs(8));
-        assert_eq!(reconnect_backoff_delay(5), Duration::from_secs(15));
-        assert_eq!(reconnect_backoff_delay(10), Duration::from_secs(15));
-    }
-
-    #[test]
-    fn test_classify_log_stream_error_handles_non_retryable_waiting_watcher_and_transient() {
-        let forbidden = kube::Error::Api(ErrorResponse {
-            status: "Failure".to_string(),
-            message: "pods \"p\" is forbidden".to_string(),
-            reason: "Forbidden".to_string(),
-            code: 403,
-        });
-        assert_eq!(
-            classify_log_stream_error(&forbidden),
-            LogStreamErrorKind::NonRetryable
-        );
-
-        let not_found = kube::Error::Api(ErrorResponse {
-            status: "Failure".to_string(),
-            message: "pods \"p\" not found".to_string(),
-            reason: "NotFound".to_string(),
-            code: 404,
-        });
-        assert_eq!(
-            classify_log_stream_error(&not_found),
-            LogStreamErrorKind::NonRetryable
-        );
-
-        let waiting = kube::Error::Api(ErrorResponse {
-            status: "Failure".to_string(),
-            message: "container \"app\" in pod \"p\" is waiting to start: ContainerCreating"
-                .to_string(),
-            reason: "BadRequest".to_string(),
-            code: 400,
-        });
-        assert_eq!(
-            classify_log_stream_error(&waiting),
-            LogStreamErrorKind::ContainerWaiting
-        );
-
-        let fsnotify = kube::Error::Api(ErrorResponse {
-            status: "Failure".to_string(),
-            message: "failed to create fsnotify watcher: too many open files".to_string(),
-            reason: "InternalError".to_string(),
-            code: 500,
-        });
-        assert_eq!(
-            classify_log_stream_error(&fsnotify),
-            LogStreamErrorKind::FileWatcherLimit
-        );
-
-        let inotify = kube::Error::Api(ErrorResponse {
-            status: "Failure".to_string(),
-            message: "inotify max_user_watches reached".to_string(),
-            reason: "InternalError".to_string(),
-            code: 500,
-        });
-        assert_eq!(
-            classify_log_stream_error(&inotify),
-            LogStreamErrorKind::FileWatcherLimit
-        );
-
-        let transient = kube::Error::Api(ErrorResponse {
-            status: "Failure".to_string(),
-            message: "connection reset".to_string(),
-            reason: "InternalError".to_string(),
-            code: 500,
-        });
-        assert_eq!(
-            classify_log_stream_error(&transient),
-            LogStreamErrorKind::Transient
-        );
-    }
-
-    #[test]
-    fn test_next_since_timestamp_updates_only_on_valid_rfc3339() {
-        let prev = Some("2026-11-25T12:00:00Z");
-        assert_eq!(
-            next_since_timestamp(prev, "2026-11-25T12:00:05.500Z next log line"),
-            Some("2026-11-25T12:00:05.500Z".to_string())
-        );
-        assert_eq!(
-            next_since_timestamp(prev, "plain line without timestamp"),
-            Some("2026-11-25T12:00:00Z".to_string())
-        );
-        assert_eq!(next_since_timestamp(None, "plain line"), None);
-    }
-
-    #[test]
-    fn test_next_reconnect_attempt_backs_off_on_immediate_eof_and_resets_after_stable_stream() {
-        let short = Duration::from_millis(50);
-        let stable = Duration::from_secs(LOG_RECONNECT_STABLE_RESET_SECS);
-
-        let a1 = next_reconnect_attempt(0, short);
-        let a2 = next_reconnect_attempt(a1, short);
-        let a3 = next_reconnect_attempt(a2, short);
-        let a4 = next_reconnect_attempt(a3, short);
-        let a5 = next_reconnect_attempt(a4, short);
-
-        assert_eq!((a1, a2, a3, a4, a5), (1, 2, 3, 4, 5));
-        assert_eq!(reconnect_backoff_delay(a1), Duration::from_secs(1));
-        assert_eq!(reconnect_backoff_delay(a2), Duration::from_secs(2));
-        assert_eq!(reconnect_backoff_delay(a3), Duration::from_secs(4));
-        assert_eq!(reconnect_backoff_delay(a4), Duration::from_secs(8));
-        assert_eq!(reconnect_backoff_delay(a5), Duration::from_secs(15));
-
-        assert_eq!(next_reconnect_attempt(a5, stable), 1);
-    }
-
-    #[test]
-    fn test_is_previous_container_not_found_error() {
-        let missing_prev = kube::Error::Api(ErrorResponse {
-            status: "Failure".to_string(),
-            message: "previous terminated container \"app\" in pod \"p\" not found".to_string(),
-            reason: "BadRequest".to_string(),
-            code: 400,
-        });
-        assert!(is_previous_container_not_found_error(&missing_prev));
-
-        let not_found_404 = kube::Error::Api(ErrorResponse {
-            status: "Failure".to_string(),
-            message: "previous terminated container \"app\" in pod \"p\" not found".to_string(),
-            reason: "NotFound".to_string(),
-            code: 404,
-        });
-        assert!(!is_previous_container_not_found_error(&not_found_404));
-
-        let waiting = kube::Error::Api(ErrorResponse {
-            status: "Failure".to_string(),
-            message: "container \"app\" in pod \"p\" is waiting to start: ContainerCreating"
-                .to_string(),
-            reason: "BadRequest".to_string(),
-            code: 400,
-        });
-        assert!(!is_previous_container_not_found_error(&waiting));
-    }
-
-    #[test]
-    fn test_classify_log_stream_error_previous_not_found() {
-        let missing_prev = kube::Error::Api(ErrorResponse {
-            status: "Failure".to_string(),
-            message: "previous terminated container \"app\" in pod \"p\" not found".to_string(),
-            reason: "BadRequest".to_string(),
-            code: 400,
-        });
-        assert_eq!(
-            classify_log_stream_error(&missing_prev),
-            LogStreamErrorKind::PreviousContainerNotFound
-        );
-    }
-
-    #[test]
-    fn test_build_log_params_since_seconds_omits_tail_lines_and_respects_since_time() {
-        let container = Some("app".to_string());
-
-        let lp_since = build_log_params(
-            &container,
-            LogStreamOptions {
-                tail_lines: Some(50),
-                since_seconds: Some(900),
-                previous: false,
-            },
-            None,
-            true,
-        );
-        assert_eq!(lp_since.since_seconds, Some(900));
-        assert_eq!(lp_since.tail_lines, None);
-        assert_eq!(lp_since.since_time, None);
-        assert!(lp_since.follow);
-        assert!(!lp_since.previous);
-
-        let lp_prev = build_log_params(
-            &container,
-            LogStreamOptions {
-                tail_lines: Some(50),
-                since_seconds: None,
-                previous: true,
-            },
-            None,
-            true,
-        );
-        assert!(lp_prev.previous);
-        assert!(!lp_prev.follow);
-        assert_eq!(lp_prev.tail_lines, Some(50));
-        assert_eq!(lp_prev.since_seconds, None);
-
-        let lp_cursor = build_log_params(
-            &container,
-            LogStreamOptions {
-                tail_lines: Some(50),
-                since_seconds: Some(900),
-                previous: false,
-            },
-            Some("2026-12-19T12:00:00Z"),
-            true,
-        );
-        assert!(lp_cursor.since_time.is_some());
-        assert_eq!(lp_cursor.since_seconds, None);
-        assert_eq!(lp_cursor.tail_lines, None);
-    }
-}
+#[path = "tests/logs.rs"]
+mod tests;
