@@ -359,6 +359,9 @@ impl OrbitShell {
     }
 
     pub(crate) fn trigger_app_update_check(&mut self, cx: &mut Context<Self>) {
+        if self.install_channel.is_store_managed() {
+            return;
+        }
         if !self.app_update.begin_check() {
             return;
         }
@@ -369,5 +372,12 @@ impl OrbitShell {
                 manual: true,
             });
         cx.notify();
+    }
+
+    pub(crate) fn open_microsoft_store(&self, cx: &mut Context<Self>) {
+        let uri = orbit_core::updater::microsoft_store_uri(
+            orbit_core::updater::configured_store_product_id(),
+        );
+        cx.open_url(&uri);
     }
 }

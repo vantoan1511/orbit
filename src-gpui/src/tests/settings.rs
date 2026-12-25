@@ -1208,3 +1208,74 @@ fn test_shortcuts_page_inline_capture_ui_replaces_free_text_editor(
         });
     });
 }
+
+#[gpui::test]
+fn test_store_managed_install_suppresses_update_checks_and_renders_store_settings_pages(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::test::TestWindowExt as _;
+    use orbit_core::updater::InstallChannel;
+
+    let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            let shell = cx.new(|cx| {
+                let mut s = crate::OrbitShell::new_inner(&config, command_tx, None, window, cx);
+                s.set_install_channel_for_test(InstallChannel::MicrosoftStore);
+                s.app_update.set_staged(orbit_core::updater::StagedUpdate {
+                    version: "9.9.9".to_string(),
+                    asset_name: "orbit-native-9.9.9-windows-x64-setup.exe".to_string(),
+                    artifact_kind: orbit_core::updater::UpdateArtifactKind::Installer,
+                    staged_path: std::path::PathBuf::from("C:/tmp/orbit-setup.exe"),
+                    sha256: "a".repeat(64),
+                    verification_mode: orbit_core::updater::VerificationMode::Sha256,
+                });
+                s
+            });
+            cx.new(|_| SettingsDialogHarness { shell })
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let shell_entity = view.read(cx).shell.clone();
+        shell_entity.update(cx, |shell, cx| {
+            shell.trigger_app_update_check(cx);
+            assert!(
+                !shell.app_update.is_checking(),
+                "Store-managed install must not start an update check"
+            );
+            assert!(
+                shell.render_titlebar_update_control(cx).is_none(),
+                "Store-managed install must hide the titlebar update pill even if staged"
+            );
+        });
+        assert!(
+            command_rx.try_recv().is_err(),
+            "Store-managed install must dispatch zero CheckAppUpdate commands"
+        );
+
+        let _ = window.update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            let shell = shell_entity.read(cx);
+            let _general = general::build_general_page(
+                shell_entity.clone(),
+                true,
+                &StyleRefinement::default(),
+            );
+            let _about = about::build_about_page(
+                shell,
+                shell_entity.clone(),
+                &StyleRefinement::default(),
+            );
+        });
+    });
+}

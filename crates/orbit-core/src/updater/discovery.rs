@@ -31,6 +31,9 @@ fn is_ignored_auxiliary_asset(name: &str) -> bool {
         || name.ends_with(".sig")
         || name.ends_with(".zip")
         || name.ends_with(".msi")
+        || name.ends_with(".msix")
+        || name.ends_with(".msixbundle")
+        || name.ends_with(".msixupload")
 }
 
 fn find_legacy_windows_installer(assets: &[GithubReleaseAsset]) -> Option<&GithubReleaseAsset> {

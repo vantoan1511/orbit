@@ -47,7 +47,9 @@ fn main() -> std::process::ExitCode {
         }
     };
 
-    if let Ok(current_exe) = std::env::current_exe() {
+    if !orbit_core::updater::detect_install_channel().is_store_managed()
+        && let Ok(current_exe) = std::env::current_exe()
+    {
         orbit_core::updater::cleanup_stale_update_artifacts(&current_exe);
     }
     let mut startup_timer = StartupTimer::start();

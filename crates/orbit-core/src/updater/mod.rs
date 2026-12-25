@@ -1,4 +1,5 @@
 pub mod apply;
+pub mod channel;
 pub mod checksum;
 pub mod discovery;
 pub mod download;
@@ -8,6 +9,11 @@ pub mod types;
 pub use apply::{
     apply_binary_update, apply_update, cleanup_stale_update_artifacts, default_staging_dir,
     relaunch,
+};
+pub use channel::{
+    INSTALL_CHANNEL_ENV_VAR, InstallChannel, MICROSOFT_STORE_UPDATES_URI,
+    configured_store_product_id, detect_install_channel, microsoft_store_uri,
+    resolve_install_channel,
 };
 pub use checksum::{compute_file_sha256, parse_sha256_for_asset, parse_sha256_manifest_entries};
 pub use discovery::{

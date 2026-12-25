@@ -112,6 +112,7 @@ pub struct OrbitShell {
     pub(crate) tray_available: bool,
     pub(crate) migration_welcome: crate::state::MigrationWelcomeState,
     pub(crate) whats_new: crate::state::WhatsNewState,
+    pub(crate) install_channel: orbit_core::updater::InstallChannel,
 }
 
 impl OrbitShell {
@@ -614,7 +615,10 @@ impl OrbitShell {
 
         let mut shell = Self::new_inner(config, command_tx, startup_timer, window, cx);
         shell.bridge_thread = bridge_thread;
-        if config.auto_check_updates() && shell.app_update.begin_check() {
+        if !shell.install_channel.is_store_managed()
+            && config.auto_check_updates()
+            && shell.app_update.begin_check()
+        {
             shell.dispatch_command(ClusterBridgeCommand::CheckAppUpdate {
                 current_version: env!("CARGO_PKG_VERSION").to_string(),
                 manual: false,
@@ -664,6 +668,14 @@ impl OrbitShell {
     ) -> Self {
         let (command_tx, _event_rx) = tokio::sync::mpsc::unbounded_channel();
         Self::new_inner(config, command_tx, None, window, cx)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_install_channel_for_test(
+        &mut self,
+        channel: orbit_core::updater::InstallChannel,
+    ) {
+        self.install_channel = channel;
     }
 
     pub(crate) fn new_inner(
@@ -1126,6 +1138,7 @@ impl OrbitShell {
             tray_available: false,
             migration_welcome: crate::state::MigrationWelcomeState::default(),
             whats_new: crate::state::WhatsNewState::default(),
+            install_channel: orbit_core::updater::detect_install_channel(),
         };
         shell.hydrate_exemplar_tables();
         shell
