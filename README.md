@@ -78,7 +78,7 @@ Measured directly from each project's latest GitHub Release assets as of Decembe
 
 | Client | Release | Installer | Portable | Installed Size | Processes |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Orbit** | `v1.2.0` | **11.1 MB** | **45.8 MB** | **46.0 MB** | **1** |
+| **Orbit** | `v1.2.1` | **11.1 MB** | **46.1 MB** | **~46.3 MB** | **1** |
 | Kite Desktop | `v0.22.0` | 27.2 MB | 39.4 MB (zip) | — | — |
 | Headlamp | `v0.47.0` | 134.5 MB *(179.7 MB MSI)* | — | — | Multi *(Electron)* |
 | Freelens | `v2.2.0` | 168.3 MB *(177.0 MB MSI)* | 142.4 MB | — | Multi *(Electron)* |
@@ -87,12 +87,12 @@ Measured directly from each project's latest GitHub Release assets as of Decembe
 
 Measured on Windows 11 64-bit (`Intel i5-12450HX`, `27.7 GB RAM`, local `rancher-desktop` k3s `v1.35.4` with 16 pods):
 
-| Metric | **Orbit `v1.2.0`** |
+| Metric | **Orbit `v1.2.1`** |
 | :--- | ---: |
-| Binary on disk (`orbit.exe`) | **45.8 MB** *(46.0 MB install dir)* |
+| Binary on disk (`orbit.exe`) | **46.1 MB** |
 | Process count | **1** |
-| Idle RAM (Working Set) | **53.0 MB** |
-| Idle RAM (Private Memory) | **79.2 MB** |
+| Idle RAM | **~30 MB** |
+| Typical / peak RAM | **30–50 MB** *(~50 MB peak, rarely reaching 70 MB)* |
 
 > Comparative same-machine numbers for **cold start (p50/p99), 1,000-pod RAM, and log-scroll FPS** against Freelens, Headlamp, and Kite Desktop will be added once run in a single reproducible session. We only publish numbers we actually measure.
 
