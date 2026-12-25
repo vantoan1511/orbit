@@ -735,3 +735,320 @@ fn test_safe_mode_lock_closes_pod_exec_and_blocks_terminal_input(cx: &mut gpui::
         });
     });
 }
+
+#[gpui::test]
+fn test_node_cordon_uncordon_and_drain_blocked_when_safe_mode_locked(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{AppContext as _, WindowAppearance};
+    use orbit_core::config::OrbitConfig;
+    use orbit_core::kubernetes::models::ClusterInfo;
+
+    use crate::theme::{AccentColor, OrbitTheme, SemanticColorsPreference, ThemeMode, UiStyle};
+
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::Flat,
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
+        })
+    });
+    let Ok((window, shell_entity)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            shell_entity.update(cx, |shell, cx| {
+                shell.state.clusters = vec![ClusterInfo {
+                    id: "prod".to_string(),
+                    name: "prod".to_string(),
+                    status: "healthy".to_string(),
+                    alias: None,
+                    tags: Vec::new(),
+                    color: None,
+                    description: None,
+                    server_url: Some("https://prod.example.com:6443".to_string()),
+                    safe_mode: true,
+                }];
+                shell.state.active_cluster_id = Some("prod".to_string());
+
+                shell.open_cordon_confirm_modal("worker-01".to_string(), window, cx);
+                assert!(shell.safe_mode.modal.is_some());
+                assert!(!shell.workload_action_modal.is_open());
+                shell.safe_mode.close_modal();
+
+                shell.open_uncordon_confirm_modal("worker-01".to_string(), window, cx);
+                assert!(shell.safe_mode.modal.is_some());
+                assert!(!shell.workload_action_modal.is_open());
+                shell.safe_mode.close_modal();
+
+                shell.open_node_drain_modal(
+                    "worker-01".to_string(),
+                    "Ready".to_string(),
+                    10,
+                    window,
+                    cx,
+                );
+                assert!(shell.safe_mode.modal.is_some());
+                assert!(shell.node_drain_modal.is_none());
+                assert!(command_rx.try_recv().is_err());
+            });
+        });
+    });
+}
+
+#[gpui::test]
+fn test_node_cordon_uncordon_submit_dispatches_bridge_commands_when_unlocked(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{AppContext as _, WindowAppearance};
+    use orbit_core::config::OrbitConfig;
+    use orbit_core::kubernetes::models::ClusterInfo;
+
+    use crate::theme::{AccentColor, OrbitTheme, SemanticColorsPreference, ThemeMode, UiStyle};
+
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::Flat,
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
+        })
+    });
+    let Ok((window, shell_entity)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            shell_entity.update(cx, |shell, cx| {
+                shell.state.clusters = vec![ClusterInfo {
+                    id: "dev".to_string(),
+                    name: "dev".to_string(),
+                    status: "healthy".to_string(),
+                    alias: None,
+                    tags: Vec::new(),
+                    color: None,
+                    description: None,
+                    server_url: Some("https://dev.example.com:6443".to_string()),
+                    safe_mode: false,
+                }];
+                shell.state.active_cluster_id = Some("dev".to_string());
+
+                shell.open_cordon_confirm_modal("worker-01".to_string(), window, cx);
+                assert!(shell.workload_action_modal.is_open());
+                shell.submit_workload_action_modal(cx);
+                assert!(matches!(
+                    command_rx.try_recv(),
+                    Ok(ClusterBridgeCommand::CordonNode { cluster_id, name })
+                        if cluster_id == "dev" && name == "worker-01"
+                ));
+
+                shell.open_uncordon_confirm_modal("worker-01".to_string(), window, cx);
+                assert!(shell.workload_action_modal.is_open());
+                shell.submit_workload_action_modal(cx);
+                assert!(matches!(
+                    command_rx.try_recv(),
+                    Ok(ClusterBridgeCommand::UncordonNode { cluster_id, name })
+                        if cluster_id == "dev" && name == "worker-01"
+                ));
+            });
+        });
+    });
+}
+
+#[gpui::test]
+fn test_node_drain_modal_streams_progress_ignores_stale_drain_id_and_cancels(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{AppContext as _, WindowAppearance};
+    use orbit_core::config::OrbitConfig;
+    use orbit_core::kubernetes::models::ClusterInfo;
+    use orbit_core::kubernetes::nodes::{DrainPhase, DrainProgressUpdate, DrainReport};
+
+    use crate::theme::{AccentColor, OrbitTheme, SemanticColorsPreference, ThemeMode, UiStyle};
+
+    let theme = OrbitTheme::resolve(
+        ThemeMode::Dark,
+        UiStyle::Flat,
+        AccentColor::Blue,
+        SemanticColorsPreference::default(),
+        WindowAppearance::Dark,
+    );
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
+        })
+    });
+    let Ok((window, shell_entity)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            shell_entity.update(cx, |shell, cx| {
+                shell.state.clusters = vec![ClusterInfo {
+                    id: "dev".to_string(),
+                    name: "dev".to_string(),
+                    status: "healthy".to_string(),
+                    alias: None,
+                    tags: Vec::new(),
+                    color: None,
+                    description: None,
+                    server_url: Some("https://dev.example.com:6443".to_string()),
+                    safe_mode: false,
+                }];
+                shell.state.active_cluster_id = Some("dev".to_string());
+                shell.resources.nodes.reset_for_cluster("dev");
+                shell.resources.pods.reset_for_cluster("dev");
+
+                shell.open_node_drain_modal(
+                    "worker-01".to_string(),
+                    "Ready".to_string(),
+                    4,
+                    window,
+                    cx,
+                );
+                assert_eq!(
+                    shell.desired_active_dialog(),
+                    Some(crate::shell::dialog::ActiveShellDialog::NodeDrain)
+                );
+
+                shell.submit_node_drain_modal(cx);
+                let drain_id = match command_rx.try_recv() {
+                    Ok(ClusterBridgeCommand::DrainNode {
+                        cluster_id,
+                        drain_id,
+                        name,
+                        ..
+                    }) => {
+                        assert_eq!(cluster_id, "dev");
+                        assert_eq!(name, "worker-01");
+                        drain_id
+                    }
+                    other => panic!("expected DrainNode command, got {other:?}"),
+                };
+                assert!(
+                    !shell.can_dismiss_dialog(crate::shell::dialog::ActiveShellDialog::NodeDrain)
+                );
+
+                // Stale drain_id must be ignored
+                shell.handle_node_drain_progress(
+                    "dev",
+                    drain_id + 99,
+                    &DrainProgressUpdate {
+                        phase: DrainPhase::Evicting,
+                        cordoned: true,
+                        total_evictable: 2,
+                        evicted_count: 2,
+                        skipped_count: 0,
+                        failed_count: 0,
+                        retrying_count: 0,
+                        pods: Vec::new(),
+                        message: None,
+                    },
+                    cx,
+                );
+                assert_eq!(
+                    shell.node_drain_modal.as_ref().expect("modal").progress_pct(),
+                    0.0
+                );
+
+                // Matching drain_id updates live progress
+                shell.handle_node_drain_progress(
+                    "dev",
+                    drain_id,
+                    &DrainProgressUpdate {
+                        phase: DrainPhase::Evicting,
+                        cordoned: true,
+                        total_evictable: 2,
+                        evicted_count: 1,
+                        skipped_count: 0,
+                        failed_count: 0,
+                        retrying_count: 0,
+                        pods: Vec::new(),
+                        message: None,
+                    },
+                    cx,
+                );
+                assert_eq!(
+                    shell.node_drain_modal.as_ref().expect("modal").progress_pct(),
+                    50.0
+                );
+
+                // Cancel dispatches CancelNodeDrain
+                shell.cancel_node_drain_modal(cx);
+                assert!(matches!(
+                    command_rx.try_recv(),
+                    Ok(ClusterBridgeCommand::CancelNodeDrain { drain_id: id }) if id == drain_id
+                ));
+
+                // Finished keeps modal open with summary and triggers refresh
+                shell.handle_node_drain_finished(
+                    "dev",
+                    drain_id,
+                    &DrainReport {
+                        node_name: "worker-01".to_string(),
+                        cordoned: true,
+                        cancelled: true,
+                        evicted: 1,
+                        skipped: 0,
+                        failed: 0,
+                        pods: Vec::new(),
+                        error: Some("Drain cancelled by user.".to_string()),
+                    },
+                    cx,
+                );
+                assert!(
+                    shell
+                        .node_drain_modal
+                        .as_ref()
+                        .expect("modal")
+                        .is_finished()
+                );
+                assert!(
+                    shell.can_dismiss_dialog(crate::shell::dialog::ActiveShellDialog::NodeDrain)
+                );
+                let mut saw_nodes_refresh = false;
+                let mut saw_pods_refresh = false;
+                while let Ok(cmd) = command_rx.try_recv() {
+                    match cmd {
+                        ClusterBridgeCommand::LoadNodes { .. } => saw_nodes_refresh = true,
+                        ClusterBridgeCommand::LoadPods { .. } => saw_pods_refresh = true,
+                        _ => {}
+                    }
+                }
+                assert!(saw_nodes_refresh, "expected LoadNodes refresh");
+                assert!(saw_pods_refresh, "expected LoadPods refresh");
+            });
+        });
+    });
+}

@@ -278,3 +278,255 @@ fn test_aggregate_nodes_scales_linearly_across_150_nodes_and_300_pods() {
         }
     }
 }
+
+fn make_drain_pod(
+    namespace: &str,
+    name: &str,
+    phase: Option<&str>,
+    owner_kind: Option<&str>,
+    is_mirror: bool,
+    has_empty_dir: bool,
+) -> Pod {
+    let mut annotations = BTreeMap::new();
+    if is_mirror {
+        annotations.insert(
+            "kubernetes.io/config.mirror".to_string(),
+            "mirror-uid-123".to_string(),
+        );
+    }
+    let owner_references = owner_kind.map(|kind| {
+        vec![k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference {
+            api_version: "apps/v1".to_string(),
+            kind: kind.to_string(),
+            name: "controller".to_string(),
+            uid: "uid-1".to_string(),
+            ..Default::default()
+        }]
+    });
+    let volumes = if has_empty_dir {
+        Some(vec![k8s_openapi::api::core::v1::Volume {
+            name: "cache".to_string(),
+            empty_dir: Some(k8s_openapi::api::core::v1::EmptyDirVolumeSource::default()),
+            ..Default::default()
+        }])
+    } else {
+        None
+    };
+
+    Pod {
+        metadata: ObjectMeta {
+            name: Some(name.to_string()),
+            namespace: Some(namespace.to_string()),
+            annotations: if annotations.is_empty() {
+                None
+            } else {
+                Some(annotations)
+            },
+            owner_references,
+            ..Default::default()
+        },
+        spec: Some(PodSpec {
+            node_name: Some("worker-1".to_string()),
+            volumes,
+            ..Default::default()
+        }),
+        status: phase.map(|p| k8s_openapi::api::core::v1::PodStatus {
+            phase: Some(p.to_string()),
+            ..Default::default()
+        }),
+    }
+}
+
+#[test]
+fn test_build_cordon_patch_sets_unschedulable_boolean() {
+    assert_eq!(
+        build_cordon_patch(true),
+        serde_json::json!({ "spec": { "unschedulable": true } })
+    );
+    assert_eq!(
+        build_cordon_patch(false),
+        serde_json::json!({ "spec": { "unschedulable": false } })
+    );
+}
+
+#[test]
+fn test_build_eviction_body_uses_policy_v1_and_camel_case_delete_options() {
+    let body = build_eviction_body("prod", "web-1", Some(45)).expect("eviction body");
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("valid json");
+    assert_eq!(json["apiVersion"], "policy/v1");
+    assert_eq!(json["kind"], "Eviction");
+    assert_eq!(json["metadata"]["name"], "web-1");
+    assert_eq!(json["metadata"]["namespace"], "prod");
+    assert_eq!(json["deleteOptions"]["gracePeriodSeconds"], 45);
+    assert!(json.get("delete_options").is_none());
+
+    let default_grace_body =
+        build_eviction_body("prod", "web-2", None).expect("eviction body without grace");
+    let default_json: serde_json::Value =
+        serde_json::from_slice(&default_grace_body).expect("valid json");
+    assert_eq!(default_json["apiVersion"], "policy/v1");
+    assert_eq!(default_json["kind"], "Eviction");
+    assert_eq!(default_json["metadata"]["name"], "web-2");
+    assert_eq!(default_json["metadata"]["namespace"], "prod");
+    assert!(default_json.get("deleteOptions").is_none());
+}
+
+#[test]
+fn test_classify_pod_for_drain_handles_mirror_terminated_daemonset_emptydir_and_standalone() {
+    let default_opts = NodeDrainOptions::default();
+
+    // Mirror pod is always skipped
+    let mirror = make_drain_pod("kube-system", "kube-apiserver", Some("Running"), None, true, true);
+    assert!(matches!(
+        classify_pod_for_drain(&mirror, &default_opts),
+        PodDrainDisposition::Skip { .. }
+    ));
+
+    // Terminated pods are always skipped
+    let succeeded = make_drain_pod("default", "job-done", Some("Succeeded"), None, false, false);
+    assert!(matches!(
+        classify_pod_for_drain(&succeeded, &default_opts),
+        PodDrainDisposition::Skip { .. }
+    ));
+    let failed = make_drain_pod("default", "job-fail", Some("Failed"), None, false, false);
+    assert!(matches!(
+        classify_pod_for_drain(&failed, &default_opts),
+        PodDrainDisposition::Skip { .. }
+    ));
+
+    // DaemonSet pod: skipped when ignore_daemonsets=true, blocked when false
+    let ds_pod = make_drain_pod(
+        "kube-system",
+        "fluentd-abc",
+        Some("Running"),
+        Some("DaemonSet"),
+        false,
+        false,
+    );
+    assert!(matches!(
+        classify_pod_for_drain(&ds_pod, &default_opts),
+        PodDrainDisposition::Skip { .. }
+    ));
+    let strict_ds_opts = NodeDrainOptions {
+        ignore_daemonsets: false,
+        ..Default::default()
+    };
+    assert!(matches!(
+        classify_pod_for_drain(&ds_pod, &strict_ds_opts),
+        PodDrainDisposition::Block { .. }
+    ));
+
+    // Standalone pod: blocked when force=false, evicted when true
+    let standalone = make_drain_pod("default", "debug-pod", Some("Running"), None, false, false);
+    assert!(matches!(
+        classify_pod_for_drain(&standalone, &default_opts),
+        PodDrainDisposition::Block { .. }
+    ));
+    let force_opts = NodeDrainOptions {
+        force: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        classify_pod_for_drain(&standalone, &force_opts),
+        PodDrainDisposition::Evict
+    );
+
+    // emptyDir pod: blocked when delete_empty_dir_data=false, evicted when true
+    let empty_dir_pod = make_drain_pod(
+        "default",
+        "api-1",
+        Some("Running"),
+        Some("ReplicaSet"),
+        false,
+        true,
+    );
+    assert!(matches!(
+        classify_pod_for_drain(&empty_dir_pod, &default_opts),
+        PodDrainDisposition::Block { .. }
+    ));
+    let empty_dir_opts = NodeDrainOptions {
+        delete_empty_dir_data: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        classify_pod_for_drain(&empty_dir_pod, &empty_dir_opts),
+        PodDrainDisposition::Evict
+    );
+
+    // Regular ReplicaSet-owned pod: evicted with defaults
+    let regular = make_drain_pod(
+        "default",
+        "web-1",
+        Some("Running"),
+        Some("ReplicaSet"),
+        false,
+        false,
+    );
+    assert_eq!(
+        classify_pod_for_drain(&regular, &default_opts),
+        PodDrainDisposition::Evict
+    );
+}
+
+#[test]
+fn test_validate_drain_options_rejects_negative_grace_period_and_out_of_range_timeout() {
+    let valid = NodeDrainOptions::default();
+    assert!(validate_drain_options("worker-1", &valid).is_ok());
+
+    assert!(validate_drain_options("   ", &valid).is_err());
+
+    let neg_grace = NodeDrainOptions {
+        grace_period_seconds: Some(-1),
+        ..Default::default()
+    };
+    assert!(validate_drain_options("worker-1", &neg_grace).is_err());
+
+    let huge_grace = NodeDrainOptions {
+        grace_period_seconds: Some(MAX_GRACE_PERIOD_SECS + 1),
+        ..Default::default()
+    };
+    assert!(validate_drain_options("worker-1", &huge_grace).is_err());
+
+    let low_timeout = NodeDrainOptions {
+        timeout_seconds: MIN_DRAIN_TIMEOUT_SECS - 1,
+        ..Default::default()
+    };
+    assert!(validate_drain_options("worker-1", &low_timeout).is_err());
+
+    let high_timeout = NodeDrainOptions {
+        timeout_seconds: MAX_DRAIN_TIMEOUT_SECS + 1,
+        ..Default::default()
+    };
+    assert!(validate_drain_options("worker-1", &high_timeout).is_err());
+}
+
+#[test]
+fn test_is_pdb_retryable_error_detects_429_and_not_found_detects_404() {
+    let err_429 = kube::Error::Api(kube::error::ErrorResponse {
+        status: "Failure".to_string(),
+        message: "Cannot evict pod as it would violate the pod's disruption budget.".to_string(),
+        reason: "TooManyRequests".to_string(),
+        code: 429,
+    });
+    let err_404 = kube::Error::Api(kube::error::ErrorResponse {
+        status: "Failure".to_string(),
+        message: "pods \"web-1\" not found".to_string(),
+        reason: "NotFound".to_string(),
+        code: 404,
+    });
+    let err_403 = kube::Error::Api(kube::error::ErrorResponse {
+        status: "Failure".to_string(),
+        message: "forbidden".to_string(),
+        reason: "Forbidden".to_string(),
+        code: 403,
+    });
+
+    assert!(is_pdb_retryable_error(&err_429));
+    assert!(!is_not_found_error(&err_429));
+
+    assert!(is_not_found_error(&err_404));
+    assert!(!is_pdb_retryable_error(&err_404));
+
+    assert!(!is_pdb_retryable_error(&err_403));
+    assert!(!is_not_found_error(&err_403));
+}

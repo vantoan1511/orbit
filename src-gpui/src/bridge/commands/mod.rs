@@ -122,7 +122,11 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::RestartPod { .. }
         | ClusterBridgeCommand::TriggerCronJob { .. }
         | ClusterBridgeCommand::DeleteResource { .. }
-        | ClusterBridgeCommand::ExecuteBulkWorkloadAction { .. }) => {
+        | ClusterBridgeCommand::ExecuteBulkWorkloadAction { .. }
+        | ClusterBridgeCommand::CordonNode { .. }
+        | ClusterBridgeCommand::UncordonNode { .. }
+        | ClusterBridgeCommand::DrainNode { .. }
+        | ClusterBridgeCommand::CancelNodeDrain { .. }) => {
             let _ = actions::handle(cmd, manager, event_tx, tracker).await;
         }
         cmd @ (ClusterBridgeCommand::StartLogStream { .. }

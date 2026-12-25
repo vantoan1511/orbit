@@ -3236,6 +3236,8 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
+            |_, _| {},
         );
         assert!(has_edit(&node_entries));
         assert!(!has_clone(&node_entries));

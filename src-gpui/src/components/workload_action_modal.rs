@@ -234,6 +234,22 @@ impl ConfirmModalState {
                 "Delete & Restart Pod".to_string(),
                 "Restarting...".to_string(),
             ),
+            WorkloadActionKind::CordonNode => (
+                Icon::ShieldOff,
+                "Cordon Node".to_string(),
+                "Marks this node as unschedulable. Existing pods keep running, but no new pods will be scheduled here until uncordoned."
+                    .to_string(),
+                "Cordon Node".to_string(),
+                "Cordoning...".to_string(),
+            ),
+            WorkloadActionKind::UncordonNode => (
+                Icon::ShieldCheck,
+                "Uncordon Node".to_string(),
+                "Marks this node as schedulable again so the Kubernetes scheduler can place new pods onto it."
+                    .to_string(),
+                "Uncordon Node".to_string(),
+                "Uncordoning...".to_string(),
+            ),
             _ => (
                 Icon::RotateCw,
                 format!("Restart {kind}"),
@@ -971,5 +987,34 @@ mod tests {
         scale.set_input_value(MAX_SCALE_REPLICAS.to_string());
         scale.increment();
         assert_eq!(scale.parsed_replicas(), Some(MAX_SCALE_REPLICAS));
+    }
+
+    #[test]
+    fn test_confirm_modal_cordon_and_uncordon_specs() {
+        let cordon = ConfirmModalState::new(
+            "prod",
+            WorkloadActionKind::CordonNode,
+            "Node",
+            "",
+            "worker-01",
+        );
+        assert_eq!(cordon.title(), "Cordon Node");
+        assert_eq!(cordon.submit_label(), "Cordon Node");
+        assert!(!cordon.is_danger());
+        assert!(!cordon.dialog.spec.requires_typed_confirmation);
+        assert!(cordon.can_submit());
+
+        let uncordon = ConfirmModalState::new(
+            "prod",
+            WorkloadActionKind::UncordonNode,
+            "Node",
+            "",
+            "worker-01",
+        );
+        assert_eq!(uncordon.title(), "Uncordon Node");
+        assert_eq!(uncordon.submit_label(), "Uncordon Node");
+        assert!(!uncordon.is_danger());
+        assert!(!uncordon.dialog.spec.requires_typed_confirmation);
+        assert!(uncordon.can_submit());
     }
 }

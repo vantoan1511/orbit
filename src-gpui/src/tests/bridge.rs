@@ -4128,3 +4128,118 @@ async fn test_rollout_bridge_commands_mutation_id_and_missing_client_errors() {
         other => panic!("Expected WorkloadActionFailed(Rollback), got {other:?}"),
     }
 }
+
+#[test]
+fn test_node_maintenance_commands_safe_mode_mutation_classification() {
+    let cordon = ClusterBridgeCommand::CordonNode {
+        cluster_id: "prod".to_string(),
+        name: "worker-1".to_string(),
+    };
+    let uncordon = ClusterBridgeCommand::UncordonNode {
+        cluster_id: "prod".to_string(),
+        name: "worker-1".to_string(),
+    };
+    let drain = ClusterBridgeCommand::DrainNode {
+        cluster_id: "prod".to_string(),
+        drain_id: 1,
+        name: "worker-1".to_string(),
+        options: orbit_core::kubernetes::nodes::NodeDrainOptions::default(),
+    };
+    let cancel_drain = ClusterBridgeCommand::CancelNodeDrain { drain_id: 1 };
+
+    assert_eq!(cordon.mutation_cluster_id(), Some("prod"));
+    assert!(cordon.is_cluster_mutation());
+    assert_eq!(uncordon.mutation_cluster_id(), Some("prod"));
+    assert!(uncordon.is_cluster_mutation());
+    assert_eq!(drain.mutation_cluster_id(), Some("prod"));
+    assert!(drain.is_cluster_mutation());
+    assert_eq!(cancel_drain.mutation_cluster_id(), None);
+    assert!(!cancel_drain.is_cluster_mutation());
+}
+
+#[test]
+fn test_bridge_task_tracker_registers_and_cancels_active_drain() {
+    let mut tracker = BridgeTaskTracker::default();
+    let rx1 = tracker.register_drain(10);
+    let rx2 = tracker.register_drain(20);
+    assert!(!*rx1.borrow());
+    assert!(!*rx2.borrow());
+
+    assert!(tracker.cancel_drain(10));
+    assert!(*rx1.borrow());
+    assert!(!*rx2.borrow());
+    assert!(!tracker.cancel_drain(999));
+
+    tracker.cancel_all();
+    assert!(*rx2.borrow());
+}
+
+#[tokio::test]
+async fn test_node_maintenance_commands_without_active_client_emit_failures() {
+    let manager = Arc::new(RwLock::new(KubeManager::new_empty(OrbitConfig::default())));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+
+    handle_bridge_command(
+        ClusterBridgeCommand::CordonNode {
+            cluster_id: "missing-ctx".to_string(),
+            name: "worker-1".to_string(),
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+    match event_rx.recv().await.expect("cordon failure expected") {
+        ClusterBridgeEvent::WorkloadActionFailed {
+            action,
+            kind,
+            name,
+            message,
+            ..
+        } => {
+            assert_eq!(action, WorkloadActionKind::CordonNode);
+            assert_eq!(kind, "Node");
+            assert_eq!(name, "worker-1");
+            assert!(message.contains("No active Kubernetes client"));
+        }
+        other => panic!("Expected WorkloadActionFailed(CordonNode), got {other:?}"),
+    }
+
+    handle_bridge_command(
+        ClusterBridgeCommand::UncordonNode {
+            cluster_id: "missing-ctx".to_string(),
+            name: "worker-1".to_string(),
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+    match event_rx.recv().await.expect("uncordon failure expected") {
+        ClusterBridgeEvent::WorkloadActionFailed { action, .. } => {
+            assert_eq!(action, WorkloadActionKind::UncordonNode);
+        }
+        other => panic!("Expected WorkloadActionFailed(UncordonNode), got {other:?}"),
+    }
+
+    handle_bridge_command(
+        ClusterBridgeCommand::DrainNode {
+            cluster_id: "missing-ctx".to_string(),
+            drain_id: 42,
+            name: "worker-1".to_string(),
+            options: orbit_core::kubernetes::nodes::NodeDrainOptions::default(),
+        },
+        &manager,
+        &event_tx,
+    )
+    .await;
+    match event_rx.recv().await.expect("drain finished expected") {
+        ClusterBridgeEvent::NodeDrainFinished {
+            drain_id, report, ..
+        } => {
+            assert_eq!(drain_id, 42);
+            assert_eq!(report.node_name, "worker-1");
+            assert!(!report.cordoned);
+            assert!(report.error.as_deref().unwrap_or_default().contains("No active Kubernetes client"));
+        }
+        other => panic!("Expected NodeDrainFinished, got {other:?}"),
+    }
+}

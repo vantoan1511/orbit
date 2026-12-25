@@ -239,15 +239,23 @@ fn render_node_cell(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_node_context_menu_entries(
-    _node: &NodeInfo,
+    node: &NodeInfo,
     on_copy_name: impl 'static + Fn(&mut Window, &mut App),
     on_refresh: impl 'static + Fn(&mut Window, &mut App),
     on_view_details: impl 'static + Fn(&mut Window, &mut App),
     on_view_yaml: impl 'static + Fn(&mut Window, &mut App),
     on_edit: impl 'static + Fn(&mut Window, &mut App),
+    on_toggle_cordon: impl 'static + Fn(&mut Window, &mut App),
+    on_drain: impl 'static + Fn(&mut Window, &mut App),
     on_delete: impl 'static + Fn(&mut Window, &mut App),
 ) -> Vec<ContextMenuEntry> {
+    let (cordon_id, cordon_label, cordon_icon) = if node.is_cordoned {
+        ("uncordon-node", "Uncordon Node", Icon::Play)
+    } else {
+        ("cordon-node", "Cordon Node", Icon::Pause)
+    };
     vec![
         ContextMenuEntry::Item(
             ContextMenuItem::new("copy-name", "Copy Name")
@@ -274,6 +282,17 @@ pub fn build_node_context_menu_entries(
             ContextMenuItem::new("edit", "Edit")
                 .icon(Icon::Pencil)
                 .on_select(on_edit),
+        ),
+        ContextMenuEntry::Separator,
+        ContextMenuEntry::Item(
+            ContextMenuItem::new(cordon_id, cordon_label)
+                .icon(cordon_icon)
+                .on_select(on_toggle_cordon),
+        ),
+        ContextMenuEntry::Item(
+            ContextMenuItem::new("drain-node", "Drain Node...")
+                .icon(Icon::ArrowDownToLine)
+                .on_select(on_drain),
         ),
         ContextMenuEntry::Separator,
         ContextMenuEntry::Item(
@@ -1055,6 +1074,8 @@ mod tests {
             |_, _| {},
             |_, _| {},
             |_, _| {},
+            |_, _| {},
+            |_, _| {},
         );
         let delete_item = entries
             .iter()
@@ -1066,6 +1087,57 @@ mod tests {
         assert!(delete_item.danger);
         assert!(!delete_item.disabled);
         assert!(delete_item.on_select.is_some());
+    }
+
+    #[test]
+    fn test_node_context_menu_shows_cordon_or_uncordon_and_drain() {
+        let uncordoned = make_node(
+            "worker-1", "Ready", "worker", "v1.30.0", false, 10.0, "1", "8", 20.0, "4", "16", 5,
+            110, "5d",
+        );
+        let entries = build_node_context_menu_entries(
+            &uncordoned,
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+        );
+        assert!(entries.iter().any(|e| matches!(
+            e,
+            ContextMenuEntry::Item(item) if item.id.as_ref() == "cordon-node" && item.label.as_ref() == "Cordon Node"
+        )));
+        assert!(entries.iter().any(|e| matches!(
+            e,
+            ContextMenuEntry::Item(item) if item.id.as_ref() == "drain-node" && item.label.as_ref() == "Drain Node..."
+        )));
+
+        let cordoned = make_node(
+            "worker-2", "Ready", "worker", "v1.30.0", true, 10.0, "1", "8", 20.0, "4", "16", 5,
+            110, "5d",
+        );
+        let cordoned_entries = build_node_context_menu_entries(
+            &cordoned,
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+            |_, _| {},
+        );
+        assert!(cordoned_entries.iter().any(|e| matches!(
+            e,
+            ContextMenuEntry::Item(item) if item.id.as_ref() == "uncordon-node" && item.label.as_ref() == "Uncordon Node"
+        )));
+        assert!(cordoned_entries.iter().any(|e| matches!(
+            e,
+            ContextMenuEntry::Item(item) if item.id.as_ref() == "drain-node" && item.label.as_ref() == "Drain Node..."
+        )));
     }
 
     #[test]

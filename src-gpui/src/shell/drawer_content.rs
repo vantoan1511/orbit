@@ -2076,6 +2076,64 @@ impl OrbitShell {
             });
 
         let header_action: Option<AnyElement> = match target {
+            ResourceDrawerTarget::Node { name } => {
+                let node = self
+                    .resources
+                    .nodes
+                    .nodes
+                    .iter()
+                    .find(|n| n.name == *name)?;
+                let is_cordoned = node.is_cordoned;
+                let node_status = node.status.clone();
+                let pods_count = node.pods_count;
+
+                let cordon_entity = cx.entity().clone();
+                let cordon_name = name.clone();
+                let cordon_btn = gpui::component::button::Button::new("node-drawer-cordon-btn")
+                    .outline()
+                    .xsmall()
+                    .label(if is_cordoned { "Uncordon" } else { "Cordon" })
+                    .on_click(move |_, window, cx| {
+                        let n = cordon_name.clone();
+                        cordon_entity.update(cx, |shell, cx| {
+                            if is_cordoned {
+                                shell.open_uncordon_confirm_modal(n, window, cx);
+                            } else {
+                                shell.open_cordon_confirm_modal(n, window, cx);
+                            }
+                        });
+                    });
+
+                let drain_entity = cx.entity().clone();
+                let drain_name = name.clone();
+                let drain_btn = gpui::component::button::Button::new("node-drawer-drain-btn")
+                    .outline()
+                    .xsmall()
+                    .label("Drain")
+                    .on_click(move |_, window, cx| {
+                        let n = drain_name.clone();
+                        let s = node_status.clone();
+                        drain_entity.update(cx, |shell, cx| {
+                            shell.open_node_drain_modal(n, s, pods_count, window, cx);
+                        });
+                    });
+
+                let mut row = div().flex().items_center().gap(gpui::px(6.0));
+                if is_cordoned {
+                    row = row.child(
+                        div()
+                            .px(gpui::px(6.0))
+                            .py(gpui::px(1.0))
+                            .rounded(gpui::px(4.0))
+                            .bg(theme.semantic.warning.soft)
+                            .text_color(theme.semantic.warning.solid)
+                            .text_size(gpui::px(11.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("Cordoned"),
+                    );
+                }
+                Some(row.child(cordon_btn).child(drain_btn).into_any_element())
+            }
             ResourceDrawerTarget::Pod { name, namespace } => {
                 let exec_entity = cx.entity().clone();
                 let pod_name = name.clone();

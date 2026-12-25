@@ -248,6 +248,285 @@ impl OrbitShell {
         cx.notify();
     }
 
+    pub(crate) fn open_cordon_confirm_modal(
+        &mut self,
+        node_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.guard_safe_mode_action(format!("Cordon Node \"{node_name}\""), cx) {
+            return;
+        }
+        let Some((_, cluster_name)) = self.active_cluster_context_and_name() else {
+            return;
+        };
+        self.state.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
+        self.context_menu.close();
+        self.workload_action_modal.open_confirm(
+            cluster_name,
+            WorkloadActionKind::CordonNode,
+            "Node",
+            "",
+            node_name,
+        );
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn open_uncordon_confirm_modal(
+        &mut self,
+        node_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.guard_safe_mode_action(format!("Uncordon Node \"{node_name}\""), cx) {
+            return;
+        }
+        let Some((_, cluster_name)) = self.active_cluster_context_and_name() else {
+            return;
+        };
+        self.state.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
+        self.context_menu.close();
+        self.workload_action_modal.open_confirm(
+            cluster_name,
+            WorkloadActionKind::UncordonNode,
+            "Node",
+            "",
+            node_name,
+        );
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn open_node_drain_modal(
+        &mut self,
+        node_name: String,
+        node_status: String,
+        pods_count: i32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.guard_safe_mode_action(format!("Drain Node \"{node_name}\""), cx) {
+            return;
+        }
+        let Some((cluster_id, cluster_name)) = self.active_cluster_context_and_name() else {
+            return;
+        };
+        self.state.close_dropdown();
+        self.resources.namespaces.close_all_dropdowns();
+        self.context_menu.close();
+        self.node_drain_modal = Some(crate::components::NodeDrainModalState::new(
+            cluster_id,
+            cluster_name,
+            node_name,
+            node_status,
+            pods_count,
+        ));
+        set_text_input_value(
+            &self.drain_grace_input,
+            "",
+            Some(&self.suppress_input_sync),
+            window,
+            cx,
+        );
+        set_text_input_value(
+            &self.drain_timeout_input,
+            orbit_core::kubernetes::nodes::DEFAULT_DRAIN_TIMEOUT_SECS.to_string(),
+            Some(&self.suppress_input_sync),
+            window,
+            cx,
+        );
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn submit_node_drain_modal(&mut self, cx: &mut Context<Self>) {
+        let Some((cluster_id, node_name, options)) =
+            self.node_drain_modal.as_ref().and_then(|modal| {
+                if !modal.can_submit() {
+                    return None;
+                }
+                let opts = modal.build_options().ok()?;
+                Some((modal.cluster_id.clone(), modal.node_name.clone(), opts))
+            })
+        else {
+            return;
+        };
+        if !self.guard_safe_mode_action(format!("Drain Node \"{node_name}\""), cx) {
+            return;
+        }
+        let drain_id = self.next_drain_id;
+        self.next_drain_id = self.next_drain_id.saturating_add(1);
+        if let Some(modal) = self.node_drain_modal.as_mut() {
+            modal.begin_drain(drain_id, options.clone());
+        }
+        self.dispatch_command(ClusterBridgeCommand::DrainNode {
+            cluster_id,
+            drain_id,
+            name: node_name,
+            options,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_node_drain_modal(&mut self, cx: &mut Context<Self>) {
+        let drain_id = self.node_drain_modal.as_mut().and_then(|modal| {
+            if modal.is_running() && !modal.cancelling {
+                modal.cancelling = true;
+                modal.drain_id
+            } else {
+                None
+            }
+        });
+        if let Some(drain_id) = drain_id {
+            self.dispatch_command(ClusterBridgeCommand::CancelNodeDrain { drain_id });
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn close_node_drain_modal(&mut self, cx: &mut Context<Self>) {
+        if self
+            .node_drain_modal
+            .as_ref()
+            .is_some_and(|m| m.can_dismiss())
+        {
+            self.node_drain_modal = None;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn handle_node_drain_progress(
+        &mut self,
+        cluster_id: &str,
+        drain_id: u64,
+        update: &orbit_core::kubernetes::nodes::DrainProgressUpdate,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.active_cluster_id.as_deref() != Some(cluster_id) {
+            return;
+        }
+        if let Some(modal) = self.node_drain_modal.as_mut()
+            && modal.cluster_id == cluster_id
+            && modal.drain_id == Some(drain_id)
+        {
+            modal.apply_progress(update.clone());
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn handle_node_drain_finished(
+        &mut self,
+        cluster_id: &str,
+        drain_id: u64,
+        report: &orbit_core::kubernetes::nodes::DrainReport,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.active_cluster_id.as_deref() != Some(cluster_id) {
+            return;
+        }
+        let matched = if let Some(modal) = self.node_drain_modal.as_mut()
+            && modal.cluster_id == cluster_id
+            && modal.drain_id == Some(drain_id)
+        {
+            modal.finish(report.clone());
+            true
+        } else {
+            false
+        };
+        if !matched {
+            return;
+        }
+        if let Some(cmd) = self.resources.nodes.begin_refresh() {
+            self.dispatch_command(cmd);
+        }
+        if report.evicted > 0
+            && let Some(cmd) = self.resources.pods.begin_refresh()
+        {
+            self.dispatch_command(cmd);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn render_node_drain_modal_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let modal = self.node_drain_modal.as_ref()?;
+        let theme = OrbitTheme::get(cx).clone();
+        let entity = cx.entity().clone();
+        let callbacks = crate::components::NodeDrainModalCallbacks {
+            on_close: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |_, cx| {
+                    e.update(cx, |shell, cx| {
+                        shell.close_node_drain_modal(cx);
+                    });
+                })
+            },
+            on_submit: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |_, cx| {
+                    e.update(cx, |shell, cx| {
+                        shell.submit_node_drain_modal(cx);
+                    });
+                })
+            },
+            on_cancel_drain: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |_, cx| {
+                    e.update(cx, |shell, cx| {
+                        shell.cancel_node_drain_modal(cx);
+                    });
+                })
+            },
+            on_toggle_ignore_daemonsets: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |next, _, cx| {
+                    e.update(cx, |shell, cx| {
+                        if let Some(m) = shell.node_drain_modal.as_mut() {
+                            m.options.ignore_daemonsets = next;
+                            m.error = None;
+                            cx.notify();
+                        }
+                    });
+                })
+            },
+            on_toggle_delete_empty_dir: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |next, _, cx| {
+                    e.update(cx, |shell, cx| {
+                        if let Some(m) = shell.node_drain_modal.as_mut() {
+                            m.options.delete_empty_dir_data = next;
+                            m.error = None;
+                            cx.notify();
+                        }
+                    });
+                })
+            },
+            on_toggle_force: {
+                let e = entity.clone();
+                std::rc::Rc::new(move |next, _, cx| {
+                    e.update(cx, |shell, cx| {
+                        if let Some(m) = shell.node_drain_modal.as_mut() {
+                            m.options.force = next;
+                            m.error = None;
+                            cx.notify();
+                        }
+                    });
+                })
+            },
+        };
+        Some(crate::components::render_node_drain_modal(
+            modal,
+            &self.drain_grace_input,
+            &self.drain_timeout_input,
+            &theme,
+            callbacks,
+        ))
+    }
+
     pub(crate) fn open_delete_confirm_modal(
         &mut self,
         kind: &str,
@@ -595,6 +874,14 @@ impl OrbitShell {
                             kind: spec.kind.clone(),
                             name: spec.name.clone(),
                         },
+                        WorkloadActionKind::CordonNode => ClusterBridgeCommand::CordonNode {
+                            cluster_id,
+                            name: spec.name.clone(),
+                        },
+                        WorkloadActionKind::UncordonNode => ClusterBridgeCommand::UncordonNode {
+                            cluster_id,
+                            name: spec.name.clone(),
+                        },
                         _ => return,
                     }
                 }
@@ -611,6 +898,12 @@ impl OrbitShell {
             ClusterBridgeCommand::RestartPod { name, .. } => format!("Restart Pod \"{name}\""),
             ClusterBridgeCommand::DeleteResource { kind, name, .. } => {
                 format!("Delete {kind} \"{name}\"")
+            }
+            ClusterBridgeCommand::CordonNode { name, .. } => {
+                format!("Cordon Node \"{name}\"")
+            }
+            ClusterBridgeCommand::UncordonNode { name, .. } => {
+                format!("Uncordon Node \"{name}\"")
             }
             ClusterBridgeCommand::ExecuteBulkWorkloadAction {
                 kind,

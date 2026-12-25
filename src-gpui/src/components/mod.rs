@@ -8,6 +8,7 @@ pub mod data_table;
 pub mod dry_run_diff_modal;
 pub mod edit_cluster_modal;
 pub mod inline_edit;
+pub mod node_drain_modal;
 pub mod overview_charts;
 pub mod port_forward_modal;
 pub mod resource_drawer;
@@ -75,6 +76,10 @@ pub use inline_edit::{
     InlineEditCommit, InlineEditField, InlineEditState, InlineEditTarget, InlineEditViewProps,
     render_editable_images_cell, render_editable_replicas_cell, validate_inline_image,
     validate_inline_replicas,
+};
+pub use node_drain_modal::{
+    DEFAULT_GRACE_STEP_SECS, DEFAULT_TIMEOUT_STEP_SECS, DrainToggleCallback,
+    NodeDrainModalCallbacks, NodeDrainModalPhase, NodeDrainModalState, render_node_drain_modal,
 };
 pub use overview_charts::{
     ChartBarDatum, ChartSliceDatum, filter_positive_slices, has_plottable_bar_values,

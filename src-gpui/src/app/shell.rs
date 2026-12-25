@@ -47,6 +47,8 @@ pub struct OrbitShell {
         Option<(views::edit::PendingCloseTabsAction, ConfirmDialogState)>,
     pub(crate) dry_run_diff_modal: Option<crate::components::DryRunDiffModalState>,
     pub(crate) rollback_diff_modal: Option<crate::components::RollbackDiffModalState>,
+    pub(crate) node_drain_modal: Option<crate::components::NodeDrainModalState>,
+    pub(crate) next_drain_id: u64,
     pub(crate) pending_stop_all_port_forwards: Option<ConfirmDialogState>,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) namespace_search_inputs: HashMap<String, NamespaceSearchInputEntry>,
@@ -57,6 +59,8 @@ pub struct OrbitShell {
     pub(crate) suppress_input_sync: std::rc::Rc<std::cell::Cell<bool>>,
     pub(crate) confirm_dialog_input: gpui::Entity<gpui::component::input::InputState>,
     pub(crate) scale_modal_input: gpui::Entity<gpui::component::input::InputState>,
+    pub(crate) drain_grace_input: gpui::Entity<gpui::component::input::InputState>,
+    pub(crate) drain_timeout_input: gpui::Entity<gpui::component::input::InputState>,
     pub(crate) table_search_input: gpui::Entity<gpui::component::input::InputState>,
     pub(crate) log_search_input: gpui::Entity<gpui::component::input::InputState>,
     pub(crate) port_forward_search_input: gpui::Entity<gpui::component::input::InputState>,
@@ -335,6 +339,16 @@ impl OrbitShell {
                                 shell.pending_edit_close = None;
                                 shell.dry_run_diff_modal = None;
                                 shell.rollback_diff_modal = None;
+                                if let Some(drain_id) = shell
+                                    .node_drain_modal
+                                    .take()
+                                    .filter(|m| m.is_running())
+                                    .and_then(|m| m.drain_id)
+                                {
+                                    shell.dispatch_command(
+                                        ClusterBridgeCommand::CancelNodeDrain { drain_id },
+                                    );
+                                }
                                 shell.pending_stop_all_port_forwards = None;
                             }
                             match &event {
@@ -473,6 +487,31 @@ impl OrbitShell {
                                         modal.submitting = false;
                                         modal.error = Some(message.clone());
                                     }
+                                }
+                                ClusterBridgeEvent::NodeDrainProgress {
+                                    cluster_id,
+                                    drain_id,
+                                    update,
+                                    ..
+                                } => {
+                                    shell.handle_node_drain_progress(
+                                        cluster_id,
+                                        *drain_id,
+                                        update,
+                                        cx,
+                                    );
+                                }
+                                ClusterBridgeEvent::NodeDrainFinished {
+                                    cluster_id,
+                                    drain_id,
+                                    report,
+                                } => {
+                                    shell.handle_node_drain_finished(
+                                        cluster_id,
+                                        *drain_id,
+                                        report,
+                                        cx,
+                                    );
                                 }
                                 _ => {}
                             }
@@ -844,6 +883,116 @@ impl OrbitShell {
             )
         };
 
+        let drain_grace_input = create_text_input_state("", window, cx);
+        let drain_grace_sub = {
+            use gpui::component::input::InputEvent;
+            let suppress = suppress_input_sync.clone();
+            cx.subscribe_in(
+                &drain_grace_input,
+                window,
+                move |shell, input, event: &InputEvent, _window, cx| {
+                    if let InputEvent::Change = event {
+                        if suppress.get() {
+                            return;
+                        }
+                        if let Some(modal) = shell.node_drain_modal.as_mut() {
+                            modal.grace_period_input = input.read(cx).value().to_string();
+                            modal.error = None;
+                            cx.notify();
+                        }
+                    }
+                },
+            )
+        };
+        let drain_grace_number_sub = {
+            use gpui::component::input::{NumberInputEvent, StepAction};
+            cx.subscribe_in(
+                &drain_grace_input,
+                window,
+                move |shell, input, event: &NumberInputEvent, window, cx| {
+                    let NumberInputEvent::Step(action) = event;
+                    let next_value = shell.node_drain_modal.as_mut().and_then(|modal| {
+                        if modal.is_running() {
+                            return None;
+                        }
+                        let delta = match action {
+                            StepAction::Increment => crate::components::DEFAULT_GRACE_STEP_SECS,
+                            StepAction::Decrement => -crate::components::DEFAULT_GRACE_STEP_SECS,
+                        };
+                        modal.step_grace_period(delta);
+                        Some(modal.grace_period_input.clone())
+                    });
+                    if let Some(value) = next_value {
+                        crate::components::text_input::set_text_input_value(
+                            input,
+                            value,
+                            Some(&shell.suppress_input_sync),
+                            window,
+                            cx,
+                        );
+                        cx.notify();
+                    }
+                },
+            )
+        };
+
+        let drain_timeout_input = create_text_input_state(
+            orbit_core::kubernetes::nodes::DEFAULT_DRAIN_TIMEOUT_SECS.to_string(),
+            window,
+            cx,
+        );
+        let drain_timeout_sub = {
+            use gpui::component::input::InputEvent;
+            let suppress = suppress_input_sync.clone();
+            cx.subscribe_in(
+                &drain_timeout_input,
+                window,
+                move |shell, input, event: &InputEvent, _window, cx| {
+                    if let InputEvent::Change = event {
+                        if suppress.get() {
+                            return;
+                        }
+                        if let Some(modal) = shell.node_drain_modal.as_mut() {
+                            modal.timeout_input = input.read(cx).value().to_string();
+                            modal.error = None;
+                            cx.notify();
+                        }
+                    }
+                },
+            )
+        };
+        let drain_timeout_number_sub = {
+            use gpui::component::input::{NumberInputEvent, StepAction};
+            cx.subscribe_in(
+                &drain_timeout_input,
+                window,
+                move |shell, input, event: &NumberInputEvent, window, cx| {
+                    let NumberInputEvent::Step(action) = event;
+                    let next_value = shell.node_drain_modal.as_mut().and_then(|modal| {
+                        if modal.is_running() {
+                            return None;
+                        }
+                        let delta = match action {
+                            StepAction::Increment => crate::components::DEFAULT_TIMEOUT_STEP_SECS,
+                            StepAction::Decrement => -crate::components::DEFAULT_TIMEOUT_STEP_SECS,
+                        };
+                        modal.step_timeout(delta);
+                        Some(modal.timeout_input.clone())
+                    });
+                    if let Some(value) = next_value {
+                        crate::components::text_input::set_text_input_value(
+                            input,
+                            value,
+                            Some(&shell.suppress_input_sync),
+                            window,
+                            cx,
+                        );
+                        cx.notify();
+                    }
+                },
+            )
+        };
+
         let table_search_input = create_text_input_state("Filter...", window, cx);
         let table_search_sub = {
             use gpui::component::input::InputEvent;
@@ -1045,6 +1194,8 @@ impl OrbitShell {
             pending_edit_close: None,
             dry_run_diff_modal: None,
             rollback_diff_modal: None,
+            node_drain_modal: None,
+            next_drain_id: 1,
             pending_stop_all_port_forwards: None,
             focus_handle,
             namespace_search_inputs: HashMap::new(),
@@ -1055,6 +1206,8 @@ impl OrbitShell {
             suppress_input_sync,
             confirm_dialog_input,
             scale_modal_input,
+            drain_grace_input,
+            drain_timeout_input,
             table_search_input,
             log_search_input,
             port_forward_search_input,
@@ -1065,6 +1218,10 @@ impl OrbitShell {
                 confirm_dialog_sub,
                 scale_modal_sub,
                 scale_modal_number_sub,
+                drain_grace_sub,
+                drain_grace_number_sub,
+                drain_timeout_sub,
+                drain_timeout_number_sub,
                 table_search_sub,
                 log_search_sub,
                 port_forward_search_sub,
