@@ -90,6 +90,7 @@ pub fn spawn_cluster_bridge_thread(
                 Err(err) => {
                     tracing::error!(error = %err, "Failed to create Tokio runtime for GPUI bridge");
                     let _ = thread_event_tx.send(ClusterBridgeEvent::ConnectionError {
+                        generation: 0,
                         cluster_id: None,
                         message: format!("Failed to start background Tokio runtime: {err}"),
                         clusters: Vec::new(),
@@ -131,6 +132,7 @@ pub fn spawn_cluster_bridge_thread(
         Err(err) => {
             tracing::error!(error = %err, "Failed to spawn GPUI kube bridge thread");
             let _ = event_tx.send(ClusterBridgeEvent::ConnectionError {
+                generation: 0,
                 cluster_id: None,
                 message: format!("Failed to spawn background bridge thread: {err}"),
                 clusters: Vec::new(),

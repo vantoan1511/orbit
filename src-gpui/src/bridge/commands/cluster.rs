@@ -36,7 +36,10 @@ pub(super) async fn handle(
                 kubeconfig_error,
             });
         }
-        ClusterBridgeCommand::SwitchCluster { cluster_id } => {
+        ClusterBridgeCommand::SwitchCluster {
+            cluster_id,
+            generation,
+        } => {
             tracker.cancel_all();
             close_pod_terminals(tracker, event_tx);
             stop_all_active_port_forwards(manager).await;
@@ -47,6 +50,7 @@ pub(super) async fn handle(
                 Ok(outcome) if outcome.healthy => {
                     let profile = guard.get_user_profile();
                     let _ = event_tx.send(ClusterBridgeEvent::ClusterConnected {
+                        generation,
                         outcome,
                         clusters,
                         profile,
@@ -55,6 +59,7 @@ pub(super) async fn handle(
                 Ok(outcome) => {
                     let profile = guard.get_user_profile();
                     let _ = event_tx.send(ClusterBridgeEvent::ClusterUnreachable {
+                        generation,
                         outcome,
                         clusters,
                         profile,
@@ -62,6 +67,7 @@ pub(super) async fn handle(
                 }
                 Err(message) => {
                     let _ = event_tx.send(ClusterBridgeEvent::ConnectionError {
+                        generation,
                         cluster_id: Some(cluster_id),
                         message,
                         clusters,
@@ -69,7 +75,7 @@ pub(super) async fn handle(
                 }
             }
         }
-        ClusterBridgeCommand::ReconnectActiveCluster => {
+        ClusterBridgeCommand::ReconnectActiveCluster { generation } => {
             tracker.cancel_all();
             close_pod_terminals(tracker, event_tx);
             stop_all_active_port_forwards(manager).await;
@@ -81,6 +87,7 @@ pub(super) async fn handle(
                 Ok(outcome) if outcome.healthy => {
                     let profile = guard.get_user_profile();
                     let _ = event_tx.send(ClusterBridgeEvent::ClusterConnected {
+                        generation,
                         outcome,
                         clusters,
                         profile,
@@ -89,6 +96,7 @@ pub(super) async fn handle(
                 Ok(outcome) => {
                     let profile = guard.get_user_profile();
                     let _ = event_tx.send(ClusterBridgeEvent::ClusterUnreachable {
+                        generation,
                         outcome,
                         clusters,
                         profile,
@@ -96,6 +104,7 @@ pub(super) async fn handle(
                 }
                 Err(message) => {
                     let _ = event_tx.send(ClusterBridgeEvent::ConnectionError {
+                        generation,
                         cluster_id: active_id,
                         message,
                         clusters,
@@ -103,7 +112,7 @@ pub(super) async fn handle(
                 }
             }
         }
-        ClusterBridgeCommand::DisconnectCluster => {
+        ClusterBridgeCommand::DisconnectCluster { generation } => {
             tracker.cancel_all();
             close_pod_terminals(tracker, event_tx);
             stop_all_active_port_forwards(manager).await;
@@ -111,6 +120,7 @@ pub(super) async fn handle(
             let outcome = guard.disconnect_active_cluster();
             let clusters = guard.get_clusters();
             let _ = event_tx.send(ClusterBridgeEvent::ClusterDisconnected {
+                generation,
                 previous_cluster_id: outcome.previous_context,
                 clusters,
             });

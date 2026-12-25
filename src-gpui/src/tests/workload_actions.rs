@@ -384,6 +384,7 @@ fn test_cluster_switch_clears_port_forward_and_workload_modals_and_bulk_delete_c
         &mut pf_modal,
         &mut toast,
         &ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "ctx-b".to_string(),
                 healthy: true,

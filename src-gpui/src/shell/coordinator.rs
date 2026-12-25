@@ -342,6 +342,9 @@ pub fn apply_cluster_event_with_tabs(
     tabs: &mut WorkspaceTabsState,
     event: ClusterBridgeEvent,
 ) -> Vec<ClusterBridgeCommand> {
+    if state.is_stale_transition_event(&event) {
+        return Vec::new();
+    }
     let is_connected = matches!(
         &event,
         ClusterBridgeEvent::ClusterConnected { .. }
@@ -444,6 +447,9 @@ pub fn apply_cluster_event_with_workspace(
     resources: &mut WorkspaceResourcesState,
     event: ClusterBridgeEvent,
 ) -> Vec<ClusterBridgeCommand> {
+    if state.is_stale_transition_event(&event) {
+        return Vec::new();
+    }
     let mut commands = Vec::new();
     match event {
         ClusterBridgeEvent::ClusterConnected { .. }
@@ -2529,6 +2535,7 @@ mod tests {
         let mut drawer = ResourceDrawerState::default();
 
         let connect_event = ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "ctx-prod".to_string(),
                 healthy: true,
@@ -2613,10 +2620,148 @@ mod tests {
         );
         assert_eq!(
             disconnect_cmd,
-            Some(ClusterBridgeCommand::DisconnectCluster)
+            Some(ClusterBridgeCommand::DisconnectCluster { generation: 1 })
         );
         assert_eq!(resources.deployments.status, DeploymentsLoadStatus::Idle);
         assert!(resources.deployments.cluster_id.is_none());
+    }
+
+    #[test]
+    fn test_cluster_switcher_coordinator_ignores_stale_transition_events() {
+        let mut switcher = ClusterSwitcherState::new();
+        let mut sidebar = SidebarLayoutState::new();
+        let mut resources = WorkspaceResourcesState::default();
+        let mut tabs = WorkspaceTabsState::new();
+
+        let make_connect = |generation: u64, ctx: &str| ClusterBridgeEvent::ClusterConnected {
+            generation,
+            outcome: ClusterSwitchOutcome {
+                context_name: ctx.to_string(),
+                healthy: true,
+                k8s_version: Some("v1.31.0".to_string()),
+                error_message: None,
+            },
+            clusters: vec![
+                ClusterInfo {
+                    id: "ctx-a".to_string(),
+                    name: "ctx-a".to_string(),
+                    status: "online".to_string(),
+                    alias: None,
+                    tags: Vec::new(),
+                    color: None,
+                    description: None,
+                    server_url: Some("https://10.0.0.1:6443".to_string()),
+                    safe_mode: false,
+                },
+                ClusterInfo {
+                    id: "ctx-b".to_string(),
+                    name: "ctx-b".to_string(),
+                    status: "online".to_string(),
+                    alias: None,
+                    tags: Vec::new(),
+                    color: None,
+                    description: None,
+                    server_url: Some("https://10.0.0.2:6443".to_string()),
+                    safe_mode: false,
+                },
+            ],
+            profile: UserProfileInfo {
+                active_context: Some(ctx.to_string()),
+                user_name: None,
+                auth_type: "token".to_string(),
+                cluster_name: Some(ctx.to_string()),
+                server_url: None,
+                kubeconfig_paths: Vec::new(),
+                k8s_version: Some("v1.31.0".to_string()),
+            },
+        };
+
+        assert_eq!(
+            switcher.begin_switch("ctx-a"),
+            Some(ClusterBridgeCommand::SwitchCluster {
+                cluster_id: "ctx-a".to_string(),
+                generation: 1,
+            })
+        );
+        assert_eq!(
+            switcher.begin_switch("ctx-b"),
+            Some(ClusterBridgeCommand::SwitchCluster {
+                cluster_id: "ctx-b".to_string(),
+                generation: 2,
+            })
+        );
+
+        let stale_cmds = apply_cluster_event_with_tabs(
+            &mut switcher,
+            &mut sidebar,
+            &mut resources,
+            &mut tabs,
+            make_connect(1, "ctx-a"),
+        );
+        assert!(stale_cmds.is_empty());
+        assert_eq!(switcher.active_cluster_id, None);
+        assert_eq!(
+            switcher.connection_state,
+            ClusterConnectionState::Connecting {
+                cluster_id: "ctx-b".to_string(),
+                display_name: "ctx-b".to_string(),
+            }
+        );
+
+        let fresh_cmds = apply_cluster_event_with_tabs(
+            &mut switcher,
+            &mut sidebar,
+            &mut resources,
+            &mut tabs,
+            make_connect(2, "ctx-b"),
+        );
+        assert!(fresh_cmds.iter().any(|cmd| matches!(
+            cmd,
+            ClusterBridgeCommand::LoadOverview { cluster_id, .. } if cluster_id == "ctx-b"
+        )));
+        assert_eq!(switcher.active_cluster_id.as_deref(), Some("ctx-b"));
+
+        let stale_disconnect = apply_cluster_event_with_tabs(
+            &mut switcher,
+            &mut sidebar,
+            &mut resources,
+            &mut tabs,
+            ClusterBridgeEvent::ClusterDisconnected {
+                generation: 1,
+                previous_cluster_id: Some("ctx-a".to_string()),
+                clusters: Vec::new(),
+            },
+        );
+        assert!(stale_disconnect.is_empty());
+        assert_eq!(switcher.active_cluster_id.as_deref(), Some("ctx-b"));
+
+        let stale_unreachable = apply_cluster_event_with_tabs(
+            &mut switcher,
+            &mut sidebar,
+            &mut resources,
+            &mut tabs,
+            ClusterBridgeEvent::ClusterUnreachable {
+                generation: 1,
+                outcome: ClusterSwitchOutcome {
+                    context_name: "ctx-a".to_string(),
+                    healthy: false,
+                    k8s_version: None,
+                    error_message: Some("timeout".to_string()),
+                },
+                clusters: Vec::new(),
+                profile: UserProfileInfo {
+                    active_context: Some("ctx-a".to_string()),
+                    user_name: None,
+                    auth_type: "token".to_string(),
+                    cluster_name: Some("ctx-a".to_string()),
+                    server_url: None,
+                    kubeconfig_paths: Vec::new(),
+                    k8s_version: None,
+                },
+            },
+        );
+        assert!(stale_unreachable.is_empty());
+        assert_eq!(switcher.active_cluster_id.as_deref(), Some("ctx-b"));
     }
 
     #[test]
@@ -2652,6 +2797,7 @@ mod tests {
         let mut tabs = WorkspaceTabsState::new();
 
         let connect_event = ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "ctx-a".to_string(),
                 healthy: true,

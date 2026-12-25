@@ -226,6 +226,10 @@ impl OrbitShell {
                                 continue;
                             }
 
+                            if shell.state.is_stale_transition_event(&event) {
+                                continue;
+                            }
+
                             summary.pure_watch_batch = false;
                             summary.should_notify = true;
 
