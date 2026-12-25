@@ -62,6 +62,7 @@ async fn test_handle_bridge_command_loads_contexts_and_reports_missing_cluster_e
     handle_bridge_command(
         ClusterBridgeCommand::SwitchCluster {
             cluster_id: "missing-ctx".to_string(),
+            generation: 1,
         },
         &manager,
         &event_tx,
@@ -73,10 +74,12 @@ async fn test_handle_bridge_command_loads_contexts_and_reports_missing_cluster_e
         .expect("Expected ConnectionError event");
     match err_event {
         ClusterBridgeEvent::ConnectionError {
+            generation,
             cluster_id,
             message,
             ..
         } => {
+            assert_eq!(generation, 1);
             assert_eq!(cluster_id.as_deref(), Some("missing-ctx"));
             assert!(
                 message.to_lowercase().contains("not found"),
@@ -84,6 +87,81 @@ async fn test_handle_bridge_command_loads_contexts_and_reports_missing_cluster_e
             );
         }
         other => panic!("Expected ConnectionError, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn test_handle_bridge_command_echoes_switch_and_disconnect_generations() {
+    let manager = Arc::new(RwLock::new(KubeManager::new_from_kubeconfig(
+        Some(sample_kubeconfig()),
+        OrbitConfig::default(),
+    )));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let mut tracker = BridgeTaskTracker::default();
+
+    handle_bridge_command_with_tracker(
+        ClusterBridgeCommand::SwitchCluster {
+            cluster_id: "dev-ctx".to_string(),
+            generation: 7,
+        },
+        &manager,
+        &event_tx,
+        &mut tracker,
+    )
+    .await;
+    match event_rx.recv().await.expect("switch event expected") {
+        ClusterBridgeEvent::ClusterConnected { generation, .. }
+        | ClusterBridgeEvent::ClusterUnreachable { generation, .. } => {
+            assert_eq!(generation, 7);
+        }
+        other => panic!("expected ClusterConnected or ClusterUnreachable, got {other:?}"),
+    }
+
+    handle_bridge_command_with_tracker(
+        ClusterBridgeCommand::SwitchCluster {
+            cluster_id: "missing-ctx".to_string(),
+            generation: 8,
+        },
+        &manager,
+        &event_tx,
+        &mut tracker,
+    )
+    .await;
+    match event_rx.recv().await.expect("error event expected") {
+        ClusterBridgeEvent::ConnectionError { generation, .. } => {
+            assert_eq!(generation, 8);
+        }
+        other => panic!("expected ConnectionError, got {other:?}"),
+    }
+
+    handle_bridge_command_with_tracker(
+        ClusterBridgeCommand::DisconnectCluster { generation: 9 },
+        &manager,
+        &event_tx,
+        &mut tracker,
+    )
+    .await;
+    match event_rx.recv().await.expect("disconnect event expected") {
+        ClusterBridgeEvent::ClusterDisconnected { generation, .. } => {
+            assert_eq!(generation, 9);
+        }
+        other => panic!("expected ClusterDisconnected, got {other:?}"),
+    }
+
+    handle_bridge_command_with_tracker(
+        ClusterBridgeCommand::ReconnectActiveCluster { generation: 10 },
+        &manager,
+        &event_tx,
+        &mut tracker,
+    )
+    .await;
+    match event_rx.recv().await.expect("reconnect event expected") {
+        ClusterBridgeEvent::ClusterConnected { generation, .. }
+        | ClusterBridgeEvent::ClusterUnreachable { generation, .. }
+        | ClusterBridgeEvent::ConnectionError { generation, .. } => {
+            assert_eq!(generation, 10);
+        }
+        other => panic!("expected reconnect transition event, got {other:?}"),
     }
 }
 
@@ -1457,6 +1535,7 @@ async fn test_handle_bridge_command_disconnect_clears_active_context_and_emits_e
     handle_bridge_command_with_tracker(
         ClusterBridgeCommand::SwitchCluster {
             cluster_id: "dev-ctx".to_string(),
+            generation: 1,
         },
         &manager,
         &event_tx,
@@ -1466,7 +1545,7 @@ async fn test_handle_bridge_command_disconnect_clears_active_context_and_emits_e
     let _ = event_rx.recv().await.expect("switch event expected");
 
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster,
+        ClusterBridgeCommand::DisconnectCluster { generation: 2 },
         &manager,
         &event_tx,
         &mut tracker,
@@ -1479,9 +1558,11 @@ async fn test_handle_bridge_command_disconnect_clears_active_context_and_emits_e
         .expect("ClusterDisconnected event expected");
     match ev {
         ClusterBridgeEvent::ClusterDisconnected {
+            generation,
             previous_cluster_id,
             clusters,
         } => {
+            assert_eq!(generation, 2);
             assert_eq!(previous_cluster_id.as_deref(), Some("dev-ctx"));
             assert!(clusters.iter().all(|c| c.status == "offline"));
         }
@@ -1520,7 +1601,7 @@ async fn test_bridge_task_tracker_aborts_in_flight_requests_on_disconnect() {
     assert!(!dropped.load(std::sync::atomic::Ordering::SeqCst));
 
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster,
+        ClusterBridgeCommand::DisconnectCluster { generation: 1 },
         &manager,
         &event_tx,
         &mut tracker,
@@ -1548,6 +1629,7 @@ async fn test_handle_bridge_command_disconnect_then_switch_reconnects_cleanly() 
     handle_bridge_command_with_tracker(
         ClusterBridgeCommand::SwitchCluster {
             cluster_id: "dev-ctx".to_string(),
+            generation: 1,
         },
         &manager,
         &event_tx,
@@ -1557,7 +1639,7 @@ async fn test_handle_bridge_command_disconnect_then_switch_reconnects_cleanly() 
     let _ = event_rx.recv().await.expect("first switch event");
 
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster,
+        ClusterBridgeCommand::DisconnectCluster { generation: 2 },
         &manager,
         &event_tx,
         &mut tracker,
@@ -1568,6 +1650,7 @@ async fn test_handle_bridge_command_disconnect_then_switch_reconnects_cleanly() 
     handle_bridge_command_with_tracker(
         ClusterBridgeCommand::SwitchCluster {
             cluster_id: "dev-ctx".to_string(),
+            generation: 3,
         },
         &manager,
         &event_tx,
@@ -2012,7 +2095,7 @@ async fn test_switch_and_disconnect_cluster_stops_active_log_streams() {
     assert_eq!(tracker.log_streams.active_count(), 1);
 
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster,
+        ClusterBridgeCommand::DisconnectCluster { generation: 1 },
         &manager,
         &event_tx,
         &mut tracker,
@@ -2137,7 +2220,7 @@ async fn test_bridge_disconnect_stops_active_port_forward_tasks() {
     let (event_tx, _event_rx) = mpsc::unbounded_channel();
     let mut tracker = BridgeTaskTracker::default();
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster,
+        ClusterBridgeCommand::DisconnectCluster { generation: 1 },
         &manager,
         &event_tx,
         &mut tracker,
@@ -2851,7 +2934,7 @@ async fn test_bridge_disconnect_preserves_local_terminal_sessions() {
     assert!(tracker.terminals.has_session("local-1"));
 
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster,
+        ClusterBridgeCommand::DisconnectCluster { generation: 1 },
         &manager,
         &event_tx,
         &mut tracker,

@@ -185,8 +185,9 @@ fn test_cluster_bridge_command_mutation_classification() {
         ClusterBridgeCommand::LoadContexts,
         ClusterBridgeCommand::SwitchCluster {
             cluster_id: "prod".to_string(),
+            generation: 0,
         },
-        ClusterBridgeCommand::DisconnectCluster,
+        ClusterBridgeCommand::DisconnectCluster { generation: 0 },
         ClusterBridgeCommand::LoadPods {
             cluster_id: "prod".to_string(),
             generation: 1,

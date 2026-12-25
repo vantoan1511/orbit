@@ -47,9 +47,14 @@ pub enum ClusterBridgeCommand {
     LoadContexts,
     SwitchCluster {
         cluster_id: String,
+        generation: u64,
     },
-    ReconnectActiveCluster,
-    DisconnectCluster,
+    ReconnectActiveCluster {
+        generation: u64,
+    },
+    DisconnectCluster {
+        generation: u64,
+    },
     RefreshClusters,
     LoadOverview {
         cluster_id: String,
@@ -495,8 +500,8 @@ impl ClusterBridgeCommand {
             | Self::OpenPodTerminal { cluster_id, .. } => Some(cluster_id.as_str()),
             Self::LoadContexts
             | Self::SwitchCluster { .. }
-            | Self::ReconnectActiveCluster
-            | Self::DisconnectCluster
+            | Self::ReconnectActiveCluster { .. }
+            | Self::DisconnectCluster { .. }
             | Self::RefreshClusters
             | Self::LoadOverview { .. }
             | Self::LoadOverviewTelemetry { .. }
@@ -685,21 +690,25 @@ pub enum ClusterBridgeEvent {
         kubeconfig_error: Option<String>,
     },
     ClusterConnected {
+        generation: u64,
         outcome: ClusterSwitchOutcome,
         clusters: Vec<ClusterInfo>,
         profile: UserProfileInfo,
     },
     ClusterUnreachable {
+        generation: u64,
         outcome: ClusterSwitchOutcome,
         clusters: Vec<ClusterInfo>,
         profile: UserProfileInfo,
     },
     ConnectionError {
+        generation: u64,
         cluster_id: Option<String>,
         message: String,
         clusters: Vec<ClusterInfo>,
     },
     ClusterDisconnected {
+        generation: u64,
         previous_cluster_id: Option<String>,
         clusters: Vec<ClusterInfo>,
     },

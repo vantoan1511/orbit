@@ -75,9 +75,11 @@ fn test_begin_switch_closes_dropdown_and_enters_connecting_state() {
     assert_eq!(
         cmd,
         Some(ClusterBridgeCommand::SwitchCluster {
-            cluster_id: "ctx-1".to_string()
+            cluster_id: "ctx-1".to_string(),
+            generation: 1,
         })
     );
+    assert_eq!(state.switch_generation, 1);
     assert_eq!(
         state.connection_state,
         ClusterConnectionState::Connecting {
@@ -86,8 +88,9 @@ fn test_begin_switch_closes_dropdown_and_enters_connecting_state() {
         }
     );
 
-    // Duplicate switch to same already-connecting context is ignored
+    // Duplicate switch to same already-connecting context is ignored and does not bump generation
     assert_eq!(state.begin_switch("ctx-1"), None);
+    assert_eq!(state.switch_generation, 1);
 }
 
 #[test]
@@ -101,7 +104,8 @@ fn test_apply_event_connected_updates_active_cluster_and_profile() {
     )];
     let profile = sample_profile("ctx-1", Some("https://10.0.0.1:6443"));
 
-    state.apply_event(ClusterBridgeEvent::ClusterConnected {
+    assert!(state.apply_event(ClusterBridgeEvent::ClusterConnected {
+        generation: 0,
         outcome: ClusterSwitchOutcome {
             context_name: "ctx-1".to_string(),
             healthy: true,
@@ -110,7 +114,7 @@ fn test_apply_event_connected_updates_active_cluster_and_profile() {
         },
         clusters,
         profile: profile.clone(),
-    });
+    }));
 
     assert_eq!(state.active_cluster_id.as_deref(), Some("ctx-1"));
     assert!(!state.error_banner_dismissed);
@@ -138,7 +142,8 @@ fn test_apply_event_unreachable_and_connection_error_surface_diagnostics() {
     let clusters = vec![sample_cluster("ctx-down", None, Some("http://127.0.0.1:1"))];
     let profile = sample_profile("ctx-down", Some("http://127.0.0.1:1"));
 
-    state.apply_event(ClusterBridgeEvent::ClusterUnreachable {
+    assert!(state.apply_event(ClusterBridgeEvent::ClusterUnreachable {
+        generation: 0,
         outcome: ClusterSwitchOutcome {
             context_name: "ctx-down".to_string(),
             healthy: false,
@@ -147,7 +152,7 @@ fn test_apply_event_unreachable_and_connection_error_surface_diagnostics() {
         },
         clusters: clusters.clone(),
         profile,
-    });
+    }));
 
     assert_eq!(
         state.connection_state,
@@ -162,14 +167,15 @@ fn test_apply_event_unreachable_and_connection_error_surface_diagnostics() {
     let reconnect_cmd = state.begin_reconnect();
     assert_eq!(
         reconnect_cmd,
-        Some(ClusterBridgeCommand::ReconnectActiveCluster)
+        Some(ClusterBridgeCommand::ReconnectActiveCluster { generation: 1 })
     );
 
-    state.apply_event(ClusterBridgeEvent::ConnectionError {
+    assert!(state.apply_event(ClusterBridgeEvent::ConnectionError {
+        generation: 1,
         cluster_id: Some("ctx-down".to_string()),
         message: "Invalid client certificate".to_string(),
         clusters,
-    });
+    }));
 
     assert!(!state.error_banner_dismissed);
     assert_eq!(
@@ -208,7 +214,8 @@ fn test_cluster_switcher_begin_disconnect_clears_active_state_and_is_idempotent(
         Some("https://10.0.0.1"),
     )];
     let profile = sample_profile("ctx-1", Some("https://10.0.0.1"));
-    state.apply_event(ClusterBridgeEvent::ClusterConnected {
+    assert!(state.apply_event(ClusterBridgeEvent::ClusterConnected {
+        generation: 0,
         outcome: ClusterSwitchOutcome {
             context_name: "ctx-1".to_string(),
             healthy: true,
@@ -217,13 +224,13 @@ fn test_cluster_switcher_begin_disconnect_clears_active_state_and_is_idempotent(
         },
         clusters: clusters.clone(),
         profile: profile.clone(),
-    });
+    }));
     state.dropdown_open = true;
     state.error_banner_dismissed = true;
 
     assert_eq!(
         state.begin_disconnect(),
-        Some(ClusterBridgeCommand::DisconnectCluster)
+        Some(ClusterBridgeCommand::DisconnectCluster { generation: 1 })
     );
     assert!(state.active_cluster_id.is_none());
     assert!(state.active_profile.is_none());
@@ -231,6 +238,7 @@ fn test_cluster_switcher_begin_disconnect_clears_active_state_and_is_idempotent(
     assert!(!state.error_banner_dismissed);
     assert_eq!(state.connection_state, ClusterConnectionState::Disconnected);
     assert_eq!(state.begin_disconnect(), None);
+    assert_eq!(state.switch_generation, 1);
 
     // Connecting, Unreachable, and Error states with a cluster_id can also disconnect
     state.connection_state = ClusterConnectionState::Connecting {
@@ -239,10 +247,11 @@ fn test_cluster_switcher_begin_disconnect_clears_active_state_and_is_idempotent(
     };
     assert_eq!(
         state.begin_disconnect(),
-        Some(ClusterBridgeCommand::DisconnectCluster)
+        Some(ClusterBridgeCommand::DisconnectCluster { generation: 2 })
     );
 
-    state.apply_event(ClusterBridgeEvent::ClusterUnreachable {
+    assert!(state.apply_event(ClusterBridgeEvent::ClusterUnreachable {
+        generation: 2,
         outcome: ClusterSwitchOutcome {
             context_name: "ctx-1".to_string(),
             healthy: false,
@@ -251,20 +260,21 @@ fn test_cluster_switcher_begin_disconnect_clears_active_state_and_is_idempotent(
         },
         clusters: clusters.clone(),
         profile,
-    });
+    }));
     assert_eq!(
         state.begin_disconnect(),
-        Some(ClusterBridgeCommand::DisconnectCluster)
+        Some(ClusterBridgeCommand::DisconnectCluster { generation: 3 })
     );
 
-    state.apply_event(ClusterBridgeEvent::ConnectionError {
+    assert!(state.apply_event(ClusterBridgeEvent::ConnectionError {
+        generation: 3,
         cluster_id: Some("ctx-1".to_string()),
         message: "bad cert".to_string(),
         clusters,
-    });
+    }));
     assert_eq!(
         state.begin_disconnect(),
-        Some(ClusterBridgeCommand::DisconnectCluster)
+        Some(ClusterBridgeCommand::DisconnectCluster { generation: 4 })
     );
 }
 
@@ -278,7 +288,8 @@ fn test_cluster_switcher_applies_cluster_disconnected_and_allows_reconnect() {
     )];
     let profile = sample_profile("ctx-1", Some("https://10.0.0.1"));
 
-    state.apply_event(ClusterBridgeEvent::ClusterConnected {
+    assert!(state.apply_event(ClusterBridgeEvent::ClusterConnected {
+        generation: 0,
         outcome: ClusterSwitchOutcome {
             context_name: "ctx-1".to_string(),
             healthy: true,
@@ -287,13 +298,14 @@ fn test_cluster_switcher_applies_cluster_disconnected_and_allows_reconnect() {
         },
         clusters: clusters.clone(),
         profile,
-    });
+    }));
     state.dropdown_open = true;
 
-    state.apply_event(ClusterBridgeEvent::ClusterDisconnected {
+    assert!(state.apply_event(ClusterBridgeEvent::ClusterDisconnected {
+        generation: 0,
         previous_cluster_id: Some("ctx-1".to_string()),
         clusters: clusters.clone(),
-    });
+    }));
 
     assert!(state.active_cluster_id.is_none());
     assert!(state.active_profile.is_none());
@@ -305,8 +317,349 @@ fn test_cluster_switcher_applies_cluster_disconnected_and_allows_reconnect() {
     assert_eq!(
         cmd,
         Some(ClusterBridgeCommand::SwitchCluster {
-            cluster_id: "ctx-1".to_string()
+            cluster_id: "ctx-1".to_string(),
+            generation: 1,
         })
+    );
+}
+
+#[test]
+fn test_cluster_switcher_switch_generation_monotonic_and_ignores_stale_responses() {
+    let mut state = ClusterSwitcherState::new();
+    let clusters = vec![
+        sample_cluster("ctx-1", Some("Cluster 1"), Some("https://10.0.0.1")),
+        sample_cluster("ctx-2", Some("Cluster 2"), Some("https://10.0.0.2")),
+    ];
+    state.clusters = clusters.clone();
+
+    assert_eq!(
+        state.begin_switch("ctx-1"),
+        Some(ClusterBridgeCommand::SwitchCluster {
+            cluster_id: "ctx-1".to_string(),
+            generation: 1,
+        })
+    );
+    assert_eq!(state.begin_switch("ctx-1"), None);
+    assert_eq!(state.switch_generation, 1);
+
+    assert_eq!(
+        state.begin_switch("ctx-2"),
+        Some(ClusterBridgeCommand::SwitchCluster {
+            cluster_id: "ctx-2".to_string(),
+            generation: 2,
+        })
+    );
+
+    let stale_connected = ClusterBridgeEvent::ClusterConnected {
+        generation: 1,
+        outcome: ClusterSwitchOutcome {
+            context_name: "ctx-1".to_string(),
+            healthy: true,
+            k8s_version: Some("v1.30.0".to_string()),
+            error_message: None,
+        },
+        clusters: clusters.clone(),
+        profile: sample_profile("ctx-1", Some("https://10.0.0.1")),
+    };
+    assert!(!state.apply_event(stale_connected));
+    assert_eq!(state.active_cluster_id, None);
+    assert_eq!(
+        state.connection_state,
+        ClusterConnectionState::Connecting {
+            cluster_id: "ctx-2".to_string(),
+            display_name: "Cluster 2".to_string(),
+        }
+    );
+
+    let fresh_connected = ClusterBridgeEvent::ClusterConnected {
+        generation: 2,
+        outcome: ClusterSwitchOutcome {
+            context_name: "ctx-2".to_string(),
+            healthy: true,
+            k8s_version: Some("v1.31.2".to_string()),
+            error_message: None,
+        },
+        clusters,
+        profile: sample_profile("ctx-2", Some("https://10.0.0.2")),
+    };
+    assert!(state.apply_event(fresh_connected));
+    assert_eq!(state.active_cluster_id.as_deref(), Some("ctx-2"));
+    assert_eq!(
+        state.connection_state,
+        ClusterConnectionState::Connected {
+            cluster_id: "ctx-2".to_string(),
+            display_name: "Cluster 2".to_string(),
+            k8s_version: Some("v1.31.2".to_string()),
+        }
+    );
+}
+
+#[test]
+fn test_cluster_switcher_stale_unreachable_and_error_ignored_after_newer_switch() {
+    let mut state = ClusterSwitcherState::new();
+    let clusters = vec![
+        sample_cluster("ctx-1", Some("Cluster 1"), Some("https://10.0.0.1")),
+        sample_cluster("ctx-2", Some("Cluster 2"), Some("https://10.0.0.2")),
+    ];
+    state.clusters = clusters.clone();
+
+    assert_eq!(
+        state.begin_switch("ctx-1"),
+        Some(ClusterBridgeCommand::SwitchCluster {
+            cluster_id: "ctx-1".to_string(),
+            generation: 1,
+        })
+    );
+    assert_eq!(
+        state.begin_switch("ctx-2"),
+        Some(ClusterBridgeCommand::SwitchCluster {
+            cluster_id: "ctx-2".to_string(),
+            generation: 2,
+        })
+    );
+
+    assert!(!state.apply_event(ClusterBridgeEvent::ClusterUnreachable {
+        generation: 1,
+        outcome: ClusterSwitchOutcome {
+            context_name: "ctx-1".to_string(),
+            healthy: false,
+            k8s_version: None,
+            error_message: Some("timed out".to_string()),
+        },
+        clusters: clusters.clone(),
+        profile: sample_profile("ctx-1", Some("https://10.0.0.1")),
+    }));
+    assert!(!state.apply_event(ClusterBridgeEvent::ConnectionError {
+        generation: 1,
+        cluster_id: Some("ctx-1".to_string()),
+        message: "auth failed".to_string(),
+        clusters: clusters.clone(),
+    }));
+    assert_eq!(
+        state.connection_state,
+        ClusterConnectionState::Connecting {
+            cluster_id: "ctx-2".to_string(),
+            display_name: "Cluster 2".to_string(),
+        }
+    );
+
+    assert!(state.apply_event(ClusterBridgeEvent::ClusterConnected {
+        generation: 2,
+        outcome: ClusterSwitchOutcome {
+            context_name: "ctx-2".to_string(),
+            healthy: true,
+            k8s_version: Some("v1.31.0".to_string()),
+            error_message: None,
+        },
+        clusters: clusters.clone(),
+        profile: sample_profile("ctx-2", Some("https://10.0.0.2")),
+    }));
+    assert!(!state.apply_event(ClusterBridgeEvent::ClusterConnected {
+        generation: 1,
+        outcome: ClusterSwitchOutcome {
+            context_name: "ctx-1".to_string(),
+            healthy: true,
+            k8s_version: Some("v1.29.0".to_string()),
+            error_message: None,
+        },
+        clusters,
+        profile: sample_profile("ctx-1", Some("https://10.0.0.1")),
+    }));
+    assert_eq!(state.active_cluster_id.as_deref(), Some("ctx-2"));
+}
+
+#[test]
+fn test_cluster_switcher_disconnect_and_reconnect_invalidate_prior_switch_generation() {
+    let mut state = ClusterSwitcherState::new();
+    let clusters = vec![
+        sample_cluster("ctx-1", None, Some("https://10.0.0.1")),
+        sample_cluster("ctx-2", None, Some("https://10.0.0.2")),
+        sample_cluster("ctx-3", None, Some("https://10.0.0.3")),
+    ];
+    state.clusters = clusters.clone();
+
+    assert_eq!(
+        state.begin_switch("ctx-1"),
+        Some(ClusterBridgeCommand::SwitchCluster {
+            cluster_id: "ctx-1".to_string(),
+            generation: 1,
+        })
+    );
+    assert_eq!(
+        state.begin_disconnect(),
+        Some(ClusterBridgeCommand::DisconnectCluster { generation: 2 })
+    );
+    assert!(!state.apply_event(ClusterBridgeEvent::ClusterConnected {
+        generation: 1,
+        outcome: ClusterSwitchOutcome {
+            context_name: "ctx-1".to_string(),
+            healthy: true,
+            k8s_version: None,
+            error_message: None,
+        },
+        clusters: clusters.clone(),
+        profile: sample_profile("ctx-1", Some("https://10.0.0.1")),
+    }));
+    assert_eq!(state.connection_state, ClusterConnectionState::Disconnected);
+
+    assert_eq!(
+        state.begin_switch("ctx-2"),
+        Some(ClusterBridgeCommand::SwitchCluster {
+            cluster_id: "ctx-2".to_string(),
+            generation: 3,
+        })
+    );
+    assert!(!state.apply_event(ClusterBridgeEvent::ClusterDisconnected {
+        generation: 2,
+        previous_cluster_id: Some("ctx-1".to_string()),
+        clusters: clusters.clone(),
+    }));
+    assert_eq!(
+        state.connection_state,
+        ClusterConnectionState::Connecting {
+            cluster_id: "ctx-2".to_string(),
+            display_name: "ctx-2".to_string(),
+        }
+    );
+
+    assert!(state.apply_event(ClusterBridgeEvent::ClusterUnreachable {
+        generation: 3,
+        outcome: ClusterSwitchOutcome {
+            context_name: "ctx-2".to_string(),
+            healthy: false,
+            k8s_version: None,
+            error_message: Some("down".to_string()),
+        },
+        clusters: clusters.clone(),
+        profile: sample_profile("ctx-2", Some("https://10.0.0.2")),
+    }));
+    assert_eq!(
+        state.begin_reconnect(),
+        Some(ClusterBridgeCommand::ReconnectActiveCluster { generation: 4 })
+    );
+    assert_eq!(
+        state.begin_switch("ctx-3"),
+        Some(ClusterBridgeCommand::SwitchCluster {
+            cluster_id: "ctx-3".to_string(),
+            generation: 5,
+        })
+    );
+    assert!(!state.apply_event(ClusterBridgeEvent::ClusterConnected {
+        generation: 4,
+        outcome: ClusterSwitchOutcome {
+            context_name: "ctx-2".to_string(),
+            healthy: true,
+            k8s_version: None,
+            error_message: None,
+        },
+        clusters,
+        profile: sample_profile("ctx-2", Some("https://10.0.0.2")),
+    }));
+    assert_eq!(
+        state.connection_state,
+        ClusterConnectionState::Connecting {
+            cluster_id: "ctx-3".to_string(),
+            display_name: "ctx-3".to_string(),
+        }
+    );
+}
+
+#[test]
+fn test_cluster_switcher_cluster_added_and_updated_invalidate_stale_switch() {
+    use orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome;
+
+    let mut state = ClusterSwitcherState::new();
+    let clusters = vec![
+        sample_cluster("ctx-1", None, Some("https://10.0.0.1")),
+        sample_cluster("ctx-new", None, Some("https://10.0.0.2")),
+        sample_cluster("ctx-upd", None, Some("https://10.0.0.3")),
+    ];
+    state.clusters = clusters.clone();
+
+    assert_eq!(
+        state.begin_switch("ctx-1"),
+        Some(ClusterBridgeCommand::SwitchCluster {
+            cluster_id: "ctx-1".to_string(),
+            generation: 1,
+        })
+    );
+    assert!(state.apply_event(ClusterBridgeEvent::ClusterAdded {
+        added_contexts: vec!["ctx-new".to_string()],
+        clusters: clusters.clone(),
+        switch_outcome: Some(ClusterSwitchOutcome {
+            context_name: "ctx-new".to_string(),
+            healthy: true,
+            k8s_version: Some("v1.31.0".to_string()),
+            error_message: None,
+        }),
+        profile: Some(sample_profile("ctx-new", Some("https://10.0.0.2"))),
+    }));
+    assert_eq!(state.switch_generation, 2);
+    assert!(!state.apply_event(ClusterBridgeEvent::ClusterConnected {
+        generation: 1,
+        outcome: ClusterSwitchOutcome {
+            context_name: "ctx-1".to_string(),
+            healthy: true,
+            k8s_version: None,
+            error_message: None,
+        },
+        clusters: clusters.clone(),
+        profile: sample_profile("ctx-1", Some("https://10.0.0.1")),
+    }));
+    assert_eq!(state.active_cluster_id.as_deref(), Some("ctx-new"));
+
+    assert_eq!(
+        state.begin_switch("ctx-1"),
+        Some(ClusterBridgeCommand::SwitchCluster {
+            cluster_id: "ctx-1".to_string(),
+            generation: 3,
+        })
+    );
+    assert!(state.apply_event(ClusterBridgeEvent::ClusterUpdated(UpdateClusterOutcome {
+        cluster_id: "ctx-upd".to_string(),
+        clusters: clusters.clone(),
+        reconnected: true,
+        switch_outcome: Some(ClusterSwitchOutcome {
+            context_name: "ctx-upd".to_string(),
+            healthy: true,
+            k8s_version: Some("v1.32.0".to_string()),
+            error_message: None,
+        }),
+        profile: Some(sample_profile("ctx-upd", Some("https://10.0.0.3"))),
+    })));
+    assert_eq!(state.switch_generation, 4);
+    assert!(!state.apply_event(ClusterBridgeEvent::ClusterConnected {
+        generation: 3,
+        outcome: ClusterSwitchOutcome {
+            context_name: "ctx-1".to_string(),
+            healthy: true,
+            k8s_version: None,
+            error_message: None,
+        },
+        clusters,
+        profile: sample_profile("ctx-1", Some("https://10.0.0.1")),
+    }));
+    assert_eq!(state.active_cluster_id.as_deref(), Some("ctx-upd"));
+}
+
+#[test]
+fn test_cluster_switcher_unsolicited_startup_connection_error_not_stale() {
+    let mut state = ClusterSwitcherState::new();
+    let event = ClusterBridgeEvent::ConnectionError {
+        generation: 0,
+        cluster_id: None,
+        message: "runtime failed".to_string(),
+        clusters: Vec::new(),
+    };
+    assert!(!state.is_stale_transition_event(&event));
+    assert!(state.apply_event(event));
+    assert_eq!(
+        state.connection_state,
+        ClusterConnectionState::Error {
+            cluster_id: None,
+            display_name: None,
+            error_message: "runtime failed".to_string(),
+        }
     );
 }
 

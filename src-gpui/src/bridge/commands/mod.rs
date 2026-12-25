@@ -35,8 +35,8 @@ pub async fn handle_bridge_command_with_tracker(
         cmd @ (ClusterBridgeCommand::LoadContexts
         | ClusterBridgeCommand::RefreshClusters
         | ClusterBridgeCommand::SwitchCluster { .. }
-        | ClusterBridgeCommand::ReconnectActiveCluster
-        | ClusterBridgeCommand::DisconnectCluster
+        | ClusterBridgeCommand::ReconnectActiveCluster { .. }
+        | ClusterBridgeCommand::DisconnectCluster { .. }
         | ClusterBridgeCommand::SaveNamespaceSelection { .. }
         | ClusterBridgeCommand::SaveWorkspaceTabs { .. }
         | ClusterBridgeCommand::SaveTableConfig { .. }

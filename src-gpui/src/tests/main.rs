@@ -610,6 +610,7 @@ fn test_workspace_view_presentation_and_cluster_connect_sidebar_transition() {
     let mut switcher = ClusterSwitcherState::new();
     let mut connect_sidebar = SidebarLayoutState::new();
     let event = ClusterBridgeEvent::ClusterConnected {
+        generation: 0,
         outcome: ClusterSwitchOutcome {
             context_name: "prod-ctx".to_string(),
             healthy: true,
@@ -897,6 +898,7 @@ fn test_apply_cluster_event_dispatches_overview_and_namespaces_on_connect_and_re
     let mut resources = WorkspaceResourcesState::from_config(&config);
 
     let connect_event = ClusterBridgeEvent::ClusterConnected {
+        generation: 0,
         outcome: ClusterSwitchOutcome {
             context_name: "prod-ctx".to_string(),
             healthy: true,
@@ -1001,6 +1003,7 @@ fn test_apply_cluster_event_dispatches_overview_and_namespaces_on_connect_and_re
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterUnreachable {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: false,
@@ -1176,6 +1179,7 @@ fn test_apply_cluster_event_resets_deployments_on_connect_and_disconnect() {
 
     // Connect while on Overview: DeploymentsState resets for cluster without eager load.
     let connect_event = ClusterBridgeEvent::ClusterConnected {
+        generation: 0,
         outcome: ClusterSwitchOutcome {
             context_name: "prod-ctx".to_string(),
             healthy: true,
@@ -1232,6 +1236,7 @@ fn test_apply_cluster_event_resets_deployments_on_connect_and_disconnect() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterUnreachable {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: false,
@@ -1403,6 +1408,7 @@ fn test_apply_cluster_event_resets_nodes_on_connect_and_disconnect() {
     let mut resources = WorkspaceResourcesState::default();
 
     let connect_event = ClusterBridgeEvent::ClusterConnected {
+        generation: 0,
         outcome: ClusterSwitchOutcome {
             context_name: "prod-ctx".to_string(),
             healthy: true,
@@ -1455,6 +1461,7 @@ fn test_apply_cluster_event_resets_nodes_on_connect_and_disconnect() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterUnreachable {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: false,
@@ -1634,6 +1641,7 @@ fn test_apply_cluster_event_resets_namespaces_view_selection_on_connect_and_disc
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -1660,6 +1668,7 @@ fn test_apply_cluster_event_resets_namespaces_view_selection_on_connect_and_disc
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterUnreachable {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: false,
@@ -1756,6 +1765,7 @@ fn test_cluster_connected_on_events_view_triggers_load_events_and_disconnect_res
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "ctx-a".to_string(),
                 healthy: true,
@@ -1792,6 +1802,7 @@ fn test_cluster_connected_on_events_view_triggers_load_events_and_disconnect_res
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "ctx-b".to_string(),
                 healthy: true,
@@ -1825,6 +1836,7 @@ fn test_cluster_connected_on_events_view_triggers_load_events_and_disconnect_res
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterUnreachable {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "ctx-b".to_string(),
                 healthy: false,
@@ -2254,6 +2266,7 @@ fn test_workspace_view_change_and_cluster_disconnect_close_drawer() {
     apply_drawer_lifecycle_for_event(
         &mut drawer,
         &ClusterBridgeEvent::ConnectionError {
+            generation: 0,
             cluster_id: Some("c1".to_string()),
             message: "lost connection".to_string(),
             clusters: Vec::new(),
@@ -2364,6 +2377,7 @@ fn test_cluster_connected_restores_per_cluster_tabs_and_loads_active_view() {
         &mut resources,
         &mut tabs,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "c1".to_string(),
                 healthy: true,
@@ -2397,6 +2411,7 @@ fn test_cluster_connected_restores_per_cluster_tabs_and_loads_active_view() {
         &mut resources,
         &mut tabs,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "c2".to_string(),
                 healthy: true,
@@ -2568,6 +2583,7 @@ fn test_selecting_pods_view_triggers_load_pods_command() {
         &mut sidebar,
         &mut resources_on_connect,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -2634,6 +2650,7 @@ fn test_pods_loaded_and_failed_events_update_state() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterUnreachable {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: false,
@@ -2791,6 +2808,7 @@ fn test_selecting_services_view_triggers_load_services_command() {
         &mut sidebar,
         &mut resources_on_connect,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -2898,6 +2916,7 @@ fn test_apply_cluster_event_resets_services_on_connect_and_disconnect() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -2929,6 +2948,7 @@ fn test_apply_cluster_event_resets_services_on_connect_and_disconnect() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterUnreachable {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: false,
@@ -3116,6 +3136,7 @@ fn test_apply_cluster_event_resets_configmaps_on_connect_and_disconnect() {
     let mut resources = WorkspaceResourcesState::default();
 
     let connect_event = ClusterBridgeEvent::ClusterConnected {
+        generation: 0,
         outcome: ClusterSwitchOutcome {
             context_name: "prod-ctx".to_string(),
             healthy: true,
@@ -3150,6 +3171,7 @@ fn test_apply_cluster_event_resets_configmaps_on_connect_and_disconnect() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterUnreachable {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: false,
@@ -3344,6 +3366,7 @@ fn test_apply_cluster_event_resets_secrets_on_connect_and_disconnect() {
     let mut resources = WorkspaceResourcesState::default();
 
     let connect_event = ClusterBridgeEvent::ClusterConnected {
+        generation: 0,
         outcome: ClusterSwitchOutcome {
             context_name: "prod-ctx".to_string(),
             healthy: true,
@@ -3378,6 +3401,7 @@ fn test_apply_cluster_event_resets_secrets_on_connect_and_disconnect() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterUnreachable {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: false,
@@ -3592,6 +3616,7 @@ fn test_connecting_while_on_statefulsets_view_dispatches_load_statefulsets() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -3706,6 +3731,7 @@ fn test_selecting_workloads_overview_dispatches_load_and_applies_snapshot_lifecy
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ConnectionError {
+            generation: 0,
             cluster_id: Some("prod-ctx".to_string()),
             message: "offline".to_string(),
             clusters: Vec::new(),
@@ -3724,6 +3750,7 @@ fn test_selecting_workloads_overview_dispatches_load_and_applies_snapshot_lifecy
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -4055,6 +4082,7 @@ fn test_connecting_while_on_daemonsets_view_dispatches_load_daemonsets() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -4169,6 +4197,7 @@ fn test_connecting_while_on_jobs_view_dispatches_load_jobs() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -4290,6 +4319,7 @@ fn test_connecting_while_on_cronjobs_view_dispatches_load_cronjobs() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -4398,6 +4428,7 @@ fn test_selecting_ingresses_view_dispatches_load_and_handles_events() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ConnectionError {
+            generation: 0,
             cluster_id: Some("prod-ctx".to_string()),
             message: "lost connection".to_string(),
             clusters: vec![],
@@ -4415,6 +4446,7 @@ fn test_selecting_ingresses_view_dispatches_load_and_handles_events() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -4522,6 +4554,7 @@ fn test_selecting_persistent_volumes_view_dispatches_load_and_handles_events() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ConnectionError {
+            generation: 0,
             cluster_id: Some("prod-ctx".to_string()),
             message: "lost connection".to_string(),
             clusters: vec![],
@@ -4539,6 +4572,7 @@ fn test_selecting_persistent_volumes_view_dispatches_load_and_handles_events() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -4638,6 +4672,7 @@ fn test_selecting_persistent_volume_claims_view_triggers_load_and_handles_events
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ConnectionError {
+            generation: 0,
             cluster_id: Some("prod-ctx".to_string()),
             message: "lost connection".to_string(),
             clusters: vec![],
@@ -4660,6 +4695,7 @@ fn test_selecting_persistent_volume_claims_view_triggers_load_and_handles_events
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -4752,6 +4788,7 @@ fn test_network_policies_view_navigation_load_and_disconnect_lifecycle() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ConnectionError {
+            generation: 0,
             cluster_id: Some("prod-ctx".to_string()),
             message: "lost connection".to_string(),
             clusters: vec![],
@@ -4769,6 +4806,7 @@ fn test_network_policies_view_navigation_load_and_disconnect_lifecycle() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -4841,6 +4879,7 @@ fn test_pod_security_view_navigation_refresh_and_connect_dispatch() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -4917,6 +4956,7 @@ fn test_resource_quotas_view_navigation_refresh_and_connect_dispatch() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -4989,6 +5029,7 @@ fn test_storage_overview_view_navigation_refresh_and_connect_dispatch() {
         &mut sidebar,
         &mut resources,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "prod-ctx".to_string(),
                 healthy: true,
@@ -5163,6 +5204,7 @@ fn test_disconnect_resets_workspace_tabs_drawer_sidebar_and_resource_caches_with
         &mut resources,
         &mut tabs,
         ClusterBridgeEvent::ClusterConnected {
+            generation: 0,
             outcome: orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                 context_name: "ctx-a".to_string(),
                 healthy: true,
@@ -5194,7 +5236,7 @@ fn test_disconnect_resets_workspace_tabs_drawer_sidebar_and_resource_caches_with
         &mut tabs,
         &mut drawer,
     );
-    assert_eq!(cmd, Some(ClusterBridgeCommand::DisconnectCluster));
+    assert_eq!(cmd, Some(ClusterBridgeCommand::DisconnectCluster { generation: 1 }));
     assert!(state.active_cluster_id.is_none());
     assert_eq!(state.connection_state, ClusterConnectionState::Disconnected);
     assert_eq!(sidebar.active_category, SidebarCategory::Clusters);
@@ -5224,6 +5266,7 @@ fn test_disconnect_resets_workspace_tabs_drawer_sidebar_and_resource_caches_with
         &mut resources,
         &mut tabs,
         ClusterBridgeEvent::ClusterDisconnected {
+            generation: 0,
             previous_cluster_id: Some("ctx-a".to_string()),
             clusters,
         },
@@ -5652,6 +5695,7 @@ fn test_disconnect_resets_workload_action_modal_and_toast() {
     let mut targets = TestWorkloadActionTargets::default();
 
     let disconnect_event = ClusterBridgeEvent::ClusterDisconnected {
+        generation: 0,
         previous_cluster_id: Some("prod-ctx".to_string()),
         clusters: Vec::new(),
     };
@@ -6139,6 +6183,7 @@ fn test_cluster_disconnect_resets_port_forwards_state_and_closes_modal() {
         &mut modal,
         &mut toast,
         &ClusterBridgeEvent::ClusterDisconnected {
+            generation: 0,
             previous_cluster_id: Some("prod".to_string()),
             clusters: Vec::new(),
         },
@@ -7168,6 +7213,7 @@ fn test_load_command_for_active_view_includes_port_forward() {
     let mut state = ClusterSwitcherState::default();
     let mut resources = WorkspaceResourcesState::default();
     state.apply_event(ClusterBridgeEvent::ClusterConnected {
+        generation: 0,
         outcome: ClusterSwitchOutcome {
             context_name: "prod".to_string(),
             healthy: true,
@@ -7243,6 +7289,7 @@ fn test_port_forward_view_renders_deployment_tunnel_with_nonzero_table_height(
             .update(cx, |_, _window, cx| {
                 view.update(cx, |shell, cx| {
                     let connect = ClusterBridgeEvent::ClusterConnected {
+                        generation: 0,
                         outcome: ClusterSwitchOutcome {
                             context_name: "prod".to_string(),
                             healthy: true,
@@ -7419,6 +7466,7 @@ fn test_port_forward_selection_column_toggles_rows_and_header_state_without_row_
             .update(cx, |_, _window, cx| {
                 view.update(cx, |shell, cx| {
                     let connect = ClusterBridgeEvent::ClusterConnected {
+                        generation: 0,
                         outcome: ClusterSwitchOutcome {
                             context_name: "prod".to_string(),
                             healthy: true,

@@ -8,6 +8,7 @@ pub struct ClusterSwitcherState {
     pub active_cluster_id: Option<String>,
     pub active_profile: Option<UserProfileInfo>,
     pub connection_state: ClusterConnectionState,
+    pub switch_generation: u64,
     pub dropdown_open: bool,
     pub kubeconfig_error: Option<String>,
     pub error_banner_dismissed: bool,
@@ -26,6 +27,7 @@ impl ClusterSwitcherState {
             active_cluster_id: None,
             active_profile: None,
             connection_state: ClusterConnectionState::Disconnected,
+            switch_generation: 0,
             dropdown_open: false,
             kubeconfig_error: None,
             error_banner_dismissed: false,
@@ -56,8 +58,10 @@ impl ClusterSwitcherState {
             cluster_id: cluster_id.to_string(),
             display_name,
         };
+        let generation = self.next_switch_generation();
         Some(ClusterBridgeCommand::SwitchCluster {
             cluster_id: cluster_id.to_string(),
+            generation,
         })
     }
 
@@ -87,11 +91,13 @@ impl ClusterSwitcherState {
             display_name,
         };
 
+        let generation = self.next_switch_generation();
         if self.active_cluster_id.is_some() {
-            Some(ClusterBridgeCommand::ReconnectActiveCluster)
+            Some(ClusterBridgeCommand::ReconnectActiveCluster { generation })
         } else {
             Some(ClusterBridgeCommand::SwitchCluster {
                 cluster_id: target_cluster_id,
+                generation,
             })
         }
     }
@@ -108,14 +114,56 @@ impl ClusterSwitcherState {
         self.active_profile = None;
         self.connection_state = ClusterConnectionState::Disconnected;
         self.error_banner_dismissed = false;
-        Some(ClusterBridgeCommand::DisconnectCluster)
+        let generation = self.next_switch_generation();
+        Some(ClusterBridgeCommand::DisconnectCluster { generation })
+    }
+
+    fn next_switch_generation(&mut self) -> u64 {
+        let mut next = self.switch_generation.wrapping_add(1);
+        if next == 0 {
+            next = 1;
+        }
+        self.switch_generation = next;
+        next
+    }
+
+    /// Returns true if `event` is a cluster transition response whose generation
+    /// does not match `self.switch_generation` and must be ignored.
+    pub fn is_stale_transition_event(&self, event: &ClusterBridgeEvent) -> bool {
+        match event {
+            ClusterBridgeEvent::ClusterConnected { generation, .. }
+            | ClusterBridgeEvent::ClusterUnreachable { generation, .. }
+            | ClusterBridgeEvent::ClusterDisconnected { generation, .. } => {
+                *generation != self.switch_generation
+            }
+            ClusterBridgeEvent::ConnectionError {
+                generation,
+                cluster_id,
+                ..
+            } => {
+                // Unsolicited bridge startup errors (Tokio runtime / thread spawn failure)
+                // carry generation 0 and no cluster_id so they are never dropped.
+                if *generation == 0 && cluster_id.is_none() {
+                    false
+                } else {
+                    *generation != self.switch_generation
+                }
+            }
+            _ => false,
+        }
     }
 
     pub fn dismiss_error_banner(&mut self) {
         self.error_banner_dismissed = true;
     }
 
-    pub fn apply_event(&mut self, event: ClusterBridgeEvent) {
+    /// Applies `event` unless it is a stale transition event.
+    /// Returns `false` when the event was rejected as stale; `true` otherwise.
+    pub fn apply_event(&mut self, event: ClusterBridgeEvent) -> bool {
+        if self.is_stale_transition_event(&event) {
+            return false;
+        }
+
         match event {
             ClusterBridgeEvent::ContextsLoaded {
                 clusters,
@@ -131,6 +179,7 @@ impl ClusterSwitcherState {
                 outcome,
                 clusters,
                 profile,
+                ..
             } => {
                 self.clusters = clusters;
                 self.active_cluster_id = Some(outcome.context_name.clone());
@@ -147,6 +196,7 @@ impl ClusterSwitcherState {
                 outcome,
                 clusters,
                 profile,
+                ..
             } => {
                 self.clusters = clusters;
                 self.active_cluster_id = Some(outcome.context_name.clone());
@@ -172,6 +222,7 @@ impl ClusterSwitcherState {
                 cluster_id,
                 message,
                 clusters,
+                ..
             } => {
                 self.clusters = clusters;
                 let display_name = cluster_id
@@ -265,6 +316,7 @@ impl ClusterSwitcherState {
             } => {
                 self.clusters = clusters;
                 if let Some(outcome) = switch_outcome {
+                    self.next_switch_generation();
                     self.active_cluster_id = Some(outcome.context_name.clone());
                     let display_name = self.cluster_display_name(&outcome.context_name);
                     if let Some(p) = profile.clone() {
@@ -307,6 +359,7 @@ impl ClusterSwitcherState {
                 if outcome.reconnected
                     && let Some(switch_outcome) = outcome.switch_outcome
                 {
+                    self.next_switch_generation();
                     self.active_cluster_id = Some(switch_outcome.context_name.clone());
                     let display_name = self.cluster_display_name(&switch_outcome.context_name);
                     if let Some(profile) = outcome.profile {
@@ -391,6 +444,7 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::TerminalClosed { .. }
             | ClusterBridgeEvent::TerminalError { .. } => {}
         }
+        true
     }
 
     pub fn cluster_display_name(&self, cluster_id: &str) -> String {
