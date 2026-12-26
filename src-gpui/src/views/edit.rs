@@ -1,9 +1,9 @@
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, Selectable as _, Sizable as _,
+    Disableable as _, IndexPath, Selectable as _, Sizable as _,
     alert::Alert,
     button::{Button, ButtonGroup, ButtonVariants as _},
     form::{field, v_form},
@@ -11,6 +11,7 @@ use gpui::component::{
         AutoClosingPair, BracketPair, Editor, EditorState, IndentationRules, Input, InputState,
         SyntaxContext, TabSize, language_config::LanguageConfig, set_language_config,
     },
+    select::{SearchableVec, Select, SelectState},
     switch::Switch,
     tab::{Tab, TabBar},
 };
@@ -172,7 +173,7 @@ pub struct EditSessionState {
     pub form_structure_revision: u64,
 }
 
-fn is_namespaced_kind(kind: &str) -> bool {
+pub fn is_namespaced_kind(kind: &str) -> bool {
     resolve_resource_scope(kind) == Some(ResourceApiScope::Namespaced)
 }
 
@@ -717,10 +718,16 @@ impl EditSessionState {
 pub struct EditTabEntities {
     pub yaml_editor: Entity<EditorState>,
     pub form_inputs: HashMap<String, Entity<InputState>>,
+    pub create_namespace_select: Option<Entity<SelectState<SearchableVec<SharedString>>>>,
+    /// Kept separate from `subscriptions` so `truncate(1)` on form structure changes
+    /// never drops the namespace dropdown listener.
+    pub namespace_select_subscription: Option<Subscription>,
     pub subscriptions: Vec<Subscription>,
     pub suppress_events: Rc<Cell<bool>>,
     pub synced_editor_yaml: String,
     pub synced_form_revision: u64,
+    pub synced_namespaces_revision: u64,
+    pub synced_create_namespace: Option<String>,
 }
 
 impl EditTabEntities {
@@ -741,10 +748,14 @@ impl EditTabEntities {
         Self {
             yaml_editor,
             form_inputs: HashMap::new(),
+            create_namespace_select: None,
+            namespace_select_subscription: None,
             subscriptions: Vec::new(),
             suppress_events: Rc::new(Cell::new(false)),
             synced_editor_yaml: initial_yaml.to_string(),
             synced_form_revision: u64::MAX,
+            synced_namespaces_revision: u64::MAX,
+            synced_create_namespace: None,
         }
     }
 
@@ -766,6 +777,13 @@ impl EditTabEntities {
             .read(cx)
             .focus_handle(cx)
             .is_focused(window)
+        {
+            return true;
+        }
+        if self
+            .create_namespace_select
+            .as_ref()
+            .is_some_and(|select| select.read(cx).focus_handle(cx).contains_focused(window, cx))
         {
             return true;
         }
@@ -821,6 +839,36 @@ pub struct EditViewCallbacks {
     pub on_mutate_form: EditFormMutatorCallback,
 }
 
+pub fn resolve_create_namespace_options(
+    available_namespaces: &[String],
+    current_namespace: Option<&str>,
+) -> Vec<SharedString> {
+    let mut set: BTreeSet<String> = available_namespaces
+        .iter()
+        .map(|ns| ns.trim())
+        .filter(|ns| !ns.is_empty())
+        .map(str::to_string)
+        .collect();
+    if let Some(current) = current_namespace.map(str::trim).filter(|ns| !ns.is_empty()) {
+        set.insert(current.to_string());
+    }
+    if set.is_empty() {
+        set.insert("default".to_string());
+    }
+    set.into_iter().map(SharedString::from).collect()
+}
+
+pub fn find_namespace_option_index(
+    items: &[SharedString],
+    target: Option<&str>,
+) -> Option<IndexPath> {
+    let trimmed = target.map(str::trim).filter(|ns| !ns.is_empty())?;
+    items
+        .iter()
+        .position(|item| item.as_ref() == trimmed)
+        .map(IndexPath::new)
+}
+
 pub fn collect_session_form_input_specs(
     session: &EditSessionState,
 ) -> Vec<(String, String, &'static str)> {
@@ -831,13 +879,6 @@ pub fn collect_session_form_input_specs(
             session.create_name.clone(),
             "e.g. my-resource",
         ));
-        if is_namespaced_kind(&session.target.kind) {
-            specs.push((
-                "create:namespace".to_string(),
-                session.create_namespace.clone().unwrap_or_default(),
-                "e.g. default",
-            ));
-        }
     }
     if let Some(form) = session.form_model.as_ref() {
         specs.extend(collect_form_input_specs(form));
@@ -1345,6 +1386,7 @@ pub fn render_edit_view(
                     session,
                     form_model,
                     &ent.form_inputs,
+                    ent.create_namespace_select.as_ref(),
                     is_saving,
                     theme,
                     callbacks,
@@ -1376,6 +1418,7 @@ fn render_form_mode_body(
     session: &EditSessionState,
     form_model: &EditFormModel,
     inputs: &HashMap<String, Entity<InputState>>,
+    create_namespace_select: Option<&Entity<SelectState<SearchableVec<SharedString>>>>,
     disabled: bool,
     theme: &OrbitTheme,
     callbacks: &EditViewCallbacks,
@@ -1996,17 +2039,21 @@ fn render_form_mode_body(
                 )),
         );
         if is_namespaced_kind(&session.target.kind) {
+            let ns_control = match create_namespace_select {
+                Some(ns_select) => Select::new(ns_select)
+                    .id("edit-create-namespace-select")
+                    .small()
+                    .disabled(disabled)
+                    .placeholder("Select a namespace...")
+                    .into_any_element(),
+                None => div().into_any_element(),
+            };
             form = form.child(
                 field()
                     .label("Namespace")
                     .required(true)
                     .description("Target namespace for the new resource.")
-                    .child(render_input_or_placeholder(
-                        inputs,
-                        "create:namespace",
-                        disabled,
-                        theme,
-                    )),
+                    .child(ns_control),
             );
         }
         render_two_col_section(
@@ -3374,10 +3421,63 @@ mod tests {
                 .any(|(id, val, _)| id == "create:name" && val.is_empty())
         );
         assert!(
-            specs
-                .iter()
-                .any(|(id, val, _)| id == "create:namespace" && val == "staging")
+            !specs.iter().any(|(id, _, _)| id == "create:namespace"),
+            "create:namespace must use SelectState, not text InputState"
         );
+    }
+
+    #[test]
+    fn test_resolve_create_namespace_options_sorts_dedups_and_preserves_current() {
+        let available = vec![
+            "staging".to_string(),
+            "default".to_string(),
+            "staging".to_string(),
+            "".to_string(),
+            "prod".to_string(),
+        ];
+        let options = resolve_create_namespace_options(&available, Some("custom-ns"));
+        let labels: Vec<&str> = options.iter().map(|s| s.as_ref()).collect();
+        assert_eq!(labels, vec!["custom-ns", "default", "prod", "staging"]);
+    }
+
+    #[test]
+    fn test_resolve_create_namespace_options_falls_back_to_default_when_empty() {
+        let none_opts = resolve_create_namespace_options(&[], None);
+        assert_eq!(
+            none_opts.iter().map(|s| s.as_ref()).collect::<Vec<_>>(),
+            vec!["default"]
+        );
+
+        let blank_opts = resolve_create_namespace_options(&[], Some("  "));
+        assert_eq!(
+            blank_opts.iter().map(|s| s.as_ref()).collect::<Vec<_>>(),
+            vec!["default"]
+        );
+    }
+
+    #[test]
+    fn test_resolve_create_namespace_options_uses_current_when_available_empty() {
+        let opts = resolve_create_namespace_options(&[], Some("prod"));
+        assert_eq!(
+            opts.iter().map(|s| s.as_ref()).collect::<Vec<_>>(),
+            vec!["prod"]
+        );
+    }
+
+    #[test]
+    fn test_find_namespace_option_index_matches_trimmed_target() {
+        let items: Vec<SharedString> = vec!["default".into(), "prod".into(), "staging".into()];
+        assert_eq!(
+            find_namespace_option_index(&items, Some("prod")),
+            Some(IndexPath::new(1))
+        );
+        assert_eq!(
+            find_namespace_option_index(&items, Some("  prod  ")),
+            Some(IndexPath::new(1))
+        );
+        assert_eq!(find_namespace_option_index(&items, Some("missing")), None);
+        assert_eq!(find_namespace_option_index(&items, None), None);
+        assert_eq!(find_namespace_option_index(&items, Some("")), None);
     }
 
     #[test]
