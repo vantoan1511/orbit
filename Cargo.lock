@@ -5919,6 +5919,7 @@ dependencies = [
  "http",
  "k8s-openapi",
  "kube",
+ "notify",
  "portable-pty",
  "reqwest",
  "semver",

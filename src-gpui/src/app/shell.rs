@@ -16,11 +16,12 @@ use crate::navigation::{EditTabTarget, LogsTabTarget, SidebarLayoutState};
 use crate::shell::coordinator::*;
 use crate::shell::dialog::ActiveShellDialog;
 use crate::state::{
-    AddClusterModalState, AppUpdateState, ClusterBridgeCommand, ClusterBridgeEvent,
-    ClusterSwitcherState, DrawerStore, EditClusterModalState, KUBECONFIG_ERROR_BANNER_ID,
-    OptimisticSettingsState, OrbitSettingsState, ResourcesStore, SearchFilterStore,
-    SettingsSaveTarget, TerminalStore, WatchResourceKind, WorkspaceBannerState,
-    WorkspaceResourcesState, WorkspaceTabsState, kubeconfig_error_banner,
+    ACTIVE_CONTEXT_REMOVED_BANNER_ID, AddClusterModalState, AppUpdateState, ClusterBridgeCommand,
+    ClusterBridgeEvent, ClusterSwitcherState, DrawerStore, EditClusterModalState,
+    KUBECONFIG_ERROR_BANNER_ID, OptimisticSettingsState, OrbitSettingsState, ResourcesStore,
+    SearchFilterStore, SettingsSaveTarget, TerminalStore, WatchResourceKind, WorkspaceBannerState,
+    WorkspaceResourcesState, WorkspaceTabsState, active_context_removed_banner,
+    kubeconfig_error_banner,
 };
 use crate::theme::{OrbitTheme, ThemeMode, ThemePreset, sync_native_titlebar_appearance};
 
@@ -281,9 +282,73 @@ impl OrbitShell {
                                 } => {
                                     shell.banners.remove(KUBECONFIG_ERROR_BANNER_ID);
                                 }
+                                ClusterBridgeEvent::ClusterConnected { .. }
+                                | ClusterBridgeEvent::ClusterDisconnected { .. }
+                                | ClusterBridgeEvent::ClusterAdded {
+                                    switch_outcome: Some(_),
+                                    ..
+                                }
+                                | ClusterBridgeEvent::ClusterUpdated(
+                                    orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome {
+                                        reconnected: true,
+                                        switch_outcome: Some(_),
+                                        ..
+                                    },
+                                ) => {
+                                    shell.banners.remove(ACTIVE_CONTEXT_REMOVED_BANNER_ID);
+                                }
+                                ClusterBridgeEvent::KubeconfigLiveSynced {
+                                    active_context_name,
+                                    active_context_removed,
+                                    clear_kubeconfig_error,
+                                    ..
+                                } => {
+                                    if *clear_kubeconfig_error {
+                                        shell.banners.remove(KUBECONFIG_ERROR_BANNER_ID);
+                                    }
+                                    if shell.state.active_cluster_id.is_some()
+                                        && shell.state.active_cluster_id.as_deref()
+                                            == active_context_name.as_deref()
+                                    {
+                                        if *active_context_removed {
+                                            let display_name = active_context_name
+                                                .as_deref()
+                                                .map(|id| shell.state.cluster_display_name(id))
+                                                .unwrap_or_default();
+                                            shell
+                                                .banners
+                                                .reset_session_dismissal(
+                                                    ACTIVE_CONTEXT_REMOVED_BANNER_ID,
+                                                );
+                                            shell.banners.upsert(active_context_removed_banner(
+                                                &display_name,
+                                            ));
+                                        } else {
+                                            shell.banners.remove(ACTIVE_CONTEXT_REMOVED_BANNER_ID);
+                                        }
+                                    }
+                                }
                                 _ => {}
                             }
                             if let Some((severity, title, message)) =
+                                live_sync_active_feedback(
+                                    shell.state.active_cluster_id.as_deref(),
+                                    &event,
+                                )
+                            {
+                                match severity {
+                                    crate::components::NotificationSeverity::Info => {
+                                        shell.action_toast.show_info(title.clone(), message.clone());
+                                    }
+                                    crate::components::NotificationSeverity::Warning => {
+                                        shell
+                                            .action_toast
+                                            .show_warning(title.clone(), message.clone());
+                                    }
+                                    _ => {}
+                                }
+                                shell.record_notification(severity, title, message);
+                            } else if let Some((severity, title, message)) =
                                 notification_from_bridge_event(&event)
                             {
                                 shell.record_notification(severity, title, message);

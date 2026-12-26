@@ -4417,3 +4417,240 @@ async fn test_node_maintenance_commands_without_active_client_emit_failures() {
         other => panic!("Expected NodeDrainFinished, got {other:?}"),
     }
 }
+
+fn live_sync_env_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+struct LiveSyncEnvGuard(Option<std::ffi::OsString>);
+
+impl LiveSyncEnvGuard {
+    fn set(key: &str, value: &std::ffi::OsStr) -> Self {
+        let prev = std::env::var_os(key);
+        // SAFETY: serialized by live_sync_env_lock() in these tests.
+        unsafe {
+            std::env::set_var(key, value);
+        }
+        Self(prev)
+    }
+}
+
+impl Drop for LiveSyncEnvGuard {
+    fn drop(&mut self) {
+        // SAFETY: serialized by live_sync_env_lock() in these tests.
+        unsafe {
+            match &self.0 {
+                Some(prev) => std::env::set_var("KUBECONFIG", prev),
+                None => std::env::remove_var("KUBECONFIG"),
+            }
+        }
+    }
+}
+
+fn live_sync_temp_dir(label: &str) -> std::path::PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "orbit_bridge_live_{label}_{}_{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn live_sync_kubeconfig_yaml(entries: &[(&str, &str, &str)]) -> String {
+    let mut out = String::from("apiVersion: v1\nkind: Config\nclusters:\n");
+    for (name, server, _) in entries {
+        out.push_str(&format!(
+            "- name: {name}-cl\n  cluster:\n    server: {server}\n"
+        ));
+    }
+    out.push_str("users:\n");
+    for (name, _, token) in entries {
+        out.push_str(&format!("- name: {name}-usr\n  user:\n    token: {token}\n"));
+    }
+    out.push_str("contexts:\n");
+    for (name, _, _) in entries {
+        out.push_str(&format!(
+            "- name: {name}\n  context:\n    cluster: {name}-cl\n    user: {name}-usr\n"
+        ));
+    }
+    out
+}
+
+#[tokio::test]
+async fn test_handle_kubeconfig_file_change_emits_live_sync_on_context_add_and_ignores_transient_error()
+{
+    let _lock = live_sync_env_lock().lock().await;
+    let temp_dir = live_sync_temp_dir("add");
+    let cfg_path = temp_dir.join("config.yaml");
+    std::fs::write(
+        &cfg_path,
+        live_sync_kubeconfig_yaml(&[("ctx-a", "https://127.0.0.1:6441", "tok-1")]),
+    )
+    .expect("write initial kubeconfig");
+    let _env_guard = LiveSyncEnvGuard::set("KUBECONFIG", cfg_path.as_os_str());
+
+    let mut mgr = KubeManager::new_empty(OrbitConfig::default());
+    mgr.reload_kubeconfigs();
+    let manager = Arc::new(RwLock::new(mgr));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let mut tracker = BridgeTaskTracker::default();
+
+    // Unchanged file emits nothing.
+    handle_kubeconfig_file_change(&manager, &event_tx, &mut tracker).await;
+    assert!(event_rx.try_recv().is_err());
+
+    // Malformed YAML emits nothing and preserves valid clusters.
+    std::fs::write(&cfg_path, "invalid: [yaml").expect("write malformed yaml");
+    handle_kubeconfig_file_change(&manager, &event_tx, &mut tracker).await;
+    assert!(event_rx.try_recv().is_err());
+    assert_eq!(manager.read().await.get_clusters().len(), 1);
+
+    // Adding ctx-b emits KubeconfigLiveSynced with both clusters.
+    std::fs::write(
+        &cfg_path,
+        live_sync_kubeconfig_yaml(&[
+            ("ctx-a", "https://127.0.0.1:6441", "tok-1"),
+            ("ctx-b", "https://127.0.0.1:6442", "tok-2"),
+        ]),
+    )
+    .expect("write updated kubeconfig");
+    handle_kubeconfig_file_change(&manager, &event_tx, &mut tracker).await;
+    match event_rx.recv().await.expect("expected live sync event") {
+        ClusterBridgeEvent::KubeconfigLiveSynced {
+            clusters,
+            active_refresh,
+            active_context_removed,
+            clear_kubeconfig_error,
+            ..
+        } => {
+            assert_eq!(clusters.len(), 2);
+            assert!(active_refresh.is_none());
+            assert!(!active_context_removed);
+            assert!(clear_kubeconfig_error);
+        }
+        other => panic!("Expected KubeconfigLiveSynced, got {other:?}"),
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn test_handle_kubeconfig_file_change_refreshes_active_client_without_closing_terminals_or_port_forwards()
+{
+    let _lock = live_sync_env_lock().lock().await;
+    let temp_dir = live_sync_temp_dir("refresh");
+    let cfg_path = temp_dir.join("config.yaml");
+    std::fs::write(
+        &cfg_path,
+        live_sync_kubeconfig_yaml(&[("ctx-a", "https://127.0.0.1:1", "tok-1")]),
+    )
+    .expect("write initial kubeconfig");
+    let _env_guard = LiveSyncEnvGuard::set("KUBECONFIG", cfg_path.as_os_str());
+
+    let mut mgr = KubeManager::new_empty(OrbitConfig::default());
+    mgr.reload_kubeconfigs();
+    mgr.active_context = Some("ctx-a".to_string());
+    let (pf_tx, pf_rx) = tokio::sync::oneshot::channel::<()>();
+    let pf_handle = tokio::spawn(async move {
+        let _ = pf_rx.await;
+    });
+    mgr.port_forward_cancel
+        .insert("pf-1".to_string(), (pf_tx, pf_handle));
+
+    let manager = Arc::new(RwLock::new(mgr));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let mut tracker = BridgeTaskTracker::default();
+    let (watch_tx, watch_rx) = tokio::sync::watch::channel(false);
+    tracker.resource_watchers.sync(
+        "ctx-a",
+        1,
+        &[crate::state::WatchResourceKind::Pods],
+        |_| ActiveResourceWatcher::new(watch_tx.clone(), Vec::new()),
+    );
+
+    // Rotate active context token.
+    std::fs::write(
+        &cfg_path,
+        live_sync_kubeconfig_yaml(&[("ctx-a", "https://127.0.0.1:1", "tok-rotated")]),
+    )
+    .expect("write rotated token");
+    handle_kubeconfig_file_change(&manager, &event_tx, &mut tracker).await;
+
+    assert!(*watch_rx.borrow(), "resource watchers must be cancelled to re-sync");
+    assert!(manager.read().await.port_forward_cancel.contains_key("pf-1"));
+
+    match event_rx.recv().await.expect("expected live sync event") {
+        ClusterBridgeEvent::KubeconfigLiveSynced {
+            active_context_name,
+            active_refresh,
+            active_context_removed,
+            ..
+        } => {
+            assert_eq!(active_context_name.as_deref(), Some("ctx-a"));
+            assert!(active_refresh.is_some());
+            assert!(!active_context_removed);
+        }
+        other => panic!("Expected KubeconfigLiveSynced, got {other:?}"),
+    }
+
+    if let Some((tx, handle)) = manager.write().await.port_forward_cancel.remove("pf-1") {
+        let _ = tx.send(());
+        let _ = handle.await;
+    }
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn test_handle_kubeconfig_file_change_marks_active_context_removed_without_disconnecting() {
+    let _lock = live_sync_env_lock().lock().await;
+    let temp_dir = live_sync_temp_dir("removed");
+    let cfg_path = temp_dir.join("config.yaml");
+    std::fs::write(
+        &cfg_path,
+        live_sync_kubeconfig_yaml(&[
+            ("ctx-a", "https://127.0.0.1:6441", "tok-1"),
+            ("ctx-b", "https://127.0.0.1:6442", "tok-2"),
+        ]),
+    )
+    .expect("write initial kubeconfig");
+    let _env_guard = LiveSyncEnvGuard::set("KUBECONFIG", cfg_path.as_os_str());
+
+    let mut mgr = KubeManager::new_empty(OrbitConfig::default());
+    mgr.reload_kubeconfigs();
+    mgr.active_context = Some("ctx-a".to_string());
+    let manager = Arc::new(RwLock::new(mgr));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let mut tracker = BridgeTaskTracker::default();
+
+    std::fs::write(
+        &cfg_path,
+        live_sync_kubeconfig_yaml(&[("ctx-b", "https://127.0.0.1:6442", "tok-2")]),
+    )
+    .expect("write kubeconfig removing active ctx-a");
+    handle_kubeconfig_file_change(&manager, &event_tx, &mut tracker).await;
+
+    assert_eq!(manager.read().await.active_context.as_deref(), Some("ctx-a"));
+    match event_rx.recv().await.expect("expected live sync event") {
+        ClusterBridgeEvent::KubeconfigLiveSynced {
+            clusters,
+            active_context_name,
+            active_refresh,
+            active_context_removed,
+            ..
+        } => {
+            assert_eq!(clusters.len(), 1);
+            assert_eq!(clusters[0].id, "ctx-b");
+            assert_eq!(active_context_name.as_deref(), Some("ctx-a"));
+            assert!(active_refresh.is_none());
+            assert!(active_context_removed);
+        }
+        other => panic!("Expected KubeconfigLiveSynced, got {other:?}"),
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

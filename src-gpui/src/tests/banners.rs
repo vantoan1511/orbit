@@ -456,3 +456,213 @@ fn whats_new_tab_metadata() {
     let closed = tabs.close_tab(tab);
     assert!(closed.whats_new);
 }
+
+#[test]
+fn test_active_context_removed_banner_is_closable_warning_and_session_only() {
+    let banner = active_context_removed_banner("prod-eks");
+    assert_eq!(banner.id, ACTIVE_CONTEXT_REMOVED_BANNER_ID);
+    assert_eq!(banner.variant, WorkspaceBannerVariant::Warning);
+    assert!(banner.closable);
+    assert_eq!(banner.persistence, BannerPersistence::SessionOnly);
+    assert!(banner.message.contains("prod-eks"));
+}
+
+fn live_sync_cluster_info(id: &str) -> orbit_core::kubernetes::models::ClusterInfo {
+    orbit_core::kubernetes::models::ClusterInfo {
+        id: id.to_string(),
+        name: id.to_string(),
+        status: "healthy".to_string(),
+        alias: None,
+        tags: Vec::new(),
+        color: None,
+        description: None,
+        server_url: Some(format!("https://{id}.example.com")),
+        safe_mode: false,
+    }
+}
+
+fn live_sync_profile(ctx: &str) -> orbit_core::kubernetes::models::UserProfileInfo {
+    orbit_core::kubernetes::models::UserProfileInfo {
+        active_context: Some(ctx.to_string()),
+        user_name: Some("user".to_string()),
+        cluster_name: Some(ctx.to_string()),
+        auth_type: "Token".to_string(),
+        server_url: Some(format!("https://{ctx}.example.com")),
+        kubeconfig_paths: Vec::new(),
+        k8s_version: Some("v1.31.0".to_string()),
+    }
+}
+
+#[test]
+fn test_live_sync_healthy_refresh_resyncs_watchers_and_preserves_tabs() {
+    let mut state = crate::state::ClusterSwitcherState::default();
+    state.clusters = vec![live_sync_cluster_info("prod")];
+    state.active_cluster_id = Some("prod".to_string());
+    state.connection_state = crate::state::ClusterConnectionState::Connected {
+        cluster_id: "prod".to_string(),
+        display_name: "prod".to_string(),
+        k8s_version: Some("v1.30.0".to_string()),
+    };
+
+    let mut sidebar = crate::navigation::SidebarLayoutState::default();
+    let mut resources = crate::state::WorkspaceResourcesState::default();
+    let mut tabs = crate::state::WorkspaceTabsState::new();
+    tabs.activate_cluster("prod");
+    let edit_tab = crate::navigation::WorkspaceTab::Edit(crate::navigation::EditTabTarget::new_edit(
+        "ConfigMap",
+        Some("default".to_string()),
+        "app-cfg",
+    ));
+    tabs.open_tab(edit_tab.clone());
+
+    let event = crate::state::ClusterBridgeEvent::KubeconfigLiveSynced {
+        clusters: vec![live_sync_cluster_info("prod"), live_sync_cluster_info("stage")],
+        active_context_name: Some("prod".to_string()),
+        active_refresh: Some(orbit_core::kubernetes::manager::ClusterSwitchOutcome {
+            context_name: "prod".to_string(),
+            healthy: true,
+            k8s_version: Some("v1.31.0".to_string()),
+            error_message: None,
+        }),
+        refresh_error: None,
+        profile: Some(live_sync_profile("prod")),
+        active_context_removed: false,
+        clear_kubeconfig_error: true,
+    };
+
+    let notif = crate::shell::coordinator::live_sync_active_feedback(Some("prod"), &event)
+        .expect("expected info notification");
+    assert_eq!(notif.0, crate::components::NotificationSeverity::Info);
+    assert_eq!(notif.1, "Credentials Refreshed");
+    assert!(
+        crate::shell::coordinator::live_sync_active_feedback(Some("other"), &event).is_none(),
+        "stale active context must not emit notification"
+    );
+
+    let cmds = crate::shell::coordinator::apply_cluster_event_with_tabs(
+        &mut state,
+        &mut sidebar,
+        &mut resources,
+        &mut tabs,
+        event,
+    );
+    assert_eq!(state.clusters.len(), 2);
+    assert!(tabs.open_tabs().contains(&edit_tab));
+    assert!(cmds.iter().any(|c| matches!(
+        c,
+        crate::state::ClusterBridgeCommand::SyncActiveWatchers { .. }
+    )));
+}
+
+#[test]
+fn test_live_sync_unhealthy_refresh_transitions_to_unreachable_with_warning_notification() {
+    let mut state = crate::state::ClusterSwitcherState::default();
+    state.clusters = vec![live_sync_cluster_info("prod")];
+    state.active_cluster_id = Some("prod".to_string());
+    state.connection_state = crate::state::ClusterConnectionState::Connected {
+        cluster_id: "prod".to_string(),
+        display_name: "prod".to_string(),
+        k8s_version: Some("v1.31.0".to_string()),
+    };
+
+    let event = crate::state::ClusterBridgeEvent::KubeconfigLiveSynced {
+        clusters: vec![live_sync_cluster_info("prod")],
+        active_context_name: Some("prod".to_string()),
+        active_refresh: Some(orbit_core::kubernetes::manager::ClusterSwitchOutcome {
+            context_name: "prod".to_string(),
+            healthy: false,
+            k8s_version: None,
+            error_message: Some("401 Unauthorized".to_string()),
+        }),
+        refresh_error: None,
+        profile: Some(live_sync_profile("prod")),
+        active_context_removed: false,
+        clear_kubeconfig_error: true,
+    };
+
+    let notif = crate::shell::coordinator::live_sync_active_feedback(Some("prod"), &event)
+        .expect("expected warning notification");
+    assert_eq!(notif.0, crate::components::NotificationSeverity::Warning);
+    assert_eq!(notif.1, "Cluster Auth/Endpoint Error");
+
+    state.apply_event(event);
+    assert!(matches!(
+        state.connection_state,
+        crate::state::ClusterConnectionState::Unreachable { .. }
+    ));
+}
+
+#[test]
+fn test_live_sync_stale_active_context_does_not_overwrite_newer_cluster() {
+    let mut state = crate::state::ClusterSwitcherState::default();
+    state.clusters = vec![live_sync_cluster_info("ctx-b")];
+    state.active_cluster_id = Some("ctx-b".to_string());
+    state.active_profile = Some(live_sync_profile("ctx-b"));
+    state.connection_state = crate::state::ClusterConnectionState::Connected {
+        cluster_id: "ctx-b".to_string(),
+        display_name: "ctx-b".to_string(),
+        k8s_version: Some("v1.31.0".to_string()),
+    };
+
+    let stale_event = crate::state::ClusterBridgeEvent::KubeconfigLiveSynced {
+        clusters: vec![live_sync_cluster_info("ctx-a"), live_sync_cluster_info("ctx-b")],
+        active_context_name: Some("ctx-a".to_string()),
+        active_refresh: Some(orbit_core::kubernetes::manager::ClusterSwitchOutcome {
+            context_name: "ctx-a".to_string(),
+            healthy: false,
+            k8s_version: None,
+            error_message: Some("stale auth failure".to_string()),
+        }),
+        refresh_error: None,
+        profile: Some(live_sync_profile("ctx-a")),
+        active_context_removed: false,
+        clear_kubeconfig_error: true,
+    };
+
+    state.apply_event(stale_event);
+    assert_eq!(state.clusters.len(), 2);
+    assert_eq!(state.active_cluster_id.as_deref(), Some("ctx-b"));
+    assert_eq!(
+        state.active_profile.as_ref().and_then(|p| p.active_context.as_deref()),
+        Some("ctx-b")
+    );
+    assert!(matches!(
+        state.connection_state,
+        crate::state::ClusterConnectionState::Connected { .. }
+    ));
+}
+
+#[test]
+fn test_live_sync_active_context_removed_keeps_session_and_produces_warning() {
+    let mut state = crate::state::ClusterSwitcherState::default();
+    state.clusters = vec![live_sync_cluster_info("prod"), live_sync_cluster_info("stage")];
+    state.active_cluster_id = Some("prod".to_string());
+    state.connection_state = crate::state::ClusterConnectionState::Connected {
+        cluster_id: "prod".to_string(),
+        display_name: "prod".to_string(),
+        k8s_version: Some("v1.31.0".to_string()),
+    };
+
+    let event = crate::state::ClusterBridgeEvent::KubeconfigLiveSynced {
+        clusters: vec![live_sync_cluster_info("stage")],
+        active_context_name: Some("prod".to_string()),
+        active_refresh: None,
+        refresh_error: None,
+        profile: Some(live_sync_profile("prod")),
+        active_context_removed: true,
+        clear_kubeconfig_error: true,
+    };
+
+    let notif = crate::shell::coordinator::live_sync_active_feedback(Some("prod"), &event)
+        .expect("expected warning notification");
+    assert_eq!(notif.0, crate::components::NotificationSeverity::Warning);
+    assert_eq!(notif.1, "Active Context Removed");
+
+    state.apply_event(event);
+    assert_eq!(state.clusters.len(), 1);
+    assert_eq!(state.active_cluster_id.as_deref(), Some("prod"));
+    assert!(matches!(
+        state.connection_state,
+        crate::state::ClusterConnectionState::Connected { .. }
+    ));
+}

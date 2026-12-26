@@ -367,6 +367,25 @@ pub fn apply_cluster_event_with_tabs(
             )
     );
     let is_disconnected = matches!(&event, ClusterBridgeEvent::ClusterDisconnected { .. });
+    let was_unreachable = matches!(
+        state.connection_state,
+        ClusterConnectionState::Unreachable { .. }
+    );
+    let live_refresh_context = match &event {
+        ClusterBridgeEvent::KubeconfigLiveSynced {
+            active_context_name,
+            active_refresh:
+                Some(orbit_core::kubernetes::manager::ClusterSwitchOutcome {
+                    healthy: true, ..
+                }),
+            ..
+        } if state.active_cluster_id.is_some()
+            && state.active_cluster_id.as_deref() == active_context_name.as_deref() =>
+        {
+            active_context_name.clone()
+        }
+        _ => None,
+    };
     let mut commands = apply_cluster_event_with_workspace(state, sidebar, resources, event);
 
     if is_connected {
@@ -387,6 +406,19 @@ pub fn apply_cluster_event_with_tabs(
     } else if is_disconnected {
         tabs.clear_active_cluster();
         sidebar.on_cluster_disconnected();
+    } else if live_refresh_context.is_some() {
+        if was_unreachable
+            && let Some(load_cmd) =
+                load_command_for_active_view(state, resources, Some(sidebar.active_view))
+            && !commands.contains(&load_cmd)
+        {
+            commands.push(load_cmd);
+        }
+        if let Some(sync_cmd) =
+            sync_active_watchers_command(state, resources, tabs, sidebar.active_view)
+        {
+            commands.push(sync_cmd);
+        }
     }
 
     commands
@@ -1095,7 +1127,9 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::TerminalError { .. }
         | ClusterBridgeEvent::NodeDrainProgress { .. }
         | ClusterBridgeEvent::NodeDrainFinished { .. } => {}
-        ClusterBridgeEvent::ClusterAdded { .. } | ClusterBridgeEvent::ClusterUpdated(_) => {
+        ClusterBridgeEvent::ClusterAdded { .. }
+        | ClusterBridgeEvent::ClusterUpdated(_)
+        | ClusterBridgeEvent::KubeconfigLiveSynced { .. } => {
             state.apply_event(event);
         }
     }
@@ -2351,10 +2385,74 @@ pub fn apply_drawer_lifecycle_for_event(
     }
 }
 
+/// Single formatter for active-context live kubeconfig sync notifications and toasts,
+/// gated on `active_cluster_id` matching the synced `active_context_name`.
+pub fn live_sync_active_feedback(
+    active_cluster_id: Option<&str>,
+    event: &ClusterBridgeEvent,
+) -> Option<(NotificationSeverity, String, String)> {
+    let ClusterBridgeEvent::KubeconfigLiveSynced {
+        active_context_name,
+        active_refresh,
+        refresh_error,
+        active_context_removed,
+        ..
+    } = event
+    else {
+        return None;
+    };
+
+    if active_cluster_id.is_none() || active_cluster_id != active_context_name.as_deref() {
+        return None;
+    }
+
+    if let Some(outcome) = active_refresh {
+        if outcome.healthy {
+            Some((
+                NotificationSeverity::Info,
+                "Credentials Refreshed".to_string(),
+                format!("Updated credentials for \"{}\".", outcome.context_name),
+            ))
+        } else {
+            let err = outcome
+                .error_message
+                .as_deref()
+                .unwrap_or("Unable to reach cluster API server.");
+            Some((
+                NotificationSeverity::Warning,
+                "Cluster Auth/Endpoint Error".to_string(),
+                format!(
+                    "Credentials updated for \"{}\", but connection failed: {err}",
+                    outcome.context_name
+                ),
+            ))
+        }
+    } else if let Some(err) = refresh_error {
+        let ctx = active_context_name.as_deref().unwrap_or("active context");
+        Some((
+            NotificationSeverity::Warning,
+            "Cluster Auth/Endpoint Error".to_string(),
+            format!("Failed to rebuild client for \"{ctx}\" after kubeconfig update: {err}"),
+        ))
+    } else if *active_context_removed {
+        let ctx = active_context_name.as_deref().unwrap_or("active context");
+        Some((
+            NotificationSeverity::Warning,
+            "Active Context Removed".to_string(),
+            format!(
+                "Active context \"{ctx}\" was removed from kubeconfig. Switch clusters or disconnect when ready."
+            ),
+        ))
+    } else {
+        None
+    }
+}
+
 pub fn notification_from_bridge_event(
     event: &ClusterBridgeEvent,
 ) -> Option<(NotificationSeverity, String, String)> {
     match event {
+        ClusterBridgeEvent::KubeconfigLiveSynced { .. } => None,
         ClusterBridgeEvent::WorkloadActionSucceeded {
             kind,
             name,

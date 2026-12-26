@@ -226,3 +226,331 @@ fn test_get_user_profile_reads_process_kubeconfig_env() {
         ]
     );
 }
+
+fn single_ctx_yaml(name: &str, server: &str, token: &str) -> String {
+    format!(
+        r#"apiVersion: v1
+kind: Config
+clusters:
+- name: {name}-cl
+  cluster:
+    server: {server}
+users:
+- name: {name}-usr
+  user:
+    token: {token}
+contexts:
+- name: {name}
+  context:
+    cluster: {name}-cl
+    user: {name}-usr
+"#
+    )
+}
+
+fn multi_ctx_yaml(entries: &[(&str, &str, &str)]) -> String {
+    let mut out = String::from("apiVersion: v1\nkind: Config\nclusters:\n");
+    for (name, server, _) in entries {
+        out.push_str(&format!(
+            "- name: {name}-cl\n  cluster:\n    server: {server}\n"
+        ));
+    }
+    out.push_str("users:\n");
+    for (name, _, token) in entries {
+        out.push_str(&format!("- name: {name}-usr\n  user:\n    token: {token}\n"));
+    }
+    out.push_str("contexts:\n");
+    for (name, _, _) in entries {
+        out.push_str(&format!(
+            "- name: {name}\n  context:\n    cluster: {name}-cl\n    user: {name}-usr\n"
+        ));
+    }
+    out
+}
+
+#[test]
+fn test_reload_kubeconfigs_live_adds_and_removes_contexts_from_external_file() {
+    let _lock = env_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = TempDirGuard::new("live_add_remove");
+    let cfg_path = tmp.write_file(
+        "config.yaml",
+        &single_ctx_yaml("ctx-1", "https://127.0.0.1:6441", "tok-1"),
+    );
+    let _env_guard = KubeconfigEnvGuard::set(&cfg_path.as_os_str().to_os_string());
+
+    let mut manager = KubeManager::new_empty(OrbitConfig::default());
+    manager.reload_kubeconfigs();
+    assert_eq!(manager.get_clusters().len(), 1);
+    assert_eq!(manager.reload_kubeconfigs_live(), KubeconfigSyncOutcome::NoChange);
+
+    std::fs::write(
+        &cfg_path,
+        multi_ctx_yaml(&[
+            ("ctx-1", "https://127.0.0.1:6441", "tok-1"),
+            ("ctx-2", "https://127.0.0.1:6442", "tok-2"),
+        ]),
+    )
+    .expect("write updated kubeconfig with ctx-2");
+
+    assert_eq!(
+        manager.reload_kubeconfigs_live(),
+        KubeconfigSyncOutcome::Updated {
+            added_contexts: vec!["ctx-2".to_string()],
+            removed_contexts: Vec::new(),
+            active_change: ActiveContextSyncChange::None,
+        }
+    );
+    assert_eq!(manager.get_clusters().len(), 2);
+
+    std::fs::write(
+        &cfg_path,
+        single_ctx_yaml("ctx-2", "https://127.0.0.1:6442", "tok-2"),
+    )
+    .expect("write updated kubeconfig removing ctx-1");
+
+    assert_eq!(
+        manager.reload_kubeconfigs_live(),
+        KubeconfigSyncOutcome::Updated {
+            added_contexts: Vec::new(),
+            removed_contexts: vec!["ctx-1".to_string()],
+            active_change: ActiveContextSyncChange::None,
+        }
+    );
+    assert_eq!(manager.get_clusters().len(), 1);
+    assert_eq!(manager.get_clusters()[0].id, "ctx-2");
+}
+
+#[test]
+fn test_reload_kubeconfigs_live_preserves_valid_clusters_on_transient_parse_error_and_empty_file() {
+    let _lock = env_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = TempDirGuard::new("live_transient");
+    let cfg_path = tmp.write_file(
+        "config.yaml",
+        &single_ctx_yaml("ctx-valid", "https://127.0.0.1:6443", "tok-1"),
+    );
+    let _env_guard = KubeconfigEnvGuard::set(&cfg_path.as_os_str().to_os_string());
+
+    let mut manager = KubeManager::new_empty(OrbitConfig::default());
+    manager.reload_kubeconfigs();
+    assert_eq!(manager.get_clusters().len(), 1);
+
+    std::fs::write(&cfg_path, "not: [valid: yaml").expect("write malformed yaml");
+    assert!(matches!(
+        manager.reload_kubeconfigs_live(),
+        KubeconfigSyncOutcome::TransientError { .. }
+    ));
+    assert_eq!(manager.get_clusters().len(), 1);
+    assert_eq!(manager.get_clusters()[0].id, "ctx-valid");
+
+    std::fs::write(&cfg_path, "   \n\t").expect("write empty file");
+    assert!(matches!(
+        manager.reload_kubeconfigs_live(),
+        KubeconfigSyncOutcome::TransientError { .. }
+    ));
+    assert_eq!(manager.get_clusters().len(), 1);
+    assert_eq!(manager.get_clusters()[0].id, "ctx-valid");
+
+    std::fs::write(
+        &cfg_path,
+        single_ctx_yaml("ctx-recovered", "https://127.0.0.1:6444", "tok-2"),
+    )
+    .expect("write recovered yaml");
+    assert_eq!(
+        manager.reload_kubeconfigs_live(),
+        KubeconfigSyncOutcome::Updated {
+            added_contexts: vec!["ctx-recovered".to_string()],
+            removed_contexts: vec!["ctx-valid".to_string()],
+            active_change: ActiveContextSyncChange::None,
+        }
+    );
+    assert_eq!(manager.get_clusters()[0].id, "ctx-recovered");
+}
+
+#[test]
+fn test_reload_kubeconfigs_live_never_overwrites_orbit_managed_pasted_import() {
+    let _lock = env_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = TempDirGuard::new("live_managed_precedence");
+    let config_dir = OrbitConfig::config_dir().expect("orbit config dir");
+    let managed_path = config_dir
+        .join("kubeconfigs")
+        .join(format!("test_managed_live_{}.yaml", std::process::id()));
+    if let Some(parent) = managed_path.parent() {
+        std::fs::create_dir_all(parent).expect("create managed dir");
+    }
+    std::fs::write(
+        &managed_path,
+        single_ctx_yaml("pasted-ctx", "https://server-a.example.com", "tok-a"),
+    )
+    .expect("write managed kubeconfig");
+
+    let ext_path = tmp.write_file(
+        "external.yaml",
+        &single_ctx_yaml("pasted-ctx", "https://server-b.example.com", "tok-b"),
+    );
+    let _env_guard = KubeconfigEnvGuard::set(&ext_path.as_os_str().to_os_string());
+
+    let mut cfg = OrbitConfig::default();
+    cfg.update_custom_kubeconfig_paths(vec![managed_path.to_string_lossy().into_owned()]);
+    assert!(
+        matches!(
+            KubeManager::classify_kubeconfig_path(&managed_path.to_string_lossy()),
+            ClusterConfigSource::OrbitManaged { .. }
+        ),
+        "managed_path={} config_dir={:?}",
+        managed_path.display(),
+        OrbitConfig::config_dir()
+    );
+    let mut manager = KubeManager::new_empty(cfg);
+    manager.reload_kubeconfigs();
+
+    // Update external file so reload_kubeconfigs_live commits an update.
+    std::fs::write(
+        &ext_path,
+        multi_ctx_yaml(&[
+            ("pasted-ctx", "https://server-b.example.com", "tok-b"),
+            ("ext-only", "https://ext.example.com", "tok-ext"),
+        ]),
+    )
+    .expect("write updated external kubeconfig");
+
+    let outcome = manager.reload_kubeconfigs_live();
+    let _ = std::fs::remove_file(&managed_path);
+
+    assert_eq!(
+        outcome,
+        KubeconfigSyncOutcome::Updated {
+            added_contexts: vec!["ext-only".to_string()],
+            removed_contexts: Vec::new(),
+            active_change: ActiveContextSyncChange::None,
+        }
+    );
+    let pasted = manager
+        .get_clusters()
+        .into_iter()
+        .find(|c| c.id == "pasted-ctx")
+        .expect("pasted-ctx present");
+    assert_eq!(
+        pasted.server_url.as_deref(),
+        Some("https://server-a.example.com")
+    );
+    assert!(matches!(
+        manager.context_sources.get("pasted-ctx"),
+        Some(ClusterConfigSource::OrbitManaged { .. })
+    ));
+}
+
+#[test]
+fn test_reload_kubeconfigs_live_detects_active_token_or_endpoint_change_and_removal() {
+    let _lock = env_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = TempDirGuard::new("live_active_change");
+    let cfg_path = tmp.write_file(
+        "config.yaml",
+        &multi_ctx_yaml(&[
+            ("ctx-1", "https://127.0.0.1:6441", "tok-1"),
+            ("ctx-2", "https://127.0.0.1:6442", "tok-2"),
+        ]),
+    );
+    let _env_guard = KubeconfigEnvGuard::set(&cfg_path.as_os_str().to_os_string());
+
+    let mut manager = KubeManager::new_empty(OrbitConfig::default());
+    manager.reload_kubeconfigs();
+    manager.active_context = Some("ctx-1".to_string());
+
+    // Change unrelated ctx-2 token -> active_change is Unchanged
+    std::fs::write(
+        &cfg_path,
+        multi_ctx_yaml(&[
+            ("ctx-1", "https://127.0.0.1:6441", "tok-1"),
+            ("ctx-2", "https://127.0.0.1:6442", "tok-2-new"),
+        ]),
+    )
+    .expect("write ctx-2 token change");
+    assert_eq!(
+        manager.reload_kubeconfigs_live(),
+        KubeconfigSyncOutcome::Updated {
+            added_contexts: Vec::new(),
+            removed_contexts: Vec::new(),
+            active_change: ActiveContextSyncChange::Unchanged,
+        }
+    );
+
+    // Change active ctx-1 token -> CredentialsOrEndpointChanged
+    std::fs::write(
+        &cfg_path,
+        multi_ctx_yaml(&[
+            ("ctx-1", "https://127.0.0.1:6441", "tok-1-rotated"),
+            ("ctx-2", "https://127.0.0.1:6442", "tok-2-new"),
+        ]),
+    )
+    .expect("write ctx-1 token change");
+    assert_eq!(
+        manager.reload_kubeconfigs_live(),
+        KubeconfigSyncOutcome::Updated {
+            added_contexts: Vec::new(),
+            removed_contexts: Vec::new(),
+            active_change: ActiveContextSyncChange::CredentialsOrEndpointChanged {
+                context_name: "ctx-1".to_string(),
+            },
+        }
+    );
+
+    // Remove active ctx-1 -> Removed, while active_context remains set
+    std::fs::write(
+        &cfg_path,
+        single_ctx_yaml("ctx-2", "https://127.0.0.1:6442", "tok-2-new"),
+    )
+    .expect("write ctx-1 removal");
+    assert_eq!(
+        manager.reload_kubeconfigs_live(),
+        KubeconfigSyncOutcome::Updated {
+            added_contexts: Vec::new(),
+            removed_contexts: vec!["ctx-1".to_string()],
+            active_change: ActiveContextSyncChange::Removed {
+                context_name: "ctx-1".to_string(),
+            },
+        }
+    );
+    assert_eq!(manager.active_context.as_deref(), Some("ctx-1"));
+}
+
+#[tokio::test]
+async fn test_refresh_active_client_from_kubeconfig_preserves_port_forward_and_log_cancels() {
+    let kc = Kubeconfig::from_yaml(&single_ctx_yaml(
+        "ctx-1",
+        "https://127.0.0.1:1",
+        "tok-refreshed",
+    ))
+    .expect("parse kubeconfig");
+
+    let mut manager = KubeManager::new_from_kubeconfig(Some(kc), OrbitConfig::default());
+    manager.active_context = Some("ctx-1".to_string());
+
+    let (log_tx, mut log_rx) = tokio::sync::oneshot::channel::<()>();
+    manager.log_cancel.push(log_tx);
+
+    let (pf_tx, pf_rx) = tokio::sync::oneshot::channel::<()>();
+    let pf_handle = tokio::spawn(async move {
+        let _ = pf_rx.await;
+    });
+    manager
+        .port_forward_cancel
+        .insert("pf-1".to_string(), (pf_tx, pf_handle));
+
+    let outcome = manager
+        .refresh_active_client_from_kubeconfig()
+        .await
+        .expect("refresh succeeds even when server unreachable");
+
+    assert_eq!(outcome.context_name, "ctx-1");
+    assert!(!outcome.healthy);
+    assert!(manager.active_client.is_some());
+    assert_eq!(manager.log_cancel.len(), 1);
+    assert!(manager.port_forward_cancel.contains_key("pf-1"));
+    assert!(log_rx.try_recv().is_err(), "log cancel must not have fired");
+
+    // Clean up dummy port forward task.
+    if let Some((tx, handle)) = manager.port_forward_cancel.remove("pf-1") {
+        let _ = tx.send(());
+        let _ = handle.await;
+    }
+}

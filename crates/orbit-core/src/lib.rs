@@ -17,6 +17,7 @@ pub mod kubernetes {
     pub mod hpa;
     pub mod ingresses;
     pub mod kubeconfig_import;
+    pub mod kubeconfig_watcher;
     pub mod logs;
     pub mod manager;
     pub mod metrics;

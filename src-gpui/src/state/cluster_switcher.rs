@@ -308,6 +308,54 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::LogStreamStatus { .. }
             | ClusterBridgeEvent::LogStreamConnected { .. }
             | ClusterBridgeEvent::LogStreamEnded { .. } => {}
+            ClusterBridgeEvent::KubeconfigLiveSynced {
+                clusters,
+                active_context_name,
+                active_refresh,
+                profile,
+                clear_kubeconfig_error,
+                ..
+            } => {
+                self.clusters = clusters;
+                if clear_kubeconfig_error {
+                    self.kubeconfig_error = None;
+                }
+                let active_matches = self.active_cluster_id.is_some()
+                    && self.active_cluster_id.as_deref() == active_context_name.as_deref();
+                if active_matches {
+                    if let Some(outcome) = active_refresh {
+                        let display_name = self.cluster_display_name(&outcome.context_name);
+                        if let Some(p) = profile.clone() {
+                            self.active_profile = Some(p);
+                        }
+                        if outcome.healthy {
+                            self.connection_state = ClusterConnectionState::Connected {
+                                cluster_id: outcome.context_name,
+                                display_name,
+                                k8s_version: outcome.k8s_version,
+                            };
+                        } else {
+                            let server_url = profile.and_then(|p| p.server_url).or_else(|| {
+                                self.clusters
+                                    .iter()
+                                    .find(|c| c.id == outcome.context_name)
+                                    .and_then(|c| c.server_url.clone())
+                            });
+                            self.connection_state = ClusterConnectionState::Unreachable {
+                                cluster_id: outcome.context_name,
+                                display_name,
+                                server_url,
+                                error_message: outcome
+                                    .error_message
+                                    .unwrap_or_else(|| "Cluster API server is unreachable".to_string()),
+                            };
+                        }
+                        self.error_banner_dismissed = false;
+                    } else if let Some(p) = profile {
+                        self.active_profile = Some(p);
+                    }
+                }
+            }
             ClusterBridgeEvent::ClusterAdded {
                 clusters,
                 switch_outcome,

@@ -1141,6 +1141,15 @@ pub enum ClusterBridgeEvent {
         switch_outcome: Option<ClusterSwitchOutcome>,
         profile: Option<UserProfileInfo>,
     },
+    KubeconfigLiveSynced {
+        clusters: Vec<ClusterInfo>,
+        active_context_name: Option<String>,
+        active_refresh: Option<ClusterSwitchOutcome>,
+        refresh_error: Option<String>,
+        profile: Option<UserProfileInfo>,
+        active_context_removed: bool,
+        clear_kubeconfig_error: bool,
+    },
     AddClusterFailed {
         message: String,
     },
