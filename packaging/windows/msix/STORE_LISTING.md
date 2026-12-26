@@ -4,8 +4,11 @@ This document captures the Partner Center metadata, visual assets, restricted-ca
 
 ## 1. Store Listing Copy
 
-- **App name:** `Orbit`
-- **Publisher display name:** `Toan Nguyen`
+- **App name:** `Orbit - A fast, tiny K8s client`
+- **Publisher display name:** `vantoan1511`
+- **Store ID:** `9N1WVRN2NW51`
+- **Store URL:** `https://apps.microsoft.com/detail/9N1WVRN2NW51`
+- **Store protocol link:** `ms-windows-store://pdp/?productid=9N1WVRN2NW51`
 - **Category:** `Developer tools`
 - **Pricing:** Free (MIT License)
 - **Privacy Policy URL:** `https://github.com/vantoan1511/orbit/blob/main/PRIVACY.md`
