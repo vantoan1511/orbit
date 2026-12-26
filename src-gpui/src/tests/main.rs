@@ -10818,6 +10818,199 @@ fn test_workload_add_button_wiring_disables_without_cluster_and_opens_create_tab
     });
 }
 
+#[gpui::test]
+fn test_create_tab_namespace_select_initializes_and_syncs_with_cluster_namespaces(
+    cx: &mut gpui::TestAppContext,
+) {
+    use orbit_core::kubernetes::edit_forms::EditMode;
+    use orbit_core::kubernetes::models::NamespaceInfo;
+
+    let make_ns = |name: &str| NamespaceInfo {
+        name: name.to_string(),
+        status: "Active".to_string(),
+        is_system: false,
+        age: "1d".to_string(),
+        labels: Default::default(),
+        annotations: Default::default(),
+        uid: format!("uid-{name}"),
+        created: String::new(),
+    };
+
+    cx.update(|cx| {
+        gpui::component::init(cx);
+    });
+    let config = OrbitConfig::default();
+    let config_for_window = config.clone();
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+        apply_theme(resolved_theme, window, cx);
+        OrbitShell::new_for_test(&config_for_window, window, cx)
+    });
+
+    let ns_select = cx.update(|window, cx| {
+        let deploy_target =
+            crate::navigation::EditTabTarget::new_create("Deployment", Some("staging".into()));
+        view.update(cx, |shell, cx| {
+            shell.resources.namespaces.namespaces = vec![
+                make_ns("default"),
+                make_ns("prod"),
+                make_ns("staging"),
+            ];
+            shell.resources.namespaces.data_revision = 1;
+            shell.open_create_tab("Deployment", Some("staging"), cx);
+            shell.ensure_edit_tab_entities(&deploy_target, window, cx);
+
+            let ent = shell
+                .edit_tabs
+                .get(&deploy_target)
+                .and_then(|e| e.entities.as_ref())
+                .expect("entities initialized");
+            assert!(
+                !ent.form_inputs.contains_key("create:namespace"),
+                "create:namespace must not be created as a text InputState"
+            );
+            let ns_select = ent
+                .create_namespace_select
+                .as_ref()
+                .expect("namespaced create tab must create namespace SelectState");
+            assert_eq!(
+                ns_select.read(cx).selected_value().map(|s| s.as_ref()),
+                Some("staging")
+            );
+
+            // YAML edit changes namespace to "qa" -> Form syncs selected value
+            let entry = shell.edit_tabs.get_mut(&deploy_target).expect("deploy tab");
+            entry
+                .session
+                .switch_mode(EditMode::Yaml)
+                .expect("Form -> YAML");
+            let edited = entry
+                .session
+                .yaml_content
+                .replace("namespace: staging", "namespace: qa");
+            entry.session.update_yaml_from_editor(edited);
+            entry
+                .session
+                .switch_mode(EditMode::Form)
+                .expect("YAML -> Form");
+            shell.ensure_edit_tab_entities(&deploy_target, window, cx);
+
+            let ent = shell
+                .edit_tabs
+                .get(&deploy_target)
+                .and_then(|e| e.entities.as_ref())
+                .expect("entities after YAML switch");
+            let ns_select = ent
+                .create_namespace_select
+                .as_ref()
+                .expect("namespace SelectState after YAML switch");
+            assert_eq!(
+                ns_select.read(cx).selected_value().map(|s| s.as_ref()),
+                Some("qa")
+            );
+
+            // Live namespace watch update adds "canary" -> preserves "qa" selection
+            shell.resources.namespaces.namespaces.push(make_ns("canary"));
+            shell.resources.namespaces.data_revision = 2;
+            shell.ensure_edit_tab_entities(&deploy_target, window, cx);
+
+            let ent = shell
+                .edit_tabs
+                .get(&deploy_target)
+                .and_then(|e| e.entities.as_ref())
+                .expect("entities after watch update");
+            let ns_select = ent
+                .create_namespace_select
+                .as_ref()
+                .expect("namespace SelectState after watch update");
+            assert_eq!(
+                ns_select.read(cx).selected_value().map(|s| s.as_ref()),
+                Some("qa")
+            );
+            ns_select.update(cx, |select, cx| {
+                select.set_selected_value(&gpui::SharedString::from("canary"), window, cx);
+            });
+            assert_eq!(
+                ns_select.read(cx).selected_value().map(|s| s.as_ref()),
+                Some("canary"),
+                "newly added namespace 'canary' must be selectable after watch update"
+            );
+
+            // Cluster-scoped kind must not create namespace SelectState
+            let sc_target =
+                crate::navigation::EditTabTarget::new_create("StorageClass", None);
+            shell.open_create_tab("StorageClass", None, cx);
+            shell.ensure_edit_tab_entities(&sc_target, window, cx);
+            let sc_ent = shell
+                .edit_tabs
+                .get(&sc_target)
+                .and_then(|e| e.entities.as_ref())
+                .expect("storage class entities initialized");
+            assert!(
+                sc_ent.create_namespace_select.is_none(),
+                "cluster-scoped create tab must not create namespace SelectState"
+            );
+
+            // Clearing metadata.namespace in YAML mode clears SelectState selection
+            let entry = shell.edit_tabs.get_mut(&deploy_target).expect("deploy tab");
+            entry
+                .session
+                .switch_mode(EditMode::Yaml)
+                .expect("Form -> YAML for clear");
+            let cleared = entry
+                .session
+                .yaml_content
+                .replace("namespace: qa", "namespace: ''");
+            entry.session.update_yaml_from_editor(cleared);
+            entry
+                .session
+                .switch_mode(EditMode::Form)
+                .expect("YAML -> Form after clear");
+            shell.ensure_edit_tab_entities(&deploy_target, window, cx);
+            let ent = shell
+                .edit_tabs
+                .get(&deploy_target)
+                .and_then(|e| e.entities.as_ref())
+                .expect("entities after clear");
+            let ns_select = ent
+                .create_namespace_select
+                .as_ref()
+                .expect("namespace SelectState after clear")
+                .clone();
+            assert_eq!(
+                ns_select.read(cx).selected_value(),
+                None,
+                "clearing namespace in YAML mode must clear SelectState selection"
+            );
+            ns_select
+        })
+    });
+
+    // Emitting SelectEvent::Confirm outside view.update delivers to the shell subscription
+    let deploy_target =
+        crate::navigation::EditTabTarget::new_create("Deployment", Some("staging".into()));
+    cx.update(|_, cx| {
+        ns_select.update(cx, |_, cx| {
+            cx.emit(gpui::component::select::SelectEvent::Confirm(Some(
+                gpui::SharedString::from("canary"),
+            )));
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let shell = view.read(cx);
+        let entry = shell.edit_tabs.get(&deploy_target).expect("deploy tab");
+        assert_eq!(entry.session.create_namespace.as_deref(), Some("canary"));
+        assert_eq!(
+            entry
+                .entities
+                .as_ref()
+                .and_then(|e| e.synced_create_namespace.as_deref()),
+            Some("canary")
+        );
+    });
+}
+
 #[test]
 fn test_startup_timer_records_phases_and_first_frame_idempotently() {
     let mut timer = StartupTimer::start_with_stderr(false);

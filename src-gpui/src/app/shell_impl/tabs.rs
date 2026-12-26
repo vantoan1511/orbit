@@ -712,6 +712,10 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) {
         use gpui::component::input::{InputEvent, InputState};
+        use gpui::component::select::{SearchableVec, SelectEvent, SelectState};
+
+        let namespaces_revision = self.resources.namespaces.data_revision;
+        let namespace_source = &self.resources.namespaces.namespaces;
 
         let Some(entry) = self.edit_tabs.get_mut(target) else {
             return;
@@ -719,6 +723,9 @@ impl OrbitShell {
         let yaml_snapshot = entry.session.yaml_content.clone();
         let form_revision = entry.session.form_structure_revision;
         let form_specs = views::edit::collect_session_form_input_specs(&entry.session);
+        let needs_namespace_select = entry.session.is_create()
+            && views::edit::is_namespaced_kind(&entry.session.target.kind);
+        let current_ns = entry.session.create_namespace.clone();
 
         if entry.entities.is_none() {
             let mut entities = views::edit::EditTabEntities::new(&yaml_snapshot, window, cx);
@@ -771,8 +778,6 @@ impl OrbitShell {
                             if let Some(entry) = shell.edit_tabs.get_mut(&target_clone) {
                                 if key_clone == "create:name" {
                                     entry.session.update_create_name(val);
-                                } else if key_clone == "create:namespace" {
-                                    entry.session.update_create_namespace(val);
                                 } else {
                                     entry.session.update_form_model(
                                         |model| {
@@ -792,6 +797,88 @@ impl OrbitShell {
                 entities.form_inputs.insert(field_id, input_state);
             }
             entities.synced_form_revision = form_revision;
+        }
+
+        if needs_namespace_select {
+            match entities.create_namespace_select.as_ref() {
+                None => {
+                    let available_namespaces: Vec<String> =
+                        namespace_source.iter().map(|ns| ns.name.clone()).collect();
+                    let items = views::edit::resolve_create_namespace_options(
+                        &available_namespaces,
+                        current_ns.as_deref(),
+                    );
+                    let initial_ix = views::edit::find_namespace_option_index(
+                        &items,
+                        current_ns.as_deref(),
+                    );
+                    let ns_select = cx.new(|cx| {
+                        SelectState::new(SearchableVec::new(items), initial_ix, window, cx)
+                            .searchable(true)
+                    });
+                    let target_clone = target.clone();
+                    let suppress = std::rc::Rc::clone(&entities.suppress_events);
+                    let sub = cx.subscribe_in(
+                        &ns_select,
+                        window,
+                        move |shell,
+                              _select,
+                              event: &SelectEvent<SearchableVec<gpui::SharedString>>,
+                              _window,
+                              cx| {
+                            if let SelectEvent::Confirm(Some(ns)) = event
+                                && !suppress.get()
+                                && let Some(entry) = shell.edit_tabs.get_mut(&target_clone)
+                            {
+                                let next_ns = ns.to_string();
+                                entry.session.update_create_namespace(next_ns.clone());
+                                if let Some(ent) = entry.entities.as_mut() {
+                                    ent.synced_create_namespace = Some(next_ns);
+                                }
+                                cx.notify();
+                            }
+                        },
+                    );
+                    entities.create_namespace_select = Some(ns_select);
+                    entities.namespace_select_subscription = Some(sub);
+                    entities.synced_namespaces_revision = namespaces_revision;
+                    entities.synced_create_namespace = current_ns;
+                }
+                Some(ns_select)
+                    if entities.synced_namespaces_revision != namespaces_revision
+                        || entities.synced_create_namespace != current_ns =>
+                {
+                    let namespace_changed = entities.synced_create_namespace != current_ns;
+                    let available_namespaces: Vec<String> =
+                        namespace_source.iter().map(|ns| ns.name.clone()).collect();
+                    let items = views::edit::resolve_create_namespace_options(
+                        &available_namespaces,
+                        current_ns.as_deref(),
+                    );
+                    entities.suppress_events.set(true);
+                    ns_select.update(cx, |select, cx| {
+                        select.set_items(SearchableVec::new(items), window, cx);
+                        if namespace_changed {
+                            match current_ns.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                                Some(ns) => {
+                                    select.set_selected_value(
+                                        &gpui::SharedString::from(ns),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                                None => {
+                                    select.set_selected_index(None, window, cx);
+                                }
+                            }
+                        }
+                    });
+                    entities.suppress_events.set(false);
+                    entities.synced_namespaces_revision = namespaces_revision;
+                    entities.synced_create_namespace = current_ns;
+                }
+                Some(_) => {}
+            }
         }
     }
 
