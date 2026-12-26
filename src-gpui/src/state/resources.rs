@@ -393,6 +393,23 @@ impl WorkspaceResourcesState {
         }
     }
 
+    fn sync_pending_row(
+        &mut self,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        key: &OptimisticResourceKey,
+    ) {
+        let row_key = Self::row_key_for_resource(kind, namespace, name);
+        let pending_kind = self.optimistic.pending_kind_for(key);
+        if let Some(table) = self.table_mut_for_kind(kind) {
+            match pending_kind {
+                Some(pending) => table.set_row_pending(row_key, pending),
+                None => table.clear_row_pending(&row_key),
+            }
+        }
+    }
+
     pub fn apply_optimistic_scale(
         &mut self,
         cluster_id: &str,
@@ -401,17 +418,14 @@ impl WorkspaceResourcesState {
         name: &str,
         desired: i32,
     ) {
-        let row_key = Self::row_key_for_resource(kind, namespace, name);
         let key = OptimisticResourceKey::new(cluster_id, kind, namespace, name);
         if let Some(previous_desired) = self.set_scale_desired(kind, namespace, name, desired) {
-            self.optimistic.begin_scale(key, previous_desired);
+            self.optimistic.begin_scale(key.clone(), previous_desired);
         } else {
             self.optimistic
-                .begin_status_action(key, PendingMutationKind::Scale);
+                .begin_status_action(key.clone(), PendingMutationKind::Scale);
         }
-        if let Some(table) = self.table_mut_for_kind(kind) {
-            table.set_row_pending(row_key, PendingMutationKind::Scale);
-        }
+        self.sync_pending_row(kind, namespace, name, &key);
     }
 
     pub fn apply_optimistic_image_update(
@@ -423,20 +437,17 @@ impl WorkspaceResourcesState {
         container_name: &str,
         new_image: &str,
     ) {
-        let row_key = Self::row_key_for_resource(kind, namespace, name);
         let key = OptimisticResourceKey::new(cluster_id, kind, namespace, name);
         if let Some((previous_images, previous_containers)) =
             self.set_container_image(kind, namespace, name, container_name, new_image)
         {
             self.optimistic
-                .begin_update_image(key, previous_images, previous_containers);
+                .begin_update_image(key.clone(), previous_images, previous_containers);
         } else {
             self.optimistic
-                .begin_status_action(key, PendingMutationKind::UpdateImage);
+                .begin_status_action(key.clone(), PendingMutationKind::UpdateImage);
         }
-        if let Some(table) = self.table_mut_for_kind(kind) {
-            table.set_row_pending(row_key, PendingMutationKind::UpdateImage);
-        }
+        self.sync_pending_row(kind, namespace, name, &key);
     }
 
     pub fn apply_optimistic_status_action(
@@ -447,12 +458,9 @@ impl WorkspaceResourcesState {
         name: &str,
         action: PendingMutationKind,
     ) {
-        let row_key = Self::row_key_for_resource(kind, namespace, name);
         let key = OptimisticResourceKey::new(cluster_id, kind, namespace, name);
-        self.optimistic.begin_status_action(key, action);
-        if let Some(table) = self.table_mut_for_kind(kind) {
-            table.set_row_pending(row_key, action);
-        }
+        self.optimistic.begin_status_action(key.clone(), action);
+        self.sync_pending_row(kind, namespace, name, &key);
     }
 
     pub fn confirm_optimistic_mutation(
@@ -461,13 +469,11 @@ impl WorkspaceResourcesState {
         kind: &str,
         namespace: &str,
         name: &str,
+        mutation_kind: PendingMutationKind,
     ) {
         let key = OptimisticResourceKey::new(cluster_id, kind, namespace, name);
-        if self.optimistic.confirm(&key).is_some() {
-            let row_key = Self::row_key_for_resource(kind, namespace, name);
-            if let Some(table) = self.table_mut_for_kind(kind) {
-                table.clear_row_pending(&row_key);
-            }
+        if self.optimistic.confirm(&key, mutation_kind).is_some() {
+            self.sync_pending_row(kind, namespace, name, &key);
         }
     }
 
@@ -477,15 +483,13 @@ impl WorkspaceResourcesState {
         kind: &str,
         namespace: &str,
         name: &str,
+        mutation_kind: PendingMutationKind,
     ) {
         let key = OptimisticResourceKey::new(cluster_id, kind, namespace, name);
-        let Some(entry) = self.optimistic.rollback(&key) else {
+        let Some(entry) = self.optimistic.rollback(&key, mutation_kind) else {
             return;
         };
-        let row_key = Self::row_key_for_resource(kind, namespace, name);
-        if let Some(table) = self.table_mut_for_kind(kind) {
-            table.clear_row_pending(&row_key);
-        }
+        self.sync_pending_row(kind, namespace, name, &key);
         match entry.snapshot {
             OptimisticSnapshot::Scale { previous_desired } => {
                 self.set_scale_desired(kind, namespace, name, previous_desired);

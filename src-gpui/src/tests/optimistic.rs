@@ -28,13 +28,19 @@ fn test_optimistic_scale_confirm_clears_pending_state() {
 
     state.begin_scale(key.clone(), 2);
     assert_eq!(
-        state.pending_for(&key).map(|entry| entry.kind),
+        state
+            .pending_for(&key, PendingMutationKind::Scale)
+            .map(|entry| entry.kind),
         Some(PendingMutationKind::Scale)
     );
 
-    let confirmed = state.confirm(&key);
+    let confirmed = state.confirm(&key, PendingMutationKind::Scale);
     assert!(confirmed.is_some());
-    assert!(state.pending_for(&key).is_none());
+    assert!(
+        state
+            .pending_for(&key, PendingMutationKind::Scale)
+            .is_none()
+    );
     assert!(state.is_empty());
 }
 
@@ -44,7 +50,7 @@ fn test_optimistic_scale_rollback_returns_original_confirmed_desired() {
     let key = sample_key();
 
     state.begin_scale(key.clone(), 2);
-    let rolled_back = state.rollback(&key);
+    let rolled_back = state.rollback(&key, PendingMutationKind::Scale);
 
     assert_eq!(
         rolled_back,
@@ -55,7 +61,11 @@ fn test_optimistic_scale_rollback_returns_original_confirmed_desired() {
             },
         })
     );
-    assert!(state.pending_for(&key).is_none());
+    assert!(
+        state
+            .pending_for(&key, PendingMutationKind::Scale)
+            .is_none()
+    );
 }
 
 #[test]
@@ -68,13 +78,21 @@ fn test_repeated_begin_scale_preserves_first_confirmed_baseline() {
     state.begin_scale(key.clone(), 6);
 
     // Intermediate settlements keep pending active and preserve baseline 2
-    assert_eq!(state.confirm(&key), None);
-    assert!(state.pending_for(&key).is_some());
-    assert_eq!(state.rollback(&key), None);
-    assert!(state.pending_for(&key).is_some());
+    assert_eq!(state.confirm(&key, PendingMutationKind::Scale), None);
+    assert!(
+        state
+            .pending_for(&key, PendingMutationKind::Scale)
+            .is_some()
+    );
+    assert_eq!(state.rollback(&key, PendingMutationKind::Scale), None);
+    assert!(
+        state
+            .pending_for(&key, PendingMutationKind::Scale)
+            .is_some()
+    );
 
     // Final settlement restores the original confirmed baseline 2
-    let rolled_back = state.rollback(&key);
+    let rolled_back = state.rollback(&key, PendingMutationKind::Scale);
     assert_eq!(
         rolled_back,
         Some(OptimisticMutationEntry {
@@ -84,7 +102,11 @@ fn test_repeated_begin_scale_preserves_first_confirmed_baseline() {
             },
         })
     );
-    assert!(state.pending_for(&key).is_none());
+    assert!(
+        state
+            .pending_for(&key, PendingMutationKind::Scale)
+            .is_none()
+    );
 }
 
 #[test]
@@ -95,7 +117,7 @@ fn test_optimistic_update_image_rollback_returns_original_images_and_containers(
     let containers = vec![sample_container("web", "nginx:1.25")];
 
     state.begin_update_image(key.clone(), images.clone(), containers.clone());
-    let rolled_back = state.rollback(&key);
+    let rolled_back = state.rollback(&key, PendingMutationKind::UpdateImage);
 
     assert_eq!(
         rolled_back,
@@ -106,6 +128,169 @@ fn test_optimistic_update_image_rollback_returns_original_images_and_containers(
                 previous_containers: containers,
             },
         })
+    );
+}
+
+#[test]
+fn test_concurrent_mixed_mutations_isolate_snapshots_and_selective_rollback() {
+    let mut state = OptimisticMutationsState::default();
+    let key = sample_key();
+    let images = vec!["nginx:1.25".to_string()];
+    let containers = vec![sample_container("web", "nginx:1.25")];
+
+    state.begin_scale(key.clone(), 2);
+    state.begin_update_image(key.clone(), images.clone(), containers.clone());
+    assert!(
+        state
+            .pending_for(&key, PendingMutationKind::Scale)
+            .is_some()
+    );
+    assert!(
+        state
+            .pending_for(&key, PendingMutationKind::UpdateImage)
+            .is_some()
+    );
+    assert_eq!(
+        state.pending_kind_for(&key),
+        Some(PendingMutationKind::UpdateImage)
+    );
+
+    // Confirm Scale, then roll back UpdateImage -> must return UpdateImage snapshot, not Scale
+    assert!(state.confirm(&key, PendingMutationKind::Scale).is_some());
+    assert_eq!(
+        state.rollback(&key, PendingMutationKind::UpdateImage),
+        Some(OptimisticMutationEntry {
+            kind: PendingMutationKind::UpdateImage,
+            snapshot: OptimisticSnapshot::UpdateImage {
+                previous_images: images.clone(),
+                previous_containers: containers.clone(),
+            },
+        })
+    );
+    assert!(state.is_empty());
+
+    // Reverse order: rollback Scale first while UpdateImage stays pending
+    state.begin_scale(key.clone(), 2);
+    state.begin_update_image(key.clone(), images, containers);
+    assert_eq!(
+        state.rollback(&key, PendingMutationKind::Scale),
+        Some(OptimisticMutationEntry {
+            kind: PendingMutationKind::Scale,
+            snapshot: OptimisticSnapshot::Scale {
+                previous_desired: 2
+            },
+        })
+    );
+    assert_eq!(
+        state.pending_kind_for(&key),
+        Some(PendingMutationKind::UpdateImage)
+    );
+    assert!(
+        state
+            .confirm(&key, PendingMutationKind::UpdateImage)
+            .is_some()
+    );
+    assert!(state.is_empty());
+}
+
+#[test]
+fn test_status_action_concurrent_with_scale_preserves_scale_snapshot_and_delete_dim_priority() {
+    let mut state = OptimisticMutationsState::default();
+    let key = sample_key();
+
+    state.begin_status_action(key.clone(), PendingMutationKind::Restart);
+    state.begin_scale(key.clone(), 2);
+    assert!(state.confirm(&key, PendingMutationKind::Restart).is_some());
+    assert_eq!(
+        state.rollback(&key, PendingMutationKind::Scale),
+        Some(OptimisticMutationEntry {
+            kind: PendingMutationKind::Scale,
+            snapshot: OptimisticSnapshot::Scale {
+                previous_desired: 2
+            },
+        })
+    );
+    assert!(state.is_empty());
+
+    // Delete takes visual dimming precedence even when a newer Scale starts afterwards
+    state.begin_scale(key.clone(), 2);
+    state.begin_status_action(key.clone(), PendingMutationKind::Delete);
+    assert_eq!(
+        state.pending_kind_for(&key),
+        Some(PendingMutationKind::Delete)
+    );
+    state.begin_scale(key.clone(), 5);
+    assert_eq!(
+        state.pending_kind_for(&key),
+        Some(PendingMutationKind::Delete)
+    );
+    assert_eq!(
+        state.rollback(&key, PendingMutationKind::Delete),
+        Some(OptimisticMutationEntry {
+            kind: PendingMutationKind::Delete,
+            snapshot: OptimisticSnapshot::StatusOnly,
+        })
+    );
+    assert_eq!(
+        state.pending_kind_for(&key),
+        Some(PendingMutationKind::Scale)
+    );
+}
+
+#[test]
+fn test_pending_mutation_kind_action_mappings() {
+    assert_eq!(
+        PendingMutationKind::from_workload_action(WorkloadActionKind::Scale),
+        Some(PendingMutationKind::Scale)
+    );
+    assert_eq!(
+        PendingMutationKind::from_workload_action(WorkloadActionKind::UpdateImage),
+        Some(PendingMutationKind::UpdateImage)
+    );
+    assert_eq!(
+        PendingMutationKind::from_workload_action(WorkloadActionKind::Restart),
+        Some(PendingMutationKind::Restart)
+    );
+    assert_eq!(
+        PendingMutationKind::from_workload_action(WorkloadActionKind::RestartPod),
+        Some(PendingMutationKind::Restart)
+    );
+    assert_eq!(
+        PendingMutationKind::from_workload_action(WorkloadActionKind::TriggerCronJob),
+        Some(PendingMutationKind::TriggerCronJob)
+    );
+    assert_eq!(
+        PendingMutationKind::from_workload_action(WorkloadActionKind::Delete),
+        Some(PendingMutationKind::Delete)
+    );
+    for non_optimistic in [
+        WorkloadActionKind::PauseRollout,
+        WorkloadActionKind::ResumeRollout,
+        WorkloadActionKind::Rollback,
+        WorkloadActionKind::CordonNode,
+        WorkloadActionKind::UncordonNode,
+    ] {
+        assert_eq!(
+            PendingMutationKind::from_workload_action(non_optimistic),
+            None
+        );
+    }
+
+    assert_eq!(
+        PendingMutationKind::from_bulk_action(BulkWorkloadActionKind::Scale { replicas: 4 }),
+        PendingMutationKind::Scale
+    );
+    assert_eq!(
+        PendingMutationKind::from_bulk_action(BulkWorkloadActionKind::Redeploy),
+        PendingMutationKind::Restart
+    );
+    assert_eq!(
+        PendingMutationKind::from_bulk_action(BulkWorkloadActionKind::RestartPod),
+        PendingMutationKind::Restart
+    );
+    assert_eq!(
+        PendingMutationKind::from_bulk_action(BulkWorkloadActionKind::Delete),
+        PendingMutationKind::Delete
     );
 }
 
@@ -879,4 +1064,339 @@ fn test_optimistic_settings_mono_font_family_coalescing_and_rollback() {
     // Final settlement restores the initial confirmed value
     assert_eq!(state.rollback_mono_font_family(), Some(String::new()));
     assert!(!state.is_pending(SettingsSaveTarget::MonoFontFamily));
+}
+
+#[test]
+fn test_concurrent_scale_and_image_update_selective_rollback_via_coordinator() {
+    use crate::shell::coordinator::apply_workload_action_event;
+
+    let mut resources = WorkspaceResourcesState::default();
+    let _ = resources.deployments.begin_load_for_cluster("ctx-1");
+    let _ = resources.deployments.apply_loaded(
+        "ctx-1",
+        resources.deployments.generation,
+        vec![sample_deployment("default", "api", 2)],
+    );
+    let mut modal = WorkloadActionModalState::default();
+    let mut toast = ActionToastState::default();
+    let mut drawer = ResourceDrawerState::default();
+
+    resources.apply_optimistic_scale("ctx-1", "Deployment", "default", "api", 5);
+    resources.apply_optimistic_image_update(
+        "ctx-1",
+        "Deployment",
+        "default",
+        "api",
+        "web",
+        "nginx:1.27",
+    );
+
+    let _ = apply_workload_action_event(
+        Some("ctx-1"),
+        &mut modal,
+        &mut toast,
+        &mut drawer,
+        &mut resources,
+        &ClusterBridgeEvent::WorkloadActionSucceeded {
+            cluster_id: "ctx-1".to_string(),
+            action: WorkloadActionKind::Scale,
+            kind: "Deployment".to_string(),
+            namespace: "default".to_string(),
+            name: "api".to_string(),
+            message: "scaled".to_string(),
+        },
+    );
+    assert_eq!(resources.deployments.deployments[0].replicas.desired, 5);
+    assert_eq!(
+        resources.deployments.deployments[0].images,
+        vec!["nginx:1.27".to_string()]
+    );
+    assert_eq!(
+        resources.deployments.table.pending_row_action("default/api"),
+        Some(PendingMutationKind::UpdateImage)
+    );
+
+    let _ = apply_workload_action_event(
+        Some("ctx-1"),
+        &mut modal,
+        &mut toast,
+        &mut drawer,
+        &mut resources,
+        &ClusterBridgeEvent::WorkloadActionFailed {
+            cluster_id: "ctx-1".to_string(),
+            action: WorkloadActionKind::UpdateImage,
+            kind: "Deployment".to_string(),
+            namespace: "default".to_string(),
+            name: "api".to_string(),
+            message: "invalid image".to_string(),
+        },
+    );
+    assert_eq!(resources.deployments.deployments[0].replicas.desired, 5);
+    assert_eq!(
+        resources.deployments.deployments[0].images,
+        vec!["nginx:1.25".to_string()]
+    );
+    assert_eq!(
+        resources.deployments.deployments[0].containers[0].image,
+        "nginx:1.25"
+    );
+    assert_eq!(
+        resources.deployments.table.pending_row_action("default/api"),
+        None
+    );
+    assert!(resources.optimistic.is_empty());
+}
+
+#[test]
+fn test_concurrent_scale_failure_does_not_corrupt_inflight_image_update_or_pending_indicator() {
+    use crate::shell::coordinator::apply_workload_action_event;
+
+    let mut resources = WorkspaceResourcesState::default();
+    let _ = resources.deployments.begin_load_for_cluster("ctx-1");
+    let _ = resources.deployments.apply_loaded(
+        "ctx-1",
+        resources.deployments.generation,
+        vec![sample_deployment("default", "api", 2)],
+    );
+    let mut modal = WorkloadActionModalState::default();
+    let mut toast = ActionToastState::default();
+    let mut drawer = ResourceDrawerState::default();
+
+    resources.apply_optimistic_scale("ctx-1", "Deployment", "default", "api", 5);
+    resources.apply_optimistic_image_update(
+        "ctx-1",
+        "Deployment",
+        "default",
+        "api",
+        "web",
+        "nginx:1.27",
+    );
+
+    let _ = apply_workload_action_event(
+        Some("ctx-1"),
+        &mut modal,
+        &mut toast,
+        &mut drawer,
+        &mut resources,
+        &ClusterBridgeEvent::WorkloadActionFailed {
+            cluster_id: "ctx-1".to_string(),
+            action: WorkloadActionKind::Scale,
+            kind: "Deployment".to_string(),
+            namespace: "default".to_string(),
+            name: "api".to_string(),
+            message: "forbidden".to_string(),
+        },
+    );
+    assert_eq!(resources.deployments.deployments[0].replicas.desired, 2);
+    assert_eq!(
+        resources.deployments.deployments[0].images,
+        vec!["nginx:1.27".to_string()]
+    );
+    assert_eq!(
+        resources.deployments.table.pending_row_action("default/api"),
+        Some(PendingMutationKind::UpdateImage)
+    );
+
+    let _ = apply_workload_action_event(
+        Some("ctx-1"),
+        &mut modal,
+        &mut toast,
+        &mut drawer,
+        &mut resources,
+        &ClusterBridgeEvent::WorkloadActionSucceeded {
+            cluster_id: "ctx-1".to_string(),
+            action: WorkloadActionKind::UpdateImage,
+            kind: "Deployment".to_string(),
+            namespace: "default".to_string(),
+            name: "api".to_string(),
+            message: "updated".to_string(),
+        },
+    );
+    assert_eq!(resources.deployments.deployments[0].replicas.desired, 2);
+    assert_eq!(
+        resources.deployments.deployments[0].images,
+        vec!["nginx:1.27".to_string()]
+    );
+    assert_eq!(
+        resources.deployments.table.pending_row_action("default/api"),
+        None
+    );
+    assert!(resources.optimistic.is_empty());
+}
+
+#[test]
+fn test_concurrent_delete_and_scale_pending_row_transitions_and_non_optimistic_action_isolation() {
+    use crate::shell::coordinator::apply_workload_action_event;
+
+    let mut resources = WorkspaceResourcesState::default();
+    let _ = resources.deployments.begin_load_for_cluster("ctx-1");
+    let _ = resources.deployments.apply_loaded(
+        "ctx-1",
+        resources.deployments.generation,
+        vec![sample_deployment("default", "api", 2)],
+    );
+    let mut modal = WorkloadActionModalState::default();
+    let mut toast = ActionToastState::default();
+    let mut drawer = ResourceDrawerState::default();
+
+    resources.apply_optimistic_scale("ctx-1", "Deployment", "default", "api", 5);
+    resources.apply_optimistic_status_action(
+        "ctx-1",
+        "Deployment",
+        "default",
+        "api",
+        PendingMutationKind::Delete,
+    );
+    assert_eq!(
+        resources.deployments.table.pending_row_action("default/api"),
+        Some(PendingMutationKind::Delete)
+    );
+
+    let _ = apply_workload_action_event(
+        Some("ctx-1"),
+        &mut modal,
+        &mut toast,
+        &mut drawer,
+        &mut resources,
+        &ClusterBridgeEvent::WorkloadActionFailed {
+            cluster_id: "ctx-1".to_string(),
+            action: WorkloadActionKind::Rollback,
+            kind: "Deployment".to_string(),
+            namespace: "default".to_string(),
+            name: "api".to_string(),
+            message: "no revision".to_string(),
+        },
+    );
+    assert_eq!(resources.deployments.deployments[0].replicas.desired, 5);
+    assert_eq!(
+        resources.deployments.table.pending_row_action("default/api"),
+        Some(PendingMutationKind::Delete)
+    );
+
+    let _ = apply_workload_action_event(
+        Some("ctx-1"),
+        &mut modal,
+        &mut toast,
+        &mut drawer,
+        &mut resources,
+        &ClusterBridgeEvent::WorkloadActionFailed {
+            cluster_id: "ctx-1".to_string(),
+            action: WorkloadActionKind::Delete,
+            kind: "Deployment".to_string(),
+            namespace: "default".to_string(),
+            name: "api".to_string(),
+            message: "forbidden".to_string(),
+        },
+    );
+    assert_eq!(resources.deployments.deployments[0].replicas.desired, 5);
+    assert_eq!(
+        resources.deployments.table.pending_row_action("default/api"),
+        Some(PendingMutationKind::Scale)
+    );
+
+    let _ = apply_workload_action_event(
+        Some("ctx-1"),
+        &mut modal,
+        &mut toast,
+        &mut drawer,
+        &mut resources,
+        &ClusterBridgeEvent::WorkloadActionFailed {
+            cluster_id: "ctx-1".to_string(),
+            action: WorkloadActionKind::Scale,
+            kind: "Deployment".to_string(),
+            namespace: "default".to_string(),
+            name: "api".to_string(),
+            message: "forbidden".to_string(),
+        },
+    );
+    assert_eq!(resources.deployments.deployments[0].replicas.desired, 2);
+    assert_eq!(
+        resources.deployments.table.pending_row_action("default/api"),
+        None
+    );
+    assert!(resources.optimistic.is_empty());
+}
+
+#[test]
+fn test_bulk_scale_failure_does_not_clobber_concurrent_inline_image_update() {
+    use crate::shell::coordinator::apply_workload_action_event;
+
+    let mut resources = WorkspaceResourcesState::default();
+    let _ = resources.deployments.begin_load_for_cluster("ctx-1");
+    let _ = resources.deployments.apply_loaded(
+        "ctx-1",
+        resources.deployments.generation,
+        vec![sample_deployment("default", "api", 2)],
+    );
+    let mut modal = WorkloadActionModalState::default();
+    let mut toast = ActionToastState::default();
+    let mut drawer = ResourceDrawerState::default();
+
+    resources.apply_optimistic_image_update(
+        "ctx-1",
+        "Deployment",
+        "default",
+        "api",
+        "web",
+        "nginx:1.27",
+    );
+    resources.apply_optimistic_scale("ctx-1", "Deployment", "default", "api", 5);
+
+    let api_target = BulkActionTarget {
+        kind: None,
+        namespace: Some("default".to_string()),
+        name: "api".to_string(),
+    };
+    let _ = apply_workload_action_event(
+        Some("ctx-1"),
+        &mut modal,
+        &mut toast,
+        &mut drawer,
+        &mut resources,
+        &ClusterBridgeEvent::BulkWorkloadActionCompleted {
+            cluster_id: "ctx-1".to_string(),
+            kind: "Deployment".to_string(),
+            action: BulkWorkloadActionKind::Scale { replicas: 5 },
+            targets: vec![api_target.clone()],
+            failed_targets: vec![api_target],
+            succeeded: 0,
+            failed: 1,
+            first_error: Some("quota exceeded".to_string()),
+        },
+    );
+    assert_eq!(resources.deployments.deployments[0].replicas.desired, 2);
+    assert_eq!(
+        resources.deployments.deployments[0].images,
+        vec!["nginx:1.27".to_string()]
+    );
+    assert_eq!(
+        resources.deployments.table.pending_row_action("default/api"),
+        Some(PendingMutationKind::UpdateImage)
+    );
+
+    let _ = apply_workload_action_event(
+        Some("ctx-1"),
+        &mut modal,
+        &mut toast,
+        &mut drawer,
+        &mut resources,
+        &ClusterBridgeEvent::WorkloadActionFailed {
+            cluster_id: "ctx-1".to_string(),
+            action: WorkloadActionKind::UpdateImage,
+            kind: "Deployment".to_string(),
+            namespace: "default".to_string(),
+            name: "api".to_string(),
+            message: "invalid image".to_string(),
+        },
+    );
+    assert_eq!(
+        resources.deployments.deployments[0].images,
+        vec!["nginx:1.25".to_string()]
+    );
+    assert_eq!(resources.deployments.deployments[0].replicas.desired, 2);
+    assert_eq!(
+        resources.deployments.table.pending_row_action("default/api"),
+        None
+    );
+    assert!(resources.optimistic.is_empty());
 }

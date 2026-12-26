@@ -7,8 +7,9 @@ use crate::components::{
 use crate::navigation::{EditTabTarget, LogsTabTarget, SidebarLayoutState, WorkspaceView};
 use crate::state::{
     AddClusterModalState, ClusterBridgeCommand, ClusterBridgeEvent, ClusterConnectionState,
-    ClusterSwitcherState, EditClusterModalState, PortForwardsState, ResourceWatchPayload,
-    WatchResourceKind, WorkloadActionKind, WorkspaceResourcesState, WorkspaceTabsState,
+    ClusterSwitcherState, EditClusterModalState, PendingMutationKind, PortForwardsState,
+    ResourceWatchPayload, WatchResourceKind, WorkloadActionKind, WorkspaceResourcesState,
+    WorkspaceTabsState,
 };
 use crate::views;
 use crate::{PortForwardModalState, ResourceDrawerState, WorkloadActionModalState};
@@ -2079,7 +2080,15 @@ pub fn apply_workload_action_event(
             if modal.is_submitting() && modal.matches_single_target(kind, namespace, name) {
                 modal.close();
             }
-            resources.confirm_optimistic_mutation(cluster_id, kind, namespace, name);
+            if let Some(mutation_kind) = PendingMutationKind::from_workload_action(*action) {
+                resources.confirm_optimistic_mutation(
+                    cluster_id,
+                    kind,
+                    namespace,
+                    name,
+                    mutation_kind,
+                );
+            }
             if *action == WorkloadActionKind::Delete {
                 drawer.close_if_deleted(kind, namespace, name);
             }
@@ -2116,6 +2125,7 @@ pub fn apply_workload_action_event(
             if modal.is_bulk_for(kind, *action) {
                 modal.close();
             }
+            let mutation_kind = PendingMutationKind::from_bulk_action(*action);
             for target in targets {
                 let (eff_kind, ns) =
                     WorkspaceResourcesState::resolve_bulk_target_kind_and_ns(target, kind);
@@ -2128,9 +2138,21 @@ pub fn apply_workload_action_event(
                     failed_kind == eff_kind && failed_ns == ns && failed_target.name == target.name
                 });
                 if is_failed {
-                    resources.rollback_optimistic_mutation(cluster_id, eff_kind, ns, &target.name);
+                    resources.rollback_optimistic_mutation(
+                        cluster_id,
+                        eff_kind,
+                        ns,
+                        &target.name,
+                        mutation_kind,
+                    );
                 } else {
-                    resources.confirm_optimistic_mutation(cluster_id, eff_kind, ns, &target.name);
+                    resources.confirm_optimistic_mutation(
+                        cluster_id,
+                        eff_kind,
+                        ns,
+                        &target.name,
+                        mutation_kind,
+                    );
                     if *action == crate::state::BulkWorkloadActionKind::Delete {
                         drawer.close_if_deleted(eff_kind, ns, &target.name);
                     }
@@ -2169,7 +2191,15 @@ pub fn apply_workload_action_event(
             if active_cluster_id != Some(cluster_id.as_str()) {
                 return None;
             }
-            resources.rollback_optimistic_mutation(cluster_id, kind, namespace, name);
+            if let Some(mutation_kind) = PendingMutationKind::from_workload_action(*action) {
+                resources.rollback_optimistic_mutation(
+                    cluster_id,
+                    kind,
+                    namespace,
+                    name,
+                    mutation_kind,
+                );
+            }
             if modal.is_submitting() && modal.matches_single_target(kind, namespace, name) {
                 modal.set_error(message.clone());
             }

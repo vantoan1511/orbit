@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use orbit_core::config::{NotificationPreferences, ProxySettings};
 use orbit_core::kubernetes::models::ContainerImageInfo;
 
+use super::bridge_types::{BulkWorkloadActionKind, WorkloadActionKind};
 use crate::theme::ThemePreset;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -17,6 +18,29 @@ pub enum PendingMutationKind {
 impl PendingMutationKind {
     pub fn dims_row(self) -> bool {
         matches!(self, Self::Delete)
+    }
+
+    pub fn from_workload_action(action: WorkloadActionKind) -> Option<Self> {
+        match action {
+            WorkloadActionKind::Scale => Some(Self::Scale),
+            WorkloadActionKind::UpdateImage => Some(Self::UpdateImage),
+            WorkloadActionKind::Restart | WorkloadActionKind::RestartPod => Some(Self::Restart),
+            WorkloadActionKind::TriggerCronJob => Some(Self::TriggerCronJob),
+            WorkloadActionKind::Delete => Some(Self::Delete),
+            WorkloadActionKind::PauseRollout
+            | WorkloadActionKind::ResumeRollout
+            | WorkloadActionKind::Rollback
+            | WorkloadActionKind::CordonNode
+            | WorkloadActionKind::UncordonNode => None,
+        }
+    }
+
+    pub fn from_bulk_action(action: BulkWorkloadActionKind) -> Self {
+        match action {
+            BulkWorkloadActionKind::Scale { .. } => Self::Scale,
+            BulkWorkloadActionKind::Redeploy | BulkWorkloadActionKind::RestartPod => Self::Restart,
+            BulkWorkloadActionKind::Delete => Self::Delete,
+        }
     }
 }
 
@@ -89,29 +113,35 @@ struct PendingMutationRecord {
 
 #[derive(Debug, Clone, Default)]
 pub struct OptimisticMutationsState {
-    entries: HashMap<OptimisticResourceKey, PendingMutationRecord>,
+    /// At most one lane per `PendingMutationKind` per resource key, ordered oldest to newest.
+    entries: HashMap<OptimisticResourceKey, Vec<PendingMutationRecord>>,
 }
 
 impl OptimisticMutationsState {
-    /// Records an in-flight mutation. Preserves the first confirmed snapshot and tracks
-    /// `in_flight` count across rapid consecutive mutations so intermediate settlements do not
-    /// prematurely clear pending indicators or roll back over newer edits.
+    /// Records an in-flight mutation in its per-kind lane. Coalesces rapid same-kind mutations
+    /// by preserving the first confirmed non-`StatusOnly` snapshot and incrementing `in_flight`.
     fn begin(
         &mut self,
         key: OptimisticResourceKey,
         kind: PendingMutationKind,
         snapshot: OptimisticSnapshot,
     ) {
-        self.entries
-            .entry(key)
-            .and_modify(|record| {
-                record.entry.kind = kind;
-                record.in_flight += 1;
-            })
-            .or_insert(PendingMutationRecord {
+        let records = self.entries.entry(key).or_default();
+        if let Some(pos) = records.iter().position(|r| r.entry.kind == kind) {
+            let mut record = records.remove(pos);
+            if matches!(record.entry.snapshot, OptimisticSnapshot::StatusOnly)
+                && !matches!(snapshot, OptimisticSnapshot::StatusOnly)
+            {
+                record.entry.snapshot = snapshot;
+            }
+            record.in_flight += 1;
+            records.push(record);
+        } else {
+            records.push(PendingMutationRecord {
                 entry: OptimisticMutationEntry { kind, snapshot },
                 in_flight: 1,
             });
+        }
     }
 
     pub fn begin_scale(&mut self, key: OptimisticResourceKey, previous_desired: i32) {
@@ -142,25 +172,61 @@ impl OptimisticMutationsState {
         self.begin(key, kind, OptimisticSnapshot::StatusOnly);
     }
 
-    fn settle(&mut self, key: &OptimisticResourceKey) -> Option<OptimisticMutationEntry> {
-        let record = self.entries.get_mut(key)?;
-        if record.in_flight > 1 {
-            record.in_flight -= 1;
+    fn settle(
+        &mut self,
+        key: &OptimisticResourceKey,
+        kind: PendingMutationKind,
+    ) -> Option<OptimisticMutationEntry> {
+        let records = self.entries.get_mut(key)?;
+        let pos = records.iter().position(|r| r.entry.kind == kind)?;
+        if records[pos].in_flight > 1 {
+            records[pos].in_flight -= 1;
             return None;
         }
-        self.entries.remove(key).map(|r| r.entry)
+        let removed = records.remove(pos);
+        if records.is_empty() {
+            self.entries.remove(key);
+        }
+        Some(removed.entry)
     }
 
-    pub fn confirm(&mut self, key: &OptimisticResourceKey) -> Option<OptimisticMutationEntry> {
-        self.settle(key)
+    pub fn confirm(
+        &mut self,
+        key: &OptimisticResourceKey,
+        kind: PendingMutationKind,
+    ) -> Option<OptimisticMutationEntry> {
+        self.settle(key, kind)
     }
 
-    pub fn rollback(&mut self, key: &OptimisticResourceKey) -> Option<OptimisticMutationEntry> {
-        self.settle(key)
+    pub fn rollback(
+        &mut self,
+        key: &OptimisticResourceKey,
+        kind: PendingMutationKind,
+    ) -> Option<OptimisticMutationEntry> {
+        self.settle(key, kind)
     }
 
-    pub fn pending_for(&self, key: &OptimisticResourceKey) -> Option<&OptimisticMutationEntry> {
-        self.entries.get(key).map(|r| &r.entry)
+    pub fn pending_for(
+        &self,
+        key: &OptimisticResourceKey,
+        kind: PendingMutationKind,
+    ) -> Option<&OptimisticMutationEntry> {
+        self.entries
+            .get(key)?
+            .iter()
+            .find(|r| r.entry.kind == kind)
+            .map(|r| &r.entry)
+    }
+
+    /// Returns `Delete` (or any dimming kind) while active so row dimming is never masked by
+    /// concurrent edits; otherwise returns the most recently started remaining lane.
+    pub fn pending_kind_for(&self, key: &OptimisticResourceKey) -> Option<PendingMutationKind> {
+        let records = self.entries.get(key)?;
+        records
+            .iter()
+            .find(|r| r.entry.kind.dims_row())
+            .or_else(|| records.last())
+            .map(|r| r.entry.kind)
     }
 
     pub fn is_empty(&self) -> bool {
