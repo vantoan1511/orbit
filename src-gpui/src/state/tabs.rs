@@ -247,6 +247,19 @@ impl WorkspaceTabsState {
         }
     }
 
+    pub fn strip_ephemeral_tabs_for_cluster(&mut self, cluster_id: &str) {
+        if let Some(cluster) = self.by_cluster.get_mut(cluster_id) {
+            cluster.open_tabs.retain(|t| !t.is_ephemeral());
+            if cluster
+                .active_tab
+                .as_ref()
+                .is_some_and(WorkspaceTab::is_ephemeral)
+            {
+                cluster.active_tab = cluster.open_tabs.first().cloned();
+            }
+        }
+    }
+
     fn current_cluster_mut(&mut self) -> Option<&mut ClusterTabsState> {
         let id = self.active_cluster_id.as_ref()?;
         Some(self.by_cluster.entry(id.clone()).or_default())

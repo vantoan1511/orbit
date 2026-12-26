@@ -12,6 +12,15 @@ use crate::kubernetes::models::{ClusterInfo, UserProfileInfo};
 use crate::config::OrbitConfig;
 
 
+pub const DEFAULT_MAX_CONCURRENT_CLUSTERS: usize = 5;
+
+pub struct PooledClusterConnection {
+    pub client: Client,
+    pub healthy: bool,
+    pub k8s_version: Option<String>,
+    pub last_active_seq: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClusterSwitchOutcome {
@@ -25,6 +34,8 @@ pub struct ClusterSwitchOutcome {
 #[serde(rename_all = "camelCase")]
 pub struct ClusterDisconnectOutcome {
     pub previous_context: Option<String>,
+    #[serde(default)]
+    pub next_active_context: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,32 +47,39 @@ pub enum ActiveContextSyncChange {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PooledContextSyncChange {
+    CredentialsOrEndpointChanged { context_name: String },
+    Removed { context_name: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KubeconfigSyncOutcome {
-    /// No effective change to cluster list, active context credentials/endpoint, or error state.
+    /// No effective change to cluster list, active/pooled context credentials/endpoint, or error state.
     NoChange,
     /// One or more existing watched files failed to read or parse (or were transiently empty).
-    /// Last-known valid `kubeconfig`, `context_sources`, and `active_client` are preserved.
+    /// Last-known valid `kubeconfig`, `context_sources`, and pooled connections are preserved.
     TransientError { errors: Vec<String> },
     /// Successfully reloaded and committed updated kubeconfig state.
     Updated {
         added_contexts: Vec<String>,
         removed_contexts: Vec<String>,
         active_change: ActiveContextSyncChange,
+        pooled_changes: Vec<PooledContextSyncChange>,
     },
 }
+
+pub type PortForwardTaskHandle = (tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<()>);
 
 pub struct KubeManager {
     pub kubeconfig: Option<Kubeconfig>,
     pub active_context: Option<String>,
-    pub active_client: Option<Client>,
-    pub watch_cancel: Option<tokio::sync::watch::Sender<bool>>,
-    pub active_context_healthy: bool,
-    pub log_cancel: Vec<tokio::sync::oneshot::Sender<()>>,
-    pub port_forward_cancel: HashMap<String, (tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<()>)>,
+    pub connections: HashMap<String, PooledClusterConnection>,
+    pub port_forward_cancel: HashMap<String, HashMap<String, PortForwardTaskHandle>>,
     pub config: OrbitConfig,
     pub kubeconfig_error: Option<String>,
     pub crd_cache: HashMap<String, Vec<CrdInfo>>,
     pub context_sources: HashMap<String, ClusterConfigSource>,
+    pool_activity_seq: u64,
 }
 
 impl KubeManager {
@@ -73,16 +91,124 @@ impl KubeManager {
         Self {
             kubeconfig,
             active_context: None,
-            active_client: None,
-            watch_cancel: None,
-            active_context_healthy: false,
-            log_cancel: Vec::new(),
+            connections: HashMap::new(),
             port_forward_cancel: HashMap::new(),
             config,
             kubeconfig_error: None,
             crd_cache: HashMap::new(),
             context_sources: HashMap::new(),
+            pool_activity_seq: 0,
         }
+    }
+
+    fn next_pool_seq(&mut self) -> u64 {
+        self.pool_activity_seq = self.pool_activity_seq.saturating_add(1);
+        self.pool_activity_seq
+    }
+
+    pub fn is_cluster_connected(&self, cluster_id: &str) -> bool {
+        self.connections.get(cluster_id).is_some_and(|c| c.healthy)
+    }
+
+    pub fn connected_cluster_ids(&self) -> Vec<String> {
+        let mut entries: Vec<(&str, u64)> = self
+            .connections
+            .iter()
+            .filter(|(_, conn)| conn.healthy)
+            .map(|(id, conn)| (id.as_str(), conn.last_active_seq))
+            .collect();
+        entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        entries.into_iter().map(|(id, _)| id.to_string()).collect()
+    }
+
+    pub fn has_active_port_forwards(&self, cluster_id: &str) -> bool {
+        self.port_forward_cancel
+            .get(cluster_id)
+            .is_some_and(|m| !m.is_empty())
+    }
+
+    pub fn activate_pooled_context(&mut self, context_name: &str) -> Option<ClusterSwitchOutcome> {
+        let is_healthy = self.is_cluster_connected(context_name);
+        if !is_healthy {
+            return None;
+        }
+        let seq = self.next_pool_seq();
+        let conn = self.connections.get_mut(context_name)?;
+        conn.last_active_seq = seq;
+        let k8s_version = conn.k8s_version.clone();
+        self.active_context = Some(context_name.to_string());
+        Some(ClusterSwitchOutcome {
+            context_name: context_name.to_string(),
+            healthy: true,
+            k8s_version,
+            error_message: None,
+        })
+    }
+
+    pub fn register_pooled_connection(
+        &mut self,
+        context_name: String,
+        client: Client,
+        outcome: &ClusterSwitchOutcome,
+        make_active: bool,
+    ) {
+        let seq = self.next_pool_seq();
+        self.connections.insert(
+            context_name.clone(),
+            PooledClusterConnection {
+                client,
+                healthy: outcome.healthy,
+                k8s_version: outcome.k8s_version.clone(),
+                last_active_seq: seq,
+            },
+        );
+        if make_active {
+            self.active_context = Some(context_name);
+        }
+    }
+
+    pub fn replace_pooled_client_preserving_seq(
+        &mut self,
+        context_name: &str,
+        client: Client,
+        outcome: &ClusterSwitchOutcome,
+    ) -> bool {
+        let Some(conn) = self.connections.get_mut(context_name) else {
+            return false;
+        };
+        conn.client = client;
+        conn.healthy = outcome.healthy;
+        conn.k8s_version = outcome.k8s_version.clone();
+        true
+    }
+
+    pub fn mark_cluster_unhealthy(&mut self, context_name: &str) {
+        if let Some(conn) = self.connections.get_mut(context_name) {
+            conn.healthy = false;
+        }
+    }
+
+    /// Selects the least-recently-active non-active pooled cluster for eviction when
+    /// the connection pool exceeds `max_clusters`. Clusters with active port-forwards
+    /// or where `is_protected(id)` returns `true` are never evicted (soft cap).
+    pub fn select_lru_eviction_candidate(
+        &self,
+        max_clusters: usize,
+        is_protected: impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        if self.connections.len() <= max_clusters {
+            return None;
+        }
+        let active = self.active_context.as_deref();
+        self.connections
+            .iter()
+            .filter(|(id, _)| {
+                active != Some(id.as_str())
+                    && !self.has_active_port_forwards(id)
+                    && !is_protected(id)
+            })
+            .min_by_key(|(id, conn)| (conn.last_active_seq, id.as_str()))
+            .map(|(id, _)| id.clone())
     }
 
     pub fn classify_kubeconfig_path(file_path: &str) -> ClusterConfigSource {
@@ -135,12 +261,8 @@ impl KubeManager {
 
         if let Some(ref config) = self.kubeconfig {
             for ctx in &config.contexts {
-                let status = if Some(&ctx.name) == self.active_context.as_ref() {
-                    if self.active_context_healthy {
-                        "healthy".to_string()
-                    } else {
-                        "offline".to_string()
-                    }
+                let status = if self.is_cluster_connected(&ctx.name) {
+                    "healthy".to_string()
                 } else {
                     "offline".to_string()
                 };
@@ -170,8 +292,8 @@ impl KubeManager {
         clusters
     }
 
-    pub fn get_user_profile(&self) -> UserProfileInfo {
-        let active_context = self.active_context.clone();
+    pub fn user_profile_for_context(&self, context_name: Option<&str>) -> UserProfileInfo {
+        let active_context = context_name.map(ToString::to_string);
         let mut user_name = None;
         let mut cluster_name = None;
         let mut auth_type = "None".to_string();
@@ -209,15 +331,13 @@ impl KubeManager {
             &self.config.custom_kubeconfig_paths(),
         );
 
-        let k8s_version = if self.active_context.is_some() {
-            if self.active_context_healthy {
-                Some("Connected".to_string())
+        let k8s_version = active_context.as_deref().map(|ctx_name| {
+            if self.is_cluster_connected(ctx_name) {
+                "Connected".to_string()
             } else {
-                Some("Offline".to_string())
+                "Offline".to_string()
             }
-        } else {
-            None
-        };
+        });
 
         UserProfileInfo {
             active_context,
@@ -230,11 +350,20 @@ impl KubeManager {
         }
     }
 
+    pub fn get_user_profile(&self) -> UserProfileInfo {
+        self.user_profile_for_context(self.active_context.as_deref())
+    }
+
     pub async fn refresh_active_cluster_health(&mut self) {
-        if let Some(ref client) = self.active_client {
-            self.active_context_healthy = client.apiserver_version().await.is_ok();
-        } else {
-            self.active_context_healthy = false;
+        let Some(active_ctx) = self.active_context.clone() else {
+            return;
+        };
+        let Some(client) = self.connections.get(&active_ctx).map(|c| c.client.clone()) else {
+            return;
+        };
+        let healthy = client.apiserver_version().await.is_ok();
+        if let Some(conn) = self.connections.get_mut(&active_ctx) {
+            conn.healthy = healthy;
         }
     }
 
@@ -457,6 +586,35 @@ impl KubeManager {
             }
         };
 
+        let mut pooled_changes = Vec::new();
+        let active_ctx_ref = self.active_context.as_deref();
+        let mut pooled_ids: Vec<String> = self
+            .connections
+            .keys()
+            .filter(|id| Some(id.as_str()) != active_ctx_ref)
+            .cloned()
+            .collect();
+        pooled_ids.sort();
+        for ctx_id in pooled_ids {
+            let old_fp = self.kubeconfig.as_ref().and_then(|c| {
+                crate::kubernetes::kubeconfig_watcher::context_connection_fingerprint(c, &ctx_id)
+            });
+            let new_fp = staged_config.as_ref().and_then(|c| {
+                crate::kubernetes::kubeconfig_watcher::context_connection_fingerprint(c, &ctx_id)
+            });
+            match (old_fp, new_fp) {
+                (_, None) => pooled_changes.push(PooledContextSyncChange::Removed {
+                    context_name: ctx_id,
+                }),
+                (Some(a), Some(b)) if a == b => {}
+                (Some(_), Some(_)) | (None, Some(_)) => {
+                    pooled_changes.push(PooledContextSyncChange::CredentialsOrEndpointChanged {
+                        context_name: ctx_id,
+                    });
+                }
+            }
+        }
+
         let had_error = self.kubeconfig_error.is_some();
         let active_changed = matches!(
             active_change,
@@ -470,6 +628,7 @@ impl KubeManager {
             && added_contexts.is_empty()
             && removed_contexts.is_empty()
             && !active_changed
+            && pooled_changes.is_empty()
             && self.context_sources == staged_sources
             && !config_json_changed
         {
@@ -484,6 +643,7 @@ impl KubeManager {
             added_contexts,
             removed_contexts,
             active_change,
+            pooled_changes,
         }
     }
 
@@ -560,19 +720,17 @@ impl KubeManager {
         &mut self,
         context_name: &str,
     ) -> Result<ClusterSwitchOutcome, String> {
+        if let Some(outcome) = self.activate_pooled_context(context_name) {
+            return Ok(outcome);
+        }
         let (client, outcome) = self.build_client_and_probe(context_name).await?;
-
-        self.cancel_active_tasks();
-        self.active_context = Some(context_name.to_string());
-        self.active_client = Some(client);
-        self.active_context_healthy = outcome.healthy;
-
+        self.register_pooled_connection(context_name.to_string(), client, &outcome, true);
         Ok(outcome)
     }
 
-    /// Seamlessly rebuilds `self.active_client` from the already-updated `self.kubeconfig`
-    /// and probes `apiserver_version()` (10s timeout) WITHOUT calling `cancel_active_tasks()`
-    /// so active port-forwards, log streams, and pod terminals remain intact.
+    /// Seamlessly rebuilds the pooled client for `self.active_context` from the already-updated
+    /// `self.kubeconfig` and probes `apiserver_version()` (10s timeout) WITHOUT canceling
+    /// active port-forwards, log streams, or pod terminals.
     pub async fn refresh_active_client_from_kubeconfig(
         &mut self,
     ) -> Result<ClusterSwitchOutcome, String> {
@@ -581,23 +739,25 @@ impl KubeManager {
             .clone()
             .ok_or_else(|| "No active context to refresh".to_string())?;
         let (client, outcome) = self.build_client_and_probe(&context_name).await?;
-
-        self.active_client = Some(client);
-        self.active_context_healthy = outcome.healthy;
-
+        self.register_pooled_connection(context_name, client, &outcome, true);
         Ok(outcome)
     }
 
+    fn cancel_cluster_port_forwards_sync(&mut self, cluster_id: &str) {
+        if let Some(mut tunnels) = self.port_forward_cancel.remove(cluster_id) {
+            for (_, (tx, handle)) in tunnels.drain() {
+                let _ = tx.send(());
+                handle.abort();
+            }
+        }
+    }
+
     pub fn cancel_active_tasks(&mut self) {
-        if let Some(tx) = self.watch_cancel.take() {
-            let _ = tx.send(true);
-        }
-        for tx in self.log_cancel.drain(..) {
-            let _ = tx.send(());
-        }
-        for (_, (tx, handle)) in self.port_forward_cancel.drain() {
-            let _ = tx.send(());
-            handle.abort();
+        for (_, mut tunnels) in self.port_forward_cancel.drain() {
+            for (_, (tx, handle)) in tunnels.drain() {
+                let _ = tx.send(());
+                handle.abort();
+            }
         }
     }
 
@@ -613,15 +773,38 @@ impl KubeManager {
         self.crd_cache.remove(context);
     }
 
-    pub fn disconnect_active_cluster(&mut self) -> ClusterDisconnectOutcome {
-        self.cancel_active_tasks();
-        let previous_context = self.active_context.take();
-        if let Some(ref ctx) = previous_context {
-            self.crd_cache.remove(ctx);
+    pub fn disconnect_cluster(&mut self, context_name: &str) -> ClusterDisconnectOutcome {
+        let was_active = self.active_context.as_deref() == Some(context_name);
+        let existed = was_active
+            || self.connections.contains_key(context_name)
+            || self.port_forward_cancel.contains_key(context_name);
+
+        self.cancel_cluster_port_forwards_sync(context_name);
+        self.connections.remove(context_name);
+        self.crd_cache.remove(context_name);
+
+        let next_active_context = if was_active {
+            let next = self.connected_cluster_ids().into_iter().next();
+            self.active_context = next.clone();
+            next
+        } else {
+            self.active_context.clone()
+        };
+
+        ClusterDisconnectOutcome {
+            previous_context: existed.then(|| context_name.to_string()),
+            next_active_context,
         }
-        self.active_client = None;
-        self.active_context_healthy = false;
-        ClusterDisconnectOutcome { previous_context }
+    }
+
+    pub fn disconnect_active_cluster(&mut self) -> ClusterDisconnectOutcome {
+        let Some(active) = self.active_context.clone() else {
+            return ClusterDisconnectOutcome {
+                previous_context: None,
+                next_active_context: None,
+            };
+        };
+        self.disconnect_cluster(&active)
     }
 
     pub async fn reconnect_active_cluster(&mut self) -> Result<ClusterSwitchOutcome, String> {
@@ -798,13 +981,12 @@ impl KubeManager {
     }
 
     /// Validates raw kubeconfig YAML content, persists it to ~/.orbit/kubeconfigs/,
-    /// merges its contexts into the active manager, and registers it in persistent config.
+    /// Returns a healthy pooled `kube::Client` for `cluster_id` (active or background).
     pub fn active_client_for_context(&self, cluster_id: &str) -> Option<Client> {
-        if self.active_context.as_deref() == Some(cluster_id) && self.active_context_healthy {
-            self.active_client.clone()
-        } else {
-            None
-        }
+        self.connections
+            .get(cluster_id)
+            .filter(|conn| conn.healthy)
+            .map(|conn| conn.client.clone())
     }
 
     pub fn add_kubeconfig_content_without_switch(&mut self, content: &str) -> Result<String, String> {
@@ -1008,9 +1190,8 @@ impl KubeManager {
             let outcome = match self.switch_context_with_status(&request.cluster_id).await {
                 Ok(outcome) => outcome,
                 Err(err) => {
-                    self.cancel_active_tasks();
-                    self.active_client = None;
-                    self.active_context_healthy = false;
+                    self.cancel_cluster_port_forwards_sync(&request.cluster_id);
+                    self.connections.remove(&request.cluster_id);
                     ClusterSwitchOutcome {
                         context_name: request.cluster_id.clone(),
                         healthy: false,
@@ -1638,7 +1819,7 @@ users:
         let clusters = manager.get_clusters();
         assert_eq!(clusters.len(), 2);
         assert!(manager.active_context.is_none());
-        assert!(!manager.active_context_healthy);
+        assert!(!manager.is_cluster_connected("dev-ctx"));
         assert!(clusters.iter().all(|c| c.status == "offline"));
         assert_eq!(clusters[0].name, "dev-ctx");
         assert_eq!(clusters[1].name, "prod-ctx");
@@ -1678,7 +1859,7 @@ users:
             .expect("Expected diagnostic error_message");
         assert!(!msg.trim().is_empty());
         assert_eq!(manager.active_context.as_deref(), Some("unreachable-ctx"));
-        assert!(!manager.active_context_healthy);
+        assert!(!manager.is_cluster_connected("unreachable-ctx"));
     }
 
     #[tokio::test]
@@ -1699,13 +1880,7 @@ users:
             .expect("switch should return Ok");
         assert_eq!(switch_outcome.context_name, "dev-ctx");
         assert_eq!(manager.active_context.as_deref(), Some("dev-ctx"));
-        assert!(manager.active_client.is_some());
-
-        let (watch_tx, watch_rx) = tokio::sync::watch::channel(false);
-        manager.watch_cancel = Some(watch_tx);
-
-        let (log_tx, log_rx) = tokio::sync::oneshot::channel();
-        manager.log_cancel.push(log_tx);
+        assert!(manager.connections.contains_key("dev-ctx"));
 
         let (pf_tx, pf_rx) = tokio::sync::oneshot::channel();
         let pf_handle = tokio::spawn(async move {
@@ -1714,6 +1889,8 @@ users:
         });
         manager
             .port_forward_cancel
+            .entry("dev-ctx".to_string())
+            .or_default()
             .insert("pf-1".to_string(), (pf_tx, pf_handle));
 
         let outcome = manager.disconnect_active_cluster();
@@ -1721,17 +1898,14 @@ users:
             outcome,
             ClusterDisconnectOutcome {
                 previous_context: Some("dev-ctx".to_string()),
+                next_active_context: None,
             }
         );
 
-        assert!(*watch_rx.borrow(), "watch_cancel should signal true");
-        assert!(manager.watch_cancel.is_none());
-        assert!(log_rx.await.is_ok(), "log_cancel oneshot should fire");
-        assert!(manager.log_cancel.is_empty());
         assert!(manager.port_forward_cancel.is_empty());
         assert!(manager.active_context.is_none());
-        assert!(manager.active_client.is_none());
-        assert!(!manager.active_context_healthy);
+        assert!(manager.connections.is_empty());
+        assert!(!manager.is_cluster_connected("dev-ctx"));
         assert!(manager.get_clusters().iter().all(|c| c.status == "offline"));
 
         let reconnect = manager
@@ -1752,6 +1926,7 @@ users:
             first,
             ClusterDisconnectOutcome {
                 previous_context: None,
+                next_active_context: None,
             }
         );
         let second = manager.disconnect_active_cluster();
@@ -1759,11 +1934,11 @@ users:
             second,
             ClusterDisconnectOutcome {
                 previous_context: None,
+                next_active_context: None,
             }
         );
         assert!(manager.active_context.is_none());
-        assert!(manager.active_client.is_none());
-        assert!(!manager.active_context_healthy);
+        assert!(manager.connections.is_empty());
     }
 
     #[test]

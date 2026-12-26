@@ -83,8 +83,7 @@ impl ActiveResourceWatcher {
 }
 
 #[derive(Default)]
-pub struct ResourceWatcherRegistry {
-    cluster_id: Option<String>,
+struct ClusterWatcherSession {
     generation: u64,
     watchers: HashMap<WatchResourceKind, ActiveResourceWatcher>,
     health_tracker: Option<Arc<WatcherHealthTracker>>,
@@ -94,8 +93,8 @@ pub struct ResourceWatcherRegistry {
     give_up_handle: Option<tokio::task::AbortHandle>,
 }
 
-impl ResourceWatcherRegistry {
-    fn is_session_terminated(&self) -> bool {
+impl ClusterWatcherSession {
+    fn is_terminated(&self) -> bool {
         self.health_tracker
             .as_ref()
             .is_some_and(|t| t.state() == WatcherConnectionState::Suspended)
@@ -106,6 +105,32 @@ impl ResourceWatcherRegistry {
             || self.watch_tx.as_ref().is_some_and(mpsc::Sender::is_closed)
     }
 
+    fn stop_all(&mut self) {
+        let tracker = self.health_tracker.as_deref();
+        for (_, active) in self.watchers.drain() {
+            active.stop_and_unregister(tracker);
+        }
+        if let Some(tx) = self.cluster_cancel_tx.take() {
+            let _ = tx.send(true);
+        }
+        if let Some(handle) = self.forwarder_handle.take() {
+            handle.abort();
+        }
+        if let Some(handle) = self.give_up_handle.take() {
+            handle.abort();
+        }
+        self.health_tracker = None;
+        self.watch_tx = None;
+        self.generation = 0;
+    }
+}
+
+#[derive(Default)]
+pub struct ResourceWatcherRegistry {
+    sessions: HashMap<String, ClusterWatcherSession>,
+}
+
+impl ResourceWatcherRegistry {
     pub fn sync<F>(
         &mut self,
         cluster_id: &str,
@@ -115,30 +140,28 @@ impl ResourceWatcherRegistry {
     ) where
         F: FnMut(WatchResourceKind) -> ActiveResourceWatcher,
     {
-        if self.cluster_id.as_deref() != Some(cluster_id)
-            || self.generation != generation
-            || self.is_session_terminated()
-        {
-            self.stop_all();
-            self.cluster_id = Some(cluster_id.to_string());
-            self.generation = generation;
+        let session = self.sessions.entry(cluster_id.to_string()).or_default();
+        if session.generation != generation || session.is_terminated() {
+            session.stop_all();
+            session.generation = generation;
         }
 
         let desired_set: HashSet<WatchResourceKind> = desired.iter().copied().collect();
-        let to_remove: Vec<WatchResourceKind> = self
+        let to_remove: Vec<WatchResourceKind> = session
             .watchers
             .keys()
             .copied()
             .filter(|kind| !desired_set.contains(kind))
             .collect();
         for kind in to_remove {
-            if let Some(active) = self.watchers.remove(&kind) {
-                active.stop_and_unregister(self.health_tracker.as_deref());
+            if let Some(active) = session.watchers.remove(&kind) {
+                active.stop_and_unregister(session.health_tracker.as_deref());
             }
         }
 
         for &kind in desired {
-            self.watchers
+            session
+                .watchers
                 .entry(kind)
                 .or_insert_with(|| spawn_kind(kind));
         }
@@ -154,19 +177,16 @@ impl ResourceWatcherRegistry {
         mpsc::Sender<ResourceWatchPayload>,
         watch::Receiver<bool>,
     ) {
-        if self.cluster_id.as_deref() != Some(cluster_id)
-            || self.generation != generation
-            || self.is_session_terminated()
-        {
-            self.stop_all();
-            self.cluster_id = Some(cluster_id.to_string());
-            self.generation = generation;
+        let session = self.sessions.entry(cluster_id.to_string()).or_default();
+        if session.generation != generation || session.is_terminated() {
+            session.stop_all();
+            session.generation = generation;
         }
 
         if let (Some(tracker), Some(tx), Some(cancel_tx)) = (
-            &self.health_tracker,
-            &self.watch_tx,
-            &self.cluster_cancel_tx,
+            &session.health_tracker,
+            &session.watch_tx,
+            &session.cluster_cancel_tx,
         ) {
             return (tracker.clone(), tx.clone(), cancel_tx.subscribe());
         }
@@ -212,42 +232,50 @@ impl ResourceWatcherRegistry {
         .abort_handle();
 
         let watcher_cancel_rx = cluster_cancel_tx.subscribe();
-        self.health_tracker = Some(health_tracker.clone());
-        self.cluster_cancel_tx = Some(cluster_cancel_tx);
-        self.watch_tx = Some(watch_tx.clone());
-        self.forwarder_handle = Some(forwarder_handle);
-        self.give_up_handle = Some(give_up_handle);
+        session.health_tracker = Some(health_tracker.clone());
+        session.cluster_cancel_tx = Some(cluster_cancel_tx);
+        session.watch_tx = Some(watch_tx.clone());
+        session.forwarder_handle = Some(forwarder_handle);
+        session.give_up_handle = Some(give_up_handle);
         (health_tracker, watch_tx, watcher_cancel_rx)
     }
 
+    pub fn stop_cluster(&mut self, cluster_id: &str) {
+        if let Some(mut session) = self.sessions.remove(cluster_id) {
+            session.stop_all();
+        }
+    }
+
     pub fn stop_all(&mut self) {
-        let tracker = self.health_tracker.as_deref();
-        for (_, active) in self.watchers.drain() {
-            active.stop_and_unregister(tracker);
+        for (_, mut session) in self.sessions.drain() {
+            session.stop_all();
         }
-        if let Some(tx) = self.cluster_cancel_tx.take() {
-            let _ = tx.send(true);
-        }
-        if let Some(handle) = self.forwarder_handle.take() {
-            handle.abort();
-        }
-        if let Some(handle) = self.give_up_handle.take() {
-            handle.abort();
-        }
-        self.health_tracker = None;
-        self.watch_tx = None;
-        self.cluster_id = None;
-        self.generation = 0;
     }
 
     #[cfg(test)]
     pub fn active_count(&self) -> usize {
-        self.watchers.len()
+        self.sessions.values().map(|s| s.watchers.len()).sum()
+    }
+
+    #[cfg(test)]
+    pub fn active_count_for_cluster(&self, cluster_id: &str) -> usize {
+        self.sessions
+            .get(cluster_id)
+            .map_or(0, |s| s.watchers.len())
     }
 
     #[cfg(test)]
     pub fn is_active(&self, kind: WatchResourceKind) -> bool {
-        self.watchers.contains_key(&kind)
+        self.sessions
+            .values()
+            .any(|s| s.watchers.contains_key(&kind))
+    }
+
+    #[cfg(test)]
+    pub fn is_active_for_cluster(&self, cluster_id: &str, kind: WatchResourceKind) -> bool {
+        self.sessions
+            .get(cluster_id)
+            .is_some_and(|s| s.watchers.contains_key(&kind))
     }
 }
 

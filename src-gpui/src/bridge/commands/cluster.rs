@@ -1,23 +1,53 @@
 use std::sync::Arc;
 
-use orbit_core::kubernetes::manager::KubeManager;
-use orbit_core::kubernetes::port_forward::stop_all_active_port_forwards;
+use orbit_core::kubernetes::manager::{DEFAULT_MAX_CONCURRENT_CLUSTERS, KubeManager};
+use orbit_core::kubernetes::port_forward::stop_cluster_port_forwards;
 use tokio::sync::{RwLock, mpsc};
 
 use super::super::*;
 use super::app_update;
 use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent, SettingsSaveTarget};
 
-fn close_pod_terminals(
+fn close_pod_terminals_for_cluster(
     tracker: &mut BridgeTaskTracker,
+    cluster_id: &str,
     event_tx: &mpsc::UnboundedSender<ClusterBridgeEvent>,
 ) {
-    for session_id in tracker.terminals.close_all_pod_sessions() {
+    for session_id in tracker.terminals.close_pod_sessions_for_cluster(cluster_id) {
         let _ = event_tx.send(ClusterBridgeEvent::TerminalClosed {
             session_id,
             exit_code: None,
         });
     }
+}
+
+pub(crate) async fn disconnect_cluster_resources(
+    manager: &Arc<RwLock<KubeManager>>,
+    tracker: &mut BridgeTaskTracker,
+    cluster_id: &str,
+    event_tx: &mpsc::UnboundedSender<ClusterBridgeEvent>,
+) {
+    tracker.cancel_cluster(cluster_id);
+    close_pod_terminals_for_cluster(tracker, cluster_id, event_tx);
+    stop_cluster_port_forwards(manager, cluster_id).await;
+}
+
+async fn maybe_evict_lru_cluster(
+    manager: &Arc<RwLock<KubeManager>>,
+    tracker: &mut BridgeTaskTracker,
+    event_tx: &mpsc::UnboundedSender<ClusterBridgeEvent>,
+) -> Option<String> {
+    let candidate = {
+        let guard = manager.read().await;
+        guard.select_lru_eviction_candidate(DEFAULT_MAX_CONCURRENT_CLUSTERS, |id| {
+            tracker.terminals.has_pod_sessions_for_cluster(id)
+        })
+    };
+    let evicted_id = candidate?;
+    disconnect_cluster_resources(manager, tracker, &evicted_id, event_tx).await;
+    let mut guard = manager.write().await;
+    guard.disconnect_cluster(&evicted_id);
+    Some(evicted_id)
 }
 
 pub(super) async fn handle(
@@ -40,24 +70,74 @@ pub(super) async fn handle(
             cluster_id,
             generation,
         } => {
-            tracker.cancel_all();
-            close_pod_terminals(tracker, event_tx);
-            stop_all_active_port_forwards(manager).await;
-            let mut guard = manager.write().await;
-            let result = guard.switch_context_with_status(&cluster_id).await;
-            let clusters = guard.get_clusters();
-            match result {
-                Ok(outcome) if outcome.healthy => {
+            // Fast path: reuse an already-connected healthy pooled connection.
+            let reused = {
+                let mut guard = manager.write().await;
+                guard.activate_pooled_context(&cluster_id).map(|outcome| {
+                    let clusters = guard.get_clusters();
                     let profile = guard.get_user_profile();
+                    (outcome, clusters, profile)
+                })
+            };
+            if let Some((outcome, clusters, profile)) = reused {
+                let _ = event_tx.send(ClusterBridgeEvent::ClusterConnected {
+                    generation,
+                    outcome,
+                    clusters,
+                    profile,
+                    reused_connection: true,
+                    evicted_cluster_id: None,
+                });
+                return None;
+            }
+
+            // Cold path: clone kubeconfig/proxy without holding the lock across network awaits.
+            let snapshot = {
+                let guard = manager.read().await;
+                guard
+                    .kubeconfig
+                    .clone()
+                    .map(|cfg| (cfg, guard.config.proxy_settings()))
+            };
+            let probe_result = match snapshot {
+                Some((cfg, proxy_settings)) => {
+                    KubeManager::build_client_and_probe_for_context(
+                        cfg,
+                        &proxy_settings,
+                        &cluster_id,
+                    )
+                    .await
+                }
+                None => Err("No kubeconfig loaded".to_string()),
+            };
+
+            match probe_result {
+                Ok((client, outcome)) if outcome.healthy => {
+                    {
+                        let mut guard = manager.write().await;
+                        guard.register_pooled_connection(cluster_id.clone(), client, &outcome, true);
+                    }
+                    let evicted_cluster_id =
+                        maybe_evict_lru_cluster(manager, tracker, event_tx).await;
+                    let (clusters, profile) = {
+                        let guard = manager.read().await;
+                        (guard.get_clusters(), guard.get_user_profile())
+                    };
                     let _ = event_tx.send(ClusterBridgeEvent::ClusterConnected {
                         generation,
                         outcome,
                         clusters,
                         profile,
+                        reused_connection: false,
+                        evicted_cluster_id,
                     });
                 }
-                Ok(outcome) => {
-                    let profile = guard.get_user_profile();
+                Ok((client, outcome)) => {
+                    let (clusters, profile) = {
+                        let mut guard = manager.write().await;
+                        guard.register_pooled_connection(cluster_id.clone(), client, &outcome, true);
+                        (guard.get_clusters(), guard.get_user_profile())
+                    };
                     let _ = event_tx.send(ClusterBridgeEvent::ClusterUnreachable {
                         generation,
                         outcome,
@@ -66,6 +146,7 @@ pub(super) async fn handle(
                     });
                 }
                 Err(message) => {
+                    let clusters = manager.read().await.get_clusters();
                     let _ = event_tx.send(ClusterBridgeEvent::ConnectionError {
                         generation,
                         cluster_id: Some(cluster_id),
@@ -76,25 +157,46 @@ pub(super) async fn handle(
             }
         }
         ClusterBridgeCommand::ReconnectActiveCluster { generation } => {
-            tracker.cancel_all();
-            close_pod_terminals(tracker, event_tx);
-            stop_all_active_port_forwards(manager).await;
-            let mut guard = manager.write().await;
-            let active_id = guard.active_context.clone();
-            let result = guard.reconnect_active_cluster().await;
-            let clusters = guard.get_clusters();
-            match result {
-                Ok(outcome) if outcome.healthy => {
-                    let profile = guard.get_user_profile();
+            let active_id = manager.read().await.active_context.clone();
+            if let Some(ref cid) = active_id {
+                disconnect_cluster_resources(manager, tracker, cid, event_tx).await;
+            }
+            let snapshot = {
+                let guard = manager.read().await;
+                guard
+                    .kubeconfig
+                    .clone()
+                    .map(|cfg| (cfg, guard.config.proxy_settings()))
+            };
+            let result = match (active_id.as_deref(), snapshot) {
+                (Some(cid), Some((cfg, proxy_settings))) => {
+                    KubeManager::build_client_and_probe_for_context(cfg, &proxy_settings, cid).await
+                }
+                (None, _) => Err("No active cluster selected".to_string()),
+                (Some(_), None) => Err("No kubeconfig loaded".to_string()),
+            };
+            match (active_id, result) {
+                (Some(cid), Ok((client, outcome))) if outcome.healthy => {
+                    let (clusters, profile) = {
+                        let mut guard = manager.write().await;
+                        guard.register_pooled_connection(cid, client, &outcome, true);
+                        (guard.get_clusters(), guard.get_user_profile())
+                    };
                     let _ = event_tx.send(ClusterBridgeEvent::ClusterConnected {
                         generation,
                         outcome,
                         clusters,
                         profile,
+                        reused_connection: false,
+                        evicted_cluster_id: None,
                     });
                 }
-                Ok(outcome) => {
-                    let profile = guard.get_user_profile();
+                (Some(cid), Ok((client, outcome))) => {
+                    let (clusters, profile) = {
+                        let mut guard = manager.write().await;
+                        guard.register_pooled_connection(cid, client, &outcome, true);
+                        (guard.get_clusters(), guard.get_user_profile())
+                    };
                     let _ = event_tx.send(ClusterBridgeEvent::ClusterUnreachable {
                         generation,
                         outcome,
@@ -102,26 +204,47 @@ pub(super) async fn handle(
                         profile,
                     });
                 }
-                Err(message) => {
+                (cid, Err(message)) => {
+                    let clusters = manager.read().await.get_clusters();
                     let _ = event_tx.send(ClusterBridgeEvent::ConnectionError {
                         generation,
-                        cluster_id: active_id,
+                        cluster_id: cid,
                         message,
                         clusters,
                     });
                 }
+                (None, Ok(_)) => {}
             }
         }
-        ClusterBridgeCommand::DisconnectCluster { generation } => {
-            tracker.cancel_all();
-            close_pod_terminals(tracker, event_tx);
-            stop_all_active_port_forwards(manager).await;
-            let mut guard = manager.write().await;
-            let outcome = guard.disconnect_active_cluster();
-            let clusters = guard.get_clusters();
+        ClusterBridgeCommand::DisconnectCluster {
+            cluster_id,
+            generation,
+        } => {
+            let target_id = match cluster_id {
+                Some(id) => Some(id),
+                None => manager.read().await.active_context.clone(),
+            };
+            if let Some(ref tid) = target_id {
+                disconnect_cluster_resources(manager, tracker, tid, event_tx).await;
+            }
+            let (outcome, clusters, next_active_profile) = {
+                let mut guard = manager.write().await;
+                let outcome = match target_id.as_deref() {
+                    Some(tid) => guard.disconnect_cluster(tid),
+                    None => guard.disconnect_active_cluster(),
+                };
+                let clusters = guard.get_clusters();
+                let next_profile = outcome
+                    .next_active_context
+                    .as_deref()
+                    .map(|ctx| guard.user_profile_for_context(Some(ctx)));
+                (outcome, clusters, next_profile)
+            };
             let _ = event_tx.send(ClusterBridgeEvent::ClusterDisconnected {
                 generation,
                 previous_cluster_id: outcome.previous_context,
+                next_active_cluster_id: outcome.next_active_context,
+                next_active_profile,
                 clusters,
             });
         }
@@ -396,17 +519,34 @@ pub(super) async fn handle(
             );
         }
         ClusterBridgeCommand::AddCluster(request) => {
-            let will_switch = request.switch_context;
             let result = {
                 let mut guard = manager.write().await;
                 guard.register_kubeconfig(request).await
             };
             match result {
                 Ok(outcome) => {
-                    if will_switch && outcome.switch_outcome.is_some() {
-                        tracker.cancel_all();
-                        close_pod_terminals(tracker, event_tx);
-                        stop_all_active_port_forwards(manager).await;
+                    if outcome
+                        .switch_outcome
+                        .as_ref()
+                        .is_some_and(|switch| switch.healthy)
+                        && let Some(evicted_id) =
+                            maybe_evict_lru_cluster(manager, tracker, event_tx).await
+                    {
+                        let (clusters_after, next_active, next_profile) = {
+                            let guard = manager.read().await;
+                            let next = guard.active_context.clone();
+                            let prof = next
+                                .as_deref()
+                                .map(|ctx| guard.user_profile_for_context(Some(ctx)));
+                            (guard.get_clusters(), next, prof)
+                        };
+                        let _ = event_tx.send(ClusterBridgeEvent::ClusterDisconnected {
+                            generation: 0,
+                            previous_cluster_id: Some(evicted_id),
+                            next_active_cluster_id: next_active,
+                            next_active_profile: next_profile,
+                            clusters: clusters_after,
+                        });
                     }
                     let _ = event_tx.send(ClusterBridgeEvent::ClusterAdded {
                         added_contexts: outcome.added_contexts,
@@ -446,9 +586,7 @@ pub(super) async fn handle(
             match result {
                 Ok(outcome) => {
                     if outcome.reconnected {
-                        tracker.cancel_all();
-                        close_pod_terminals(tracker, event_tx);
-                        stop_all_active_port_forwards(manager).await;
+                        disconnect_cluster_resources(manager, tracker, &cluster_id, event_tx).await;
                     }
                     let _ = event_tx.send(ClusterBridgeEvent::ClusterUpdated(outcome));
                 }

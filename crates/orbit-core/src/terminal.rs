@@ -54,6 +54,7 @@ pub struct OpenLocalTerminalParams {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenPodTerminalParams {
     pub session_id: String,
+    pub cluster_id: String,
     pub namespace: String,
     pub pod: String,
     pub container: Option<String>,
@@ -312,6 +313,7 @@ enum SessionHandle {
         last_size: Mutex<TerminalDimensions>,
     },
     Pod {
+        cluster_id: String,
         stdin_tx: mpsc::UnboundedSender<Vec<u8>>,
         resize_tx: mpsc::UnboundedSender<TerminalDimensions>,
         cancel_tx: Option<oneshot::Sender<()>>,
@@ -322,6 +324,13 @@ enum SessionHandle {
 impl SessionHandle {
     fn is_pod(&self) -> bool {
         matches!(self, Self::Pod { .. })
+    }
+
+    fn pod_cluster_id(&self) -> Option<&str> {
+        match self {
+            Self::Pod { cluster_id, .. } => Some(cluster_id.as_str()),
+            Self::Local { .. } => None,
+        }
     }
 
     fn terminate(&mut self) {
@@ -525,6 +534,7 @@ impl TerminalSessionManager {
         self.sessions.insert(
             params.session_id.clone(),
             SessionHandle::Pod {
+                cluster_id: params.cluster_id,
                 stdin_tx,
                 resize_tx,
                 cancel_tx: Some(cancel_tx),
@@ -708,6 +718,27 @@ impl TerminalSessionManager {
         }
     }
 
+    pub fn has_pod_sessions_for_cluster(&self, cluster_id: &str) -> bool {
+        self.sessions
+            .values()
+            .any(|handle| handle.pod_cluster_id() == Some(cluster_id))
+    }
+
+    pub fn close_pod_sessions_for_cluster(&mut self, cluster_id: &str) -> Vec<String> {
+        let pod_ids: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(_, handle)| handle.pod_cluster_id() == Some(cluster_id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &pod_ids {
+            if let Some(mut handle) = self.sessions.remove(id) {
+                handle.terminate();
+            }
+        }
+        pod_ids
+    }
+
     pub fn close_all_pod_sessions(&mut self) -> Vec<String> {
         let pod_ids: Vec<String> = self
             .sessions
@@ -730,13 +761,14 @@ impl TerminalSessionManager {
     }
 
     #[cfg(test)]
-    pub(crate) fn insert_mock_pod_session(&mut self, session_id: String) {
+    pub(crate) fn insert_mock_pod_session(&mut self, session_id: String, cluster_id: &str) {
         let (stdin_tx, _stdin_rx) = mpsc::unbounded_channel();
         let (resize_tx, _resize_rx) = mpsc::unbounded_channel();
         let (cancel_tx, _cancel_rx) = oneshot::channel();
         self.sessions.insert(
             session_id,
             SessionHandle::Pod {
+                cluster_id: cluster_id.to_string(),
                 stdin_tx,
                 resize_tx,
                 cancel_tx: Some(cancel_tx),

@@ -193,6 +193,7 @@ pub struct NotificationDrawerCallbacks {
 pub struct ProfileDrawerCallbacks {
     pub on_close: ShellDrawerVoidCallback,
     pub on_switch_cluster: ShellDrawerTextCallback,
+    pub on_disconnect_cluster: ShellDrawerTextCallback,
     pub on_edit_cluster: ShellDrawerTextCallback,
     pub on_add_cluster: ShellDrawerVoidCallback,
     pub on_refresh: ShellDrawerVoidCallback,
@@ -745,6 +746,7 @@ pub fn render_profile_drawer(
                 .gap_1()
                 .children(clusters.iter().enumerate().map(|(idx, cluster)| {
                     let is_active = active_cluster_id == Some(cluster.id.as_str());
+                    let is_connected = is_active || cluster.status == "healthy";
                     let display_name = cluster
                         .alias
                         .as_deref()
@@ -752,12 +754,14 @@ pub fn render_profile_drawer(
                         .unwrap_or(&cluster.name)
                         .to_string();
                     let cluster_id = cluster.id.clone();
+                    let disconnect_cluster_id = cluster.id.clone();
                     let edit_cluster_id = cluster.id.clone();
                     let color_dot = cluster
                         .color
                         .as_deref()
                         .and_then(crate::components::parse_hex_color);
                     let on_switch = callbacks.on_switch_cluster.clone();
+                    let on_disconnect = callbacks.on_disconnect_cluster.clone();
                     let on_edit = callbacks.on_edit_cluster.clone();
 
                     div()
@@ -793,6 +797,15 @@ pub fn render_profile_drawer(
                                 .items_center()
                                 .gap_2()
                                 .min_w_0()
+                                .when(is_connected, |el| {
+                                    el.child(
+                                        div()
+                                            .size(px(6.0))
+                                            .rounded_full()
+                                            .flex_shrink_0()
+                                            .bg(theme.semantic.success.solid),
+                                    )
+                                })
                                 .when_some(color_dot, |el, dot| {
                                     el.child(
                                         div()
@@ -831,6 +844,41 @@ pub fn render_profile_drawer(
                                 .flex_shrink_0()
                                 .when(is_active, |el| {
                                     el.child(Tag::primary().small().child("Active"))
+                                })
+                                .when(!is_active && is_connected, |el| {
+                                    el.child(Tag::success().small().child("Connected"))
+                                })
+                                .when(is_connected, |el| {
+                                    el.child(
+                                        div()
+                                            .id(("profile-disconnect-cluster-btn", idx))
+                                            .p_1()
+                                            .rounded(theme.style.radius_control)
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(theme.surface.bg_hover))
+                                            .tooltip(|window, cx| {
+                                                crate::components::tooltip::TextTooltip::new(
+                                                    "Disconnect cluster",
+                                                )
+                                                .build(window, cx)
+                                            })
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                move |_, window, cx| {
+                                                    cx.stop_propagation();
+                                                    on_disconnect(
+                                                        disconnect_cluster_id.clone(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                },
+                                            )
+                                            .child(render_icon(
+                                                Icon::Unplug,
+                                                px(12.0),
+                                                theme.text.muted,
+                                            )),
+                                    )
                                 })
                                 .child(
                                     div()
@@ -1206,6 +1254,7 @@ mod tests {
                     ProfileDrawerCallbacks {
                         on_close: Rc::new(|_, _| {}),
                         on_switch_cluster: Rc::new(|_, _, _| {}),
+                        on_disconnect_cluster: Rc::new(|_, _, _| {}),
                         on_edit_cluster: Rc::new(|_, _, _| {}),
                         on_add_cluster: Rc::new(|_, _| {}),
                         on_refresh: Rc::new(|_, _| {}),

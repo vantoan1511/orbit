@@ -135,7 +135,7 @@ async fn test_handle_bridge_command_echoes_switch_and_disconnect_generations() {
     }
 
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster { generation: 9 },
+        ClusterBridgeCommand::DisconnectCluster { cluster_id: None, generation: 9 },
         &manager,
         &event_tx,
         &mut tracker,
@@ -1545,7 +1545,7 @@ async fn test_handle_bridge_command_disconnect_clears_active_context_and_emits_e
     let _ = event_rx.recv().await.expect("switch event expected");
 
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster { generation: 2 },
+        ClusterBridgeCommand::DisconnectCluster { cluster_id: None, generation: 2 },
         &manager,
         &event_tx,
         &mut tracker,
@@ -1561,6 +1561,7 @@ async fn test_handle_bridge_command_disconnect_clears_active_context_and_emits_e
             generation,
             previous_cluster_id,
             clusters,
+            ..
         } => {
             assert_eq!(generation, 2);
             assert_eq!(previous_cluster_id.as_deref(), Some("dev-ctx"));
@@ -1571,8 +1572,7 @@ async fn test_handle_bridge_command_disconnect_clears_active_context_and_emits_e
 
     let guard = manager.read().await;
     assert!(guard.active_context.is_none());
-    assert!(guard.active_client.is_none());
-    assert!(!guard.active_context_healthy);
+    assert!(guard.connections.is_empty());
 }
 
 #[tokio::test]
@@ -1593,7 +1593,7 @@ async fn test_bridge_task_tracker_aborts_in_flight_requests_on_disconnect() {
         }
     }
 
-    tracker.spawn(async move {
+    tracker.spawn_for_cluster("ctx-a", async move {
         let _guard = AbortGuard(dropped_clone);
         std::future::pending::<()>().await;
     });
@@ -1601,7 +1601,10 @@ async fn test_bridge_task_tracker_aborts_in_flight_requests_on_disconnect() {
     assert!(!dropped.load(std::sync::atomic::Ordering::SeqCst));
 
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster { generation: 1 },
+        ClusterBridgeCommand::DisconnectCluster {
+            cluster_id: Some("ctx-a".to_string()),
+            generation: 1,
+        },
         &manager,
         &event_tx,
         &mut tracker,
@@ -1639,7 +1642,7 @@ async fn test_handle_bridge_command_disconnect_then_switch_reconnects_cleanly() 
     let _ = event_rx.recv().await.expect("first switch event");
 
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster { generation: 2 },
+        ClusterBridgeCommand::DisconnectCluster { cluster_id: None, generation: 2 },
         &manager,
         &event_tx,
         &mut tracker,
@@ -2001,8 +2004,8 @@ async fn test_log_stream_registry_stop_cancels_only_target_stream() {
     let h1 = tokio::spawn(std::future::pending::<()>()).abort_handle();
     let h2 = tokio::spawn(std::future::pending::<()>()).abort_handle();
 
-    registry.register(1, vec![tx1], vec![h1]);
-    registry.register(2, vec![tx2], vec![h2]);
+    registry.register("ctx-a", 1, vec![tx1], vec![h1]);
+    registry.register("ctx-a", 2, vec![tx2], vec![h2]);
     assert_eq!(registry.active_count(), 2);
 
     registry.stop(1);
@@ -2022,8 +2025,8 @@ async fn test_log_stream_registry_stop_all_cancels_all_streams() {
     let h1 = tokio::spawn(std::future::pending::<()>()).abort_handle();
     let h2 = tokio::spawn(std::future::pending::<()>()).abort_handle();
 
-    registry.register(10, vec![tx1], vec![h1]);
-    registry.register(20, vec![tx2], vec![h2]);
+    registry.register("ctx-a", 10, vec![tx1], vec![h1]);
+    registry.register("ctx-a", 20, vec![tx2], vec![h2]);
     registry.stop_all();
 
     assert_eq!(registry.active_count(), 0);
@@ -2091,11 +2094,14 @@ async fn test_switch_and_disconnect_cluster_stops_active_log_streams() {
 
     let (tx1, rx1) = tokio::sync::oneshot::channel::<()>();
     let h1 = tokio::spawn(std::future::pending::<()>()).abort_handle();
-    tracker.log_streams.register(99, vec![tx1], vec![h1]);
+    tracker.log_streams.register("ctx-a", 99, vec![tx1], vec![h1]);
     assert_eq!(tracker.log_streams.active_count(), 1);
 
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster { generation: 1 },
+        ClusterBridgeCommand::DisconnectCluster {
+            cluster_id: Some("ctx-a".to_string()),
+            generation: 1,
+        },
         &manager,
         &event_tx,
         &mut tracker,
@@ -2214,13 +2220,18 @@ async fn test_bridge_disconnect_stops_active_port_forward_tasks() {
         let mut guard = manager.write().await;
         guard
             .port_forward_cancel
+            .entry("dev-ctx".to_string())
+            .or_default()
             .insert("default/Pod/demo:8080:80".to_string(), (tx, handle));
     }
 
     let (event_tx, _event_rx) = mpsc::unbounded_channel();
     let mut tracker = BridgeTaskTracker::default();
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster { generation: 1 },
+        ClusterBridgeCommand::DisconnectCluster {
+            cluster_id: Some("dev-ctx".to_string()),
+            generation: 1,
+        },
         &manager,
         &event_tx,
         &mut tracker,
@@ -2310,6 +2321,12 @@ async fn resource_watcher_registry_resets_all_on_cluster_or_generation_change() 
         let (tx, _rx) = watch::channel(false);
         ActiveResourceWatcher::new(tx, Vec::new())
     });
+    // In multi-cluster mode, syncing ctx-b keeps ctx-a's watchers alive concurrently.
+    assert!(!*second_rxs[0].borrow());
+    assert_eq!(registry.active_count(), 2);
+    assert!(registry.is_active(WatchResourceKind::Namespaces));
+    assert!(registry.is_active(WatchResourceKind::Pods));
+    registry.stop_cluster("ctx-a");
     assert!(*second_rxs[0].borrow());
     assert_eq!(registry.active_count(), 1);
     assert!(registry.is_active(WatchResourceKind::Pods));
@@ -3108,7 +3125,7 @@ async fn test_bridge_disconnect_preserves_local_terminal_sessions() {
     assert!(tracker.terminals.has_session("local-1"));
 
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster { generation: 1 },
+        ClusterBridgeCommand::DisconnectCluster { cluster_id: None, generation: 1 },
         &manager,
         &event_tx,
         &mut tracker,
@@ -3189,6 +3206,8 @@ async fn test_bridge_shutdown_stops_active_port_forwards_and_preserves_persisted
         let mut w_manager = manager.write().await;
         w_manager
             .port_forward_cancel
+            .entry("ctx-shutdown".to_string())
+            .or_default()
             .insert(pf.id.clone(), (cancel_tx, join_handle));
     }
 
@@ -3659,9 +3678,17 @@ async fn test_start_log_stream_rejects_mismatched_active_context() {
     .expect("kube config");
     let client = kube::Client::try_from(cfg).expect("dummy client");
     let mut mgr = KubeManager::new_empty(OrbitConfig::default());
-    mgr.active_context = Some("cluster-b".to_string());
-    mgr.active_context_healthy = true;
-    mgr.active_client = Some(client);
+    mgr.register_pooled_connection(
+        "cluster-b".to_string(),
+        client,
+        &orbit_core::kubernetes::manager::ClusterSwitchOutcome {
+            context_name: "cluster-b".to_string(),
+            healthy: true,
+            k8s_version: Some("v1.31.0".to_string()),
+            error_message: None,
+        },
+        true,
+    );
 
     let manager = Arc::new(RwLock::new(mgr));
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
@@ -4334,8 +4361,8 @@ fn test_node_maintenance_commands_safe_mode_mutation_classification() {
 #[test]
 fn test_bridge_task_tracker_registers_and_cancels_active_drain() {
     let mut tracker = BridgeTaskTracker::default();
-    let rx1 = tracker.register_drain(10);
-    let rx2 = tracker.register_drain(20);
+    let rx1 = tracker.register_drain_for_cluster("ctx-a", 10);
+    let rx2 = tracker.register_drain_for_cluster("ctx-a", 20);
     assert!(!*rx1.borrow());
     assert!(!*rx2.borrow());
 
@@ -4560,6 +4587,8 @@ async fn test_handle_kubeconfig_file_change_refreshes_active_client_without_clos
         let _ = pf_rx.await;
     });
     mgr.port_forward_cancel
+        .entry("ctx-a".to_string())
+        .or_default()
         .insert("pf-1".to_string(), (pf_tx, pf_handle));
 
     let manager = Arc::new(RwLock::new(mgr));
@@ -4582,7 +4611,7 @@ async fn test_handle_kubeconfig_file_change_refreshes_active_client_without_clos
     handle_kubeconfig_file_change(&manager, &event_tx, &mut tracker).await;
 
     assert!(*watch_rx.borrow(), "resource watchers must be cancelled to re-sync");
-    assert!(manager.read().await.port_forward_cancel.contains_key("pf-1"));
+    assert!(manager.read().await.has_active_port_forwards("ctx-a"));
 
     match event_rx.recv().await.expect("expected live sync event") {
         ClusterBridgeEvent::KubeconfigLiveSynced {
@@ -4598,10 +4627,7 @@ async fn test_handle_kubeconfig_file_change_refreshes_active_client_without_clos
         other => panic!("Expected KubeconfigLiveSynced, got {other:?}"),
     }
 
-    if let Some((tx, handle)) = manager.write().await.port_forward_cancel.remove("pf-1") {
-        let _ = tx.send(());
-        let _ = handle.await;
-    }
+    manager.write().await.cancel_active_tasks();
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
@@ -4653,4 +4679,240 @@ async fn test_handle_kubeconfig_file_change_marks_active_context_removed_without
     }
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn test_watcher_registry_keeps_multiple_clusters_live_and_stops_individually() {
+    let mut registry = ResourceWatcherRegistry::default();
+    let (tx_a, rx_a) = tokio::sync::watch::channel(false);
+    let (tx_b, rx_b) = tokio::sync::watch::channel(false);
+
+    registry.sync(
+        "ctx-a",
+        1,
+        &[WatchResourceKind::Pods],
+        |_| ActiveResourceWatcher::new(tx_a.clone(), Vec::new()),
+    );
+    registry.sync(
+        "ctx-b",
+        2,
+        &[WatchResourceKind::Deployments],
+        |_| ActiveResourceWatcher::new(tx_b.clone(), Vec::new()),
+    );
+
+    assert_eq!(registry.active_count_for_cluster("ctx-a"), 1);
+    assert_eq!(registry.active_count_for_cluster("ctx-b"), 1);
+    assert!(registry.is_active_for_cluster("ctx-a", WatchResourceKind::Pods));
+    assert!(registry.is_active_for_cluster("ctx-b", WatchResourceKind::Deployments));
+
+    registry.stop_cluster("ctx-a");
+    assert!(*rx_a.borrow(), "ctx-a watcher must be stopped");
+    assert!(!*rx_b.borrow(), "ctx-b watcher must remain live");
+    assert_eq!(registry.active_count_for_cluster("ctx-a"), 0);
+    assert_eq!(registry.active_count_for_cluster("ctx-b"), 1);
+
+    registry.stop_all();
+    assert!(*rx_b.borrow());
+}
+
+#[tokio::test]
+async fn test_log_stream_registry_stops_only_target_cluster() {
+    let mut registry = LogStreamRegistry::default();
+    let (tx_a, rx_a) = tokio::sync::oneshot::channel::<()>();
+    let (tx_b, mut rx_b) = tokio::sync::oneshot::channel::<()>();
+    let h_a = tokio::spawn(std::future::pending::<()>()).abort_handle();
+    let h_b = tokio::spawn(std::future::pending::<()>()).abort_handle();
+
+    registry.register("ctx-a", 1, vec![tx_a], vec![h_a]);
+    registry.register("ctx-b", 2, vec![tx_b], vec![h_b]);
+    assert_eq!(registry.active_count_for_cluster("ctx-a"), 1);
+    assert_eq!(registry.active_count_for_cluster("ctx-b"), 1);
+
+    registry.stop_for_cluster("ctx-a");
+    assert!(rx_a.await.is_ok(), "ctx-a stream must be stopped");
+    assert!(rx_b.try_recv().is_err(), "ctx-b stream must stay live");
+    assert_eq!(registry.active_count_for_cluster("ctx-a"), 0);
+    assert_eq!(registry.active_count_for_cluster("ctx-b"), 1);
+
+    registry.stop_all();
+}
+
+#[tokio::test]
+async fn test_bridge_task_tracker_cancel_cluster_isolates_tasks_drains_and_streams() {
+    let mut tracker = BridgeTaskTracker::default();
+    let (watch_a, rx_watch_a) = tokio::sync::watch::channel(false);
+    let (watch_b, rx_watch_b) = tokio::sync::watch::channel(false);
+    let (log_a, rx_log_a) = tokio::sync::oneshot::channel::<()>();
+    let (log_b, mut rx_log_b) = tokio::sync::oneshot::channel::<()>();
+    let drain_a = tracker.register_drain_for_cluster("ctx-a", 10);
+    let drain_b = tracker.register_drain_for_cluster("ctx-b", 20);
+
+    tracker.spawn_for_cluster("ctx-a", std::future::pending::<()>());
+    tracker.spawn_for_cluster("ctx-b", std::future::pending::<()>());
+    tracker
+        .log_streams
+        .register("ctx-a", 1, vec![log_a], Vec::new());
+    tracker
+        .log_streams
+        .register("ctx-b", 2, vec![log_b], Vec::new());
+    tracker.resource_watchers.sync(
+        "ctx-a",
+        1,
+        &[WatchResourceKind::Pods],
+        |_| ActiveResourceWatcher::new(watch_a.clone(), Vec::new()),
+    );
+    tracker.resource_watchers.sync(
+        "ctx-b",
+        1,
+        &[WatchResourceKind::Pods],
+        |_| ActiveResourceWatcher::new(watch_b.clone(), Vec::new()),
+    );
+
+    tracker.cancel_cluster("ctx-a");
+
+    assert_eq!(tracker.tracked_task_count_for_cluster("ctx-a"), 0);
+    assert_eq!(tracker.tracked_task_count_for_cluster("ctx-b"), 1);
+    assert!(*drain_a.borrow());
+    assert!(!*drain_b.borrow());
+    assert!(*rx_watch_a.borrow());
+    assert!(!*rx_watch_b.borrow());
+    assert!(rx_log_a.await.is_ok());
+    assert!(rx_log_b.try_recv().is_err());
+
+    tracker.cancel_all();
+}
+
+#[tokio::test]
+async fn test_switch_cluster_reuses_pooled_connection_without_canceling_previous_watchers() {
+    let mut mgr = KubeManager::new_empty(OrbitConfig::default());
+    let uri = "http://127.0.0.1:1".parse().expect("uri");
+    let client_a = kube::Client::try_from(kube::Config::new(uri)).expect("client a");
+    let uri_b = "http://127.0.0.1:1".parse().expect("uri");
+    let client_b = kube::Client::try_from(kube::Config::new(uri_b)).expect("client b");
+    mgr.register_pooled_connection(
+        "ctx-a".to_string(),
+        client_a,
+        &orbit_core::kubernetes::manager::ClusterSwitchOutcome {
+            context_name: "ctx-a".to_string(),
+            healthy: true,
+            k8s_version: Some("v1.30.0".to_string()),
+            error_message: None,
+        },
+        true,
+    );
+    mgr.register_pooled_connection(
+        "ctx-b".to_string(),
+        client_b,
+        &orbit_core::kubernetes::manager::ClusterSwitchOutcome {
+            context_name: "ctx-b".to_string(),
+            healthy: true,
+            k8s_version: Some("v1.31.0".to_string()),
+            error_message: None,
+        },
+        true,
+    );
+    let manager = Arc::new(RwLock::new(mgr));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let mut tracker = BridgeTaskTracker::default();
+    let (watch_b, rx_watch_b) = tokio::sync::watch::channel(false);
+    tracker.resource_watchers.sync(
+        "ctx-b",
+        1,
+        &[WatchResourceKind::Pods],
+        |_| ActiveResourceWatcher::new(watch_b.clone(), Vec::new()),
+    );
+
+    handle_bridge_command_with_tracker(
+        ClusterBridgeCommand::SwitchCluster {
+            cluster_id: "ctx-a".to_string(),
+            generation: 5,
+        },
+        &manager,
+        &event_tx,
+        &mut tracker,
+    )
+    .await;
+
+    match event_rx.recv().await.expect("expected ClusterConnected") {
+        ClusterBridgeEvent::ClusterConnected {
+            generation,
+            outcome,
+            reused_connection,
+            evicted_cluster_id,
+            ..
+        } => {
+            assert_eq!(generation, 5);
+            assert_eq!(outcome.context_name, "ctx-a");
+            assert!(reused_connection);
+            assert!(evicted_cluster_id.is_none());
+        }
+        other => panic!("expected ClusterConnected, got {other:?}"),
+    }
+    assert!(!*rx_watch_b.borrow(), "previous cluster watchers must remain live");
+    assert_eq!(manager.read().await.active_context.as_deref(), Some("ctx-a"));
+    tracker.cancel_all();
+}
+
+#[tokio::test]
+async fn test_disconnect_background_cluster_leaves_active_cluster_untouched() {
+    let mut mgr = KubeManager::new_empty(OrbitConfig::default());
+    for name in ["ctx-a", "ctx-b"] {
+        let uri = "http://127.0.0.1:1".parse().expect("uri");
+        let client = kube::Client::try_from(kube::Config::new(uri)).expect("client");
+        mgr.register_pooled_connection(
+            name.to_string(),
+            client,
+            &orbit_core::kubernetes::manager::ClusterSwitchOutcome {
+                context_name: name.to_string(),
+                healthy: true,
+                k8s_version: Some("v1.31.0".to_string()),
+                error_message: None,
+            },
+            true,
+        );
+    }
+    let manager = Arc::new(RwLock::new(mgr));
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let mut tracker = BridgeTaskTracker::default();
+    let (watch_a, rx_watch_a) = tokio::sync::watch::channel(false);
+    let (watch_b, rx_watch_b) = tokio::sync::watch::channel(false);
+    tracker.resource_watchers.sync(
+        "ctx-a",
+        1,
+        &[WatchResourceKind::Pods],
+        |_| ActiveResourceWatcher::new(watch_a.clone(), Vec::new()),
+    );
+    tracker.resource_watchers.sync(
+        "ctx-b",
+        1,
+        &[WatchResourceKind::Pods],
+        |_| ActiveResourceWatcher::new(watch_b.clone(), Vec::new()),
+    );
+
+    handle_bridge_command_with_tracker(
+        ClusterBridgeCommand::DisconnectCluster {
+            cluster_id: Some("ctx-a".to_string()),
+            generation: 0,
+        },
+        &manager,
+        &event_tx,
+        &mut tracker,
+    )
+    .await;
+
+    match event_rx.recv().await.expect("expected ClusterDisconnected") {
+        ClusterBridgeEvent::ClusterDisconnected {
+            previous_cluster_id,
+            next_active_cluster_id,
+            ..
+        } => {
+            assert_eq!(previous_cluster_id.as_deref(), Some("ctx-a"));
+            assert_eq!(next_active_cluster_id.as_deref(), Some("ctx-b"));
+        }
+        other => panic!("expected ClusterDisconnected, got {other:?}"),
+    }
+    assert!(*rx_watch_a.borrow());
+    assert!(!*rx_watch_b.borrow());
+    assert_eq!(manager.read().await.active_context.as_deref(), Some("ctx-b"));
+    tracker.cancel_all();
 }

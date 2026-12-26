@@ -528,6 +528,8 @@ fn test_live_sync_healthy_refresh_resyncs_watchers_and_preserves_tabs() {
         profile: Some(live_sync_profile("prod")),
         active_context_removed: false,
         clear_kubeconfig_error: true,
+        refreshed_background_clusters: Vec::new(),
+        removed_background_clusters: Vec::new(),
     };
 
     let notif = crate::shell::coordinator::live_sync_active_feedback(Some("prod"), &event)
@@ -578,6 +580,8 @@ fn test_live_sync_unhealthy_refresh_transitions_to_unreachable_with_warning_noti
         profile: Some(live_sync_profile("prod")),
         active_context_removed: false,
         clear_kubeconfig_error: true,
+        refreshed_background_clusters: Vec::new(),
+        removed_background_clusters: Vec::new(),
     };
 
     let notif = crate::shell::coordinator::live_sync_active_feedback(Some("prod"), &event)
@@ -617,6 +621,8 @@ fn test_live_sync_stale_active_context_does_not_overwrite_newer_cluster() {
         profile: Some(live_sync_profile("ctx-a")),
         active_context_removed: false,
         clear_kubeconfig_error: true,
+        refreshed_background_clusters: Vec::new(),
+        removed_background_clusters: Vec::new(),
     };
 
     state.apply_event(stale_event);
@@ -651,7 +657,9 @@ fn test_live_sync_active_context_removed_keeps_session_and_produces_warning() {
         profile: Some(live_sync_profile("prod")),
         active_context_removed: true,
         clear_kubeconfig_error: true,
-    };
+        refreshed_background_clusters: Vec::new(),
+    removed_background_clusters: Vec::new(),
+};
 
     let notif = crate::shell::coordinator::live_sync_active_feedback(Some("prod"), &event)
         .expect("expected warning notification");

@@ -10,7 +10,8 @@ pub(super) fn spawn_port_forward_event_forwarder(
     mut pf_rx: mpsc::UnboundedReceiver<PortForwardLifecycleEvent>,
     event_tx: mpsc::UnboundedSender<ClusterBridgeEvent>,
 ) {
-    tracker.spawn(async move {
+    let cluster_key = cluster_id.clone();
+    tracker.spawn_for_cluster(cluster_key, async move {
         while let Some(ev) = pf_rx.recv().await {
             let mapped = match ev {
                 PortForwardLifecycleEvent::Started(port_forward) => {

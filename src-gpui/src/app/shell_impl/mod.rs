@@ -8,6 +8,9 @@ mod overlays;
 mod port_forward;
 mod safe_mode;
 mod settings_ops;
+#[cfg(test)]
+pub(crate) mod sidebar;
+#[cfg(not(test))]
 mod sidebar;
 mod tables;
 mod tabs;

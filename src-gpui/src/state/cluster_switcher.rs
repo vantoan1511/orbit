@@ -1,17 +1,28 @@
+use std::collections::HashMap;
+
 use orbit_core::kubernetes::models::{ClusterInfo, UserProfileInfo};
 
 use super::*;
+
+#[derive(Debug, Clone)]
+pub struct ConnectedClusterMeta {
+    pub k8s_version: Option<String>,
+    pub profile: Option<UserProfileInfo>,
+    pub last_active_seq: u64,
+}
 
 #[derive(Debug, Clone)]
 pub struct ClusterSwitcherState {
     pub clusters: Vec<ClusterInfo>,
     pub active_cluster_id: Option<String>,
     pub active_profile: Option<UserProfileInfo>,
+    pub connected_clusters: HashMap<String, ConnectedClusterMeta>,
     pub connection_state: ClusterConnectionState,
     pub switch_generation: u64,
     pub dropdown_open: bool,
     pub kubeconfig_error: Option<String>,
     pub error_banner_dismissed: bool,
+    pub(crate) activity_seq: u64,
 }
 
 impl Default for ClusterSwitcherState {
@@ -26,12 +37,83 @@ impl ClusterSwitcherState {
             clusters: Vec::new(),
             active_cluster_id: None,
             active_profile: None,
+            connected_clusters: HashMap::new(),
             connection_state: ClusterConnectionState::Disconnected,
             switch_generation: 0,
             dropdown_open: false,
             kubeconfig_error: None,
             error_banner_dismissed: false,
+            activity_seq: 0,
         }
+    }
+
+    fn next_activity_seq(&mut self) -> u64 {
+        self.activity_seq = self.activity_seq.saturating_add(1);
+        self.activity_seq
+    }
+
+    pub fn is_connected(&self, cluster_id: &str) -> bool {
+        self.connected_clusters.contains_key(cluster_id)
+    }
+
+    pub fn connected_cluster_ids_mru(&self) -> Vec<String> {
+        let mut entries: Vec<(&str, u64)> = self
+            .connected_clusters
+            .iter()
+            .map(|(id, meta)| (id.as_str(), meta.last_active_seq))
+            .collect();
+        entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        entries.into_iter().map(|(id, _)| id.to_string()).collect()
+    }
+
+    pub fn record_connected_cluster(
+        &mut self,
+        cluster_id: &str,
+        k8s_version: Option<String>,
+        profile: Option<UserProfileInfo>,
+    ) {
+        let seq = self.next_activity_seq();
+        self.connected_clusters.insert(
+            cluster_id.to_string(),
+            ConnectedClusterMeta {
+                k8s_version,
+                profile,
+                last_active_seq: seq,
+            },
+        );
+    }
+
+    pub fn remove_connected_cluster(&mut self, cluster_id: &str) {
+        self.connected_clusters.remove(cluster_id);
+    }
+
+    pub fn begin_instant_switch(&mut self, cluster_id: &str) -> Option<ClusterBridgeCommand> {
+        if !self.connected_clusters.contains_key(cluster_id) {
+            return None;
+        }
+        self.dropdown_open = false;
+        let seq = self.next_activity_seq();
+        let (k8s_version, profile) = {
+            let meta = self.connected_clusters.get_mut(cluster_id)?;
+            meta.last_active_seq = seq;
+            (meta.k8s_version.clone(), meta.profile.clone())
+        };
+        let display_name = self.cluster_display_name(cluster_id);
+        self.active_cluster_id = Some(cluster_id.to_string());
+        if let Some(p) = profile {
+            self.active_profile = Some(p);
+        }
+        self.connection_state = ClusterConnectionState::Connected {
+            cluster_id: cluster_id.to_string(),
+            display_name,
+            k8s_version,
+        };
+        self.error_banner_dismissed = false;
+        let generation = self.next_switch_generation();
+        Some(ClusterBridgeCommand::SwitchCluster {
+            cluster_id: cluster_id.to_string(),
+            generation,
+        })
     }
 
     pub fn toggle_dropdown(&mut self) {
@@ -103,19 +185,79 @@ impl ClusterSwitcherState {
     }
 
     pub fn begin_disconnect(&mut self) -> Option<ClusterBridgeCommand> {
-        if self.connection_state == ClusterConnectionState::Disconnected
-            && self.active_cluster_id.is_none()
-        {
-            return None;
-        }
+        let active_id = self.active_cluster_id.clone().or_else(|| match &self.connection_state {
+            ClusterConnectionState::Connecting { cluster_id, .. }
+            | ClusterConnectionState::Unreachable { cluster_id, .. } => Some(cluster_id.clone()),
+            ClusterConnectionState::Error { cluster_id, .. } => cluster_id.clone(),
+            _ => None,
+        })?;
+        self.begin_disconnect_cluster(&active_id)
+            .map(|(cmd, _)| cmd)
+    }
+
+    /// Disconnects a specific cluster.
+    /// - If `cluster_id` is active and another connected cluster exists, transitions immediately
+    ///   to the most recently active connected cluster and returns `(cmd, Some(next_cluster_id))`.
+    /// - If `cluster_id` is active and is the last connected cluster, transitions to `Disconnected`.
+    /// - If `cluster_id` is a background pooled cluster, removes it without touching active state
+    ///   and emits `generation: 0` so active transition state is never disturbed.
+    pub fn begin_disconnect_cluster(
+        &mut self,
+        cluster_id: &str,
+    ) -> Option<(ClusterBridgeCommand, Option<String>)> {
+        let is_active = self.active_cluster_id.as_deref() == Some(cluster_id)
+            || matches!(
+                &self.connection_state,
+                ClusterConnectionState::Connecting { cluster_id: cid, .. }
+                    | ClusterConnectionState::Unreachable { cluster_id: cid, .. }
+                    if cid == cluster_id
+            )
+            || matches!(
+                &self.connection_state,
+                ClusterConnectionState::Error { cluster_id: Some(cid), .. }
+                    if cid == cluster_id
+            );
 
         self.dropdown_open = false;
-        self.active_cluster_id = None;
-        self.active_profile = None;
-        self.connection_state = ClusterConnectionState::Disconnected;
+        self.connected_clusters.remove(cluster_id);
+
+        if !is_active {
+            return Some((
+                ClusterBridgeCommand::DisconnectCluster {
+                    cluster_id: Some(cluster_id.to_string()),
+                    generation: 0,
+                },
+                None,
+            ));
+        }
+
+        let next_active = self.connected_cluster_ids_mru().into_iter().next();
         self.error_banner_dismissed = false;
         let generation = self.next_switch_generation();
-        Some(ClusterBridgeCommand::DisconnectCluster { generation })
+
+        if let Some(ref next_id) = next_active {
+            let meta = self.connected_clusters.get(next_id).cloned();
+            let display_name = self.cluster_display_name(next_id);
+            self.active_cluster_id = Some(next_id.clone());
+            self.active_profile = meta.as_ref().and_then(|m| m.profile.clone());
+            self.connection_state = ClusterConnectionState::Connected {
+                cluster_id: next_id.clone(),
+                display_name,
+                k8s_version: meta.and_then(|m| m.k8s_version),
+            };
+        } else {
+            self.active_cluster_id = None;
+            self.active_profile = None;
+            self.connection_state = ClusterConnectionState::Disconnected;
+        }
+
+        Some((
+            ClusterBridgeCommand::DisconnectCluster {
+                cluster_id: Some(cluster_id.to_string()),
+                generation,
+            },
+            next_active,
+        ))
     }
 
     fn next_switch_generation(&mut self) -> u64 {
@@ -132,9 +274,12 @@ impl ClusterSwitcherState {
     pub fn is_stale_transition_event(&self, event: &ClusterBridgeEvent) -> bool {
         match event {
             ClusterBridgeEvent::ClusterConnected { generation, .. }
-            | ClusterBridgeEvent::ClusterUnreachable { generation, .. }
-            | ClusterBridgeEvent::ClusterDisconnected { generation, .. } => {
+            | ClusterBridgeEvent::ClusterUnreachable { generation, .. } => {
                 *generation != self.switch_generation
+            }
+            ClusterBridgeEvent::ClusterDisconnected { generation, .. } => {
+                // Background cluster disconnects use generation 0 and must always be applied.
+                *generation != 0 && *generation != self.switch_generation
             }
             ClusterBridgeEvent::ConnectionError {
                 generation,
@@ -179,9 +324,18 @@ impl ClusterSwitcherState {
                 outcome,
                 clusters,
                 profile,
+                evicted_cluster_id,
                 ..
             } => {
                 self.clusters = clusters;
+                if let Some(evicted) = evicted_cluster_id {
+                    self.connected_clusters.remove(&evicted);
+                }
+                self.record_connected_cluster(
+                    &outcome.context_name,
+                    outcome.k8s_version.clone(),
+                    Some(profile.clone()),
+                );
                 self.active_cluster_id = Some(outcome.context_name.clone());
                 let display_name = self.cluster_display_name(&outcome.context_name);
                 self.active_profile = Some(profile);
@@ -199,6 +353,7 @@ impl ClusterSwitcherState {
                 ..
             } => {
                 self.clusters = clusters;
+                self.connected_clusters.remove(&outcome.context_name);
                 self.active_cluster_id = Some(outcome.context_name.clone());
                 let display_name = self.cluster_display_name(&outcome.context_name);
                 let server_url = profile.server_url.clone().or_else(|| {
@@ -316,11 +471,25 @@ impl ClusterSwitcherState {
                 active_refresh,
                 profile,
                 clear_kubeconfig_error,
+                refreshed_background_clusters,
+                removed_background_clusters,
                 ..
             } => {
                 self.clusters = clusters;
                 if clear_kubeconfig_error {
                     self.kubeconfig_error = None;
+                }
+                for removed in removed_background_clusters {
+                    self.connected_clusters.remove(&removed);
+                }
+                for refreshed in refreshed_background_clusters {
+                    if !self
+                        .clusters
+                        .iter()
+                        .any(|c| c.id == refreshed && c.status == "healthy")
+                    {
+                        self.connected_clusters.remove(&refreshed);
+                    }
                 }
                 let active_matches = self.active_cluster_id.is_some()
                     && self.active_cluster_id.as_deref() == active_context_name.as_deref();
@@ -331,12 +500,18 @@ impl ClusterSwitcherState {
                             self.active_profile = Some(p);
                         }
                         if outcome.healthy {
+                            self.record_connected_cluster(
+                                &outcome.context_name,
+                                outcome.k8s_version.clone(),
+                                profile.clone(),
+                            );
                             self.connection_state = ClusterConnectionState::Connected {
                                 cluster_id: outcome.context_name,
                                 display_name,
                                 k8s_version: outcome.k8s_version,
                             };
                         } else {
+                            self.connected_clusters.remove(&outcome.context_name);
                             let server_url = profile.and_then(|p| p.server_url).or_else(|| {
                                 self.clusters
                                     .iter()
@@ -373,12 +548,18 @@ impl ClusterSwitcherState {
                         self.active_profile = Some(p);
                     }
                     if outcome.healthy {
+                        self.record_connected_cluster(
+                            &outcome.context_name,
+                            outcome.k8s_version.clone(),
+                            profile.clone(),
+                        );
                         self.connection_state = ClusterConnectionState::Connected {
                             cluster_id: outcome.context_name,
                             display_name,
                             k8s_version: outcome.k8s_version,
                         };
                     } else {
+                        self.connected_clusters.remove(&outcome.context_name);
                         let server_url = profile.and_then(|p| p.server_url).or_else(|| {
                             self.clusters
                                 .iter()
@@ -397,12 +578,39 @@ impl ClusterSwitcherState {
                     self.error_banner_dismissed = false;
                 }
             }
-            ClusterBridgeEvent::ClusterDisconnected { clusters, .. } => {
+            ClusterBridgeEvent::ClusterDisconnected {
+                generation: _,
+                previous_cluster_id,
+                next_active_cluster_id,
+                next_active_profile,
+                clusters,
+            } => {
                 self.clusters = clusters;
-                self.active_cluster_id = None;
-                self.active_profile = None;
-                self.connection_state = ClusterConnectionState::Disconnected;
-                self.dropdown_open = false;
+                if let Some(ref prev) = previous_cluster_id {
+                    self.connected_clusters.remove(prev);
+                }
+                let is_background = previous_cluster_id.is_some()
+                    && previous_cluster_id.as_deref() != self.active_cluster_id.as_deref()
+                    && next_active_cluster_id.as_deref() == self.active_cluster_id.as_deref();
+                if !is_background {
+                    self.dropdown_open = false;
+                    if let Some(next_id) = next_active_cluster_id {
+                        let meta = self.connected_clusters.get(&next_id).cloned();
+                        let display_name = self.cluster_display_name(&next_id);
+                        self.active_cluster_id = Some(next_id.clone());
+                        self.active_profile = next_active_profile
+                            .or_else(|| meta.as_ref().and_then(|m| m.profile.clone()));
+                        self.connection_state = ClusterConnectionState::Connected {
+                            cluster_id: next_id,
+                            display_name,
+                            k8s_version: meta.and_then(|m| m.k8s_version),
+                        };
+                    } else {
+                        self.active_cluster_id = None;
+                        self.active_profile = None;
+                        self.connection_state = ClusterConnectionState::Disconnected;
+                    }
+                }
             }
             ClusterBridgeEvent::ClusterUpdated(outcome) => {
                 self.clusters = outcome.clusters;
@@ -416,12 +624,18 @@ impl ClusterSwitcherState {
                         self.active_profile = Some(profile);
                     }
                     if switch_outcome.healthy {
+                        self.record_connected_cluster(
+                            &switch_outcome.context_name,
+                            switch_outcome.k8s_version.clone(),
+                            self.active_profile.clone(),
+                        );
                         self.connection_state = ClusterConnectionState::Connected {
                             cluster_id: switch_outcome.context_name,
                             display_name,
                             k8s_version: switch_outcome.k8s_version,
                         };
                     } else {
+                        self.connected_clusters.remove(&switch_outcome.context_name);
                         let server_url = self
                             .active_profile
                             .as_ref()

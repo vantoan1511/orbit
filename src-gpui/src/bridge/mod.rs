@@ -5,7 +5,7 @@ use orbit_core::kubernetes::kubeconfig_watcher::{
     KUBECONFIG_WATCH_DEBOUNCE, KubeconfigWatcherHandle,
 };
 use orbit_core::kubernetes::manager::{
-    ActiveContextSyncChange, KubeManager, KubeconfigSyncOutcome,
+    ActiveContextSyncChange, KubeManager, KubeconfigSyncOutcome, PooledContextSyncChange,
 };
 use tokio::sync::{RwLock, mpsc};
 
@@ -49,107 +49,187 @@ pub(crate) async fn handle_kubeconfig_file_change(
                 "Ignoring transient kubeconfig read/parse error during live sync"
             );
         }
-        KubeconfigSyncOutcome::Updated { active_change, .. } => match active_change {
-            ActiveContextSyncChange::CredentialsOrEndpointChanged { context_name } => {
-                let snapshot = {
-                    let guard = manager.read().await;
-                    guard
-                        .kubeconfig
-                        .clone()
-                        .map(|cfg| (cfg, guard.config.proxy_settings()))
-                };
+        KubeconfigSyncOutcome::Updated {
+            active_change,
+            pooled_changes,
+            ..
+        } => {
+            let mut refreshed_background_clusters = Vec::new();
+            let mut removed_background_clusters = Vec::new();
 
-                let probe_result = match snapshot {
-                    Some((cfg, proxy_settings)) => {
-                        KubeManager::build_client_and_probe_for_context(
-                            cfg,
-                            &proxy_settings,
-                            &context_name,
-                        )
-                        .await
-                    }
-                    None => Err("No kubeconfig loaded".to_string()),
-                };
-
-                let (active_refresh, refresh_error, clusters, profile, client_replaced) = {
-                    let mut guard = manager.write().await;
-                    let (refresh, err, replaced) = match probe_result {
-                        Ok((client, outcome)) => {
-                            if guard.active_context.as_deref() == Some(context_name.as_str()) {
-                                guard.active_client = Some(client);
-                                guard.active_context_healthy = outcome.healthy;
-                                (Some(outcome), None, true)
-                            } else {
-                                // User switched or disconnected while probing.
-                                (None, None, false)
+            for change in pooled_changes {
+                match change {
+                    PooledContextSyncChange::CredentialsOrEndpointChanged { context_name } => {
+                        let snapshot = {
+                            let guard = manager.read().await;
+                            guard
+                                .kubeconfig
+                                .clone()
+                                .map(|cfg| (cfg, guard.config.proxy_settings()))
+                        };
+                        let probe_result = match snapshot {
+                            Some((cfg, proxy_settings)) => {
+                                KubeManager::build_client_and_probe_for_context(
+                                    cfg,
+                                    &proxy_settings,
+                                    &context_name,
+                                )
+                                .await
                             }
+                            None => Err("No kubeconfig loaded".to_string()),
+                        };
+                        let (replaced, marked_unhealthy) = {
+                            let mut guard = manager.write().await;
+                            match probe_result {
+                                Ok((client, outcome)) => {
+                                    let did_replace = guard.replace_pooled_client_preserving_seq(
+                                        &context_name,
+                                        client,
+                                        &outcome,
+                                    );
+                                    (did_replace, false)
+                                }
+                                Err(err) => {
+                                    tracing::warn!(
+                                        context = %context_name,
+                                        error = %err,
+                                        "Failed to refresh background pooled client after kubeconfig update"
+                                    );
+                                    guard.mark_cluster_unhealthy(&context_name);
+                                    (false, true)
+                                }
+                            }
+                        };
+                        if replaced || marked_unhealthy {
+                            tracker.resource_watchers.stop_cluster(&context_name);
+                            refreshed_background_clusters.push(context_name);
                         }
-                        Err(err) => {
-                            tracing::warn!(
-                                context = %context_name,
-                                error = %err,
-                                "Failed to refresh active client after kubeconfig update"
-                            );
-                            (None, Some(err), false)
-                        }
-                    };
-                    (
-                        refresh,
-                        err,
-                        guard.get_clusters(),
-                        Some(guard.get_user_profile()),
-                        replaced,
-                    )
-                };
-                // Only stop resource watchers when active_client was actually replaced so
-                // a failed rebuild never leaves watchers permanently stopped. Pod terminals,
-                // log streams, and port-forwards stay alive across credential rotation.
-                if client_replaced {
-                    tracker.resource_watchers.stop_all();
+                    }
+                    PooledContextSyncChange::Removed { context_name } => {
+                        commands::cluster::disconnect_cluster_resources(
+                            manager,
+                            tracker,
+                            &context_name,
+                            event_tx,
+                        )
+                        .await;
+                        manager.write().await.disconnect_cluster(&context_name);
+                        removed_background_clusters.push(context_name);
+                    }
                 }
-                let _ = event_tx.send(ClusterBridgeEvent::KubeconfigLiveSynced {
-                    clusters,
-                    active_context_name: Some(context_name),
-                    active_refresh,
-                    refresh_error,
-                    profile,
-                    active_context_removed: false,
-                    clear_kubeconfig_error: true,
-                });
             }
-            ActiveContextSyncChange::Removed { context_name } => {
-                let (clusters, profile) = {
-                    let guard = manager.read().await;
-                    (guard.get_clusters(), Some(guard.get_user_profile()))
-                };
-                let _ = event_tx.send(ClusterBridgeEvent::KubeconfigLiveSynced {
-                    clusters,
-                    active_context_name: Some(context_name),
-                    active_refresh: None,
-                    refresh_error: None,
-                    profile,
-                    active_context_removed: true,
-                    clear_kubeconfig_error: true,
-                });
+
+            match active_change {
+                ActiveContextSyncChange::CredentialsOrEndpointChanged { context_name } => {
+                    let snapshot = {
+                        let guard = manager.read().await;
+                        guard
+                            .kubeconfig
+                            .clone()
+                            .map(|cfg| (cfg, guard.config.proxy_settings()))
+                    };
+
+                    let probe_result = match snapshot {
+                        Some((cfg, proxy_settings)) => {
+                            KubeManager::build_client_and_probe_for_context(
+                                cfg,
+                                &proxy_settings,
+                                &context_name,
+                            )
+                            .await
+                        }
+                        None => Err("No kubeconfig loaded".to_string()),
+                    };
+
+                    let (active_refresh, refresh_error, clusters, profile, client_replaced) = {
+                        let mut guard = manager.write().await;
+                        let (refresh, err, replaced) = match probe_result {
+                            Ok((client, outcome)) => {
+                                if guard.active_context.as_deref() == Some(context_name.as_str()) {
+                                    guard.register_pooled_connection(
+                                        context_name.clone(),
+                                        client,
+                                        &outcome,
+                                        true,
+                                    );
+                                    (Some(outcome), None, true)
+                                } else {
+                                    // User switched or disconnected while probing.
+                                    (None, None, false)
+                                }
+                            }
+                            Err(err) => {
+                                tracing::warn!(
+                                    context = %context_name,
+                                    error = %err,
+                                    "Failed to refresh active client after kubeconfig update"
+                                );
+                                (None, Some(err), false)
+                            }
+                        };
+                        (
+                            refresh,
+                            err,
+                            guard.get_clusters(),
+                            Some(guard.get_user_profile()),
+                            replaced,
+                        )
+                    };
+                    // Only stop resource watchers for the refreshed cluster when its client was
+                    // actually replaced so a failed rebuild never stops watchers permanently.
+                    if client_replaced {
+                        tracker.resource_watchers.stop_cluster(&context_name);
+                    }
+                    let _ = event_tx.send(ClusterBridgeEvent::KubeconfigLiveSynced {
+                        clusters,
+                        active_context_name: Some(context_name),
+                        active_refresh,
+                        refresh_error,
+                        profile,
+                        active_context_removed: false,
+                        clear_kubeconfig_error: true,
+                        refreshed_background_clusters,
+                        removed_background_clusters,
+                    });
+                }
+                ActiveContextSyncChange::Removed { context_name } => {
+                    let (clusters, profile) = {
+                        let guard = manager.read().await;
+                        (guard.get_clusters(), Some(guard.get_user_profile()))
+                    };
+                    let _ = event_tx.send(ClusterBridgeEvent::KubeconfigLiveSynced {
+                        clusters,
+                        active_context_name: Some(context_name),
+                        active_refresh: None,
+                        refresh_error: None,
+                        profile,
+                        active_context_removed: true,
+                        clear_kubeconfig_error: true,
+                        refreshed_background_clusters,
+                        removed_background_clusters,
+                    });
+                }
+                ActiveContextSyncChange::Unchanged | ActiveContextSyncChange::None => {
+                    let (clusters, active_context_name, profile) = {
+                        let guard = manager.read().await;
+                        let active = guard.active_context.clone();
+                        let prof = active.as_ref().map(|_| guard.get_user_profile());
+                        (guard.get_clusters(), active, prof)
+                    };
+                    let _ = event_tx.send(ClusterBridgeEvent::KubeconfigLiveSynced {
+                        clusters,
+                        active_context_name,
+                        active_refresh: None,
+                        refresh_error: None,
+                        profile,
+                        active_context_removed: false,
+                        clear_kubeconfig_error: true,
+                        refreshed_background_clusters,
+                        removed_background_clusters,
+                    });
+                }
             }
-            ActiveContextSyncChange::Unchanged | ActiveContextSyncChange::None => {
-                let (clusters, active_context_name, profile) = {
-                    let guard = manager.read().await;
-                    let active = guard.active_context.clone();
-                    let prof = active.as_ref().map(|_| guard.get_user_profile());
-                    (guard.get_clusters(), active, prof)
-                };
-                let _ = event_tx.send(ClusterBridgeEvent::KubeconfigLiveSynced {
-                    clusters,
-                    active_context_name,
-                    active_refresh: None,
-                    refresh_error: None,
-                    profile,
-                    active_context_removed: false,
-                    clear_kubeconfig_error: true,
-                });
-            }
-        },
+        }
     }
 }
 

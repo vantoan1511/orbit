@@ -83,6 +83,7 @@ async fn handle_start_log_stream(
 
     let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
     let stream_id = req.stream_id;
+    let stream_cluster_id = req.cluster_id.clone();
     let tx = event_tx.clone();
 
     // Register the supervisor before yielding so StopLogStream / restart / cancel_all
@@ -232,9 +233,12 @@ async fn handle_start_log_stream(
         }
     });
 
-    tracker
-        .log_streams
-        .register(stream_id, vec![stop_tx], vec![supervisor.abort_handle()]);
+    tracker.log_streams.register(
+        stream_cluster_id,
+        stream_id,
+        vec![stop_tx],
+        vec![supervisor.abort_handle()],
+    );
 }
 
 pub(crate) fn map_terminal_stream_event(event: TerminalStreamEvent) -> ClusterBridgeEvent {
@@ -329,11 +333,11 @@ pub(super) async fn handle(
                 generation,
                 port_forwards,
             });
-            let is_active = {
+            let is_connected = {
                 let guard = manager.read().await;
-                guard.active_context.as_deref() == Some(cluster_id.as_str())
+                guard.is_cluster_connected(&cluster_id)
             };
-            if is_active {
+            if is_connected {
                 let (pf_tx, pf_rx) = mpsc::unbounded_channel();
                 spawn_port_forward_event_forwarder(
                     tracker,
@@ -342,7 +346,8 @@ pub(super) async fn handle(
                     event_tx.clone(),
                 );
                 let manager_clone = manager.clone();
-                tracker.spawn(async move {
+                let task_cluster_id = cluster_id.clone();
+                tracker.spawn_for_cluster(task_cluster_id, async move {
                     restore_cluster_port_forwards(manager_clone, cluster_id, pf_tx).await;
                 });
             }
@@ -355,11 +360,11 @@ pub(super) async fn handle(
             local_port,
             remote_port,
         } => {
-            let is_active = {
+            let is_connected = {
                 let guard = manager.read().await;
-                guard.active_context.as_deref() == Some(cluster_id.as_str())
+                guard.is_cluster_connected(&cluster_id)
             };
-            if !is_active {
+            if !is_connected {
                 let _ = event_tx.send(ClusterBridgeEvent::PortForwardFailed {
                     cluster_id,
                     id: None,
@@ -382,7 +387,8 @@ pub(super) async fn handle(
                 local_port,
                 remote_port,
             };
-            tracker.spawn(async move {
+            let task_cluster_id = cluster_id.clone();
+            tracker.spawn_for_cluster(task_cluster_id, async move {
                 start_port_forward_tunnel(manager_clone, request, pf_tx, Some(cluster_id)).await;
             });
         }
@@ -413,7 +419,7 @@ pub(super) async fn handle(
                 guard.active_client_for_context(&cluster_id)
             };
             let Some(client) = client else {
-                tracker.resource_watchers.stop_all();
+                tracker.resource_watchers.stop_cluster(&cluster_id);
                 return None;
             };
             let (health_tracker, watch_tx, cluster_cancel_rx) = tracker
@@ -479,6 +485,7 @@ pub(super) async fn handle(
                 client,
                 OpenPodTerminalParams {
                     session_id,
+                    cluster_id,
                     namespace,
                     pod,
                     container,

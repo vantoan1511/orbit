@@ -187,7 +187,7 @@ fn test_cluster_bridge_command_mutation_classification() {
             cluster_id: "prod".to_string(),
             generation: 0,
         },
-        ClusterBridgeCommand::DisconnectCluster { generation: 0 },
+        ClusterBridgeCommand::DisconnectCluster { cluster_id: None, generation: 0 },
         ClusterBridgeCommand::LoadPods {
             cluster_id: "prod".to_string(),
             generation: 1,

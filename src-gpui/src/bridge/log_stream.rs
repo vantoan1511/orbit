@@ -182,6 +182,7 @@ pub async fn forward_log_stream_messages(
 
 #[derive(Default)]
 pub struct ActiveLogStream {
+    cluster_id: String,
     cancel_txs: Vec<tokio::sync::oneshot::Sender<()>>,
     abort_handles: Vec<tokio::task::AbortHandle>,
 }
@@ -194,6 +195,7 @@ pub struct LogStreamRegistry {
 impl LogStreamRegistry {
     pub fn register(
         &mut self,
+        cluster_id: impl Into<String>,
         stream_id: u64,
         cancel_txs: Vec<tokio::sync::oneshot::Sender<()>>,
         abort_handles: Vec<tokio::task::AbortHandle>,
@@ -202,6 +204,7 @@ impl LogStreamRegistry {
         self.streams.insert(
             stream_id,
             ActiveLogStream {
+                cluster_id: cluster_id.into(),
                 cancel_txs,
                 abort_handles,
             },
@@ -219,6 +222,18 @@ impl LogStreamRegistry {
         }
     }
 
+    pub fn stop_for_cluster(&mut self, cluster_id: &str) {
+        let keys: Vec<u64> = self
+            .streams
+            .iter()
+            .filter(|(_, s)| s.cluster_id == cluster_id)
+            .map(|(id, _)| *id)
+            .collect();
+        for stream_id in keys {
+            self.stop(stream_id);
+        }
+    }
+
     pub fn stop_all(&mut self) {
         let keys: Vec<u64> = self.streams.keys().copied().collect();
         for stream_id in keys {
@@ -229,5 +244,13 @@ impl LogStreamRegistry {
     #[cfg(test)]
     pub fn active_count(&self) -> usize {
         self.streams.len()
+    }
+
+    #[cfg(test)]
+    pub fn active_count_for_cluster(&self, cluster_id: &str) -> usize {
+        self.streams
+            .values()
+            .filter(|s| s.cluster_id == cluster_id)
+            .count()
     }
 }

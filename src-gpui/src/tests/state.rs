@@ -114,6 +114,8 @@ fn test_apply_event_connected_updates_active_cluster_and_profile() {
         },
         clusters,
         profile: profile.clone(),
+        reused_connection: false,
+        evicted_cluster_id: None,
     }));
 
     assert_eq!(state.active_cluster_id.as_deref(), Some("ctx-1"));
@@ -224,13 +226,18 @@ fn test_cluster_switcher_begin_disconnect_clears_active_state_and_is_idempotent(
         },
         clusters: clusters.clone(),
         profile: profile.clone(),
+        reused_connection: false,
+        evicted_cluster_id: None,
     }));
     state.dropdown_open = true;
     state.error_banner_dismissed = true;
 
     assert_eq!(
         state.begin_disconnect(),
-        Some(ClusterBridgeCommand::DisconnectCluster { generation: 1 })
+        Some(ClusterBridgeCommand::DisconnectCluster {
+            cluster_id: Some("ctx-1".to_string()),
+            generation: 1,
+        })
     );
     assert!(state.active_cluster_id.is_none());
     assert!(state.active_profile.is_none());
@@ -247,7 +254,10 @@ fn test_cluster_switcher_begin_disconnect_clears_active_state_and_is_idempotent(
     };
     assert_eq!(
         state.begin_disconnect(),
-        Some(ClusterBridgeCommand::DisconnectCluster { generation: 2 })
+        Some(ClusterBridgeCommand::DisconnectCluster {
+            cluster_id: Some("ctx-1".to_string()),
+            generation: 2,
+        })
     );
 
     assert!(state.apply_event(ClusterBridgeEvent::ClusterUnreachable {
@@ -263,7 +273,10 @@ fn test_cluster_switcher_begin_disconnect_clears_active_state_and_is_idempotent(
     }));
     assert_eq!(
         state.begin_disconnect(),
-        Some(ClusterBridgeCommand::DisconnectCluster { generation: 3 })
+        Some(ClusterBridgeCommand::DisconnectCluster {
+            cluster_id: Some("ctx-1".to_string()),
+            generation: 3,
+        })
     );
 
     assert!(state.apply_event(ClusterBridgeEvent::ConnectionError {
@@ -274,7 +287,10 @@ fn test_cluster_switcher_begin_disconnect_clears_active_state_and_is_idempotent(
     }));
     assert_eq!(
         state.begin_disconnect(),
-        Some(ClusterBridgeCommand::DisconnectCluster { generation: 4 })
+        Some(ClusterBridgeCommand::DisconnectCluster {
+            cluster_id: Some("ctx-1".to_string()),
+            generation: 4,
+        })
     );
 }
 
@@ -298,6 +314,8 @@ fn test_cluster_switcher_applies_cluster_disconnected_and_allows_reconnect() {
         },
         clusters: clusters.clone(),
         profile,
+        reused_connection: false,
+        evicted_cluster_id: None,
     }));
     state.dropdown_open = true;
 
@@ -305,7 +323,9 @@ fn test_cluster_switcher_applies_cluster_disconnected_and_allows_reconnect() {
         generation: 0,
         previous_cluster_id: Some("ctx-1".to_string()),
         clusters: clusters.clone(),
-    }));
+        next_active_cluster_id: None,
+    next_active_profile: None,
+}));
 
     assert!(state.active_cluster_id.is_none());
     assert!(state.active_profile.is_none());
@@ -360,6 +380,8 @@ fn test_cluster_switcher_switch_generation_monotonic_and_ignores_stale_responses
         },
         clusters: clusters.clone(),
         profile: sample_profile("ctx-1", Some("https://10.0.0.1")),
+        reused_connection: false,
+        evicted_cluster_id: None,
     };
     assert!(!state.apply_event(stale_connected));
     assert_eq!(state.active_cluster_id, None);
@@ -381,6 +403,8 @@ fn test_cluster_switcher_switch_generation_monotonic_and_ignores_stale_responses
         },
         clusters,
         profile: sample_profile("ctx-2", Some("https://10.0.0.2")),
+        reused_connection: false,
+        evicted_cluster_id: None,
     };
     assert!(state.apply_event(fresh_connected));
     assert_eq!(state.active_cluster_id.as_deref(), Some("ctx-2"));
@@ -453,6 +477,8 @@ fn test_cluster_switcher_stale_unreachable_and_error_ignored_after_newer_switch(
         },
         clusters: clusters.clone(),
         profile: sample_profile("ctx-2", Some("https://10.0.0.2")),
+        reused_connection: false,
+        evicted_cluster_id: None,
     }));
     assert!(!state.apply_event(ClusterBridgeEvent::ClusterConnected {
         generation: 1,
@@ -464,6 +490,8 @@ fn test_cluster_switcher_stale_unreachable_and_error_ignored_after_newer_switch(
         },
         clusters,
         profile: sample_profile("ctx-1", Some("https://10.0.0.1")),
+        reused_connection: false,
+        evicted_cluster_id: None,
     }));
     assert_eq!(state.active_cluster_id.as_deref(), Some("ctx-2"));
 }
@@ -487,7 +515,10 @@ fn test_cluster_switcher_disconnect_and_reconnect_invalidate_prior_switch_genera
     );
     assert_eq!(
         state.begin_disconnect(),
-        Some(ClusterBridgeCommand::DisconnectCluster { generation: 2 })
+        Some(ClusterBridgeCommand::DisconnectCluster {
+            cluster_id: Some("ctx-1".to_string()),
+            generation: 2,
+        })
     );
     assert!(!state.apply_event(ClusterBridgeEvent::ClusterConnected {
         generation: 1,
@@ -499,6 +530,8 @@ fn test_cluster_switcher_disconnect_and_reconnect_invalidate_prior_switch_genera
         },
         clusters: clusters.clone(),
         profile: sample_profile("ctx-1", Some("https://10.0.0.1")),
+        reused_connection: false,
+        evicted_cluster_id: None,
     }));
     assert_eq!(state.connection_state, ClusterConnectionState::Disconnected);
 
@@ -513,7 +546,9 @@ fn test_cluster_switcher_disconnect_and_reconnect_invalidate_prior_switch_genera
         generation: 2,
         previous_cluster_id: Some("ctx-1".to_string()),
         clusters: clusters.clone(),
-    }));
+        next_active_cluster_id: None,
+    next_active_profile: None,
+}));
     assert_eq!(
         state.connection_state,
         ClusterConnectionState::Connecting {
@@ -554,6 +589,8 @@ fn test_cluster_switcher_disconnect_and_reconnect_invalidate_prior_switch_genera
         },
         clusters,
         profile: sample_profile("ctx-2", Some("https://10.0.0.2")),
+        reused_connection: false,
+        evicted_cluster_id: None,
     }));
     assert_eq!(
         state.connection_state,
@@ -605,6 +642,8 @@ fn test_cluster_switcher_cluster_added_and_updated_invalidate_stale_switch() {
         },
         clusters: clusters.clone(),
         profile: sample_profile("ctx-1", Some("https://10.0.0.1")),
+        reused_connection: false,
+        evicted_cluster_id: None,
     }));
     assert_eq!(state.active_cluster_id.as_deref(), Some("ctx-new"));
 
@@ -638,6 +677,8 @@ fn test_cluster_switcher_cluster_added_and_updated_invalidate_stale_switch() {
         },
         clusters,
         profile: sample_profile("ctx-1", Some("https://10.0.0.1")),
+        reused_connection: false,
+        evicted_cluster_id: None,
     }));
     assert_eq!(state.active_cluster_id.as_deref(), Some("ctx-upd"));
 }
@@ -5255,4 +5296,94 @@ fn test_all_remaining_resource_states_enable_pagination_and_hydrate_table_prefer
     check_state!(ResourceQuotasState::default(), "resource_quotas");
     check_state!(CrdsState::default(), "crds");
     check_state!(PortForwardsState::default(), "port_forwards");
+}
+
+#[test]
+fn test_cluster_switcher_instant_switch_and_individual_disconnect_mru() {
+    let mut state = ClusterSwitcherState::new();
+    let clusters = vec![
+        sample_cluster("ctx-a", Some("Cluster A"), None),
+        sample_cluster("ctx-b", Some("Cluster B"), None),
+        sample_cluster("ctx-c", Some("Cluster C"), None),
+    ];
+    state.clusters = clusters.clone();
+    state.record_connected_cluster("ctx-a", Some("v1.30.0".to_string()), None);
+    state.record_connected_cluster("ctx-b", Some("v1.31.0".to_string()), None);
+    state.record_connected_cluster("ctx-c", Some("v1.32.0".to_string()), None);
+    state.active_cluster_id = Some("ctx-c".to_string());
+    state.connection_state = ClusterConnectionState::Connected {
+        cluster_id: "ctx-c".to_string(),
+        display_name: "Cluster C".to_string(),
+        k8s_version: Some("v1.32.0".to_string()),
+    };
+
+    // Instant switch to ctx-a transitions immediately without Connecting state.
+    let cmd = state
+        .begin_instant_switch("ctx-a")
+        .expect("instant switch command");
+    assert!(matches!(
+        cmd,
+        ClusterBridgeCommand::SwitchCluster { ref cluster_id, .. } if cluster_id == "ctx-a"
+    ));
+    assert_eq!(
+        state.connection_state,
+        ClusterConnectionState::Connected {
+            cluster_id: "ctx-a".to_string(),
+            display_name: "Cluster A".to_string(),
+            k8s_version: Some("v1.30.0".to_string()),
+        }
+    );
+    assert_eq!(state.connected_cluster_ids_mru(), vec!["ctx-a", "ctx-c", "ctx-b"]);
+
+    // Background disconnect of ctx-b leaves ctx-a active and emits generation 0.
+    let (bg_cmd, bg_next) = state
+        .begin_disconnect_cluster("ctx-b")
+        .expect("background disconnect cmd");
+    assert_eq!(
+        bg_cmd,
+        ClusterBridgeCommand::DisconnectCluster {
+            cluster_id: Some("ctx-b".to_string()),
+            generation: 0,
+        }
+    );
+    assert!(bg_next.is_none());
+    assert_eq!(state.active_cluster_id.as_deref(), Some("ctx-a"));
+
+    // Disconnecting active ctx-a falls back to MRU ctx-c.
+    let (_, next_after_a) = state
+        .begin_disconnect_cluster("ctx-a")
+        .expect("active disconnect cmd");
+    assert_eq!(next_after_a.as_deref(), Some("ctx-c"));
+    assert_eq!(state.active_cluster_id.as_deref(), Some("ctx-c"));
+    assert!(matches!(
+        state.connection_state,
+        ClusterConnectionState::Connected { ref cluster_id, .. } if cluster_id == "ctx-c"
+    ));
+
+    // Disconnecting last connected ctx-c yields Disconnected.
+    let (_, next_after_c) = state
+        .begin_disconnect_cluster("ctx-c")
+        .expect("last disconnect cmd");
+    assert!(next_after_c.is_none());
+    assert_eq!(state.connection_state, ClusterConnectionState::Disconnected);
+}
+
+#[test]
+fn test_sidebar_cluster_dropdown_partitions_connected_and_available_clusters() {
+    let clusters = vec![
+        sample_cluster("prod", Some("Production"), None),
+        sample_cluster("staging", Some("Staging"), None),
+        sample_cluster("dev", Some("Dev Local"), None),
+    ];
+    let connected: std::collections::HashSet<&str> = ["prod", "staging"].into_iter().collect();
+
+    let (conn_entries, avail_entries) =
+        crate::app::partition_clusters_for_menu(&clusters, Some("prod"), &connected);
+
+    assert_eq!(conn_entries.len(), 2);
+    assert!(conn_entries[0].is_active && conn_entries[0].is_connected);
+    assert!(!conn_entries[1].is_active && conn_entries[1].is_connected);
+    assert_eq!(avail_entries.len(), 1);
+    assert_eq!(avail_entries[0].id, "dev");
+    assert!(!avail_entries[0].is_connected);
 }

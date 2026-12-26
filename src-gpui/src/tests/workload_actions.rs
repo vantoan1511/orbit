@@ -401,6 +401,8 @@ fn test_cluster_switch_clears_port_forward_and_workload_modals_and_bulk_delete_c
                 kubeconfig_paths: Vec::new(),
                 k8s_version: None,
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert!(pf_modal.is_none());

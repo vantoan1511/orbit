@@ -8,7 +8,7 @@ use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
 
 pub(crate) mod actions;
 mod app_update;
-mod cluster;
+pub(crate) mod cluster;
 mod crds;
 mod editing;
 mod loaders_resources;

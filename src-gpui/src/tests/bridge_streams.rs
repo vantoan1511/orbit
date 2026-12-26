@@ -14,8 +14,19 @@ use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
 
 fn manager_with_active_context(ctx: &str) -> Arc<RwLock<KubeManager>> {
     let mut mgr = KubeManager::new_empty(OrbitConfig::default());
-    mgr.active_context = Some(ctx.to_string());
-    mgr.active_context_healthy = true;
+    let uri = "http://127.0.0.1:1".parse().expect("valid mock uri");
+    let client = kube::Client::try_from(kube::Config::new(uri)).expect("mock kube client");
+    mgr.register_pooled_connection(
+        ctx.to_string(),
+        client,
+        &orbit_core::kubernetes::manager::ClusterSwitchOutcome {
+            context_name: ctx.to_string(),
+            healthy: true,
+            k8s_version: Some("v1.31.0".to_string()),
+            error_message: None,
+        },
+        true,
+    );
     Arc::new(RwLock::new(mgr))
 }
 
@@ -25,9 +36,17 @@ fn manager_with_mock_client(ctx: &str, addr: std::net::SocketAddr) -> Arc<RwLock
         .expect("valid mock uri");
     let client = kube::Client::try_from(kube::Config::new(uri)).expect("mock kube client");
     let mut mgr = KubeManager::new_empty(OrbitConfig::default());
-    mgr.active_context = Some(ctx.to_string());
-    mgr.active_context_healthy = true;
-    mgr.active_client = Some(client);
+    mgr.register_pooled_connection(
+        ctx.to_string(),
+        client,
+        &orbit_core::kubernetes::manager::ClusterSwitchOutcome {
+            context_name: ctx.to_string(),
+            healthy: true,
+            k8s_version: Some("v1.31.0".to_string()),
+            error_message: None,
+        },
+        true,
+    );
     Arc::new(RwLock::new(mgr))
 }
 
@@ -191,7 +210,7 @@ async fn test_load_port_forwards_tracks_background_tasks_in_tracker() {
     ));
 
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster { generation: 3 },
+        ClusterBridgeCommand::DisconnectCluster { cluster_id: None, generation: 3 },
         &active_manager,
         &event_tx,
         &mut active_tracker,
@@ -235,7 +254,7 @@ async fn test_start_port_forward_tracks_background_tasks_and_cancels_on_disconne
     ));
 
     handle_bridge_command_with_tracker(
-        ClusterBridgeCommand::DisconnectCluster { generation: 1 },
+        ClusterBridgeCommand::DisconnectCluster { cluster_id: None, generation: 1 },
         &manager,
         &event_tx,
         &mut tracker,

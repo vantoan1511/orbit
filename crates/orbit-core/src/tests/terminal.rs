@@ -131,8 +131,8 @@ fn test_close_all_pod_sessions_leaves_local_sessions_intact() {
         None,
         tx,
     );
-    manager.insert_mock_pod_session("pod-1".to_string());
-    manager.insert_mock_pod_session("pod-2".to_string());
+    manager.insert_mock_pod_session("pod-1".to_string(), "ctx-a");
+    manager.insert_mock_pod_session("pod-2".to_string(), "ctx-b");
 
     let mut closed = manager.close_all_pod_sessions();
     closed.sort();
@@ -144,4 +144,37 @@ fn test_close_all_pod_sessions_leaves_local_sessions_intact() {
 
     manager.close_all();
     assert!(!manager.has_session("local-keep"));
+}
+
+#[test]
+fn test_close_pod_sessions_for_cluster_isolates_clusters_and_preserves_local() {
+    let mut manager = TerminalSessionManager::new();
+    let (tx, _rx) = mpsc::unbounded_channel();
+
+    manager.open_local(
+        OpenLocalTerminalParams {
+            session_id: "local-keep".to_string(),
+            shell: None,
+            size: TerminalDimensions::default(),
+        },
+        None,
+        tx,
+    );
+    manager.insert_mock_pod_session("pod-a1".to_string(), "ctx-a");
+    manager.insert_mock_pod_session("pod-a2".to_string(), "ctx-a");
+    manager.insert_mock_pod_session("pod-b1".to_string(), "ctx-b");
+
+    assert!(manager.has_pod_sessions_for_cluster("ctx-a"));
+    assert!(manager.has_pod_sessions_for_cluster("ctx-b"));
+    assert!(!manager.has_pod_sessions_for_cluster("ctx-c"));
+
+    let mut closed = manager.close_pod_sessions_for_cluster("ctx-a");
+    closed.sort();
+    assert_eq!(closed, vec!["pod-a1".to_string(), "pod-a2".to_string()]);
+    assert!(!manager.has_pod_sessions_for_cluster("ctx-a"));
+    assert!(manager.has_pod_sessions_for_cluster("ctx-b"));
+    assert!(manager.has_session("pod-b1"));
+    assert!(manager.has_session("local-keep"));
+
+    manager.close_all();
 }
