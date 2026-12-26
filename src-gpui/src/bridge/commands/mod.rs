@@ -93,7 +93,8 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::LoadResourceQuotas { .. }
         | ClusterBridgeCommand::LoadNodes { .. }
         | ClusterBridgeCommand::LoadEvents { .. }
-        | ClusterBridgeCommand::LoadResourceEvents { .. }) => {
+        | ClusterBridgeCommand::LoadResourceEvents { .. }
+        | ClusterBridgeCommand::LoadResourceContext { .. }) => {
             let _ = loaders_resources::handle(cmd, manager, event_tx, tracker).await;
         }
         cmd @ (ClusterBridgeCommand::LoadCrds { .. }

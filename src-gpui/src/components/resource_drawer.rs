@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use gpui::component::{
     Sizable as _, Size,
+    button::{Button, ButtonVariants as _},
     clipboard::Clipboard,
     tab::{Tab, TabBar},
 };
@@ -11,6 +12,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px,
 };
 use orbit_core::kubernetes::crds::DynamicResourceSpec;
+use orbit_core::kubernetes::diagnostics::{RelatedResourceRef, ResourceContextSnapshot};
 use orbit_core::kubernetes::models::EventInfo;
 use orbit_core::kubernetes::rollouts::RolloutHistorySnapshot;
 
@@ -24,6 +26,7 @@ pub const DEFAULT_DRAWER_WIDTH: f32 = 600.0;
 pub const MIN_DRAWER_WIDTH: f32 = 380.0;
 pub const MAX_DRAWER_WIDTH: f32 = 960.0;
 pub const DRAWER_MIN_WORKSPACE_MARGIN: f32 = 240.0;
+pub const MAX_DRAWER_HISTORY: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ResourceDrawerTabId {
@@ -45,6 +48,15 @@ pub enum RolloutHistoryLoadStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DrawerEventsLoadStatus {
+    #[default]
+    Idle,
+    Loading,
+    Loaded,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DrawerContextLoadStatus {
     #[default]
     Idle,
     Loading,
@@ -404,6 +416,87 @@ impl ResourceDrawerTarget {
     pub fn supports_events(&self) -> bool {
         self.events_query_scope().is_some()
     }
+
+    pub fn context_query_scope(&self) -> Option<(&'static str, String, String)> {
+        match self {
+            Self::Pod { name, namespace } => Some(("Pod", namespace.clone(), name.clone())),
+            Self::Deployment { name, namespace } => {
+                Some(("Deployment", namespace.clone(), name.clone()))
+            }
+            Self::ReplicaSet { name, namespace } => {
+                Some(("ReplicaSet", namespace.clone(), name.clone()))
+            }
+            Self::StatefulSet { name, namespace } => {
+                Some(("StatefulSet", namespace.clone(), name.clone()))
+            }
+            Self::DaemonSet { name, namespace } => {
+                Some(("DaemonSet", namespace.clone(), name.clone()))
+            }
+            Self::Job { name, namespace } => Some(("Job", namespace.clone(), name.clone())),
+            Self::CronJob { name, namespace } => Some(("CronJob", namespace.clone(), name.clone())),
+            Self::Service { name, namespace } => Some(("Service", namespace.clone(), name.clone())),
+            Self::Ingress { name, namespace } => Some(("Ingress", namespace.clone(), name.clone())),
+            Self::ConfigMap { name, namespace } => {
+                Some(("ConfigMap", namespace.clone(), name.clone()))
+            }
+            Self::Secret { name, namespace } => Some(("Secret", namespace.clone(), name.clone())),
+            Self::PersistentVolumeClaim { name, namespace } => {
+                Some(("PersistentVolumeClaim", namespace.clone(), name.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn supports_resource_context(&self) -> bool {
+        self.context_query_scope().is_some()
+    }
+
+    pub fn short_label(&self) -> String {
+        let Some((kind, _, name)) = self.context_query_scope() else {
+            return String::new();
+        };
+        format_back_button_label(kind, &name)
+    }
+}
+
+pub fn format_back_button_label(kind: &str, name: &str) -> String {
+    const MAX_NAME_CHARS: usize = 24;
+    let display_name = if name.chars().count() > MAX_NAME_CHARS {
+        let prefix: String = name.chars().take(MAX_NAME_CHARS - 1).collect();
+        format!("{prefix}…")
+    } else {
+        name.to_string()
+    };
+    format!("Back: {kind}/{display_name}")
+}
+
+pub fn resource_drawer_target_for_related_ref(
+    rel: &RelatedResourceRef,
+) -> Option<ResourceDrawerTarget> {
+    let name = rel.name.trim();
+    let namespace = rel.namespace.as_deref().map(str::trim).unwrap_or("");
+    if name.is_empty() || namespace.is_empty() {
+        return None;
+    }
+    let name = name.to_string();
+    let namespace = namespace.to_string();
+    match rel.kind.as_str() {
+        "Pod" => Some(ResourceDrawerTarget::Pod { name, namespace }),
+        "Deployment" => Some(ResourceDrawerTarget::Deployment { name, namespace }),
+        "ReplicaSet" => Some(ResourceDrawerTarget::ReplicaSet { name, namespace }),
+        "StatefulSet" => Some(ResourceDrawerTarget::StatefulSet { name, namespace }),
+        "DaemonSet" => Some(ResourceDrawerTarget::DaemonSet { name, namespace }),
+        "Job" => Some(ResourceDrawerTarget::Job { name, namespace }),
+        "CronJob" => Some(ResourceDrawerTarget::CronJob { name, namespace }),
+        "Service" => Some(ResourceDrawerTarget::Service { name, namespace }),
+        "Ingress" => Some(ResourceDrawerTarget::Ingress { name, namespace }),
+        "ConfigMap" => Some(ResourceDrawerTarget::ConfigMap { name, namespace }),
+        "Secret" => Some(ResourceDrawerTarget::Secret { name, namespace }),
+        "PersistentVolumeClaim" => {
+            Some(ResourceDrawerTarget::PersistentVolumeClaim { name, namespace })
+        }
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -429,6 +522,13 @@ pub struct ResourceDrawerState {
     pub events_status: DrawerEventsLoadStatus,
     pub events: Vec<EventInfo>,
     pub events_error: Option<String>,
+    pub context_cluster_id: Option<String>,
+    pub context_generation: u64,
+    pub context_status: DrawerContextLoadStatus,
+    pub context_snapshot: Option<ResourceContextSnapshot>,
+    pub context_error: Option<String>,
+    pub history: Vec<ResourceDrawerTarget>,
+    pub navigated_via_relationship: bool,
     pub revealed_secret_keys: BTreeSet<String>,
 }
 
@@ -456,6 +556,13 @@ impl Default for ResourceDrawerState {
             events_status: DrawerEventsLoadStatus::Idle,
             events: Vec::new(),
             events_error: None,
+            context_cluster_id: None,
+            context_generation: 0,
+            context_status: DrawerContextLoadStatus::Idle,
+            context_snapshot: None,
+            context_error: None,
+            history: Vec::new(),
+            navigated_via_relationship: false,
             revealed_secret_keys: BTreeSet::new(),
         }
     }
@@ -478,26 +585,12 @@ impl ResourceDrawerState {
         self.is_open = true;
         self.is_resizing = false;
         self.active_tab = initial_tab.clone();
+        self.history.clear();
+        self.navigated_via_relationship = false;
 
         if !same_target {
             self.target = Some(target);
-            self.yaml_cluster_id = cluster_id.map(str::to_string);
-            self.yaml_generation = self.yaml_generation.saturating_add(1);
-            self.yaml_status = YamlLoadStatus::Idle;
-            self.yaml_content = None;
-            self.clear_yaml_cache();
-            self.yaml_error = None;
-            self.rollout_cluster_id = cluster_id.map(str::to_string);
-            self.rollout_generation = self.rollout_generation.saturating_add(1);
-            self.rollout_status = RolloutHistoryLoadStatus::Idle;
-            self.rollout_snapshot = None;
-            self.rollout_error = None;
-            self.events_cluster_id = cluster_id.map(str::to_string);
-            self.events_generation = self.events_generation.saturating_add(1);
-            self.events_status = DrawerEventsLoadStatus::Idle;
-            self.events.clear();
-            self.events_error = None;
-            self.revealed_secret_keys.clear();
+            self.reset_loaded_target_state(cluster_id);
         }
 
         if initial_tab == ResourceDrawerTabId::Yaml {
@@ -824,6 +917,190 @@ impl ResourceDrawerState {
         true
     }
 
+    fn reset_loaded_target_state(&mut self, cluster_id: Option<&str>) {
+        self.yaml_cluster_id = cluster_id.map(str::to_string);
+        self.yaml_generation = self.yaml_generation.saturating_add(1);
+        self.yaml_status = YamlLoadStatus::Idle;
+        self.yaml_content = None;
+        self.clear_yaml_cache();
+        self.yaml_error = None;
+        self.rollout_cluster_id = cluster_id.map(str::to_string);
+        self.rollout_generation = self.rollout_generation.saturating_add(1);
+        self.rollout_status = RolloutHistoryLoadStatus::Idle;
+        self.rollout_snapshot = None;
+        self.rollout_error = None;
+        self.events_cluster_id = cluster_id.map(str::to_string);
+        self.events_generation = self.events_generation.saturating_add(1);
+        self.events_status = DrawerEventsLoadStatus::Idle;
+        self.events.clear();
+        self.events_error = None;
+        self.context_cluster_id = cluster_id.map(str::to_string);
+        self.context_generation = self.context_generation.saturating_add(1);
+        self.context_status = DrawerContextLoadStatus::Idle;
+        self.context_snapshot = None;
+        self.context_error = None;
+        self.revealed_secret_keys.clear();
+    }
+
+    pub fn ensure_context_loaded(
+        &mut self,
+        cluster_id: Option<&str>,
+    ) -> Option<ClusterBridgeCommand> {
+        let target = self.target.as_ref()?;
+        if !target.supports_resource_context() {
+            return None;
+        }
+        let same_cluster = self.context_cluster_id.as_deref() == cluster_id;
+        if same_cluster
+            && matches!(
+                self.context_status,
+                DrawerContextLoadStatus::Loading | DrawerContextLoadStatus::Loaded
+            )
+        {
+            return None;
+        }
+        self.retry_context(cluster_id)
+    }
+
+    pub fn retry_context(&mut self, cluster_id: Option<&str>) -> Option<ClusterBridgeCommand> {
+        let (kind, namespace, name) = self.target.as_ref()?.context_query_scope()?;
+        let Some(cid) = cluster_id.filter(|s| !s.trim().is_empty()) else {
+            self.context_status = DrawerContextLoadStatus::Error;
+            self.context_error = Some("No active cluster connected.".to_string());
+            return None;
+        };
+
+        self.context_cluster_id = Some(cid.to_string());
+        self.context_generation = self.context_generation.saturating_add(1);
+        self.context_status = DrawerContextLoadStatus::Loading;
+        self.context_error = None;
+
+        Some(ClusterBridgeCommand::LoadResourceContext {
+            cluster_id: cid.to_string(),
+            generation: self.context_generation,
+            kind: kind.to_string(),
+            namespace,
+            name,
+        })
+    }
+
+    fn matches_context_response(
+        &self,
+        cluster_id: &str,
+        generation: u64,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+    ) -> bool {
+        if !self.is_open
+            || self.context_generation != generation
+            || self.context_cluster_id.as_deref() != Some(cluster_id)
+        {
+            return false;
+        }
+        self.target
+            .as_ref()
+            .and_then(ResourceDrawerTarget::context_query_scope)
+            .is_some_and(|(tk, tns, tname)| tk == kind && tns == namespace && tname == name)
+    }
+
+    pub fn apply_context_loaded(
+        &mut self,
+        cluster_id: &str,
+        generation: u64,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        snapshot: ResourceContextSnapshot,
+    ) -> bool {
+        if !self.matches_context_response(cluster_id, generation, kind, namespace, name) {
+            return false;
+        }
+        self.context_status = DrawerContextLoadStatus::Loaded;
+        self.context_snapshot = Some(snapshot);
+        self.context_error = None;
+        true
+    }
+
+    pub fn apply_context_failed(
+        &mut self,
+        cluster_id: &str,
+        generation: u64,
+        kind: &str,
+        namespace: &str,
+        name: &str,
+        message: String,
+    ) -> bool {
+        if !self.matches_context_response(cluster_id, generation, kind, namespace, name) {
+            return false;
+        }
+        self.context_status = DrawerContextLoadStatus::Error;
+        self.context_error = Some(message);
+        true
+    }
+
+    pub fn back_target(&self) -> Option<&ResourceDrawerTarget> {
+        self.history.last()
+    }
+
+    pub fn back_button_label(&self) -> Option<String> {
+        self.history.last().map(ResourceDrawerTarget::short_label)
+    }
+
+    pub fn navigate_to_related_target(
+        &mut self,
+        cluster_id: Option<&str>,
+        target: ResourceDrawerTarget,
+    ) -> Vec<ClusterBridgeCommand> {
+        if self.target.as_ref() == Some(&target) {
+            return Vec::new();
+        }
+        if let Some(prev) = self.target.take()
+            && self.history.last() != Some(&prev)
+        {
+            if self.history.len() >= MAX_DRAWER_HISTORY {
+                self.history.remove(0);
+            }
+            self.history.push(prev);
+        }
+        self.is_open = true;
+        self.is_resizing = false;
+        self.active_tab = ResourceDrawerTabId::Overview;
+        self.target = Some(target);
+        self.navigated_via_relationship = true;
+        self.reset_loaded_target_state(cluster_id);
+
+        let mut cmds = Vec::new();
+        if let Some(cmd) = self.ensure_events_loaded(cluster_id) {
+            cmds.push(cmd);
+        }
+        if let Some(cmd) = self.ensure_context_loaded(cluster_id) {
+            cmds.push(cmd);
+        }
+        cmds
+    }
+
+    pub fn navigate_back(&mut self, cluster_id: Option<&str>) -> Vec<ClusterBridgeCommand> {
+        let Some(prev) = self.history.pop() else {
+            return Vec::new();
+        };
+        self.is_open = true;
+        self.is_resizing = false;
+        self.active_tab = ResourceDrawerTabId::Overview;
+        self.target = Some(prev);
+        self.navigated_via_relationship = !self.history.is_empty();
+        self.reset_loaded_target_state(cluster_id);
+
+        let mut cmds = Vec::new();
+        if let Some(cmd) = self.ensure_events_loaded(cluster_id) {
+            cmds.push(cmd);
+        }
+        if let Some(cmd) = self.ensure_context_loaded(cluster_id) {
+            cmds.push(cmd);
+        }
+        cmds
+    }
+
     pub fn is_secret_key_revealed(&self, key: &str) -> bool {
         self.revealed_secret_keys.contains(key)
     }
@@ -843,6 +1120,12 @@ impl ResourceDrawerState {
         self.events_status = DrawerEventsLoadStatus::Idle;
         self.events.clear();
         self.events_error = None;
+        self.context_generation = self.context_generation.saturating_add(1);
+        self.context_status = DrawerContextLoadStatus::Idle;
+        self.context_snapshot = None;
+        self.context_error = None;
+        self.history.clear();
+        self.navigated_via_relationship = false;
         self.revealed_secret_keys.clear();
     }
 
@@ -864,23 +1147,9 @@ impl ResourceDrawerState {
         self.is_open = false;
         self.is_resizing = false;
         self.target = None;
-        self.yaml_cluster_id = None;
-        self.yaml_generation = self.yaml_generation.saturating_add(1);
-        self.yaml_status = YamlLoadStatus::Idle;
-        self.yaml_content = None;
-        self.clear_yaml_cache();
-        self.yaml_error = None;
-        self.rollout_cluster_id = None;
-        self.rollout_generation = self.rollout_generation.saturating_add(1);
-        self.rollout_status = RolloutHistoryLoadStatus::Idle;
-        self.rollout_snapshot = None;
-        self.rollout_error = None;
-        self.events_cluster_id = None;
-        self.events_generation = self.events_generation.saturating_add(1);
-        self.events_status = DrawerEventsLoadStatus::Idle;
-        self.events.clear();
-        self.events_error = None;
-        self.revealed_secret_keys.clear();
+        self.reset_loaded_target_state(None);
+        self.history.clear();
+        self.navigated_via_relationship = false;
     }
 
     pub fn start_resize(&mut self) {
@@ -936,6 +1205,8 @@ pub struct ResourceDrawerProps {
     pub on_close: DrawerActionCallback,
     pub on_start_resize: DrawerActionCallback,
     pub on_copied_title: Option<CopiedCallback>,
+    pub back_label: Option<SharedString>,
+    pub on_navigate_back: Option<DrawerActionCallback>,
     pub header_action: Option<AnyElement>,
     pub body: AnyElement,
 }
@@ -987,6 +1258,28 @@ pub fn render_resource_drawer(
         .flex()
         .flex_col()
         .gap_2()
+        .when_some(props.back_label.zip(props.on_navigate_back), |el, (label, on_back)| {
+            el.child(
+                div().flex().items_center().child(
+                    Button::new("resource-drawer-back")
+                        .ghost()
+                        .xsmall()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(crate::icons::render_icon(
+                                    lucide_icons::Icon::ArrowLeft,
+                                    px(12.0),
+                                    theme.text.secondary,
+                                ))
+                                .child(label),
+                        )
+                        .on_click(move |_, window, cx| on_back(window, cx)),
+                ),
+            )
+        })
         .child(
             div()
                 .w_full()
@@ -1873,6 +2166,8 @@ mod tests {
                         on_close: Rc::new(|_, _| {}),
                         on_start_resize: Rc::new(|_, _| {}),
                         on_copied_title: Some(Rc::new(|_, _, _| {})),
+                        back_label: None,
+                        on_navigate_back: None,
                         header_action: None,
                         body: div().into_any_element(),
                     }),
@@ -1952,6 +2247,8 @@ mod tests {
                         on_close: Rc::new(|_, _| {}),
                         on_start_resize: Rc::new(|_, _| {}),
                         on_copied_title: None,
+                        back_label: None,
+                        on_navigate_back: None,
                         header_action: None,
                         body: div().child("body").into_any_element(),
                     }),

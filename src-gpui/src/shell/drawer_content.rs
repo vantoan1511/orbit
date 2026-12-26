@@ -2,8 +2,9 @@ use gpui::component::Sizable as _;
 use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*};
 
 use crate::components::{
-    DrawerEventsLoadStatus, ResourceDrawerProps, ResourceDrawerTabDef, ResourceDrawerTabId,
-    ResourceDrawerTarget, YamlLoadStatus, YamlViewerProps, render_resource_drawer,
+    DrawerEventsLoadStatus, PodDiagnosticsCardCallbacks, ResourceDrawerProps, ResourceDrawerTabDef,
+    ResourceDrawerTabId, ResourceDrawerTarget, YamlLoadStatus, YamlViewerProps,
+    render_pod_diagnostics_card, render_relationships_section, render_resource_drawer,
     render_yaml_viewer,
 };
 use crate::theme::OrbitTheme;
@@ -37,7 +38,289 @@ impl OrbitShell {
         if let Some(cmd) = self.drawer.ensure_events_loaded(cluster_id.as_deref()) {
             self.dispatch_command(cmd);
         }
+        if let Some(cmd) = self.drawer.ensure_context_loaded(cluster_id.as_deref()) {
+            self.dispatch_command(cmd);
+        }
         cx.notify();
+    }
+
+    pub(crate) fn navigate_drawer_to_related_target(
+        &mut self,
+        target: ResourceDrawerTarget,
+        cx: &mut Context<Self>,
+    ) {
+        let cluster_id = self.active_cluster_id().map(str::to_string);
+        if let Some(cid) = cluster_id.as_deref()
+            && let Some(load_cmd) = self.ensure_target_kind_loaded(&target, cid)
+        {
+            self.dispatch_command(load_cmd);
+        }
+        let cmds = self
+            .drawer
+            .navigate_to_related_target(cluster_id.as_deref(), target);
+        for cmd in cmds {
+            self.dispatch_command(cmd);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn navigate_drawer_back(&mut self, cx: &mut Context<Self>) {
+        let cluster_id = self.active_cluster_id().map(str::to_string);
+        let cmds = self.drawer.navigate_back(cluster_id.as_deref());
+        for cmd in cmds {
+            self.dispatch_command(cmd);
+        }
+        cx.notify();
+    }
+
+    fn retry_drawer_context(&mut self, cx: &mut Context<Self>) {
+        let cluster_id = self.active_cluster_id().map(str::to_string);
+        if let Some(cmd) = self.drawer.retry_context(cluster_id.as_deref()) {
+            self.dispatch_command(cmd);
+        }
+        cx.notify();
+    }
+
+    fn is_target_kind_idle_or_loading(&self, target: &ResourceDrawerTarget) -> bool {
+        use crate::state::{
+            ConfigMapsLoadStatus, CronJobsLoadStatus, DaemonSetsLoadStatus, DeploymentsLoadStatus,
+            IngressesLoadStatus, JobsLoadStatus, PersistentVolumeClaimsLoadStatus, PodsLoadStatus,
+            ReplicaSetsLoadStatus, SecretsLoadStatus, ServicesLoadStatus, StatefulSetsLoadStatus,
+        };
+        match target {
+            ResourceDrawerTarget::Pod { .. } => matches!(
+                self.resources.pods.status,
+                PodsLoadStatus::Idle | PodsLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::Deployment { .. } => matches!(
+                self.resources.deployments.status,
+                DeploymentsLoadStatus::Idle | DeploymentsLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::ReplicaSet { .. } => matches!(
+                self.resources.replicasets.status,
+                ReplicaSetsLoadStatus::Idle | ReplicaSetsLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::StatefulSet { .. } => matches!(
+                self.resources.statefulsets.status,
+                StatefulSetsLoadStatus::Idle | StatefulSetsLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::DaemonSet { .. } => matches!(
+                self.resources.daemonsets.status,
+                DaemonSetsLoadStatus::Idle | DaemonSetsLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::Job { .. } => matches!(
+                self.resources.jobs.status,
+                JobsLoadStatus::Idle | JobsLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::CronJob { .. } => matches!(
+                self.resources.cronjobs.status,
+                CronJobsLoadStatus::Idle | CronJobsLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::Service { .. } => matches!(
+                self.resources.services.status,
+                ServicesLoadStatus::Idle | ServicesLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::Ingress { .. } => matches!(
+                self.resources.ingresses.status,
+                IngressesLoadStatus::Idle | IngressesLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::ConfigMap { .. } => matches!(
+                self.resources.configmaps.status,
+                ConfigMapsLoadStatus::Idle | ConfigMapsLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::Secret { .. } => matches!(
+                self.resources.secrets.status,
+                SecretsLoadStatus::Idle | SecretsLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::PersistentVolumeClaim { .. } => matches!(
+                self.resources.persistent_volume_claims.status,
+                PersistentVolumeClaimsLoadStatus::Idle
+                    | PersistentVolumeClaimsLoadStatus::Loading
+            ),
+            _ => false,
+        }
+    }
+
+    fn ensure_target_kind_loaded(
+        &mut self,
+        target: &ResourceDrawerTarget,
+        cluster_id: &str,
+    ) -> Option<crate::state::ClusterBridgeCommand> {
+        use crate::state::{
+            ConfigMapsLoadStatus, CronJobsLoadStatus, DaemonSetsLoadStatus, DeploymentsLoadStatus,
+            IngressesLoadStatus, JobsLoadStatus, PersistentVolumeClaimsLoadStatus, PodsLoadStatus,
+            ReplicaSetsLoadStatus, SecretsLoadStatus, ServicesLoadStatus, StatefulSetsLoadStatus,
+        };
+        match target {
+            ResourceDrawerTarget::Pod { .. }
+                if self.resources.pods.status == PodsLoadStatus::Idle =>
+            {
+                Some(self.resources.pods.begin_load_for_cluster(cluster_id))
+            }
+            ResourceDrawerTarget::Deployment { .. }
+                if self.resources.deployments.status == DeploymentsLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .deployments
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::ReplicaSet { .. }
+                if self.resources.replicasets.status == ReplicaSetsLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .replicasets
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::StatefulSet { .. }
+                if self.resources.statefulsets.status == StatefulSetsLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .statefulsets
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::DaemonSet { .. }
+                if self.resources.daemonsets.status == DaemonSetsLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .daemonsets
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::Job { .. }
+                if self.resources.jobs.status == JobsLoadStatus::Idle =>
+            {
+                Some(self.resources.jobs.begin_load_for_cluster(cluster_id))
+            }
+            ResourceDrawerTarget::CronJob { .. }
+                if self.resources.cronjobs.status == CronJobsLoadStatus::Idle =>
+            {
+                Some(self.resources.cronjobs.begin_load_for_cluster(cluster_id))
+            }
+            ResourceDrawerTarget::Service { .. }
+                if self.resources.services.status == ServicesLoadStatus::Idle =>
+            {
+                Some(self.resources.services.begin_load_for_cluster(cluster_id))
+            }
+            ResourceDrawerTarget::Ingress { .. }
+                if self.resources.ingresses.status == IngressesLoadStatus::Idle =>
+            {
+                Some(self.resources.ingresses.begin_load_for_cluster(cluster_id))
+            }
+            ResourceDrawerTarget::ConfigMap { .. }
+                if self.resources.configmaps.status == ConfigMapsLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .configmaps
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::Secret { .. }
+                if self.resources.secrets.status == SecretsLoadStatus::Idle =>
+            {
+                Some(self.resources.secrets.begin_load_for_cluster(cluster_id))
+            }
+            ResourceDrawerTarget::PersistentVolumeClaim { .. }
+                if self.resources.persistent_volume_claims.status
+                    == PersistentVolumeClaimsLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .persistent_volume_claims
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    fn render_drawer_context_header(
+        &self,
+        target: &ResourceDrawerTarget,
+        theme: &OrbitTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.drawer.active_tab != ResourceDrawerTabId::Overview
+            || !target.supports_resource_context()
+        {
+            return None;
+        }
+        let snapshot = self.drawer.context_snapshot.as_ref().filter(|s| {
+            target
+                .context_query_scope()
+                .is_some_and(|(tk, tns, tname)| s.kind == tk && s.namespace == tns && s.name == tname)
+        });
+
+        let mut diagnostics_el: Option<AnyElement> = None;
+        if let ResourceDrawerTarget::Pod { name, namespace } = target
+            && let Some(diag) = snapshot.and_then(|s| s.diagnostics.as_ref())
+        {
+            let prev_entity = cx.entity().clone();
+            let pod_ns = namespace.clone();
+            let pod_name = name.clone();
+            let events_entity = cx.entity().clone();
+            let refresh_entity = cx.entity().clone();
+            diagnostics_el = render_pod_diagnostics_card(
+                diag,
+                PodDiagnosticsCardCallbacks {
+                    on_open_previous_logs: std::rc::Rc::new(move |container, _w, cx| {
+                        let ns = pod_ns.clone();
+                        let pod = pod_name.clone();
+                        prev_entity.update(cx, |shell, cx| {
+                            shell.open_pod_previous_logs(&ns, &pod, Some(container), cx);
+                        });
+                    }),
+                    on_open_events_tab: std::rc::Rc::new(move |_w, cx| {
+                        events_entity.update(cx, |shell, cx| {
+                            shell.select_drawer_tab(ResourceDrawerTabId::Events, cx);
+                        });
+                    }),
+                    on_refresh: std::rc::Rc::new(move |_w, cx| {
+                        refresh_entity.update(cx, |shell, cx| {
+                            shell.retry_drawer_context(cx);
+                        });
+                    }),
+                },
+                theme,
+            );
+        }
+
+        let nav_entity = cx.entity().clone();
+        let retry_entity = cx.entity().clone();
+        let rels_el = render_relationships_section(
+            self.drawer.context_status,
+            snapshot,
+            self.drawer.context_error.as_deref(),
+            std::rc::Rc::new(move |next_target, _w, cx| {
+                nav_entity.update(cx, |shell, cx| {
+                    shell.navigate_drawer_to_related_target(next_target, cx);
+                });
+            }),
+            std::rc::Rc::new(move |_w, cx| {
+                retry_entity.update(cx, |shell, cx| {
+                    shell.retry_drawer_context(cx);
+                });
+            }),
+            theme,
+        );
+
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .when_some(diagnostics_el, |el, card| el.child(card))
+                .child(rels_el)
+                .into_any_element(),
+        )
     }
 
     fn select_drawer_tab(&mut self, tab: ResourceDrawerTabId, cx: &mut Context<Self>) {
@@ -105,6 +388,9 @@ impl OrbitShell {
             return;
         };
         if !self.drawer.is_open {
+            return;
+        }
+        if self.drawer.navigated_via_relationship || self.is_target_kind_idle_or_loading(target) {
             return;
         }
         let exists = match target {
@@ -2042,9 +2328,83 @@ impl OrbitShell {
                 self.sync_yaml_viewer_editor_text(&yaml, window, cx);
             }
         }
-        let target = self.drawer.target.as_ref()?;
-        let (title, kind, namespace, age, status, tabs, body) =
-            self.build_drawer_target_content(target, theme, cx)?;
+        let target = self.drawer.target.as_ref()?.clone();
+        let context_header = self.render_drawer_context_header(&target, theme, cx);
+        let fallback_content = |shell: &Self| -> Option<DrawerTargetContent> {
+            let (kind_str, ns, name) = target.context_query_scope()?;
+            let is_loading = shell.is_target_kind_idle_or_loading(&target);
+            let tabs = vec![
+                ResourceDrawerTabDef {
+                    id: ResourceDrawerTabId::Overview,
+                    label: SharedString::from("Overview"),
+                    badge: None,
+                },
+                ResourceDrawerTabDef {
+                    id: ResourceDrawerTabId::Events,
+                    label: SharedString::from("Events"),
+                    badge: shell.events_tab_badge(shell.drawer.events.len()),
+                },
+                ResourceDrawerTabDef {
+                    id: ResourceDrawerTabId::Yaml,
+                    label: SharedString::from("YAML"),
+                    badge: None,
+                },
+            ];
+            let body = if is_loading {
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py_4()
+                    .child(gpui::component::spinner::Spinner::new().xsmall())
+                    .child(
+                        crate::theme::apply_text_step(div(), theme.typography.size_xs)
+                            .text_color(theme.text.muted)
+                            .child(format!("Loading {kind_str}/{name}...")),
+                    )
+                    .into_any_element()
+            } else {
+                gpui::component::alert::Alert::warning(
+                    "drawer-resource-not-found",
+                    format!("Resource not found in namespace '{ns}'"),
+                )
+                .xsmall()
+                .into_any_element()
+            };
+            Some((
+                SharedString::from(name),
+                SharedString::from(kind_str),
+                Some(SharedString::from(ns)),
+                None,
+                None,
+                tabs,
+                body,
+            ))
+        };
+        let (title, kind, namespace, age, status, tabs, raw_body) = self
+            .build_drawer_target_content(&target, theme, cx)
+            .or_else(|| {
+                if self.drawer.navigated_via_relationship
+                    || self.is_target_kind_idle_or_loading(&target)
+                {
+                    fallback_content(self)
+                } else {
+                    None
+                }
+            })?;
+        let body = if let Some(ctx_el) = context_header {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(ctx_el)
+                .child(raw_body)
+                .into_any_element()
+        } else {
+            raw_body
+        };
 
         let tab_entity = cx.entity().clone();
         let on_select_tab = std::rc::Rc::new(
@@ -2075,7 +2435,7 @@ impl OrbitShell {
                 });
             });
 
-        let header_action: Option<AnyElement> = match target {
+        let header_action: Option<AnyElement> = match &target {
             ResourceDrawerTarget::Node { name } => {
                 let node = self
                     .resources
@@ -2156,6 +2516,20 @@ impl OrbitShell {
             _ => None,
         };
 
+        let back_label = self
+            .drawer
+            .back_button_label()
+            .map(SharedString::from);
+        let back_entity = cx.entity().clone();
+        let on_navigate_back = back_label.as_ref().map(|_| {
+            let e = back_entity.clone();
+            std::rc::Rc::new(move |_w: &mut Window, cx: &mut App| {
+                e.update(cx, |shell, cx| {
+                    shell.navigate_drawer_back(cx);
+                });
+            }) as crate::components::resource_drawer::DrawerActionCallback
+        });
+
         render_resource_drawer(
             true,
             Some(ResourceDrawerProps {
@@ -2172,6 +2546,8 @@ impl OrbitShell {
                 on_close,
                 on_start_resize,
                 on_copied_title: Some(on_copied_title),
+                back_label,
+                on_navigate_back,
                 header_action,
                 body,
             }),

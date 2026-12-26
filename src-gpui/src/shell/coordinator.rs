@@ -1122,6 +1122,8 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::RolloutHistoryLoadFailed { .. }
         | ClusterBridgeEvent::ResourceEventsLoaded { .. }
         | ClusterBridgeEvent::ResourceEventsLoadFailed { .. }
+        | ClusterBridgeEvent::ResourceContextLoaded { .. }
+        | ClusterBridgeEvent::ResourceContextLoadFailed { .. }
         | ClusterBridgeEvent::TerminalStarted { .. }
         | ClusterBridgeEvent::TerminalOutput { .. }
         | ClusterBridgeEvent::TerminalClosed { .. }

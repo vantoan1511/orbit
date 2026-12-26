@@ -295,6 +295,8 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::EventsLoadFailed { .. }
             | ClusterBridgeEvent::ResourceEventsLoaded { .. }
             | ClusterBridgeEvent::ResourceEventsLoadFailed { .. }
+            | ClusterBridgeEvent::ResourceContextLoaded { .. }
+            | ClusterBridgeEvent::ResourceContextLoadFailed { .. }
             | ClusterBridgeEvent::ResourceYamlLoaded { .. }
             | ClusterBridgeEvent::ResourceYamlLoadFailed { .. }
             | ClusterBridgeEvent::WorkloadActionSucceeded { .. }

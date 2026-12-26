@@ -503,6 +503,40 @@ impl OrbitShell {
                                         message.clone(),
                                     );
                                 }
+                                ClusterBridgeEvent::ResourceContextLoaded {
+                                    cluster_id,
+                                    generation,
+                                    kind,
+                                    namespace,
+                                    name,
+                                    snapshot,
+                                } => {
+                                    shell.drawer.apply_context_loaded(
+                                        cluster_id,
+                                        *generation,
+                                        kind,
+                                        namespace,
+                                        name,
+                                        snapshot.clone(),
+                                    );
+                                }
+                                ClusterBridgeEvent::ResourceContextLoadFailed {
+                                    cluster_id,
+                                    generation,
+                                    kind,
+                                    namespace,
+                                    name,
+                                    message,
+                                } => {
+                                    shell.drawer.apply_context_failed(
+                                        cluster_id,
+                                        *generation,
+                                        kind,
+                                        namespace,
+                                        name,
+                                        message.clone(),
+                                    );
+                                }
                                 ClusterBridgeEvent::WorkloadActionSucceeded {
                                     cluster_id,
                                     action:

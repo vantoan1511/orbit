@@ -10,6 +10,7 @@ pub mod edit_cluster_modal;
 pub mod inline_edit;
 pub mod node_drain_modal;
 pub mod overview_charts;
+pub mod pod_diagnostics;
 pub mod port_forward_modal;
 pub mod resource_drawer;
 pub mod resource_kind;
@@ -92,12 +93,18 @@ pub use port_forward_modal::{
     extract_ports_from_port_str, extract_ports_from_replicaset, extract_ports_from_service,
     extract_ports_from_statefulset, render_port_forward_modal,
 };
+pub use pod_diagnostics::{
+    PodDiagnosticsActionCallback, PodDiagnosticsCardCallbacks, PodPreviousLogsCallback,
+    RelatedTargetCallback, format_container_termination_summary, group_relationships,
+    render_pod_diagnostics_card, render_relationships_section, should_show_diagnostics_card,
+};
 pub use resource_drawer::{
-    CopiedCallback, DEFAULT_DRAWER_WIDTH, DRAWER_MIN_WORKSPACE_MARGIN, DrawerEventsLoadStatus,
-    MAX_DRAWER_WIDTH, MIN_DRAWER_WIDTH, ResourceDrawerProps, ResourceDrawerState,
-    ResourceDrawerTabDef, ResourceDrawerTabId, ResourceDrawerTarget, RolloutHistoryLoadStatus,
-    clamp_drawer_width, effective_drawer_width, render_resource_drawer,
-    resource_drawer_target_for_event,
+    CopiedCallback, DEFAULT_DRAWER_WIDTH, DRAWER_MIN_WORKSPACE_MARGIN, DrawerContextLoadStatus,
+    DrawerEventsLoadStatus, MAX_DRAWER_HISTORY, MAX_DRAWER_WIDTH, MIN_DRAWER_WIDTH,
+    ResourceDrawerProps, ResourceDrawerState, ResourceDrawerTabDef, ResourceDrawerTabId,
+    ResourceDrawerTarget, RolloutHistoryLoadStatus, clamp_drawer_width, effective_drawer_width,
+    format_back_button_label, render_resource_drawer, resource_drawer_target_for_event,
+    resource_drawer_target_for_related_ref,
 };
 pub use resource_kind::{
     ResourceKindMeta, parse_k8s_resource_kind, render_resource_kind_badge,
