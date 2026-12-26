@@ -1,14 +1,16 @@
 use orbit_core::kubernetes::port_forward::PortForwardLifecycleEvent;
 use tokio::sync::mpsc;
 
+use super::tasks::BridgeTaskTracker;
 use crate::state::ClusterBridgeEvent;
 
 pub(super) fn spawn_port_forward_event_forwarder(
+    tracker: &mut BridgeTaskTracker,
     cluster_id: String,
     mut pf_rx: mpsc::UnboundedReceiver<PortForwardLifecycleEvent>,
     event_tx: mpsc::UnboundedSender<ClusterBridgeEvent>,
 ) {
-    tokio::spawn(async move {
+    tracker.spawn(async move {
         while let Some(ev) = pf_rx.recv().await {
             let mapped = match ev {
                 PortForwardLifecycleEvent::Started(port_forward) => {
