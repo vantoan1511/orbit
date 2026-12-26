@@ -627,6 +627,8 @@ fn test_workspace_view_presentation_and_cluster_connect_sidebar_transition() {
             kubeconfig_paths: vec![],
             k8s_version: Some("v1.31.2".to_string()),
         },
+        reused_connection: false,
+        evicted_cluster_id: None,
     };
     let mut throwaway_resources = WorkspaceResourcesState::default();
     apply_cluster_event_with_workspace(
@@ -915,6 +917,8 @@ fn test_apply_cluster_event_dispatches_overview_and_namespaces_on_connect_and_re
             kubeconfig_paths: vec![],
             k8s_version: Some("v1.31.1".to_string()),
         },
+        reused_connection: false,
+        evicted_cluster_id: None,
     };
 
     let cmds = apply_cluster_event_with_workspace(
@@ -1196,6 +1200,8 @@ fn test_apply_cluster_event_resets_deployments_on_connect_and_disconnect() {
             kubeconfig_paths: vec![],
             k8s_version: Some("v1.31.1".to_string()),
         },
+        reused_connection: false,
+        evicted_cluster_id: None,
     };
     let cmds = apply_cluster_event_with_workspace(
         &mut switcher,
@@ -1425,6 +1431,8 @@ fn test_apply_cluster_event_resets_nodes_on_connect_and_disconnect() {
             kubeconfig_paths: vec![],
             k8s_version: Some("v1.31.1".to_string()),
         },
+        reused_connection: false,
+        evicted_cluster_id: None,
     };
 
     // Connect while on Overview: NodesState resets without eager LoadNodes.
@@ -1658,6 +1666,8 @@ fn test_apply_cluster_event_resets_namespaces_view_selection_on_connect_and_disc
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.1".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert!(resources.namespaces_view.table.selected_row_key.is_none());
@@ -1782,6 +1792,8 @@ fn test_cluster_connected_on_events_view_triggers_load_events_and_disconnect_res
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.1".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert!(
@@ -1819,6 +1831,8 @@ fn test_cluster_connected_on_events_view_triggers_load_events_and_disconnect_res
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.1".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert!(cmds_events.iter().any(|c| matches!(
@@ -2396,6 +2410,8 @@ fn test_cluster_connected_restores_per_cluster_tabs_and_loads_active_view() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.30.0".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
 
@@ -2430,6 +2446,8 @@ fn test_cluster_connected_restores_per_cluster_tabs_and_loads_active_view() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.30.0".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert_eq!(sidebar.active_view, WorkspaceView::Overview);
@@ -2602,6 +2620,8 @@ fn test_selecting_pods_view_triggers_load_pods_command() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.2".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert!(connect_cmds.iter().any(|c| matches!(
@@ -2827,6 +2847,8 @@ fn test_selecting_services_view_triggers_load_services_command() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.2".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert!(connect_cmds.iter().any(|c| matches!(
@@ -2935,6 +2957,8 @@ fn test_apply_cluster_event_resets_services_on_connect_and_disconnect() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.2".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert_eq!(resources.services.cluster_id.as_deref(), Some("prod-ctx"));
@@ -3155,6 +3179,8 @@ fn test_apply_cluster_event_resets_configmaps_on_connect_and_disconnect() {
             kubeconfig_paths: vec![],
             k8s_version: Some("v1.31.1".to_string()),
         },
+        reused_connection: false,
+        evicted_cluster_id: None,
     };
 
     let cmds = apply_cluster_event_with_workspace(
@@ -3385,6 +3411,8 @@ fn test_apply_cluster_event_resets_secrets_on_connect_and_disconnect() {
             kubeconfig_paths: vec![],
             k8s_version: Some("v1.31.1".to_string()),
         },
+        reused_connection: false,
+        evicted_cluster_id: None,
     };
 
     let cmds = apply_cluster_event_with_workspace(
@@ -3635,6 +3663,8 @@ fn test_connecting_while_on_statefulsets_view_dispatches_load_statefulsets() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.30.0".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
 
@@ -3769,6 +3799,8 @@ fn test_selecting_workloads_overview_dispatches_load_and_applies_snapshot_lifecy
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.0".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert!(reconnect_cmds.iter().any(|c| matches!(
@@ -4101,6 +4133,8 @@ fn test_connecting_while_on_daemonsets_view_dispatches_load_daemonsets() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.0".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
 
@@ -4216,6 +4250,8 @@ fn test_connecting_while_on_jobs_view_dispatches_load_jobs() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.0".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
 
@@ -4338,6 +4374,8 @@ fn test_connecting_while_on_cronjobs_view_dispatches_load_cronjobs() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.0".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
 
@@ -4465,6 +4503,8 @@ fn test_selecting_ingresses_view_dispatches_load_and_handles_events() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.2".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert!(connect_cmds.iter().any(|c| matches!(
@@ -4591,6 +4631,8 @@ fn test_selecting_persistent_volumes_view_dispatches_load_and_handles_events() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.2".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert!(connect_cmds.iter().any(|c| matches!(
@@ -4714,6 +4756,8 @@ fn test_selecting_persistent_volume_claims_view_triggers_load_and_handles_events
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.2".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert!(connect_cmds.iter().any(|c| matches!(
@@ -4825,6 +4869,8 @@ fn test_network_policies_view_navigation_load_and_disconnect_lifecycle() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.2".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert!(connect_cmds.iter().any(|c| matches!(
@@ -4898,6 +4944,8 @@ fn test_pod_security_view_navigation_refresh_and_connect_dispatch() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.2".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert!(connect_cmds.iter().any(|c| matches!(
@@ -4975,6 +5023,8 @@ fn test_resource_quotas_view_navigation_refresh_and_connect_dispatch() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.2".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert!(connect_cmds.iter().any(|c| matches!(
@@ -5048,6 +5098,8 @@ fn test_storage_overview_view_navigation_refresh_and_connect_dispatch() {
                 kubeconfig_paths: vec![],
                 k8s_version: Some("v1.31.2".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     assert!(connect_cmds.iter().any(|c| matches!(
@@ -5215,6 +5267,8 @@ fn test_disconnect_resets_workspace_tabs_drawer_sidebar_and_resource_caches_with
             },
             clusters: clusters.clone(),
             profile,
+            reused_connection: false,
+            evicted_cluster_id: None,
         },
     );
     sidebar.select_view(WorkspaceView::Pods);
@@ -5238,7 +5292,13 @@ fn test_disconnect_resets_workspace_tabs_drawer_sidebar_and_resource_caches_with
         &mut tabs,
         &mut drawer,
     );
-    assert_eq!(cmd, Some(ClusterBridgeCommand::DisconnectCluster { generation: 1 }));
+    assert_eq!(
+        cmd,
+        Some(ClusterBridgeCommand::DisconnectCluster {
+            cluster_id: Some("ctx-a".to_string()),
+            generation: 1,
+        })
+    );
     assert!(state.active_cluster_id.is_none());
     assert_eq!(state.connection_state, ClusterConnectionState::Disconnected);
     assert_eq!(sidebar.active_category, SidebarCategory::Clusters);
@@ -5271,7 +5331,9 @@ fn test_disconnect_resets_workspace_tabs_drawer_sidebar_and_resource_caches_with
             generation: 0,
             previous_cluster_id: Some("ctx-a".to_string()),
             clusters,
-        },
+            next_active_cluster_id: None,
+    next_active_profile: None,
+},
     );
     assert!(tabs.active_cluster_id().is_none());
     assert_eq!(sidebar.active_category, SidebarCategory::Clusters);
@@ -5700,7 +5762,9 @@ fn test_disconnect_resets_workload_action_modal_and_toast() {
         generation: 0,
         previous_cluster_id: Some("prod-ctx".to_string()),
         clusters: Vec::new(),
-    };
+        next_active_cluster_id: None,
+    next_active_profile: None,
+};
     assert!(
         apply_workload_action_event(
             Some("prod-ctx"),
@@ -6188,7 +6252,9 @@ fn test_cluster_disconnect_resets_port_forwards_state_and_closes_modal() {
             generation: 0,
             previous_cluster_id: Some("prod".to_string()),
             clusters: Vec::new(),
-        },
+            next_active_cluster_id: None,
+    next_active_profile: None,
+},
     );
 
     assert!(pf_state.cluster_id.is_none());
@@ -7232,6 +7298,8 @@ fn test_load_command_for_active_view_includes_port_forward() {
             kubeconfig_paths: vec![],
             k8s_version: Some("v1.31.0".to_string()),
         },
+        reused_connection: false,
+        evicted_cluster_id: None,
     });
     resources.port_forwards.reset_for_cluster("prod");
 
@@ -7308,6 +7376,8 @@ fn test_port_forward_view_renders_deployment_tunnel_with_nonzero_table_height(
                             kubeconfig_paths: vec![],
                             k8s_version: Some("v1.31.0".to_string()),
                         },
+                        reused_connection: false,
+                        evicted_cluster_id: None,
                     };
                     let _ = apply_port_forward_event(
                         &mut shell.resources.port_forwards,
@@ -7485,6 +7555,8 @@ fn test_port_forward_selection_column_toggles_rows_and_header_state_without_row_
                             kubeconfig_paths: vec![],
                             k8s_version: Some("v1.31.0".to_string()),
                         },
+                        reused_connection: false,
+                        evicted_cluster_id: None,
                     };
                     let _ = apply_port_forward_event(
                         &mut shell.resources.port_forwards,

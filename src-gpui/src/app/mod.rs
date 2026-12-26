@@ -16,5 +16,7 @@ pub(crate) use shell_impl::namespace_menu::{
     namespace_selector_btn_id,
 };
 #[cfg(test)]
+pub(crate) use shell_impl::sidebar::partition_clusters_for_menu;
+#[cfg(test)]
 pub(crate) use shell_impl::terminal::{TerminalShortcutAction, classify_terminal_shortcut};
 pub use startup::*;

@@ -53,6 +53,7 @@ pub enum ClusterBridgeCommand {
         generation: u64,
     },
     DisconnectCluster {
+        cluster_id: Option<String>,
         generation: u64,
     },
     RefreshClusters,
@@ -725,6 +726,8 @@ pub enum ClusterBridgeEvent {
         outcome: ClusterSwitchOutcome,
         clusters: Vec<ClusterInfo>,
         profile: UserProfileInfo,
+        reused_connection: bool,
+        evicted_cluster_id: Option<String>,
     },
     ClusterUnreachable {
         generation: u64,
@@ -741,6 +744,8 @@ pub enum ClusterBridgeEvent {
     ClusterDisconnected {
         generation: u64,
         previous_cluster_id: Option<String>,
+        next_active_cluster_id: Option<String>,
+        next_active_profile: Option<UserProfileInfo>,
         clusters: Vec<ClusterInfo>,
     },
     OverviewLoaded {
@@ -1173,6 +1178,8 @@ pub enum ClusterBridgeEvent {
         profile: Option<UserProfileInfo>,
         active_context_removed: bool,
         clear_kubeconfig_error: bool,
+        refreshed_background_clusters: Vec<String>,
+        removed_background_clusters: Vec<String>,
     },
     AddClusterFailed {
         message: String,

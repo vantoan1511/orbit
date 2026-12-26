@@ -321,6 +321,7 @@ pub fn reset_all_workspace_states_for_disconnect(resources: &mut WorkspaceResour
     resources.reset_all_for_disconnect();
 }
 
+#[cfg(test)]
 pub fn disconnect_cluster_with_state(
     state: &mut ClusterSwitcherState,
     sidebar: &mut SidebarLayoutState,
@@ -346,27 +347,37 @@ pub fn apply_cluster_event_with_tabs(
     if state.is_stale_transition_event(&event) {
         return Vec::new();
     }
-    let is_connected = matches!(
+    let is_reused_connect = matches!(
         &event,
-        ClusterBridgeEvent::ClusterConnected { .. }
-            | ClusterBridgeEvent::ClusterAdded {
-                switch_outcome: Some(orbit_core::kubernetes::manager::ClusterSwitchOutcome {
-                    healthy: true,
-                    ..
-                }),
-                ..
-            }
-            | ClusterBridgeEvent::ClusterUpdated(
-                orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome {
-                    reconnected: true,
+        ClusterBridgeEvent::ClusterConnected {
+            reused_connection: true,
+            ..
+        }
+    );
+    let is_connected = !is_reused_connect
+        && matches!(
+            &event,
+            ClusterBridgeEvent::ClusterConnected { .. }
+                | ClusterBridgeEvent::ClusterAdded {
                     switch_outcome: Some(orbit_core::kubernetes::manager::ClusterSwitchOutcome {
                         healthy: true,
                         ..
                     }),
                     ..
-                },
-            )
-    );
+                }
+                | ClusterBridgeEvent::ClusterUpdated(
+                    orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome {
+                        reconnected: true,
+                        switch_outcome: Some(
+                            orbit_core::kubernetes::manager::ClusterSwitchOutcome {
+                                healthy: true,
+                                ..
+                            }
+                        ),
+                        ..
+                    },
+                )
+        );
     let is_disconnected = matches!(&event, ClusterBridgeEvent::ClusterDisconnected { .. });
     let was_unreachable = matches!(
         state.connection_state,
@@ -404,9 +415,20 @@ pub fn apply_cluster_event_with_tabs(
                 commands.push(sync_cmd);
             }
         }
+    } else if is_reused_connect {
+        if let Some(sync_cmd) =
+            sync_active_watchers_command(state, resources, tabs, sidebar.active_view)
+        {
+            commands.push(sync_cmd);
+        }
     } else if is_disconnected {
-        tabs.clear_active_cluster();
-        sidebar.on_cluster_disconnected();
+        if let Some(next_id) = state.active_cluster_id.clone() {
+            let restored = tabs.activate_cluster(&next_id);
+            sidebar.sync_for_view(restored);
+        } else {
+            tabs.clear_active_cluster();
+            sidebar.on_cluster_disconnected();
+        }
     } else if live_refresh_context.is_some() {
         if was_unreachable
             && let Some(load_cmd) =
@@ -485,6 +507,13 @@ pub fn apply_cluster_event_with_workspace(
     }
     let mut commands = Vec::new();
     match event {
+        ClusterBridgeEvent::ClusterConnected {
+            reused_connection: true,
+            ..
+        } => {
+            state.apply_event(event);
+            sidebar.on_cluster_connected();
+        }
         ClusterBridgeEvent::ClusterConnected { .. }
         | ClusterBridgeEvent::ClusterAdded {
             switch_outcome:
@@ -2049,6 +2078,10 @@ pub fn apply_workload_action_event(
     event: &ClusterBridgeEvent,
 ) -> Option<(u64, ActionToastKind, Vec<ClusterBridgeCommand>)> {
     match event {
+        ClusterBridgeEvent::ClusterConnected {
+            reused_connection: true,
+            ..
+        } => None,
         ClusterBridgeEvent::ClusterConnected { .. }
         | ClusterBridgeEvent::ClusterAdded {
             switch_outcome: Some(_),
@@ -2362,6 +2395,10 @@ pub fn apply_drawer_lifecycle_for_event(
     event: &ClusterBridgeEvent,
 ) {
     match event {
+        ClusterBridgeEvent::ClusterConnected {
+            reused_connection: true,
+            ..
+        } => {}
         ClusterBridgeEvent::ClusterConnected { .. }
         | ClusterBridgeEvent::ClusterUnreachable { .. }
         | ClusterBridgeEvent::ConnectionError { .. }
@@ -2698,6 +2735,8 @@ mod tests {
                 kubeconfig_paths: Vec::new(),
                 k8s_version: Some("v1.30.0".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         };
 
         let connect_cmds = apply_cluster_event_with_tabs(
@@ -2756,7 +2795,10 @@ mod tests {
         );
         assert_eq!(
             disconnect_cmd,
-            Some(ClusterBridgeCommand::DisconnectCluster { generation: 1 })
+            Some(ClusterBridgeCommand::DisconnectCluster {
+                cluster_id: Some("ctx-prod".to_string()),
+                generation: 1,
+            })
         );
         assert_eq!(resources.deployments.status, DeploymentsLoadStatus::Idle);
         assert!(resources.deployments.cluster_id.is_none());
@@ -2810,6 +2852,8 @@ mod tests {
                 kubeconfig_paths: Vec::new(),
                 k8s_version: Some("v1.31.0".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         };
 
         assert_eq!(
@@ -2866,7 +2910,9 @@ mod tests {
                 generation: 1,
                 previous_cluster_id: Some("ctx-a".to_string()),
                 clusters: Vec::new(),
-            },
+                next_active_cluster_id: None,
+    next_active_profile: None,
+},
         );
         assert!(stale_disconnect.is_empty());
         assert_eq!(switcher.active_cluster_id.as_deref(), Some("ctx-b"));
@@ -2950,6 +2996,8 @@ mod tests {
                 kubeconfig_paths: Vec::new(),
                 k8s_version: Some("v1.31.0".to_string()),
             },
+            reused_connection: false,
+            evicted_cluster_id: None,
         };
         let connect_cmds = apply_cluster_event_with_tabs(
             &mut switcher,

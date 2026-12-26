@@ -12,7 +12,7 @@ use crate::navigation::WorkspaceView;
 use crate::shell::coordinator::*;
 use crate::state::{
     ClusterBridgeCommand, ClusterConnectionState, EventsLoadStatus, NamespaceLoadStatus,
-    PortForwardsLoadStatus,
+    PortForwardsLoadStatus, WorkspaceResourcesState,
 };
 use crate::theme::{OrbitTheme, ThemePreset};
 
@@ -356,12 +356,97 @@ impl OrbitShell {
         cx.notify();
     }
 
+    pub(crate) fn park_active_cluster_workspace(&mut self) {
+        let Some(active_id) = self.state.active_cluster_id.clone() else {
+            return;
+        };
+        if !self.state.is_connected(&active_id) {
+            return;
+        }
+        let shared_selected_ns = self.resources.namespaces.selected_by_view.clone();
+        let mut fresh_resources = WorkspaceResourcesState::default();
+        fresh_resources.namespaces.selected_by_view = shared_selected_ns;
+
+        let parked = CachedClusterWorkspace {
+            resources: std::mem::replace(&mut self.resources, fresh_resources),
+            log_tabs: std::mem::take(&mut self.log_tabs),
+            edit_tabs: std::mem::take(&mut self.edit_tabs),
+            drawer: std::mem::take(&mut self.drawer),
+            active_view: self.sidebar.active_view,
+        };
+        self.cached_clusters.insert(active_id, parked);
+    }
+
+    pub(crate) fn restore_cached_cluster_workspace(&mut self, cluster_id: &str) -> bool {
+        let Some(mut cached) = self.cached_clusters.remove(cluster_id) else {
+            return false;
+        };
+        let shared_selected_ns = self.resources.namespaces.selected_by_view.clone();
+        // Preserve namespace selections for all clusters (incoming cached cluster may be stale
+        // for keys updated while it was parked).
+        for (key, value) in shared_selected_ns {
+            cached.resources.namespaces.selected_by_view.insert(key, value);
+        }
+        self.resources = cached.resources;
+        self.log_tabs = cached.log_tabs;
+        self.edit_tabs = cached.edit_tabs;
+        self.drawer = cached.drawer;
+        let restored_view = self
+            .tabs
+            .activate_cluster(cluster_id)
+            .unwrap_or(cached.active_view);
+        self.sidebar.on_cluster_connected();
+        self.sidebar.sync_for_view(Some(restored_view));
+        self.pending_dock_focus_tab = self.tabs.active_tab();
+        true
+    }
+
+    pub(crate) fn evict_cluster_workspace(&mut self, cluster_id: &str, cx: &mut Context<Self>) {
+        self.cached_clusters.remove(cluster_id);
+        self.docks.remove(cluster_id);
+        self.state.remove_connected_cluster(cluster_id);
+        self.tabs.strip_ephemeral_tabs_for_cluster(cluster_id);
+        self.close_pod_terminals_for_cluster(Some(cluster_id), cx);
+    }
+
     pub(crate) fn select_cluster(&mut self, cluster_id: &str, cx: &mut Context<Self>) {
         self.inline_edit.cancel();
-        self.safe_mode.on_cluster_changed(Some(cluster_id));
-        if let Some(cmd) = self.state.begin_switch(cluster_id) {
-            self.dispatch_command(cmd);
+        if self.state.active_cluster_id.as_deref() == Some(cluster_id)
+            && matches!(
+                self.state.connection_state,
+                ClusterConnectionState::Connected { .. }
+            )
+        {
+            self.state.close_dropdown();
+            cx.notify();
+            return;
         }
+
+        // Park the currently active connected cluster before switching away.
+        self.park_active_cluster_workspace();
+
+        if self.state.is_connected(cluster_id)
+            && self.cached_clusters.contains_key(cluster_id)
+        {
+            self.restore_cached_cluster_workspace(cluster_id);
+            self.safe_mode.on_cluster_changed(Some(cluster_id));
+            if let Some(cmd) = self.state.begin_instant_switch(cluster_id) {
+                self.dispatch_command(cmd);
+            }
+        } else {
+            // Preserve shared persisted namespace selections when starting a cold connect.
+            let shared_selected_ns = self.resources.namespaces.selected_by_view.clone();
+            self.resources = WorkspaceResourcesState::default();
+            self.resources.namespaces.selected_by_view = shared_selected_ns;
+            self.log_tabs.clear();
+            self.edit_tabs.clear();
+            self.drawer.reset_for_context_change();
+            self.safe_mode.on_cluster_changed(Some(cluster_id));
+            if let Some(cmd) = self.state.begin_switch(cluster_id) {
+                self.dispatch_command(cmd);
+            }
+        }
+
         self.resources.namespaces.close_all_dropdowns();
         self.namespace_search_inputs.clear();
         cx.notify();
@@ -538,21 +623,68 @@ impl OrbitShell {
     }
 
     pub(crate) fn disconnect_cluster(&mut self, cx: &mut Context<Self>) {
-        self.safe_mode.on_cluster_changed(None);
-        let disconnected_id = self.active_cluster_id().map(str::to_string);
-        if let Some(cmd) = disconnect_cluster_with_state(
-            &mut self.state,
-            &mut self.sidebar,
-            &mut self.resources,
-            &mut self.tabs,
-            &mut self.drawer,
-        ) {
-            self.dispatch_command(cmd);
+        let target_id = self
+            .active_cluster_id()
+            .map(str::to_string)
+            .or_else(|| match &self.state.connection_state {
+                ClusterConnectionState::Connecting { cluster_id, .. }
+                | ClusterConnectionState::Unreachable { cluster_id, .. } => {
+                    Some(cluster_id.clone())
+                }
+                ClusterConnectionState::Error { cluster_id, .. } => cluster_id.clone(),
+                _ => None,
+            });
+        if let Some(id) = target_id {
+            self.disconnect_cluster_by_id(&id, cx);
         }
-        if let Some(cluster_id) = disconnected_id {
-            self.docks.remove(&cluster_id);
+    }
+
+    pub(crate) fn disconnect_cluster_by_id(&mut self, cluster_id: &str, cx: &mut Context<Self>) {
+        let was_active = self.state.active_cluster_id.as_deref() == Some(cluster_id)
+            || matches!(
+                &self.state.connection_state,
+                ClusterConnectionState::Connecting { cluster_id: cid, .. }
+                    | ClusterConnectionState::Unreachable { cluster_id: cid, .. }
+                    if cid == cluster_id
+            )
+            || matches!(
+                &self.state.connection_state,
+                ClusterConnectionState::Error { cluster_id: Some(cid), .. }
+                    if cid == cluster_id
+            );
+
+        self.evict_cluster_workspace(cluster_id, cx);
+
+        let Some((cmd, next_active)) = self.state.begin_disconnect_cluster(cluster_id) else {
+            return;
+        };
+        self.dispatch_command(cmd);
+
+        if !was_active {
+            // Disconnecting a background cluster leaves the active workspace untouched.
+            cx.notify();
+            return;
         }
-        self.pending_dock_focus_tab = None;
+
+        if let Some(next_id) = next_active {
+            let shared_selected_ns = self.resources.namespaces.selected_by_view.clone();
+            self.resources = WorkspaceResourcesState::default();
+            self.resources.namespaces.selected_by_view = shared_selected_ns;
+            self.log_tabs.clear();
+            self.edit_tabs.clear();
+            self.drawer.reset_for_context_change();
+            self.restore_cached_cluster_workspace(&next_id);
+            self.safe_mode.on_cluster_changed(Some(&next_id));
+        } else {
+            self.safe_mode.on_cluster_changed(None);
+            reset_all_workspace_states_for_disconnect(&mut self.resources);
+            self.log_tabs.clear();
+            self.edit_tabs.clear();
+            self.tabs.clear_active_cluster();
+            self.drawer.reset_for_context_change();
+            self.sidebar.on_cluster_disconnected();
+            self.pending_dock_focus_tab = None;
+        }
         self.resources.namespaces.close_all_dropdowns();
         self.namespace_search_inputs.clear();
         self.context_menu.close();

@@ -30,10 +30,19 @@ pub(crate) struct NamespaceSearchInputEntry {
     pub(crate) _subscription: gpui::Subscription,
 }
 
+pub(crate) struct CachedClusterWorkspace {
+    pub(crate) resources: WorkspaceResourcesState,
+    pub(crate) log_tabs: HashMap<LogsTabTarget, views::logs::LogViewerState>,
+    pub(crate) edit_tabs: HashMap<EditTabTarget, views::edit::EditTabEntry>,
+    pub(crate) drawer: ResourceDrawerState,
+    pub(crate) active_view: crate::navigation::WorkspaceView,
+}
+
 pub struct OrbitShell {
     pub(crate) state: ClusterSwitcherState,
     pub(crate) sidebar: SidebarLayoutState,
     pub(crate) resources: WorkspaceResourcesState,
+    pub(crate) cached_clusters: HashMap<String, CachedClusterWorkspace>,
     pub(crate) banners: WorkspaceBannerState,
     pub(crate) app_update: AppUpdateState,
     pub(crate) drawer: ResourceDrawerState,
@@ -184,6 +193,22 @@ impl OrbitShell {
                                 payload,
                             } = event
                             {
+                                let is_active = shell.state.active_cluster_id.as_deref()
+                                    == Some(cluster_id.as_str());
+                                if !is_active {
+                                    if let Some(cached) = shell.cached_clusters.get_mut(&cluster_id)
+                                    {
+                                        let _ = apply_resource_watch_update_for_views(
+                                            &mut cached.resources,
+                                            &cluster_id,
+                                            generation,
+                                            payload,
+                                            &[cached.active_view],
+                                            cached.drawer.target.as_ref(),
+                                        );
+                                    }
+                                    continue;
+                                }
                                 let kind = payload.kind();
                                 let namespaces_changed = kind == WatchResourceKind::Namespaces;
                                 let visible_views = shell.visible_workspace_views(cx);
@@ -210,6 +235,25 @@ impl OrbitShell {
                                 ClusterBridgeEvent::LogLinesBatch { .. }
                                     | ClusterBridgeEvent::LogLinesReceived { .. }
                             ) {
+                                let event_cid = match &event {
+                                    ClusterBridgeEvent::LogLinesBatch { cluster_id, .. }
+                                    | ClusterBridgeEvent::LogLinesReceived { cluster_id, .. } => {
+                                        cluster_id.as_str()
+                                    }
+                                    _ => "",
+                                };
+                                let is_active =
+                                    shell.state.active_cluster_id.as_deref() == Some(event_cid);
+                                if !is_active {
+                                    if let Some(cached) = shell.cached_clusters.get_mut(event_cid) {
+                                        apply_log_bridge_event(
+                                            &mut cached.log_tabs,
+                                            Some(event_cid),
+                                            &event,
+                                        );
+                                    }
+                                    continue;
+                                }
                                 let outcome = apply_log_bridge_event(
                                     &mut shell.log_tabs,
                                     shell.state.active_cluster_id.as_deref(),
@@ -376,23 +420,69 @@ impl OrbitShell {
                                     shell.dispatch_command(cmd);
                                 }
                             }
+                            if let ClusterBridgeEvent::ClusterConnected {
+                                evicted_cluster_id: Some(ref evicted_id),
+                                ..
+                            } = event
+                            {
+                                let evicted = evicted_id.clone();
+                                shell.evict_cluster_workspace(&evicted, cx);
+                            }
+                            if let ClusterBridgeEvent::KubeconfigLiveSynced {
+                                ref removed_background_clusters,
+                                ref refreshed_background_clusters,
+                                ..
+                            } = event
+                            {
+                                for removed in removed_background_clusters {
+                                    shell.evict_cluster_workspace(removed, cx);
+                                }
+                                for refreshed in refreshed_background_clusters {
+                                    if let Some(cached) = shell.cached_clusters.get_mut(refreshed) {
+                                        cached.resources.reset_all_for_disconnect();
+                                    }
+                                }
+                            }
+                            if let ClusterBridgeEvent::ClusterDisconnected {
+                                previous_cluster_id: Some(ref prev_id),
+                                ..
+                            } = event
+                            {
+                                let prev = prev_id.clone();
+                                shell.evict_cluster_workspace(&prev, cx);
+                            }
                             if matches!(
                                 event,
-                                ClusterBridgeEvent::ClusterConnected { .. }
-                                    | ClusterBridgeEvent::ClusterAdded {
+                                ClusterBridgeEvent::ClusterAdded {
+                                    switch_outcome: Some(_),
+                                    ..
+                                } | ClusterBridgeEvent::ClusterUpdated(
+                                    orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome {
+                                        reconnected: true,
                                         switch_outcome: Some(_),
+                                        ..
+                                    },
+                                ) | ClusterBridgeEvent::ClusterUnreachable { .. }
+                            ) {
+                                let target_cid = match &event {
+                                    ClusterBridgeEvent::ClusterAdded {
+                                        switch_outcome: Some(o),
                                         ..
                                     }
                                     | ClusterBridgeEvent::ClusterUpdated(
                                         orbit_core::kubernetes::kubeconfig_import::UpdateClusterOutcome {
-                                            reconnected: true,
-                                            switch_outcome: Some(_),
+                                            switch_outcome: Some(o),
                                             ..
                                         },
                                     )
-                                    | ClusterBridgeEvent::ClusterDisconnected { .. }
-                                    | ClusterBridgeEvent::ClusterUnreachable { .. }
-                            ) {
+                                    | ClusterBridgeEvent::ClusterUnreachable { outcome: o, .. } => {
+                                        Some(o.context_name.clone())
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(ref cid) = target_cid {
+                                    shell.evict_cluster_workspace(cid, cx);
+                                }
                                 let stop_cmds = clear_all_log_tabs_in_state(
                                     &mut shell.tabs,
                                     &mut shell.log_tabs,
@@ -401,7 +491,6 @@ impl OrbitShell {
                                     shell.dispatch_command(cmd);
                                 }
                                 clear_all_edit_tabs_in_state(&mut shell.tabs, &mut shell.edit_tabs);
-                                shell.close_pod_terminals_for_cluster(None, cx);
                                 shell.pending_edit_close = None;
                                 shell.dry_run_diff_modal = None;
                                 shell.rollback_diff_modal = None;
@@ -1292,6 +1381,7 @@ impl OrbitShell {
             state: ClusterSwitcherState::new(),
             sidebar: SidebarLayoutState::new(),
             resources: WorkspaceResourcesState::from_config(config),
+            cached_clusters: HashMap::new(),
             banners: WorkspaceBannerState::from_persisted(config.dismissed_banners()),
             app_update: AppUpdateState::default(),
             drawer: ResourceDrawerState::default(),

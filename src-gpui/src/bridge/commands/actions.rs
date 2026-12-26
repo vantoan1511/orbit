@@ -762,9 +762,10 @@ pub(super) async fn handle(
                 guard.active_client_for_context(&cluster_id)
             };
             if let Some(client) = client {
-                let cancel_rx = tracker.register_drain(drain_id);
+                let cancel_rx = tracker.register_drain_for_cluster(&cluster_id, drain_id);
                 let tx = event_tx.clone();
-                tracker.spawn(async move {
+                let task_cluster_id = cluster_id.clone();
+                tracker.spawn_for_cluster(task_cluster_id, async move {
                     let tx_progress = tx.clone();
                     let cluster_progress = cluster_id.clone();
                     let node_progress = name.clone();

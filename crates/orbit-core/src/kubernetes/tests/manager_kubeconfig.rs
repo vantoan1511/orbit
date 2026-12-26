@@ -298,6 +298,7 @@ fn test_reload_kubeconfigs_live_adds_and_removes_contexts_from_external_file() {
             added_contexts: vec!["ctx-2".to_string()],
             removed_contexts: Vec::new(),
             active_change: ActiveContextSyncChange::None,
+            pooled_changes: Vec::new(),
         }
     );
     assert_eq!(manager.get_clusters().len(), 2);
@@ -314,6 +315,7 @@ fn test_reload_kubeconfigs_live_adds_and_removes_contexts_from_external_file() {
             added_contexts: Vec::new(),
             removed_contexts: vec!["ctx-1".to_string()],
             active_change: ActiveContextSyncChange::None,
+            pooled_changes: Vec::new(),
         }
     );
     assert_eq!(manager.get_clusters().len(), 1);
@@ -361,6 +363,7 @@ fn test_reload_kubeconfigs_live_preserves_valid_clusters_on_transient_parse_erro
             added_contexts: vec!["ctx-recovered".to_string()],
             removed_contexts: vec!["ctx-valid".to_string()],
             active_change: ActiveContextSyncChange::None,
+            pooled_changes: Vec::new(),
         }
     );
     assert_eq!(manager.get_clusters()[0].id, "ctx-recovered");
@@ -422,6 +425,7 @@ fn test_reload_kubeconfigs_live_never_overwrites_orbit_managed_pasted_import() {
             added_contexts: vec!["ext-only".to_string()],
             removed_contexts: Vec::new(),
             active_change: ActiveContextSyncChange::None,
+            pooled_changes: Vec::new(),
         }
     );
     let pasted = manager
@@ -471,6 +475,7 @@ fn test_reload_kubeconfigs_live_detects_active_token_or_endpoint_change_and_remo
             added_contexts: Vec::new(),
             removed_contexts: Vec::new(),
             active_change: ActiveContextSyncChange::Unchanged,
+            pooled_changes: Vec::new(),
         }
     );
 
@@ -491,6 +496,7 @@ fn test_reload_kubeconfigs_live_detects_active_token_or_endpoint_change_and_remo
             active_change: ActiveContextSyncChange::CredentialsOrEndpointChanged {
                 context_name: "ctx-1".to_string(),
             },
+            pooled_changes: Vec::new(),
         }
     );
 
@@ -508,6 +514,7 @@ fn test_reload_kubeconfigs_live_detects_active_token_or_endpoint_change_and_remo
             active_change: ActiveContextSyncChange::Removed {
                 context_name: "ctx-1".to_string(),
             },
+            pooled_changes: Vec::new(),
         }
     );
     assert_eq!(manager.active_context.as_deref(), Some("ctx-1"));
@@ -525,15 +532,14 @@ async fn test_refresh_active_client_from_kubeconfig_preserves_port_forward_and_l
     let mut manager = KubeManager::new_from_kubeconfig(Some(kc), OrbitConfig::default());
     manager.active_context = Some("ctx-1".to_string());
 
-    let (log_tx, mut log_rx) = tokio::sync::oneshot::channel::<()>();
-    manager.log_cancel.push(log_tx);
-
     let (pf_tx, pf_rx) = tokio::sync::oneshot::channel::<()>();
     let pf_handle = tokio::spawn(async move {
         let _ = pf_rx.await;
     });
     manager
         .port_forward_cancel
+        .entry("ctx-1".to_string())
+        .or_default()
         .insert("pf-1".to_string(), (pf_tx, pf_handle));
 
     let outcome = manager
@@ -543,14 +549,226 @@ async fn test_refresh_active_client_from_kubeconfig_preserves_port_forward_and_l
 
     assert_eq!(outcome.context_name, "ctx-1");
     assert!(!outcome.healthy);
-    assert!(manager.active_client.is_some());
-    assert_eq!(manager.log_cancel.len(), 1);
-    assert!(manager.port_forward_cancel.contains_key("pf-1"));
-    assert!(log_rx.try_recv().is_err(), "log cancel must not have fired");
+    assert!(manager.connections.contains_key("ctx-1"));
+    assert!(manager.has_active_port_forwards("ctx-1"));
 
     // Clean up dummy port forward task.
-    if let Some((tx, handle)) = manager.port_forward_cancel.remove("pf-1") {
-        let _ = tx.send(());
-        let _ = handle.await;
+    manager.cancel_active_tasks();
+}
+
+fn mock_client() -> Client {
+    let uri: Uri = "http://127.0.0.1:1".parse().expect("valid uri");
+    let cfg = Config::new(uri);
+    Client::try_from(cfg).expect("build mock client")
+}
+
+fn healthy_outcome(context_name: &str, version: &str) -> ClusterSwitchOutcome {
+    ClusterSwitchOutcome {
+        context_name: context_name.to_string(),
+        healthy: true,
+        k8s_version: Some(version.to_string()),
+        error_message: None,
     }
+}
+
+#[tokio::test]
+async fn test_pool_keeps_multiple_connected_clients_and_reports_all_healthy() {
+    let kc = Kubeconfig::from_yaml(&multi_ctx_yaml(&[
+        ("ctx-a", "https://127.0.0.1:6441", "tok-a"),
+        ("ctx-b", "https://127.0.0.1:6442", "tok-b"),
+        ("ctx-c", "https://127.0.0.1:6443", "tok-c"),
+    ]))
+    .expect("parse kubeconfig");
+    let mut manager = KubeManager::new_from_kubeconfig(Some(kc), OrbitConfig::default());
+
+    manager.register_pooled_connection(
+        "ctx-a".to_string(),
+        mock_client(),
+        &healthy_outcome("ctx-a", "v1.30.0"),
+        true,
+    );
+    manager.register_pooled_connection(
+        "ctx-b".to_string(),
+        mock_client(),
+        &healthy_outcome("ctx-b", "v1.31.0"),
+        true,
+    );
+
+    assert!(manager.active_client_for_context("ctx-a").is_some());
+    assert!(manager.active_client_for_context("ctx-b").is_some());
+    assert!(manager.active_client_for_context("ctx-c").is_none());
+    assert_eq!(manager.connected_cluster_ids(), vec!["ctx-b", "ctx-a"]);
+
+    let clusters = manager.get_clusters();
+    assert_eq!(
+        clusters.iter().find(|c| c.id == "ctx-a").map(|c| c.status.as_str()),
+        Some("healthy")
+    );
+    assert_eq!(
+        clusters.iter().find(|c| c.id == "ctx-b").map(|c| c.status.as_str()),
+        Some("healthy")
+    );
+    assert_eq!(
+        clusters.iter().find(|c| c.id == "ctx-c").map(|c| c.status.as_str()),
+        Some("offline")
+    );
+
+    let switched = manager
+        .activate_pooled_context("ctx-a")
+        .expect("ctx-a is pooled and healthy");
+    assert_eq!(switched.context_name, "ctx-a");
+    assert_eq!(switched.k8s_version.as_deref(), Some("v1.30.0"));
+    assert_eq!(manager.active_context.as_deref(), Some("ctx-a"));
+    assert_eq!(manager.connected_cluster_ids(), vec!["ctx-a", "ctx-b"]);
+}
+
+#[tokio::test]
+async fn test_disconnect_cluster_removes_only_target_and_falls_back_to_mru() {
+    let mut manager = KubeManager::new_empty(OrbitConfig::default());
+    for name in ["ctx-a", "ctx-b", "ctx-c"] {
+        manager.register_pooled_connection(
+            name.to_string(),
+            mock_client(),
+            &healthy_outcome(name, "v1.31.0"),
+            true,
+        );
+    }
+
+    let out_c = manager.disconnect_cluster("ctx-c");
+    assert_eq!(out_c.previous_context.as_deref(), Some("ctx-c"));
+    assert_eq!(out_c.next_active_context.as_deref(), Some("ctx-b"));
+    assert_eq!(manager.active_context.as_deref(), Some("ctx-b"));
+    assert!(manager.is_cluster_connected("ctx-a"));
+    assert!(manager.is_cluster_connected("ctx-b"));
+    assert!(!manager.is_cluster_connected("ctx-c"));
+
+    // Disconnect background ctx-a -> active ctx-b unchanged.
+    let out_a = manager.disconnect_cluster("ctx-a");
+    assert_eq!(out_a.previous_context.as_deref(), Some("ctx-a"));
+    assert_eq!(out_a.next_active_context.as_deref(), Some("ctx-b"));
+    assert_eq!(manager.active_context.as_deref(), Some("ctx-b"));
+
+    // Disconnect last cluster ctx-b -> next_active_context is None.
+    let out_b = manager.disconnect_cluster("ctx-b");
+    assert_eq!(out_b.previous_context.as_deref(), Some("ctx-b"));
+    assert_eq!(out_b.next_active_context, None);
+    assert!(manager.active_context.is_none());
+}
+
+#[tokio::test]
+async fn test_lru_eviction_respects_soft_cap_and_protects_active_port_forwards_and_terminals() {
+    let mut manager = KubeManager::new_empty(OrbitConfig::default());
+    for name in ["c1", "c2", "c3", "c4", "c5", "c6"] {
+        manager.register_pooled_connection(
+            name.to_string(),
+            mock_client(),
+            &healthy_outcome(name, "v1.31.0"),
+            true,
+        );
+    }
+
+    // Oldest idle non-active cluster is c1.
+    assert_eq!(
+        manager.select_lru_eviction_candidate(DEFAULT_MAX_CONCURRENT_CLUSTERS, |_| false),
+        Some("c1".to_string())
+    );
+
+    // Protect c1 with an active port-forward -> selects c2.
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(async move {
+        let _ = rx.await;
+    });
+    manager
+        .port_forward_cancel
+        .entry("c1".to_string())
+        .or_default()
+        .insert("pf-1".to_string(), (tx, handle));
+    assert_eq!(
+        manager.select_lru_eviction_candidate(DEFAULT_MAX_CONCURRENT_CLUSTERS, |_| false),
+        Some("c2".to_string())
+    );
+
+    // Protect c2 via callback (e.g., active pod terminal) -> selects c3.
+    assert_eq!(
+        manager.select_lru_eviction_candidate(DEFAULT_MAX_CONCURRENT_CLUSTERS, |id| id == "c2"),
+        Some("c3".to_string())
+    );
+
+    // When all background clusters are protected, return None (soft cap).
+    assert_eq!(
+        manager.select_lru_eviction_candidate(DEFAULT_MAX_CONCURRENT_CLUSTERS, |_| true),
+        None
+    );
+
+    manager.cancel_active_tasks();
+}
+
+#[tokio::test]
+async fn test_reload_kubeconfigs_live_detects_background_pooled_credential_change_and_removal() {
+    let _lock = env_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = TempDirGuard::new("live_pooled_change");
+    let cfg_path = tmp.write_file(
+        "config.yaml",
+        &multi_ctx_yaml(&[
+            ("ctx-a", "https://127.0.0.1:6441", "tok-a"),
+            ("ctx-b", "https://127.0.0.1:6442", "tok-b"),
+        ]),
+    );
+    let _env_guard = KubeconfigEnvGuard::set(&cfg_path.as_os_str().to_os_string());
+
+    let mut manager = KubeManager::new_empty(OrbitConfig::default());
+    manager.reload_kubeconfigs();
+    manager.register_pooled_connection(
+        "ctx-b".to_string(),
+        mock_client(),
+        &healthy_outcome("ctx-b", "v1.31.0"),
+        true,
+    );
+    manager.register_pooled_connection(
+        "ctx-a".to_string(),
+        mock_client(),
+        &healthy_outcome("ctx-a", "v1.31.0"),
+        true,
+    );
+
+    // Rotate token for background pooled ctx-b only.
+    std::fs::write(
+        &cfg_path,
+        multi_ctx_yaml(&[
+            ("ctx-a", "https://127.0.0.1:6441", "tok-a"),
+            ("ctx-b", "https://127.0.0.1:6442", "tok-b-rotated"),
+        ]),
+    )
+    .expect("write ctx-b token change");
+
+    assert_eq!(
+        manager.reload_kubeconfigs_live(),
+        KubeconfigSyncOutcome::Updated {
+            added_contexts: Vec::new(),
+            removed_contexts: Vec::new(),
+            active_change: ActiveContextSyncChange::Unchanged,
+            pooled_changes: vec![PooledContextSyncChange::CredentialsOrEndpointChanged {
+                context_name: "ctx-b".to_string(),
+            }],
+        }
+    );
+
+    // Remove background pooled ctx-b.
+    std::fs::write(
+        &cfg_path,
+        single_ctx_yaml("ctx-a", "https://127.0.0.1:6441", "tok-a"),
+    )
+    .expect("write ctx-b removal");
+
+    assert_eq!(
+        manager.reload_kubeconfigs_live(),
+        KubeconfigSyncOutcome::Updated {
+            added_contexts: Vec::new(),
+            removed_contexts: vec!["ctx-b".to_string()],
+            active_change: ActiveContextSyncChange::Unchanged,
+            pooled_changes: vec![PooledContextSyncChange::Removed {
+                context_name: "ctx-b".to_string(),
+            }],
+        }
+    );
 }

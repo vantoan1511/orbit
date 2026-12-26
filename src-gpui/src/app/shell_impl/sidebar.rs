@@ -22,6 +22,39 @@ use crate::components::ActiveShellDrawer;
 use crate::navigation::{SidebarCategory, WorkspaceView};
 use crate::state::ClusterConnectionState;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClusterMenuEntry {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) is_active: bool,
+    pub(crate) is_connected: bool,
+}
+
+pub(crate) fn partition_clusters_for_menu(
+    clusters: &[orbit_core::kubernetes::models::ClusterInfo],
+    active_cluster_id: Option<&str>,
+    connected_ids: &std::collections::HashSet<&str>,
+) -> (Vec<ClusterMenuEntry>, Vec<ClusterMenuEntry>) {
+    let mut connected = Vec::new();
+    let mut available = Vec::new();
+    for c in clusters {
+        let is_active = active_cluster_id == Some(c.id.as_str());
+        let is_connected = connected_ids.contains(c.id.as_str());
+        let entry = ClusterMenuEntry {
+            id: c.id.clone(),
+            label: cluster_display_label(c),
+            is_active,
+            is_connected,
+        };
+        if is_connected {
+            connected.push(entry);
+        } else {
+            available.push(entry);
+        }
+    }
+    (connected, available)
+}
+
 impl OrbitShell {
     pub(crate) fn render_workspace_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let is_collapsed = self.sidebar.is_collapsed;
@@ -79,15 +112,18 @@ impl OrbitShell {
     fn render_cluster_dropdown_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let (active_label, status_label, badge_bg, badge_fg, badge_icon) =
             self.cluster_header_presentation(cx);
-        let clusters: Vec<(String, String, bool)> = self
+        let connected_set: std::collections::HashSet<&str> = self
             .state
-            .clusters
-            .iter()
-            .map(|c| {
-                let is_active = self.state.active_cluster_id.as_deref() == Some(c.id.as_str());
-                (c.id.clone(), cluster_display_label(c), is_active)
-            })
+            .connected_clusters
+            .keys()
+            .map(String::as_str)
             .collect();
+        let (connected_entries, available_entries) = partition_clusters_for_menu(
+            &self.state.clusters,
+            self.state.active_cluster_id.as_deref(),
+            &connected_set,
+        );
+        let has_any_clusters = !connected_entries.is_empty() || !available_entries.is_empty();
         let active_cluster_id_for_menu = self.state.active_cluster_id.clone();
         let has_active_cluster = active_cluster_id_for_menu.is_some();
         let can_reconnect = has_active_cluster
@@ -143,17 +179,95 @@ impl OrbitShell {
                     .size_4()
                     .text_color(cx.theme().muted_foreground),
             )
-            .dropdown_menu(move |mut menu, _window, _cx| {
-                for (id, label, is_active) in &clusters {
+            .dropdown_menu(move |mut menu, _window, cx| {
+                if !connected_entries.is_empty() {
+                    menu = menu.item(PopupMenuItem::label(format!(
+                        "CONNECTED ({})",
+                        connected_entries.len()
+                    )));
+                    let success_color = cx.theme().success;
+                    let muted_color = cx.theme().muted_foreground;
+                    for (idx, entry) in connected_entries.iter().enumerate() {
+                        let select_entity = entity.clone();
+                        let disconnect_entity = entity.clone();
+                        let switch_id = entry.id.clone();
+                        let disconnect_id = entry.id.clone();
+                        let label = entry.label.clone();
+                        let is_active = entry.is_active;
+                        let icon = if is_active {
+                            IconName::Check
+                        } else {
+                            IconName::Server
+                        };
+                        menu = menu.item(
+                            PopupMenuItem::element(move |_window, _cx| {
+                                let disconnect_entity = disconnect_entity.clone();
+                                let disconnect_id = disconnect_id.clone();
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(Icon::new(icon).size_3p5().flex_shrink_0())
+                                            .child(
+                                                div()
+                                                    .size(px(6.0))
+                                                    .rounded_full()
+                                                    .flex_shrink_0()
+                                                    .bg(success_color),
+                                            )
+                                            .child(div().truncate().child(label.clone())),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("menu-disconnect-cluster", idx))
+                                            .p_0p5()
+                                            .rounded(px(4.0))
+                                            .cursor_pointer()
+                                            .text_color(muted_color)
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                move |_, _window, cx| {
+                                                    cx.stop_propagation();
+                                                    disconnect_entity.update(cx, |shell, cx| {
+                                                        shell.disconnect_cluster_by_id(
+                                                            &disconnect_id,
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            )
+                                            .child(Icon::new(IconName::Unplug).size_3p5()),
+                                    )
+                            })
+                            .on_click(move |_, _window, cx| {
+                                select_entity.update(cx, |shell, cx| {
+                                    shell.select_cluster(&switch_id, cx);
+                                });
+                            }),
+                        );
+                    }
+                    if !available_entries.is_empty() {
+                        menu = menu.separator().item(PopupMenuItem::label("AVAILABLE"));
+                    }
+                }
+
+                for entry in &available_entries {
                     let select_entity = entity.clone();
-                    let cluster_id = id.clone();
-                    let icon = if *is_active {
+                    let cluster_id = entry.id.clone();
+                    let icon = if entry.is_active {
                         IconName::Check
                     } else {
                         IconName::Server
                     };
                     menu = menu.item(
-                        PopupMenuItem::new(SharedString::from(label.clone()))
+                        PopupMenuItem::new(SharedString::from(entry.label.clone()))
                             .icon(icon)
                             .on_click(move |_, _window, cx| {
                                 select_entity.update(cx, |shell, cx| {
@@ -200,7 +314,7 @@ impl OrbitShell {
                         );
                 }
 
-                if !clusters.is_empty() {
+                if has_any_clusters {
                     menu = menu.separator();
                 }
 
