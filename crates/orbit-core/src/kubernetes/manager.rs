@@ -235,27 +235,13 @@ impl KubeManager {
             }
         }
 
-        let mut kubeconfig_paths = Vec::new();
-        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-            let mut default_path = std::path::PathBuf::from(home);
-            default_path.push(".kube");
-            default_path.push("config");
-            if default_path.exists() {
-                let norm = OrbitConfig::normalize_path(&default_path.to_string_lossy());
-                kubeconfig_paths.push(norm);
-            }
-        }
-        for path in &self.config.custom_kubeconfig_paths() {
-            let norm = OrbitConfig::normalize_path(path);
-            let is_duplicate = if cfg!(windows) {
-                kubeconfig_paths.iter().any(|p| p.eq_ignore_ascii_case(&norm))
-            } else {
-                kubeconfig_paths.iter().any(|p| p == &norm)
-            };
-            if !is_duplicate {
-                kubeconfig_paths.push(norm);
-            }
-        }
+        let kubeconfig_paths = resolve_kubeconfig_paths_from_env(
+            std::env::var_os("KUBECONFIG").as_deref(),
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .as_deref(),
+            &self.config.custom_kubeconfig_paths(),
+        );
 
         let k8s_version = if self.active_context.is_some() {
             if self.active_context_healthy {
@@ -1702,5 +1688,55 @@ users:
         let _ = std::fs::remove_file(identical_path);
     }
 }
+
+fn push_unique_normalized_path(paths: &mut Vec<String>, raw: &str) {
+    let norm = OrbitConfig::normalize_path(raw);
+    let is_duplicate = if cfg!(windows) {
+        paths.iter().any(|p| p.eq_ignore_ascii_case(&norm))
+    } else {
+        paths.iter().any(|p| p == &norm)
+    };
+    if !is_duplicate {
+        paths.push(norm);
+    }
+}
+
+pub(crate) fn resolve_kubeconfig_paths_from_env(
+    kubeconfig_env: Option<&std::ffi::OsStr>,
+    home_dir: Option<&std::ffi::OsStr>,
+    custom_paths: &[String],
+) -> Vec<String> {
+    let mut kubeconfig_paths = Vec::new();
+    let env_entries: Vec<std::path::PathBuf> = kubeconfig_env
+        .map(|val| {
+            std::env::split_paths(val)
+                .filter(|p| !p.as_os_str().is_empty() && !p.to_string_lossy().trim().is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if !env_entries.is_empty() {
+        for entry in env_entries {
+            if entry.exists() {
+                push_unique_normalized_path(&mut kubeconfig_paths, &entry.to_string_lossy());
+            }
+        }
+    } else if let Some(home) = home_dir {
+        let default_path = std::path::PathBuf::from(home).join(".kube").join("config");
+        if default_path.exists() {
+            push_unique_normalized_path(&mut kubeconfig_paths, &default_path.to_string_lossy());
+        }
+    }
+
+    for path in custom_paths {
+        push_unique_normalized_path(&mut kubeconfig_paths, path);
+    }
+
+    kubeconfig_paths
+}
+
+#[cfg(test)]
+#[path = "tests/manager_kubeconfig.rs"]
+mod kubeconfig_tests;
 
 

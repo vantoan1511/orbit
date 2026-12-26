@@ -343,6 +343,7 @@ async fn watch_resource_typed_inner<K, T, M, D, E, Fut>(
 
         loop {
             tokio::select! {
+                biased;
                 res = cancel_rx.changed() => {
                     if res.is_err() || *cancel_rx.borrow() {
                         let _ = flush_buffer(&mut buffer, &mut emit).await;
