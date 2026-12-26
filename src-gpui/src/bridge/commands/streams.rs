@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use orbit_core::kubernetes::logs::{
     LogStreamMessage, LogStreamOptions, resolve_workload_pods, select_streamable_pods,
@@ -12,10 +13,229 @@ use orbit_core::kubernetes::port_forward::{
 use orbit_core::terminal::{
     OpenLocalTerminalParams, OpenPodTerminalParams, TerminalDimensions, TerminalStreamEvent,
 };
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::{RwLock, mpsc, oneshot};
 
 use super::super::*;
 use crate::state::{ClusterBridgeCommand, ClusterBridgeEvent};
+
+pub const LOG_STREAM_RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct StartLogStreamRequest {
+    cluster_id: String,
+    stream_id: u64,
+    namespace: String,
+    workload_kind: String,
+    workload_name: String,
+    pod_filter: Option<String>,
+    container_filter: Option<String>,
+    tail_lines: i64,
+    since_seconds: Option<i64>,
+    previous: bool,
+    include_unavailable_pods: bool,
+}
+
+#[derive(Default)]
+struct LogStreamChildrenGuard {
+    cancel_txs: Vec<oneshot::Sender<()>>,
+    abort_handles: Vec<tokio::task::AbortHandle>,
+}
+
+impl Drop for LogStreamChildrenGuard {
+    fn drop(&mut self) {
+        for tx in self.cancel_txs.drain(..) {
+            let _ = tx.send(());
+        }
+        for handle in self.abort_handles.drain(..) {
+            handle.abort();
+        }
+    }
+}
+
+async fn handle_start_log_stream(
+    req: StartLogStreamRequest,
+    manager: &Arc<RwLock<KubeManager>>,
+    event_tx: &mpsc::UnboundedSender<ClusterBridgeEvent>,
+    tracker: &mut BridgeTaskTracker,
+    resolve_timeout: Duration,
+) {
+    tracker.log_streams.stop(req.stream_id);
+
+    let client = {
+        let guard = manager.read().await;
+        guard.active_client_for_context(&req.cluster_id)
+    };
+    let Some(client) = client else {
+        let _ = event_tx.send(ClusterBridgeEvent::LogStreamStatus {
+            cluster_id: req.cluster_id.clone(),
+            stream_id: req.stream_id,
+            message: format!(
+                "No active Kubernetes client for cluster '{}'",
+                req.cluster_id
+            ),
+            is_error: true,
+        });
+        let _ = event_tx.send(ClusterBridgeEvent::LogStreamEnded {
+            cluster_id: req.cluster_id,
+            stream_id: req.stream_id,
+        });
+        return;
+    };
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let stream_id = req.stream_id;
+    let tx = event_tx.clone();
+
+    // Register the supervisor before yielding so StopLogStream / restart / cancel_all
+    // always aborts in-flight resolution and drops any spawned child log workers.
+    let supervisor = tokio::spawn(async move {
+        let resolve_result = tokio::select! {
+            biased;
+            _ = &mut stop_rx => return,
+            res = tokio::time::timeout(
+                resolve_timeout,
+                resolve_workload_pods(
+                    &client,
+                    &req.namespace,
+                    &req.workload_name,
+                    &req.workload_kind,
+                ),
+            ) => res,
+        };
+
+        let pods = match resolve_result {
+            Ok(Ok(pods)) => pods,
+            Ok(Err(err)) => {
+                let _ = tx.send(ClusterBridgeEvent::LogStreamStatus {
+                    cluster_id: req.cluster_id.clone(),
+                    stream_id,
+                    message: format!(
+                        "Failed to resolve pods for {} '{}': {err}",
+                        req.workload_kind, req.workload_name
+                    ),
+                    is_error: true,
+                });
+                let _ = tx.send(ClusterBridgeEvent::LogStreamEnded {
+                    cluster_id: req.cluster_id,
+                    stream_id,
+                });
+                return;
+            }
+            Err(_) => {
+                let _ = tx.send(ClusterBridgeEvent::LogStreamStatus {
+                    cluster_id: req.cluster_id.clone(),
+                    stream_id,
+                    message: format!(
+                        "Timed out after {}s resolving pods for {} '{}'",
+                        resolve_timeout.as_secs(),
+                        req.workload_kind,
+                        req.workload_name
+                    ),
+                    is_error: true,
+                });
+                let _ = tx.send(ClusterBridgeEvent::LogStreamEnded {
+                    cluster_id: req.cluster_id,
+                    stream_id,
+                });
+                return;
+            }
+        };
+
+        let (selected_pods, excluded_unavailable_count) = select_streamable_pods(
+            &pods,
+            req.pod_filter.as_deref(),
+            req.include_unavailable_pods || req.previous,
+        );
+
+        let _ = tx.send(ClusterBridgeEvent::LogTargetsResolved {
+            cluster_id: req.cluster_id.clone(),
+            stream_id,
+            pods,
+            active_pod_count: selected_pods.len(),
+            excluded_unavailable_count,
+        });
+
+        if selected_pods.is_empty() {
+            let msg = if excluded_unavailable_count > 0 {
+                format!(
+                    "No available pods to stream ({excluded_unavailable_count} starting or terminating pod(s) excluded). Enable \"Include unavailable\" to stream them."
+                )
+            } else {
+                format!(
+                    "No pods found for {} '{}'.",
+                    req.workload_kind, req.workload_name
+                )
+            };
+            let _ = tx.send(ClusterBridgeEvent::LogStreamStatus {
+                cluster_id: req.cluster_id.clone(),
+                stream_id,
+                message: msg,
+                is_error: false,
+            });
+            let _ = tx.send(ClusterBridgeEvent::LogStreamEnded {
+                cluster_id: req.cluster_id,
+                stream_id,
+            });
+            return;
+        }
+
+        let normalized_container = req
+            .container_filter
+            .filter(|c| !c.is_empty() && c != "All" && c != "all");
+        let normalized_tail = (req.tail_lines > 0).then_some(req.tail_lines);
+        let options = LogStreamOptions {
+            tail_lines: normalized_tail,
+            since_seconds: req.since_seconds,
+            previous: req.previous,
+        };
+
+        let (msg_tx, msg_rx) = mpsc::unbounded_channel::<LogStreamMessage>();
+        let mut children = LogStreamChildrenGuard::default();
+
+        for pod_target in selected_pods {
+            let containers_to_stream: Vec<Option<String>> =
+                if let Some(ref c) = normalized_container {
+                    if pod_target.containers.is_empty() || pod_target.containers.contains(c) {
+                        vec![Some(c.clone())]
+                    } else {
+                        Vec::new()
+                    }
+                } else if pod_target.containers.len() > 1 {
+                    pod_target.containers.iter().cloned().map(Some).collect()
+                } else {
+                    vec![pod_target.containers.first().cloned()]
+                };
+
+            for container in containers_to_stream {
+                let (cancel_tx, cancel_rx) = oneshot::channel();
+                children.cancel_txs.push(cancel_tx);
+
+                let handle = tokio::spawn(stream_pod_logs(
+                    client.clone(),
+                    req.namespace.clone(),
+                    pod_target.name.clone(),
+                    container,
+                    options,
+                    msg_tx.clone(),
+                    cancel_rx,
+                ))
+                .abort_handle();
+                children.abort_handles.push(handle);
+            }
+        }
+
+        drop(msg_tx);
+
+        tokio::select! {
+            biased;
+            _ = &mut stop_rx => {}
+            _ = forward_log_stream_messages(req.cluster_id, stream_id, msg_rx, tx) => {}
+        }
+    });
+
+    tracker
+        .log_streams
+        .register(stream_id, vec![stop_tx], vec![supervisor.abort_handle()]);
+}
 
 pub(crate) fn map_terminal_stream_event(event: TerminalStreamEvent) -> ClusterBridgeEvent {
     match event {
@@ -75,144 +295,26 @@ pub(super) async fn handle(
             previous,
             include_unavailable_pods,
         } => {
-            tracker.log_streams.stop(stream_id);
-
-            let client = {
-                let guard = manager.read().await;
-                guard.active_client_for_context(&cluster_id)
-            };
-            let Some(client) = client else {
-                let _ = event_tx.send(ClusterBridgeEvent::LogStreamStatus {
-                    cluster_id: cluster_id.clone(),
-                    stream_id,
-                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
-                    is_error: true,
-                });
-                let _ = event_tx.send(ClusterBridgeEvent::LogStreamEnded {
+            handle_start_log_stream(
+                StartLogStreamRequest {
                     cluster_id,
                     stream_id,
-                });
-                return None;
-            };
-
-            let pods =
-                match resolve_workload_pods(&client, &namespace, &workload_name, &workload_kind)
-                    .await
-                {
-                    Ok(pods) => pods,
-                    Err(err) => {
-                        let _ = event_tx.send(ClusterBridgeEvent::LogStreamStatus {
-                        cluster_id: cluster_id.clone(),
-                        stream_id,
-                        message: format!(
-                            "Failed to resolve pods for {workload_kind} '{workload_name}': {err}"
-                        ),
-                        is_error: true,
-                    });
-                        let _ = event_tx.send(ClusterBridgeEvent::LogStreamEnded {
-                            cluster_id,
-                            stream_id,
-                        });
-                        return None;
-                    }
-                };
-
-            let (selected_pods, excluded_unavailable_count) = select_streamable_pods(
-                &pods,
-                pod_filter.as_deref(),
-                include_unavailable_pods || previous,
-            );
-
-            let _ = event_tx.send(ClusterBridgeEvent::LogTargetsResolved {
-                cluster_id: cluster_id.clone(),
-                stream_id,
-                pods: pods.clone(),
-                active_pod_count: selected_pods.len(),
-                excluded_unavailable_count,
-            });
-
-            if selected_pods.is_empty() {
-                let msg = if excluded_unavailable_count > 0 {
-                    format!(
-                        "No available pods to stream ({excluded_unavailable_count} starting or terminating pod(s) excluded). Enable \"Include unavailable\" to stream them."
-                    )
-                } else {
-                    format!("No pods found for {workload_kind} '{workload_name}'.")
-                };
-                let _ = event_tx.send(ClusterBridgeEvent::LogStreamStatus {
-                    cluster_id: cluster_id.clone(),
-                    stream_id,
-                    message: msg,
-                    is_error: false,
-                });
-                let _ = event_tx.send(ClusterBridgeEvent::LogStreamEnded {
-                    cluster_id,
-                    stream_id,
-                });
-                return None;
-            }
-
-            let normalized_container =
-                container_filter.filter(|c| !c.is_empty() && c != "All" && c != "all");
-            let normalized_tail = (tail_lines > 0).then_some(tail_lines);
-            let options = LogStreamOptions {
-                tail_lines: normalized_tail,
-                since_seconds,
-                previous,
-            };
-
-            let (msg_tx, msg_rx) = mpsc::unbounded_channel::<LogStreamMessage>();
-            let mut cancel_txs = Vec::new();
-            let mut abort_handles = Vec::new();
-
-            for pod_target in selected_pods {
-                let containers_to_stream: Vec<Option<String>> =
-                    if let Some(ref c) = normalized_container {
-                        if pod_target.containers.is_empty() || pod_target.containers.contains(c) {
-                            vec![Some(c.clone())]
-                        } else {
-                            Vec::new()
-                        }
-                    } else if pod_target.containers.len() > 1 {
-                        pod_target.containers.iter().cloned().map(Some).collect()
-                    } else {
-                        vec![pod_target.containers.first().cloned()]
-                    };
-
-                for container in containers_to_stream {
-                    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
-                    cancel_txs.push(cancel_tx);
-
-                    let handle = tokio::spawn(stream_pod_logs(
-                        client.clone(),
-                        namespace.clone(),
-                        pod_target.name.clone(),
-                        container,
-                        options,
-                        msg_tx.clone(),
-                        cancel_rx,
-                    ))
-                    .abort_handle();
-                    abort_handles.push(handle);
-                }
-            }
-
-            drop(msg_tx);
-
-            let fwd_tx = event_tx.clone();
-            let fwd_cluster_id = cluster_id.clone();
-            let fwd_handle = tokio::spawn(forward_log_stream_messages(
-                fwd_cluster_id,
-                stream_id,
-                msg_rx,
-                fwd_tx,
-            ))
-            .abort_handle();
-            abort_handles.push(fwd_handle);
-
-            tracker
-                .log_streams
-                .register(stream_id, cancel_txs, abort_handles);
+                    namespace,
+                    workload_kind,
+                    workload_name,
+                    pod_filter,
+                    container_filter,
+                    tail_lines,
+                    since_seconds,
+                    previous,
+                    include_unavailable_pods,
+                },
+                manager,
+                event_tx,
+                tracker,
+                LOG_STREAM_RESOLVE_TIMEOUT,
+            )
+            .await;
         }
         ClusterBridgeCommand::StopLogStream { stream_id } => {
             tracker.log_streams.stop(stream_id);
@@ -233,9 +335,14 @@ pub(super) async fn handle(
             };
             if is_active {
                 let (pf_tx, pf_rx) = mpsc::unbounded_channel();
-                spawn_port_forward_event_forwarder(cluster_id.clone(), pf_rx, event_tx.clone());
+                spawn_port_forward_event_forwarder(
+                    tracker,
+                    cluster_id.clone(),
+                    pf_rx,
+                    event_tx.clone(),
+                );
                 let manager_clone = manager.clone();
-                tokio::spawn(async move {
+                tracker.spawn(async move {
                     restore_cluster_port_forwards(manager_clone, cluster_id, pf_tx).await;
                 });
             }
@@ -261,7 +368,12 @@ pub(super) async fn handle(
                 return None;
             }
             let (pf_tx, pf_rx) = mpsc::unbounded_channel();
-            spawn_port_forward_event_forwarder(cluster_id.clone(), pf_rx, event_tx.clone());
+            spawn_port_forward_event_forwarder(
+                tracker,
+                cluster_id.clone(),
+                pf_rx,
+                event_tx.clone(),
+            );
             let manager_clone = manager.clone();
             let request = PortForwardRequest {
                 namespace,
@@ -270,7 +382,7 @@ pub(super) async fn handle(
                 local_port,
                 remote_port,
             };
-            tokio::spawn(async move {
+            tracker.spawn(async move {
                 start_port_forward_tunnel(manager_clone, request, pf_tx, Some(cluster_id)).await;
             });
         }
@@ -394,3 +506,7 @@ pub(super) async fn handle(
     }
     None
 }
+
+#[cfg(test)]
+#[path = "../../tests/bridge_streams.rs"]
+mod tests;

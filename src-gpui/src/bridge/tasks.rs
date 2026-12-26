@@ -48,4 +48,9 @@ impl BridgeTaskTracker {
         self.log_streams.stop_all();
         self.resource_watchers.stop_all();
     }
+
+    #[cfg(test)]
+    pub fn tracked_task_count(&self) -> usize {
+        self.handles.len()
+    }
 }
