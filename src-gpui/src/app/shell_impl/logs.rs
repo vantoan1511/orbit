@@ -32,6 +32,57 @@ impl OrbitShell {
         cx.notify();
     }
 
+    pub(crate) fn open_pod_previous_logs(
+        &mut self,
+        namespace: &str,
+        pod_name: &str,
+        container: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cluster_id) = self.active_cluster_id().map(str::to_string) else {
+            return;
+        };
+        let target = LogsTabTarget {
+            kind: "Pod".to_string(),
+            namespace: namespace.to_string(),
+            name: pod_name.to_string(),
+        };
+        let _ = self.tabs.open_logs_tab(target.clone());
+        let prev_stream_id = self.log_tabs.get(&target).map(|s| s.stream_id);
+        let stream_id = self.next_log_stream_id;
+        self.next_log_stream_id = self.next_log_stream_id.saturating_add(1);
+
+        let viewer = self
+            .log_tabs
+            .entry(target.clone())
+            .or_insert_with(|| views::logs::LogViewerState::new(target.clone(), stream_id));
+        viewer.previous_container = true;
+        viewer.selected_container = container.clone();
+        viewer.reset_for_restart(stream_id);
+        let tail_lines = viewer.tail_lines;
+        let since_seconds = viewer.since_preset.since_seconds();
+        let include_unavailable_pods = viewer.include_unavailable_pods;
+
+        if let Some(prev_id) = prev_stream_id {
+            self.dispatch_command(ClusterBridgeCommand::StopLogStream { stream_id: prev_id });
+        }
+        self.dispatch_command(ClusterBridgeCommand::StartLogStream {
+            cluster_id,
+            stream_id,
+            namespace: target.namespace,
+            workload_kind: target.kind,
+            workload_name: target.name,
+            pod_filter: None,
+            container_filter: container,
+            tail_lines,
+            since_seconds,
+            previous: true,
+            include_unavailable_pods,
+        });
+        self.pending_dock_focus_tab = self.tabs.active_tab();
+        cx.notify();
+    }
+
     pub(crate) fn restart_log_stream_for_tab(
         &mut self,
         target: &LogsTabTarget,

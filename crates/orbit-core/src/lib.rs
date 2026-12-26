@@ -12,6 +12,7 @@ pub mod kubernetes {
     pub mod configmaps;
     pub mod crds;
     pub mod delete;
+    pub mod diagnostics;
     pub mod edit_forms;
     pub mod events;
     pub mod hpa;

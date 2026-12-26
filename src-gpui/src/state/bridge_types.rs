@@ -170,6 +170,13 @@ pub enum ClusterBridgeCommand {
         namespace: Option<String>,
         object_name: Option<String>,
     },
+    LoadResourceContext {
+        cluster_id: String,
+        generation: u64,
+        kind: String,
+        namespace: String,
+        name: String,
+    },
     LoadCrds {
         cluster_id: String,
         generation: u64,
@@ -551,6 +558,7 @@ impl ClusterBridgeCommand {
             | Self::LoadNodes { .. }
             | Self::LoadEvents { .. }
             | Self::LoadResourceEvents { .. }
+            | Self::LoadResourceContext { .. }
             | Self::LoadCrds { .. }
             | Self::LoadDynamicResources { .. }
             | Self::LoadDynamicResourceYaml { .. }
@@ -1013,6 +1021,22 @@ pub enum ClusterBridgeEvent {
     ResourceEventsLoadFailed {
         cluster_id: String,
         generation: u64,
+        message: String,
+    },
+    ResourceContextLoaded {
+        cluster_id: String,
+        generation: u64,
+        kind: String,
+        namespace: String,
+        name: String,
+        snapshot: orbit_core::kubernetes::diagnostics::ResourceContextSnapshot,
+    },
+    ResourceContextLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        kind: String,
+        namespace: String,
+        name: String,
         message: String,
     },
     CrdsLoaded {
