@@ -2348,6 +2348,180 @@ async fn cluster_cancel_relay_cancels_per_watcher_channel_on_give_up() {
 }
 
 #[tokio::test]
+async fn resource_watcher_registry_unregisters_stopped_watcher_ids_on_sync_and_stop_all() {
+    use orbit_core::kubernetes::watch_error::WatcherFailureClass;
+    use orbit_core::kubernetes::watch_health::WatcherConnectionState;
+    use std::time::Instant;
+
+    let mut registry = ResourceWatcherRegistry::default();
+    let (event_tx, _event_rx) = mpsc::unbounded_channel();
+    let (tracker, _watch_tx, _cancel_rx) = registry.ensure_cluster_session("ctx-a", 1, &event_tx);
+
+    registry.sync(
+        "ctx-a",
+        1,
+        &[WatchResourceKind::Pods, WatchResourceKind::Services],
+        |kind| {
+            let (tx, _rx) = watch::channel(false);
+            let ids = match kind {
+                WatchResourceKind::Pods => vec!["pods:Pod".to_string()],
+                WatchResourceKind::Services => {
+                    vec!["services:Service".to_string(), "services:Endpoints".to_string()]
+                }
+                _ => Vec::new(),
+            };
+            ActiveResourceWatcher::new(tx, Vec::new()).with_watcher_ids(ids)
+        },
+    );
+
+    let t0 = Instant::now();
+    tracker.record_success("pods:Pod", t0);
+    tracker.record_failure("services:Service", WatcherFailureClass::Unreachable, t0);
+    tracker.record_failure("services:Endpoints", WatcherFailureClass::Unreachable, t0);
+    assert_eq!(tracker.healthy_count(), 1);
+    assert_eq!(tracker.failing_count(), 2);
+    assert_eq!(tracker.state(), WatcherConnectionState::Connected);
+
+    registry.sync("ctx-a", 1, &[WatchResourceKind::Services], |_| {
+        let (tx, _rx) = watch::channel(false);
+        ActiveResourceWatcher::new(tx, Vec::new())
+    });
+    assert_eq!(tracker.healthy_count(), 0);
+    assert_eq!(tracker.failing_count(), 2);
+    assert_eq!(tracker.state(), WatcherConnectionState::Degraded);
+
+    registry.sync("ctx-a", 1, &[WatchResourceKind::Namespaces], |_| {
+        let (tx, _rx) = watch::channel(false);
+        ActiveResourceWatcher::new(tx, Vec::new())
+            .with_watcher_ids(vec!["namespaces:Namespace".to_string()])
+    });
+    assert_eq!(tracker.failing_count(), 0);
+    assert_eq!(tracker.state(), WatcherConnectionState::Connected);
+
+    tracker.record_success("namespaces:Namespace", t0);
+    assert_eq!(tracker.healthy_count(), 1);
+    registry.stop_all();
+    assert_eq!(tracker.healthy_count(), 0);
+}
+
+#[tokio::test]
+async fn resource_watcher_registry_rearms_fresh_session_after_give_up_for_same_cluster_and_generation()
+{
+    use orbit_core::kubernetes::watch_error::WatcherFailureClass;
+    use orbit_core::kubernetes::watch_health::{WATCHER_GIVE_UP_AFTER, WatcherConnectionState};
+    use orbit_core::kubernetes::watchers::WatchUpdate;
+    use std::time::Instant;
+
+    let mut registry = ResourceWatcherRegistry::default();
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let mut spawn_counts: HashMap<WatchResourceKind, usize> = HashMap::new();
+
+    let (tracker1, _watch_tx1, cancel_rx1) =
+        registry.ensure_cluster_session("ctx-a", 1, &event_tx);
+    registry.sync(
+        "ctx-a",
+        1,
+        &[WatchResourceKind::Namespaces, WatchResourceKind::Pods],
+        |kind| {
+            *spawn_counts.entry(kind).or_insert(0) += 1;
+            let (tx, _rx) = watch::channel(false);
+            ActiveResourceWatcher::new(tx, Vec::new())
+        },
+    );
+
+    let t0 = Instant::now();
+    tracker1.record_failure("pods:Pod", WatcherFailureClass::Unreachable, t0);
+    assert_eq!(
+        tracker1.check_give_up(t0 + WATCHER_GIVE_UP_AFTER),
+        Some(WatcherConnectionState::Suspended)
+    );
+    assert_eq!(tracker1.state(), WatcherConnectionState::Suspended);
+    assert!(*cancel_rx1.borrow());
+
+    let (tracker2, watch_tx2, cancel_rx2) =
+        registry.ensure_cluster_session("ctx-a", 1, &event_tx);
+    registry.sync(
+        "ctx-a",
+        1,
+        &[
+            WatchResourceKind::Namespaces,
+            WatchResourceKind::Pods,
+            WatchResourceKind::Deployments,
+        ],
+        |kind| {
+            *spawn_counts.entry(kind).or_insert(0) += 1;
+            let (tx, _rx) = watch::channel(false);
+            ActiveResourceWatcher::new(tx, Vec::new())
+        },
+    );
+
+    assert_eq!(tracker2.state(), WatcherConnectionState::Connected);
+    assert!(!*cancel_rx2.borrow());
+    assert!(!watch_tx2.is_closed());
+    assert_eq!(spawn_counts.get(&WatchResourceKind::Namespaces), Some(&2));
+    assert_eq!(spawn_counts.get(&WatchResourceKind::Pods), Some(&2));
+    assert_eq!(spawn_counts.get(&WatchResourceKind::Deployments), Some(&1));
+    assert_eq!(registry.active_count(), 3);
+
+    watch_tx2
+        .send(ResourceWatchPayload::Namespaces(WatchUpdate::Reset(
+            Vec::new(),
+        )))
+        .await
+        .expect("fresh watch_tx should accept payload");
+    let forwarded = tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
+        .await
+        .expect("fresh forwarder should deliver event before timeout")
+        .expect("event_rx should stay open");
+    assert!(matches!(
+        forwarded,
+        ClusterBridgeEvent::ResourceWatchUpdated {
+            cluster_id,
+            generation: 1,
+            payload: ResourceWatchPayload::Namespaces(WatchUpdate::Reset(items)),
+        } if cluster_id == "ctx-a" && items.is_empty()
+    ));
+
+    registry.stop_all();
+}
+
+#[tokio::test]
+async fn resource_watcher_registry_sync_directly_resets_after_give_up() {
+    use orbit_core::kubernetes::watch_error::WatcherFailureClass;
+    use orbit_core::kubernetes::watch_health::{WATCHER_GIVE_UP_AFTER, WatcherConnectionState};
+    use std::time::Instant;
+
+    let mut registry = ResourceWatcherRegistry::default();
+    let (event_tx, _event_rx) = mpsc::unbounded_channel();
+    let mut spawn_counts: HashMap<WatchResourceKind, usize> = HashMap::new();
+
+    let (tracker1, _watch_tx1, _cancel_rx1) =
+        registry.ensure_cluster_session("ctx-a", 1, &event_tx);
+    registry.sync("ctx-a", 1, &[WatchResourceKind::Pods], |kind| {
+        *spawn_counts.entry(kind).or_insert(0) += 1;
+        let (tx, _rx) = watch::channel(false);
+        ActiveResourceWatcher::new(tx, Vec::new())
+    });
+
+    let t0 = Instant::now();
+    tracker1.record_failure("pods:Pod", WatcherFailureClass::Unreachable, t0);
+    assert_eq!(
+        tracker1.check_give_up(t0 + WATCHER_GIVE_UP_AFTER),
+        Some(WatcherConnectionState::Suspended)
+    );
+
+    registry.sync("ctx-a", 1, &[WatchResourceKind::Pods], |kind| {
+        *spawn_counts.entry(kind).or_insert(0) += 1;
+        let (tx, _rx) = watch::channel(false);
+        ActiveResourceWatcher::new(tx, Vec::new())
+    });
+
+    assert_eq!(spawn_counts.get(&WatchResourceKind::Pods), Some(&2));
+    assert_eq!(registry.active_count(), 1);
+    registry.stop_all();
+}
+
+#[tokio::test]
 async fn test_forward_log_stream_messages_coalesces_adjacent_pod_chunks_within_interval() {
     use orbit_core::kubernetes::logs::LogStreamMessage;
 

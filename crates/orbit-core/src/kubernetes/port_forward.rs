@@ -231,19 +231,12 @@ pub async fn start_port_forward_tunnel(
     }
 
     let mut cmd = new_hidden_command("kubectl");
-    if !kubeconfig_paths.is_empty() {
-        let separator = if cfg!(windows) { ";" } else { ":" };
-        cmd.env("KUBECONFIG", kubeconfig_paths.join(separator));
-    }
-    if let Some(ref ctx) = active_context {
-        cmd.arg("--context").arg(ctx);
-    }
-    cmd.arg("port-forward");
-    cmd.arg("-n").arg(&request.namespace);
-
-    let resource_target = format!("{}/{}", request.kind.to_lowercase(), request.name);
-    cmd.arg(&resource_target);
-    cmd.arg(format!("{}:{}", request.local_port, request.remote_port));
+    configure_kubectl_port_forward_command(
+        &mut cmd,
+        &kubeconfig_paths,
+        active_context.as_deref(),
+        &request,
+    );
     cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
@@ -1003,3 +996,39 @@ mod tests {
         stop_all_active_port_forwards(&manager).await;
     }
 }
+
+pub(crate) fn format_kubectl_kubeconfig_env(
+    kubeconfig_paths: &[String],
+) -> Option<std::ffi::OsString> {
+    if kubeconfig_paths.is_empty() {
+        return None;
+    }
+    Some(std::env::join_paths(kubeconfig_paths).unwrap_or_else(|_| {
+        let separator = if cfg!(windows) { ";" } else { ":" };
+        std::ffi::OsString::from(kubeconfig_paths.join(separator))
+    }))
+}
+
+pub(crate) fn configure_kubectl_port_forward_command(
+    cmd: &mut tokio::process::Command,
+    kubeconfig_paths: &[String],
+    active_context: Option<&str>,
+    request: &PortForwardRequest,
+) {
+    if let Some(kubeconfig_env) = format_kubectl_kubeconfig_env(kubeconfig_paths) {
+        cmd.env("KUBECONFIG", kubeconfig_env);
+    }
+    if let Some(ctx) = active_context {
+        cmd.arg("--context").arg(ctx);
+    }
+    cmd.arg("port-forward");
+    cmd.arg("-n").arg(&request.namespace);
+
+    let resource_target = format!("{}/{}", request.kind.to_lowercase(), request.name);
+    cmd.arg(&resource_target);
+    cmd.arg(format!("{}:{}", request.local_port, request.remote_port));
+}
+
+#[cfg(test)]
+#[path = "tests/port_forward_kubeconfig.rs"]
+mod kubeconfig_tests;

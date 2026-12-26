@@ -30,7 +30,9 @@ use orbit_core::kubernetes::policies::{
 use orbit_core::kubernetes::secrets::format_secret;
 use orbit_core::kubernetes::services::{extract_endpoints_summary, map_service};
 use orbit_core::kubernetes::storage::{format_pv, format_pvc, format_storage_class};
-use orbit_core::kubernetes::watch_health::{WATCHER_GIVE_UP_AFTER, WatcherHealthTracker};
+use orbit_core::kubernetes::watch_health::{
+    WATCHER_GIVE_UP_AFTER, WatcherConnectionState, WatcherHealthTracker,
+};
 use orbit_core::kubernetes::watchers::{
     TypedWatcherContext, WatchAction, WatchItem, WatchUpdate, watch_resource_typed,
     watch_resource_typed_filtered,
@@ -46,6 +48,7 @@ use crate::state::{ClusterBridgeEvent, ResourceWatchPayload, WatchResourceKind};
 pub struct ActiveResourceWatcher {
     cancel_tx: watch::Sender<bool>,
     abort_handles: Vec<tokio::task::AbortHandle>,
+    watcher_ids: Vec<String>,
 }
 
 impl ActiveResourceWatcher {
@@ -56,13 +59,25 @@ impl ActiveResourceWatcher {
         Self {
             cancel_tx,
             abort_handles,
+            watcher_ids: Vec::new(),
         }
     }
 
-    fn stop(self) {
+    pub fn with_watcher_ids(mut self, watcher_ids: Vec<String>) -> Self {
+        self.watcher_ids = watcher_ids;
+        self
+    }
+
+    fn stop_and_unregister(self, health_tracker: Option<&WatcherHealthTracker>) {
         let _ = self.cancel_tx.send(true);
         for handle in self.abort_handles {
             handle.abort();
+        }
+        if let Some(tracker) = health_tracker {
+            let now = Instant::now();
+            for watcher_id in &self.watcher_ids {
+                tracker.unregister(watcher_id, now);
+            }
         }
     }
 }
@@ -80,6 +95,17 @@ pub struct ResourceWatcherRegistry {
 }
 
 impl ResourceWatcherRegistry {
+    fn is_session_terminated(&self) -> bool {
+        self.health_tracker
+            .as_ref()
+            .is_some_and(|t| t.state() == WatcherConnectionState::Suspended)
+            || self
+                .cluster_cancel_tx
+                .as_ref()
+                .is_some_and(|tx| *tx.borrow())
+            || self.watch_tx.as_ref().is_some_and(mpsc::Sender::is_closed)
+    }
+
     pub fn sync<F>(
         &mut self,
         cluster_id: &str,
@@ -89,7 +115,10 @@ impl ResourceWatcherRegistry {
     ) where
         F: FnMut(WatchResourceKind) -> ActiveResourceWatcher,
     {
-        if self.cluster_id.as_deref() != Some(cluster_id) || self.generation != generation {
+        if self.cluster_id.as_deref() != Some(cluster_id)
+            || self.generation != generation
+            || self.is_session_terminated()
+        {
             self.stop_all();
             self.cluster_id = Some(cluster_id.to_string());
             self.generation = generation;
@@ -104,7 +133,7 @@ impl ResourceWatcherRegistry {
             .collect();
         for kind in to_remove {
             if let Some(active) = self.watchers.remove(&kind) {
-                active.stop();
+                active.stop_and_unregister(self.health_tracker.as_deref());
             }
         }
 
@@ -125,7 +154,10 @@ impl ResourceWatcherRegistry {
         mpsc::Sender<ResourceWatchPayload>,
         watch::Receiver<bool>,
     ) {
-        if self.cluster_id.as_deref() != Some(cluster_id) || self.generation != generation {
+        if self.cluster_id.as_deref() != Some(cluster_id)
+            || self.generation != generation
+            || self.is_session_terminated()
+        {
             self.stop_all();
             self.cluster_id = Some(cluster_id.to_string());
             self.generation = generation;
@@ -189,8 +221,9 @@ impl ResourceWatcherRegistry {
     }
 
     pub fn stop_all(&mut self) {
+        let tracker = self.health_tracker.as_deref();
         for (_, active) in self.watchers.drain() {
-            active.stop();
+            active.stop_and_unregister(tracker);
         }
         if let Some(tx) = self.cluster_cancel_tx.take() {
             let _ = tx.send(true);
@@ -500,9 +533,11 @@ pub(super) fn spawn_resource_watcher(
 ) -> ActiveResourceWatcher {
     let (cancel_tx, cancel_rx) = watch::channel(false);
     let mut handles = vec![spawn_cancel_relay(cluster_cancel_rx, cancel_tx.clone())];
+    let mut watcher_ids = Vec::new();
 
     macro_rules! spawn_typed {
         ($k8s:ty, $id:expr, $prefix:expr, $mapper:expr, $wrap:expr) => {{
+            watcher_ids.push($id.to_string());
             let tx = watch_tx.clone();
             let ctx = TypedWatcherContext {
                 watcher_id: $id.to_string(),
@@ -687,6 +722,7 @@ pub(super) fn spawn_resource_watcher(
             );
         }
         WatchResourceKind::PodSecurity => {
+            watcher_ids.push("podsecurity:Namespace".to_string());
             let tx = watch_tx.clone();
             let handle = tokio::spawn(watch_resource_typed_filtered::<Namespace, _, _, _, _, _>(
                 TypedWatcherContext {
@@ -806,6 +842,7 @@ pub(super) fn spawn_resource_watcher(
                 }
             );
             let tx = watch_tx.clone();
+            watcher_ids.push("security:PodSecurity".to_string());
             let handle = tokio::spawn(watch_resource_typed_filtered::<Namespace, _, _, _, _, _>(
                 TypedWatcherContext {
                     watcher_id: "security:PodSecurity".to_string(),
@@ -851,7 +888,7 @@ pub(super) fn spawn_resource_watcher(
         }
     }
 
-    ActiveResourceWatcher::new(cancel_tx, handles)
+    ActiveResourceWatcher::new(cancel_tx, handles).with_watcher_ids(watcher_ids)
 }
 
 pub(super) fn deleted_pod_security_placeholder(ns: &Namespace) -> PolicyInfo {
