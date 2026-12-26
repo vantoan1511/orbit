@@ -27,6 +27,29 @@ pub struct ClusterDisconnectOutcome {
     pub previous_context: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActiveContextSyncChange {
+    None,
+    Unchanged,
+    CredentialsOrEndpointChanged { context_name: String },
+    Removed { context_name: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KubeconfigSyncOutcome {
+    /// No effective change to cluster list, active context credentials/endpoint, or error state.
+    NoChange,
+    /// One or more existing watched files failed to read or parse (or were transiently empty).
+    /// Last-known valid `kubeconfig`, `context_sources`, and `active_client` are preserved.
+    TransientError { errors: Vec<String> },
+    /// Successfully reloaded and committed updated kubeconfig state.
+    Updated {
+        added_contexts: Vec<String>,
+        removed_contexts: Vec<String>,
+        active_change: ActiveContextSyncChange,
+    },
+}
+
 pub struct KubeManager {
     pub kubeconfig: Option<Kubeconfig>,
     pub active_context: Option<String>,
@@ -86,18 +109,6 @@ impl KubeManager {
         }
     }
 
-    fn default_kubeconfig_path() -> Option<String> {
-        if let Some(val) = std::env::var_os("KUBECONFIG").filter(|v| !v.is_empty()) {
-            return Some(OrbitConfig::normalize_path(&val.to_string_lossy()));
-        }
-        std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(|home| {
-                let p = std::path::PathBuf::from(home).join(".kube").join("config");
-                OrbitConfig::normalize_path(&p.to_string_lossy())
-            })
-    }
-
     pub fn kubeconfig_load_error(&self) -> Option<&str> {
         self.kubeconfig_error.as_deref()
     }
@@ -112,55 +123,10 @@ impl KubeManager {
 
     /// Re-reads the default kubeconfig and merges persisted custom kubeconfig paths.
     pub fn reload_kubeconfigs(&mut self) {
-        self.kubeconfig = None;
-        self.kubeconfig_error = None;
-        self.context_sources.clear();
-
-        match Kubeconfig::read() {
-            Ok(config) => {
-                let default_path = Self::default_kubeconfig_path();
-                for ctx in &config.contexts {
-                    self.context_sources.insert(
-                        ctx.name.clone(),
-                        ClusterConfigSource::External {
-                            file_path: default_path.clone(),
-                        },
-                    );
-                }
-                self.kubeconfig = Some(config);
-                // Intentionally do not connect — user must explicitly select a cluster
-            }
-            Err(err) => {
-                // Missing default ~/.kube/config is expected on unconfigured machines;
-                // only surface read/parse errors when a kubeconfig file actually exists.
-                let default_exists = std::env::var_os("KUBECONFIG")
-                    .filter(|v| !v.is_empty())
-                    .is_some()
-                    || std::env::var_os("HOME")
-                        .or_else(|| std::env::var_os("USERPROFILE"))
-                        .map(|home| {
-                            std::path::PathBuf::from(home)
-                                .join(".kube")
-                                .join("config")
-                                .exists()
-                        })
-                        .unwrap_or(false);
-                if default_exists {
-                    self.kubeconfig_error = Some(format!("Failed to load kubeconfig: {err}"));
-                }
-            }
-        }
-
-        // Reload persisted custom kubeconfig files
-        for path in self.config.custom_kubeconfig_paths() {
-            if let Err(e) = self.merge_kubeconfig_from_path(&path) {
-                tracing::warn!(path = %path, error = %e, "Failed to load persisted kubeconfig");
-                if self.kubeconfig_error.is_none() {
-                    self.kubeconfig_error =
-                        Some(format!("Failed to load custom kubeconfig '{path}': {e}"));
-                }
-            }
-        }
+        let (staged_config, staged_sources, errors) = self.stage_kubeconfigs_from_sources(false);
+        self.kubeconfig = staged_config;
+        self.context_sources = staged_sources;
+        self.kubeconfig_error = errors.into_iter().next();
     }
 
     pub fn get_clusters(&self) -> Vec<ClusterInfo> {
@@ -341,15 +307,194 @@ impl KubeManager {
         format!("Failed to reach cluster API server: {err}")
     }
 
-    pub async fn switch_context_with_status(
-        &mut self,
-        context_name: &str,
-    ) -> Result<ClusterSwitchOutcome, String> {
-        let config = self
+    /// Returns deduplicated external linked kubeconfig file paths to watch.
+    pub fn watched_kubeconfig_paths(&self) -> Vec<std::path::PathBuf> {
+        let managed_dir = OrbitConfig::config_dir().map(|d| d.join("kubeconfigs"));
+        crate::kubernetes::kubeconfig_watcher::resolve_watched_kubeconfig_paths(
+            std::env::var_os("KUBECONFIG").as_deref(),
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .as_deref(),
+            &self.config.custom_kubeconfig_paths(),
+            managed_dir.as_deref(),
+        )
+    }
+
+    fn stage_kubeconfigs_from_sources(
+        &self,
+        treat_empty_as_error: bool,
+    ) -> (
+        Option<Kubeconfig>,
+        HashMap<String, ClusterConfigSource>,
+        Vec<String>,
+    ) {
+        let mut staged_config: Option<Kubeconfig> = None;
+        let mut staged_sources: HashMap<String, ClusterConfigSource> = HashMap::new();
+        let mut errors = Vec::new();
+
+        let load_and_merge = |path: &std::path::Path,
+                              target: &mut Option<Kubeconfig>,
+                              sources: &mut HashMap<String, ClusterConfigSource>,
+                              errs: &mut Vec<String>| {
+            if !path.exists() {
+                return;
+            }
+            if !path.is_file() {
+                errs.push(format!(
+                    "Kubeconfig path '{}' is not a file",
+                    path.display()
+                ));
+                return;
+            }
+            let raw = match std::fs::read_to_string(path) {
+                Ok(content) => content,
+                Err(err) => {
+                    errs.push(format!(
+                        "Failed to read kubeconfig '{}': {err}",
+                        path.display()
+                    ));
+                    return;
+                }
+            };
+            if treat_empty_as_error && raw.trim().is_empty() {
+                errs.push(format!("Kubeconfig '{}' is empty", path.display()));
+                return;
+            }
+            match Kubeconfig::read_from(path) {
+                Ok(parsed) => {
+                    let source = Self::classify_kubeconfig_path(&path.to_string_lossy());
+                    Self::merge_single_kubeconfig(target, sources, parsed, source);
+                }
+                Err(err) => {
+                    errs.push(format!(
+                        "Failed to parse kubeconfig '{}': {err}",
+                        path.display()
+                    ));
+                }
+            }
+        };
+
+        // Stage OrbitManaged pasted YAML imports first so external watched files
+        // can never overwrite them on context name collision.
+        for path in self.config.custom_kubeconfig_paths() {
+            if matches!(
+                Self::classify_kubeconfig_path(&path),
+                ClusterConfigSource::OrbitManaged { .. }
+            ) {
+                load_and_merge(
+                    std::path::Path::new(&path),
+                    &mut staged_config,
+                    &mut staged_sources,
+                    &mut errors,
+                );
+            }
+        }
+
+        // Stage external linked kubeconfig files (KUBECONFIG / ~/.kube/config / external custom paths).
+        for path in self.watched_kubeconfig_paths() {
+            load_and_merge(&path, &mut staged_config, &mut staged_sources, &mut errors);
+        }
+
+        (staged_config, staged_sources, errors)
+    }
+
+    /// Transactionally reloads linked kubeconfigs and OrbitManaged files into a staged config.
+    /// - Preserves `OrbitManaged` contexts ahead of external watched contexts.
+    /// - Keeps previous valid `self.kubeconfig` & `self.context_sources` intact if any
+    ///   existing watched file is transiently empty or fails to parse.
+    /// - Computes `ActiveContextSyncChange` via `context_connection_fingerprint`.
+    pub fn reload_kubeconfigs_live(&mut self) -> KubeconfigSyncOutcome {
+        let (staged_config, staged_sources, errors) = self.stage_kubeconfigs_from_sources(true);
+        if !errors.is_empty() {
+            return KubeconfigSyncOutcome::TransientError { errors };
+        }
+
+        let old_names: Vec<String> = self
             .kubeconfig
             .as_ref()
-            .ok_or_else(|| "No kubeconfig loaded".to_string())?;
+            .map(|c| c.contexts.iter().map(|ctx| ctx.name.clone()).collect())
+            .unwrap_or_default();
+        let new_names: Vec<String> = staged_config
+            .as_ref()
+            .map(|c| c.contexts.iter().map(|ctx| ctx.name.clone()).collect())
+            .unwrap_or_default();
 
+        let added_contexts: Vec<String> = new_names
+            .iter()
+            .filter(|name| !old_names.contains(name))
+            .cloned()
+            .collect();
+        let removed_contexts: Vec<String> = old_names
+            .iter()
+            .filter(|name| !new_names.contains(name))
+            .cloned()
+            .collect();
+
+        let active_change = match self.active_context.as_deref() {
+            None => ActiveContextSyncChange::None,
+            Some(active_ctx) => {
+                let old_fp = self.kubeconfig.as_ref().and_then(|c| {
+                    crate::kubernetes::kubeconfig_watcher::context_connection_fingerprint(
+                        c, active_ctx,
+                    )
+                });
+                let new_fp = staged_config.as_ref().and_then(|c| {
+                    crate::kubernetes::kubeconfig_watcher::context_connection_fingerprint(
+                        c, active_ctx,
+                    )
+                });
+                match (old_fp, new_fp) {
+                    (_, None) => ActiveContextSyncChange::Removed {
+                        context_name: active_ctx.to_string(),
+                    },
+                    (Some(a), Some(b)) if a == b => ActiveContextSyncChange::Unchanged,
+                    (Some(_), Some(_)) | (None, Some(_)) => {
+                        ActiveContextSyncChange::CredentialsOrEndpointChanged {
+                            context_name: active_ctx.to_string(),
+                        }
+                    }
+                }
+            }
+        };
+
+        let had_error = self.kubeconfig_error.is_some();
+        let active_changed = matches!(
+            active_change,
+            ActiveContextSyncChange::CredentialsOrEndpointChanged { .. }
+                | ActiveContextSyncChange::Removed { .. }
+        );
+        let config_json_changed = serde_json::to_value(&self.kubeconfig).ok()
+            != serde_json::to_value(&staged_config).ok();
+
+        if !had_error
+            && added_contexts.is_empty()
+            && removed_contexts.is_empty()
+            && !active_changed
+            && self.context_sources == staged_sources
+            && !config_json_changed
+        {
+            return KubeconfigSyncOutcome::NoChange;
+        }
+
+        self.kubeconfig = staged_config;
+        self.context_sources = staged_sources;
+        self.kubeconfig_error = None;
+
+        KubeconfigSyncOutcome::Updated {
+            added_contexts,
+            removed_contexts,
+            active_change,
+        }
+    }
+
+    /// Builds a `kube::Client` for `context_name` from a cloned `Kubeconfig` and probes
+    /// `apiserver_version()` with a 10s timeout. Callers can invoke this without holding
+    /// a `KubeManager` lock across network or exec-plugin awaits.
+    pub async fn build_client_and_probe_for_context(
+        config: Kubeconfig,
+        proxy_settings: &serde_json::Value,
+        context_name: &str,
+    ) -> Result<(Client, ClusterSwitchOutcome), String> {
         if !config.contexts.iter().any(|c| c.name == context_name) {
             return Err(format!("Context '{context_name}' not found in kubeconfig"));
         }
@@ -359,14 +504,13 @@ impl KubeManager {
             ..Default::default()
         };
 
-        let mut client_config = Config::from_custom_kubeconfig(config.clone(), &options)
+        let mut client_config = Config::from_custom_kubeconfig(config, &options)
             .await
             .map_err(|e| format!("Failed to create client config: {e}"))?;
 
-        if let Some(proxy_uri) = Self::resolve_proxy_uri_for_cluster(
-            &self.config.proxy_settings(),
-            &client_config.cluster_url,
-        ) {
+        if let Some(proxy_uri) =
+            Self::resolve_proxy_uri_for_cluster(proxy_settings, &client_config.cluster_url)
+        {
             client_config.proxy_url = Some(proxy_uri);
         }
 
@@ -388,17 +532,60 @@ impl KubeManager {
             ),
         };
 
+        Ok((
+            client,
+            ClusterSwitchOutcome {
+                context_name: context_name.to_string(),
+                healthy,
+                k8s_version,
+                error_message,
+            },
+        ))
+    }
+
+    async fn build_client_and_probe(
+        &self,
+        context_name: &str,
+    ) -> Result<(Client, ClusterSwitchOutcome), String> {
+        let config = self
+            .kubeconfig
+            .as_ref()
+            .ok_or_else(|| "No kubeconfig loaded".to_string())?
+            .clone();
+        Self::build_client_and_probe_for_context(config, &self.config.proxy_settings(), context_name)
+            .await
+    }
+
+    pub async fn switch_context_with_status(
+        &mut self,
+        context_name: &str,
+    ) -> Result<ClusterSwitchOutcome, String> {
+        let (client, outcome) = self.build_client_and_probe(context_name).await?;
+
         self.cancel_active_tasks();
         self.active_context = Some(context_name.to_string());
         self.active_client = Some(client);
-        self.active_context_healthy = healthy;
+        self.active_context_healthy = outcome.healthy;
 
-        Ok(ClusterSwitchOutcome {
-            context_name: context_name.to_string(),
-            healthy,
-            k8s_version,
-            error_message,
-        })
+        Ok(outcome)
+    }
+
+    /// Seamlessly rebuilds `self.active_client` from the already-updated `self.kubeconfig`
+    /// and probes `apiserver_version()` (10s timeout) WITHOUT calling `cancel_active_tasks()`
+    /// so active port-forwards, log streams, and pod terminals remain intact.
+    pub async fn refresh_active_client_from_kubeconfig(
+        &mut self,
+    ) -> Result<ClusterSwitchOutcome, String> {
+        let context_name = self
+            .active_context
+            .clone()
+            .ok_or_else(|| "No active context to refresh".to_string())?;
+        let (client, outcome) = self.build_client_and_probe(&context_name).await?;
+
+        self.active_client = Some(client);
+        self.active_context_healthy = outcome.healthy;
+
+        Ok(outcome)
     }
 
     pub fn cancel_active_tasks(&mut self) {
@@ -451,29 +638,20 @@ impl KubeManager {
             .map(|_| ())
     }
 
-    /// Read a kubeconfig from `file_path` and merge its contexts, clusters, and auth_infos into `self.kubeconfig`.
-    /// Does not auto-switch context and does not modify persistent configuration.
-    pub fn merge_kubeconfig_from_path(&mut self, file_path: &str) -> Result<(), String> {
-        let path = std::path::Path::new(file_path);
-        if !path.exists() {
-            return Err("Provided kubeconfig path does not exist".to_string());
-        }
-        if !path.is_file() {
-            return Err("Provided kubeconfig path is not a file".to_string());
-        }
-
-        let new_config = Kubeconfig::read_from(file_path)
-            .map_err(|e| format!("Failed to read custom kubeconfig: {}", e))?;
-        let source = Self::classify_kubeconfig_path(file_path);
-            
-        if let Some(ref mut current) = self.kubeconfig {
+    fn merge_single_kubeconfig(
+        target: &mut Option<Kubeconfig>,
+        target_sources: &mut HashMap<String, ClusterConfigSource>,
+        new_config: Kubeconfig,
+        source: ClusterConfigSource,
+    ) {
+        if let Some(current) = target {
             let new_contexts: Vec<_> = new_config
                 .contexts
                 .into_iter()
                 .filter(|ctx| !current.contexts.iter().any(|c| c.name == ctx.name))
                 .collect();
             if new_contexts.is_empty() {
-                return Ok(());
+                return;
             }
 
             let referenced_clusters: std::collections::HashSet<&str> = new_contexts
@@ -552,19 +730,41 @@ impl KubeManager {
                         inner.user = Some(renamed.clone());
                     }
                 }
-                self.context_sources
+                target_sources
                     .entry(ctx.name.clone())
                     .or_insert_with(|| source.clone());
                 current.contexts.push(ctx);
             }
         } else {
             for ctx in &new_config.contexts {
-                self.context_sources
+                target_sources
                     .entry(ctx.name.clone())
                     .or_insert_with(|| source.clone());
             }
-            self.kubeconfig = Some(new_config);
+            *target = Some(new_config);
         }
+    }
+
+    /// Read a kubeconfig from `file_path` and merge its contexts, clusters, and auth_infos into `self.kubeconfig`.
+    /// Does not auto-switch context and does not modify persistent configuration.
+    pub fn merge_kubeconfig_from_path(&mut self, file_path: &str) -> Result<(), String> {
+        let path = std::path::Path::new(file_path);
+        if !path.exists() {
+            return Err("Provided kubeconfig path does not exist".to_string());
+        }
+        if !path.is_file() {
+            return Err("Provided kubeconfig path is not a file".to_string());
+        }
+
+        let new_config = Kubeconfig::read_from(file_path)
+            .map_err(|e| format!("Failed to read custom kubeconfig: {}", e))?;
+        let source = Self::classify_kubeconfig_path(file_path);
+        Self::merge_single_kubeconfig(
+            &mut self.kubeconfig,
+            &mut self.context_sources,
+            new_config,
+            source,
+        );
 
         Ok(())
     }

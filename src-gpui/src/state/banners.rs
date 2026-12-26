@@ -6,6 +6,7 @@ use orbit_core::migration::MigrationMarker;
 use orbit_core::updater::StagedUpdate;
 
 pub const KUBECONFIG_ERROR_BANNER_ID: &str = "kubeconfig-error";
+pub const ACTIVE_CONTEXT_REMOVED_BANNER_ID: &str = "active-context-removed";
 pub const NATIVE_MIGRATION_WELCOME_ID: &str = "native-1.0.0-migration-welcome";
 
 #[derive(Debug, Clone, Default)]
@@ -410,6 +411,18 @@ pub fn kubeconfig_error_banner(message: impl Into<String>) -> WorkspaceBanner {
         id: KUBECONFIG_ERROR_BANNER_ID.to_string(),
         variant: WorkspaceBannerVariant::Error,
         message: message.into(),
+        closable: true,
+        persistence: BannerPersistence::SessionOnly,
+    }
+}
+
+pub fn active_context_removed_banner(cluster_display_name: &str) -> WorkspaceBanner {
+    WorkspaceBanner {
+        id: ACTIVE_CONTEXT_REMOVED_BANNER_ID.to_string(),
+        variant: WorkspaceBannerVariant::Warning,
+        message: format!(
+            "Active context \"{cluster_display_name}\" was removed from kubeconfig. Switch clusters or disconnect when ready."
+        ),
         closable: true,
         persistence: BannerPersistence::SessionOnly,
     }

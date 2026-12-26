@@ -51,6 +51,8 @@ SUMMARY OF THIRD-PARTY CRATES
 - async-stream-impl 0.3.6 (MIT) - https://github.com/tokio-rs/async-stream | Authors: Carl Lerche <me@carllerche.com>
 - async-task 4.7.1 (Apache-2.0 OR MIT) - https://github.com/smol-rs/async-task | Authors: Stjepan Glavina <stjepang@gmail.com>
 - async-trait 0.1.92 (MIT OR Apache-2.0) - https://github.com/dtolnay/async-trait | Authors: David Tolnay <dtolnay@gmail.com>
+- atk 0.18.2 (MIT) - https://github.com/gtk-rs/gtk3-rs | Authors: The gtk-rs Project Developers
+- atk-sys 0.18.2 (MIT) - https://github.com/gtk-rs/gtk3-rs | Authors: The gtk-rs Project Developers
 - atomic 0.5.3 (Apache-2.0/MIT) - https://github.com/Amanieu/atomic-rs | Authors: Amanieu d'Antras <amanieu@gmail.com>
 - atomic-waker 1.1.2 (Apache-2.0 OR MIT) - https://github.com/smol-rs/atomic-waker | Authors: Stjepan Glavina <stjepang@gmail.com>, Contributors to futures-rs
 - atspi 0.29.0 (Apache-2.0 OR MIT) - https://github.com/odilia-app/atspi | Authors: Alberto Tirla <albertotirla@gmail.com>, DataTriny <datatriny@gmail.com>, Luuk van der Duim <luukvanderduim@gmail.com>, Michael Connor Buchan <mikey@blindcomputing.org>, Tait Hoyem <tait@tait.tech>
@@ -91,12 +93,15 @@ SUMMARY OF THIRD-PARTY CRATES
 - byteorder-lite 0.1.0 (Unlicense OR MIT) - https://github.com/image-rs/byteorder-lite
 - bytes 1.12.1 (MIT) - https://github.com/tokio-rs/bytes | Authors: Carl Lerche <me@carllerche.com>, Sean McArthur <sean@seanmonstar.com>
 - c-enum 0.2.3 (MIT OR Apache-2.0) - https://github.com/Phantomical/c-enum.git | Authors: Sean Lynch <sean@lynches.ca>
+- cairo-rs 0.18.5 (MIT) - https://github.com/gtk-rs/gtk-rs-core | Authors: The gtk-rs Project Developers
+- cairo-sys-rs 0.18.2 (MIT) - https://github.com/gtk-rs/gtk-rs-core | Authors: The gtk-rs Project Developers
 - calloop 0.14.5 (MIT) - https://github.com/Smithay/calloop | Authors: Elinor Berger <elinor@safaradeg.net>
 - calloop-wayland-source 0.4.1 (MIT) - https://github.com/smithay/calloop-wayland-source | Authors: Kirill Chibisov <contact@kchibisov.com>
 - cast 0.3.0 (MIT OR Apache-2.0) - https://github.com/japaric/cast.rs | Authors: Jorge Aparicio <jorge@japaric.io>
 - cbc 0.1.2 (MIT OR Apache-2.0) - https://github.com/RustCrypto/block-modes | Authors: RustCrypto Developers
 - cbindgen 0.28.0 (MPL-2.0) - https://github.com/mozilla/cbindgen | Authors: Emilio Cobos Álvarez <emilio@crisal.io>, Jeff Muizelaar <jmuizelaar@mozilla.com>, Kartikaya Gupta <kats@mozilla.com>, Ryan Hunt <rhunt@eqrion.net>
 - cc 1.7.0 (MIT OR Apache-2.0) - https://github.com/rust-lang/cc-rs
+- cfg-expr 0.15.8 (MIT OR Apache-2.0) - https://github.com/EmbarkStudios/cfg-expr | Authors: Embark <opensource@embark-studios.com>, Jake Shadle <jake.shadle@embark-studios.com>
 - cfg-if 1.0.5 (MIT OR Apache-2.0) - https://github.com/rust-lang/cfg-if | Authors: Alex Crichton <alex@alexcrichton.com>
 - cfg_aliases 0.2.2 (MIT) - https://github.com/katharostech/cfg_aliases | Authors: Zicklag <zicklag@katharostech.com>
 - chacha20 0.10.2 (MIT OR Apache-2.0) - https://github.com/RustCrypto/stream-ciphers | Authors: RustCrypto Developers
@@ -136,6 +141,7 @@ SUMMARY OF THIRD-PARTY CRATES
 - crc32fast 1.5.2 (MIT OR Apache-2.0) - https://github.com/srijs/rust-crc32fast | Authors: Sam Rijs <srijs@airpost.net>, Alex Crichton <alex@alexcrichton.com>
 - criterion 0.8.2 (Apache-2.0 OR MIT) - https://github.com/criterion-rs/criterion.rs | Authors: Jorge Aparicio <japaricious@gmail.com>, Brook Heisler <brookheisler@gmail.com>
 - criterion-plot 0.8.2 (Apache-2.0 OR MIT) - https://github.com/criterion-rs/criterion.rs | Authors: Jorge Aparicio <japaricious@gmail.com>, Brook Heisler <brookheisler@gmail.com>
+- crossbeam-channel 0.5.17 (MIT OR Apache-2.0) - https://github.com/crossbeam-rs/crossbeam
 - crossbeam-deque 0.8.8 (MIT OR Apache-2.0) - https://github.com/crossbeam-rs/crossbeam
 - crossbeam-epoch 0.9.21 (MIT OR Apache-2.0) - https://github.com/crossbeam-rs/crossbeam
 - crossbeam-queue 0.3.14 (MIT OR Apache-2.0) - https://github.com/crossbeam-rs/crossbeam
@@ -155,13 +161,16 @@ SUMMARY OF THIRD-PARTY CRATES
 - digest 0.10.7 (MIT OR Apache-2.0) - https://github.com/RustCrypto/traits | Authors: RustCrypto Developers
 - digest 0.11.3 (MIT OR Apache-2.0) - https://github.com/RustCrypto/traits | Authors: RustCrypto Developers
 - dirs 5.0.1 (MIT OR Apache-2.0) - https://github.com/soc/dirs-rs | Authors: Simon Ochsenreither <simon@ochsenreither.de>
+- dirs 6.0.0 (MIT OR Apache-2.0) - https://github.com/soc/dirs-rs | Authors: Simon Ochsenreither <simon@ochsenreither.de>
 - dirs-sys 0.4.1 (MIT OR Apache-2.0) - https://github.com/dirs-dev/dirs-sys-rs | Authors: Simon Ochsenreither <simon@ochsenreither.de>
+- dirs-sys 0.5.0 (MIT OR Apache-2.0) - https://github.com/dirs-dev/dirs-sys-rs | Authors: Simon Ochsenreither <simon@ochsenreither.de>
 - dispatch 0.2.0 (MIT) - http://github.com/SSheldon/rust-dispatch | Authors: Steven Sheldon
 - dispatch2 0.3.1 (Zlib OR Apache-2.0 OR MIT) - https://github.com/madsmtm/objc2 | Authors: Mads Marquart <mads@marquart.dk>, Mary <mary@mary.zone>
 - displaydoc 0.2.7 (MIT OR Apache-2.0) - https://github.com/yaahc/displaydoc | Authors: Jane Lusby <jlusby@yaah.dev>
 - dlib 0.5.3 (MIT) - https://github.com/elinorbgr/dlib | Authors: Elinor Berger <elinor@safaradeg.net>
 - document-features 0.2.12 (MIT OR Apache-2.0) - https://github.com/slint-ui/document-features | Authors: Slint Developers <info@slint.dev>
 - downcast-rs 1.2.1 (MIT/Apache-2.0) - https://github.com/marcianx/downcast-rs | Authors: Ashish Myles <marcianx@gmail.com>, Runji Wang <wangrunji0408@163.com>
+- dpi 0.1.2 (Apache-2.0 AND MIT) - https://github.com/rust-windowing/winit
 - dunce 1.0.5 (CC0-1.0 OR MIT-0 OR Apache-2.0) - https://gitlab.com/kornelski/dunce | Authors: Kornel <kornel@geekhood.net>
 - dwrote 0.11.5 (MPL-2.0) - https://github.com/servo/dwrote-rs | Authors: The Servo Project Developers, Vladimir Vukicevic <vladimir@pobox.com>
 - dyn-clone 1.0.20 (MIT OR Apache-2.0) - https://github.com/dtolnay/dyn-clone | Authors: David Tolnay <dtolnay@gmail.com>
@@ -190,6 +199,7 @@ SUMMARY OF THIRD-PARTY CRATES
 - fastrand 2.5.0 (Apache-2.0 OR MIT) - https://github.com/smol-rs/fastrand | Authors: Stjepan Glavina <stjepang@gmail.com>
 - fax 0.2.7 (MIT) - https://github.com/pdf-rs/fax | Authors: Sebastian K <s3bk@protonmail.com>
 - fdeflate 0.3.7 (MIT OR Apache-2.0) - https://github.com/image-rs/fdeflate | Authors: The image-rs Developers
+- field-offset 0.3.6 (MIT OR Apache-2.0) - https://github.com/Diggsey/rust-field-offset | Authors: Diggory Blake <diggsey@googlemail.com>
 - filedescriptor 0.8.3 (MIT) - https://github.com/wezterm/wezterm | Authors: Wez Furlong
 - find-msvc-tools 0.1.14 (MIT OR Apache-2.0) - https://github.com/rust-lang/cc-rs
 - fixedbitset 0.5.9 (MIT OR Apache-2.0) - https://github.com/petgraph/fixedbitset | Authors: bluss
@@ -224,6 +234,10 @@ SUMMARY OF THIRD-PARTY CRATES
 - futures-sink 0.3.34 (MIT OR Apache-2.0) - https://github.com/rust-lang/futures-rs
 - futures-task 0.3.34 (MIT OR Apache-2.0) - https://github.com/rust-lang/futures-rs
 - futures-util 0.3.34 (MIT OR Apache-2.0) - https://github.com/rust-lang/futures-rs
+- gdk 0.18.2 (MIT) - https://github.com/gtk-rs/gtk3-rs | Authors: The gtk-rs Project Developers
+- gdk-pixbuf 0.18.5 (MIT) - https://github.com/gtk-rs/gtk-rs-core | Authors: The gtk-rs Project Developers
+- gdk-pixbuf-sys 0.18.0 (MIT) - https://github.com/gtk-rs/gtk-rs-core | Authors: The gtk-rs Project Developers
+- gdk-sys 0.18.2 (MIT) - https://github.com/gtk-rs/gtk3-rs | Authors: The gtk-rs Project Developers
 - generic-array 0.14.7 (MIT) - https://github.com/fizyk20/generic-array.git | Authors: Bartłomiej Kamiński <fizyk20@gmail.com>, Aaron Trent <novacrazy@gmail.com>
 - gethostname 1.1.0 (Apache-2.0) - https://codeberg.org/swsnr/gethostname.rs.git | Authors: Sebastian Wiesner <sebastian@swsnr.de>
 - getrandom 0.2.17 (MIT OR Apache-2.0) - https://github.com/rust-random/getrandom | Authors: The Rand Project Developers
@@ -232,12 +246,18 @@ SUMMARY OF THIRD-PARTY CRATES
 - gif 0.13.3 (MIT OR Apache-2.0) - https://github.com/image-rs/image-gif | Authors: The image-rs Developers
 - gif 0.14.2 (MIT OR Apache-2.0) - https://github.com/image-rs/image-gif | Authors: The image-rs Developers
 - gimli 0.34.0 (MIT OR Apache-2.0) - https://github.com/gimli-rs/gimli
+- gio 0.18.4 (MIT) - https://github.com/gtk-rs/gtk-rs-core | Authors: The gtk-rs Project Developers
+- gio-sys 0.18.1 (MIT) - https://github.com/gtk-rs/gtk-rs-core | Authors: The gtk-rs Project Developers
 - gl_generator 0.14.0 (Apache-2.0) - https://github.com/brendanzab/gl-rs/ | Authors: Brendan Zabarauskas <bjzaba@yahoo.com.au>, Corey Richardson, Arseny Kapoulkine
+- glib 0.18.5 (MIT) - https://github.com/gtk-rs/gtk-rs-core | Authors: The gtk-rs Project Developers
+- glib-macros 0.18.5 (MIT) - https://github.com/gtk-rs/gtk-rs-core | Authors: The gtk-rs Project Developers
+- glib-sys 0.18.1 (MIT) - https://github.com/gtk-rs/gtk-rs-core | Authors: The gtk-rs Project Developers
 - glob 0.3.4 (MIT OR Apache-2.0) - https://github.com/rust-lang/glob | Authors: The Rust Project Developers
 - globset 0.4.21 (Unlicense OR MIT) - https://github.com/BurntSushi/ripgrep/tree/master/crates/globset | Authors: Andrew Gallant <jamslam@gmail.com>
 - globwalk 0.8.1 (MIT) - https://github.com/gilnaa/globwalk | Authors: Gilad Naaman <gilad@naaman.io>
 - glow 0.17.0 (MIT OR Apache-2.0 OR Zlib) - https://github.com/grovesNL/glow | Authors: Joshua Groves <josh@joshgroves.com>, Dzmitry Malyshau <kvarkus@gmail.com>
 - glutin_wgl_sys 0.6.1 (Apache-2.0) - https://github.com/rust-windowing/glutin | Authors: Kirill Chibisov <contact@kchibisov.com>
+- gobject-sys 0.18.0 (MIT) - https://github.com/gtk-rs/gtk-rs-core | Authors: The gtk-rs Project Developers
 - gpu-allocator 0.28.0 (MIT OR Apache-2.0) - https://github.com/Traverse-Research/gpu-allocator | Authors: Traverse Research <opensource@traverseresearch.nl>
 - gpui-base 0.11.0 (Apache-2.0) - https://github.com/longbridge/gpui-kit
 - gpui-component 0.11.0 (Apache-2.0) - https://github.com/longbridge/gpui-kit
@@ -277,6 +297,9 @@ SUMMARY OF THIRD-PARTY CRATES
 - gpui-pre-ztracing 0.3.14 (Apache-2.0) - https://github.com/zed-industries/zed
 - gpui-pre-ztracing-macro 0.3.14 (Apache-2.0) - https://github.com/zed-industries/zed
 - granit-parser 1.3.0 (MIT OR Apache-2.0) - https://github.com/bourumir-wyngs/granit-parser | Authors: Ethiraric <ethiraric@gmail.com>, David Aguilar <davvid@gmail.com>, Yuheng Chen <yuhengchen@sensetime.com>, Bourumir Wyngs <bourumir-wyngs@gmail.com>
+- gtk 0.18.2 (MIT) - https://github.com/gtk-rs/gtk3-rs | Authors: The gtk-rs Project Developers
+- gtk-sys 0.18.2 (MIT) - https://github.com/gtk-rs/gtk3-rs | Authors: The gtk-rs Project Developers
+- gtk3-macros 0.18.2 (MIT) - https://github.com/gtk-rs/gtk3-rs | Authors: The gtk-rs Project Developers
 - h2 0.4.20 (MIT) - https://github.com/hyperium/h2 | Authors: Carl Lerche <me@carllerche.com>, Sean McArthur <sean@seanmonstar.com>
 - half 2.7.1 (MIT OR Apache-2.0) - https://github.com/VoidStarKat/half-rs | Authors: Kathryn Long <squeeself@gmail.com>
 - harfrust 0.5.2 (MIT) - https://github.com/harfbuzz/harfrust
@@ -360,6 +383,7 @@ SUMMARY OF THIRD-PARTY CRATES
 - jsonpath-rust 0.7.5 (MIT) - https://github.com/besok/jsonpath-rust | Authors: BorisZhguchev <zhguchev@gmail.com>
 - jsonptr 0.6.3 (MIT OR Apache-2.0) - https://github.com/chanced/jsonptr | Authors: chance dinkins, André Sá de Mello <codasm@pm.me>
 - k8s-openapi 0.24.0 (Apache-2.0) - https://github.com/Arnavion/k8s-openapi | Authors: Arnav Singh <me@arnavion.dev>
+- keyboard-types 0.7.0 (MIT OR Apache-2.0) - https://github.com/pyfisch/keyboard-types | Authors: Pyfisch <pyfisch@posteo.org>
 - khronos-egl 6.0.0 (MIT/Apache-2.0) - https://github.com/timothee-haudebourg/khronos-egl | Authors: Timothée Haudebourg <author@haudebourg.net>, Sean Kerr <sean@metatomic.io>
 - khronos_api 3.1.0 (Apache-2.0) - https://github.com/brendanzab/gl-rs/ | Authors: Brendan Zabarauskas <bjzaba@yahoo.com.au>, Corey Richardson, Arseny Kapoulkine, Pierre Krieger <pierre.krieger1708@gmail.com>
 - kqueue 1.2.1 (MIT) - https://gitlab.com/rust-kqueue/rust-kqueue | Authors: William Orr <will@worrbase.com>
@@ -373,11 +397,16 @@ SUMMARY OF THIRD-PARTY CRATES
 - kurbo 0.13.1 (Apache-2.0 OR MIT) - https://github.com/linebender/kurbo
 - lazy_static 1.5.1 (MIT OR Apache-2.0) - https://github.com/rust-lang-nursery/lazy-static.rs | Authors: Marvin Löbel <loebel.marvin@gmail.com>
 - lebe 0.5.3 (BSD-3-Clause) - https://github.com/johannesvollmer/lebe | Authors: johannesvollmer <contact@johannesvollmer.com>
+- libappindicator 0.9.0 (Apache-2.0 OR MIT)
+- libappindicator-sys 0.9.0 (Apache-2.0 OR MIT)
 - libc 0.2.190 (MIT OR Apache-2.0) - https://github.com/rust-lang/libc
 - libfuzzer-sys 0.4.13 ((MIT OR Apache-2.0) AND NCSA) - https://github.com/rust-fuzz/libfuzzer | Authors: The rust-fuzz Project Developers
+- libloading 0.7.4 (ISC) - https://github.com/nagisa/rust_libloading/ | Authors: Simonas Kazlauskas <libloading@kazlauskas.me>
 - libloading 0.8.9 (ISC) - https://github.com/nagisa/rust_libloading/ | Authors: Simonas Kazlauskas <libloading@kazlauskas.me>
 - libm 0.2.16 (MIT) - https://github.com/rust-lang/compiler-builtins | Authors: Alex Crichton <alex@alexcrichton.com>, Amanieu d'Antras <amanieu@gmail.com>, Jorge Aparicio <japaricious@gmail.com>, Trevor Gross <tg@trevorgross.com>
 - libredox 0.1.25 (MIT) - https://gitlab.redox-os.org/redox-os/libredox.git | Authors: 4lDO2 <4lDO2@protonmail.com>
+- libxdo 0.6.0 (MIT) - https://github.com/crumblingstatue/rust-libxdo | Authors: Mika Attila <radiantstatue@gmail.com>
+- libxdo-sys 0.11.0 (MIT) - https://github.com/crumblingstatue/rust-libxdo-sys | Authors: Mika Attila <radiantstatue@gmail.com>
 - linebender_resource_handle 0.1.1 (Apache-2.0 OR MIT) - https://github.com/linebender/raw_resource_handle
 - link-section 0.19.4 (Apache-2.0 OR MIT) - https://github.com/mmastrac/linktime | Authors: Matt Mastracci <matthew@mastracci.com>
 - linktime-proc-macro 0.2.3 (Apache-2.0 OR MIT) - https://github.com/mmastrac/linktime | Authors: Matt Mastracci <matthew@mastracci.com>
@@ -399,6 +428,7 @@ SUMMARY OF THIRD-PARTY CRATES
 - markdown 1.0.0 (MIT) - https://github.com/wooorm/markdown-rs | Authors: Titus Wormer <tituswormer@gmail.com>
 - markup5ever 0.12.1 (MIT OR Apache-2.0) - https://github.com/servo/html5ever | Authors: The html5ever Project Developers
 - markup5ever_rcdom 0.3.0 (MIT OR Apache-2.0) - https://github.com/servo/html5ever | Authors: The html5ever Project Developers
+- matchers 0.2.0 (MIT) - https://github.com/hawkw/matchers | Authors: Eliza Weisman <eliza@buoyant.io>
 - maybe-rayon 0.1.1 (MIT) - https://github.com/shssoichiro/maybe-rayon
 - md-5 0.10.6 (MIT OR Apache-2.0) - https://github.com/RustCrypto/hashes | Authors: RustCrypto Developers
 - memchr 2.8.3 (Unlicense OR MIT) - https://github.com/BurntSushi/memchr | Authors: Andrew Gallant <jamslam@gmail.com>, bluss
@@ -411,6 +441,7 @@ SUMMARY OF THIRD-PARTY CRATES
 - miniz_oxide 0.9.1 (MIT OR Zlib OR Apache-2.0) - https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide | Authors: Frommi <daniil.liferenko@gmail.com>, oyvindln <oyvindln@users.noreply.github.com>, Rich Geldreich richgel99@gmail.com
 - mio 1.2.4 (MIT) - https://github.com/tokio-rs/mio | Authors: Carl Lerche <me@carllerche.com>, Thomas de Zeeuw <thomasdezeeuw@gmail.com>, Tokio Contributors <team@tokio.rs>
 - moxcms 0.8.1 (BSD-3-Clause OR Apache-2.0) - https://github.com/awxkee/moxcms.git | Authors: Radzivon Bartoshyk
+- muda 0.17.2 (Apache-2.0 OR MIT) - https://github.com/tauri-apps/muda
 - multiversion 0.8.1 (MIT OR Apache-2.0) - https://github.com/calebzulawski/multiversion | Authors: Caleb Zulawski <caleb.zulawski@gmail.com>
 - multiversion-macros 0.8.1 (MIT OR Apache-2.0) - https://github.com/calebzulawski/multiversion | Authors: Caleb Zulawski <caleb.zulawski@gmail.com>
 - multiversion_no_op 1.0.0 (Apache-2.0 OR MIT) - https://github.com/hsivonen/multiversion_no_op | Authors: Henri Sivonen <hsivonen@hsivonen.fi>
@@ -429,6 +460,7 @@ SUMMARY OF THIRD-PARTY CRATES
 - notify-rust 4.19.0 (MIT OR Apache-2.0) - https://github.com/hoodie/notify-rust | Authors: Hendrik Sollich <hendrik@hoodie.de>
 - notify-types 2.3.1 (MIT OR Apache-2.0) - https://github.com/notify-rs/notify.git | Authors: Daniel Faust <hessijames@gmail.com>
 - ntapi 0.4.3 (Apache-2.0 OR MIT) - https://github.com/MSxDOS/ntapi | Authors: MSxDOS <melcodos@gmail.com>
+- nu-ansi-term 0.50.3 (MIT) - https://github.com/nushell/nu-ansi-term | Authors: ogham@bsago.me, Ryan Scheel (Havvy) <ryan.havvy@gmail.com>, Josh Triplett <josh@joshtriplett.org>, The Nushell Project Developers
 - num 0.4.3 (MIT OR Apache-2.0) - https://github.com/rust-num/num | Authors: The Rust Project Developers
 - num-bigint 0.4.8 (MIT OR Apache-2.0) - https://github.com/rust-num/num-bigint | Authors: The Rust Project Developers
 - num-bigint-dig 0.9.1 (MIT/Apache-2.0) - https://github.com/dignifiedquire/num-bigint | Authors: dignifiedquire <dignifiedquire@gmail.com>, The Rust Project Developers
@@ -485,6 +517,8 @@ SUMMARY OF THIRD-PARTY CRATES
 - ordered-float 5.5.1 (MIT) - https://github.com/reem/rust-ordered-float | Authors: Jonathan Reem <jonathan.reem@gmail.com>, Matt Brubeck <mbrubeck@limpet.net>
 - ordered-stream 0.2.0 (MIT OR Apache-2.0) - https://github.com/danieldg/ordered-stream | Authors: Daniel De Graaf <code@danieldg.net>, Zeeshan Ali Khan <zeeshanak@gnome.org>
 - page_size 0.6.0 (MIT/Apache-2.0) - https://github.com/Elzair/page_size_rs | Authors: Philip Woods <elzairthesorcerer@gmail.com>
+- pango 0.18.3 (MIT) - https://github.com/gtk-rs/gtk-rs-core | Authors: The gtk-rs Project Developers
+- pango-sys 0.18.0 (MIT) - https://github.com/gtk-rs/gtk-rs-core | Authors: The gtk-rs Project Developers
 - parking 2.2.1 (Apache-2.0 OR MIT) - https://github.com/smol-rs/parking | Authors: Stjepan Glavina <stjepang@gmail.com>, The Rust Project Developers
 - parking_lot 0.12.5 (MIT OR Apache-2.0) - https://github.com/Amanieu/parking_lot | Authors: Amanieu d'Antras <amanieu@gmail.com>
 - parking_lot_core 0.9.12 (MIT OR Apache-2.0) - https://github.com/Amanieu/parking_lot | Authors: Amanieu d'Antras <amanieu@gmail.com>
@@ -535,7 +569,11 @@ SUMMARY OF THIRD-PARTY CRATES
 - ppv-lite86 0.2.21 (MIT OR Apache-2.0) - https://github.com/cryptocorrosion/cryptocorrosion | Authors: The CryptoCorrosion Contributors
 - precomputed-hash 0.1.1 (MIT) - https://github.com/emilio/precomputed-hash | Authors: Emilio Cobos Álvarez <emilio@crisal.io>
 - presser 0.3.1 (MIT OR Apache-2.0) - https://github.com/EmbarkStudios/presser | Authors: Embark <opensource@embark-studios.com>, Gray Olson <gray@grayolson.com
+- proc-macro-crate 1.3.1 (MIT OR Apache-2.0) - https://github.com/bkchr/proc-macro-crate | Authors: Bastian Köcher <git@kchr.de>
+- proc-macro-crate 2.0.0 (MIT OR Apache-2.0) - https://github.com/bkchr/proc-macro-crate | Authors: Bastian Köcher <git@kchr.de>
 - proc-macro-crate 3.5.0 (MIT OR Apache-2.0) - https://github.com/bkchr/proc-macro-crate | Authors: Bastian Köcher <git@kchr.de>
+- proc-macro-error 1.0.4 (MIT OR Apache-2.0) - https://gitlab.com/CreepySkeleton/proc-macro-error | Authors: CreepySkeleton <creepy-skeleton@yandex.ru>
+- proc-macro-error-attr 1.0.4 (MIT OR Apache-2.0) - https://gitlab.com/CreepySkeleton/proc-macro-error | Authors: CreepySkeleton <creepy-skeleton@yandex.ru>
 - proc-macro2 1.0.107 (MIT OR Apache-2.0) - https://github.com/dtolnay/proc-macro2 | Authors: David Tolnay <dtolnay@gmail.com>, Alex Crichton <alex@alexcrichton.com>
 - profiling 1.0.18 (MIT OR Apache-2.0) - https://github.com/aclysma/profiling | Authors: Philip Degarmo <aclysma@gmail.com>
 - profiling-procmacros 1.0.18 (MIT OR Apache-2.0) - https://github.com/aclysma/profiling | Authors: Philip Degarmo <aclysma@gmail.com>
@@ -575,6 +613,7 @@ SUMMARY OF THIRD-PARTY CRATES
 - read-fonts 0.41.0 (MIT OR Apache-2.0) - https://github.com/googlefonts/fontations
 - redox_syscall 0.5.18 (MIT) - https://gitlab.redox-os.org/redox-os/syscall | Authors: Jeremy Soller <jackpot51@gmail.com>
 - redox_users 0.4.6 (MIT) - https://gitlab.redox-os.org/redox-os/users | Authors: Jose Narvaez <goyox86@gmail.com>, Wesley Hershberger <mggmugginsmc@gmail.com>
+- redox_users 0.5.3 (MIT) - https://gitlab.redox-os.org/redox-os/users | Authors: Jose Narvaez <goyox86@gmail.com>, Wesley Hershberger <mggmugginsmc@gmail.com>
 - ref-cast 1.0.27 (MIT OR Apache-2.0) - https://github.com/dtolnay/ref-cast | Authors: David Tolnay <dtolnay@gmail.com>
 - ref-cast-impl 1.0.27 (MIT OR Apache-2.0) - https://github.com/dtolnay/ref-cast | Authors: David Tolnay <dtolnay@gmail.com>
 - regex 1.13.1 (MIT OR Apache-2.0) - https://github.com/rust-lang/regex | Authors: The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
@@ -648,6 +687,7 @@ SUMMARY OF THIRD-PARTY CRATES
 - sha1_smol 1.0.1 (BSD-3-Clause) - https://github.com/mitsuhiko/sha1-smol | Authors: Armin Ronacher <armin.ronacher@active-4.com>
 - sha2 0.10.9 (MIT OR Apache-2.0) - https://github.com/RustCrypto/hashes | Authors: RustCrypto Developers
 - sha2 0.11.1 (MIT OR Apache-2.0) - https://github.com/RustCrypto/hashes | Authors: RustCrypto Developers
+- sharded-slab 0.1.7 (MIT) - https://github.com/hawkw/sharded-slab | Authors: Eliza Weisman <eliza@buoyant.io>
 - shared_library 0.1.9 (Apache-2.0/MIT) - https://github.com/tomaka/shared_library/ | Authors: Pierre Krieger <pierre.krieger1708@gmail.com>
 - shell-words 1.1.1 (MIT/Apache-2.0) - https://github.com/tmiasko/shell-words | Authors: Tomasz Miąsko <tomasz.miasko@gmail.com>
 - shellexpand 3.1.2 (MIT/Apache-2.0) - https://gitlab.com/ijackson/rust-shellexpand | Authors: Vladimir Matveev <vmatveev@citrine.cc>, Ian Jackson <iwj@torproject.org>
@@ -686,6 +726,7 @@ SUMMARY OF THIRD-PARTY CRATES
 - svgtypes 0.15.3 (Apache-2.0 OR MIT) - https://github.com/linebender/svgtypes
 - svgtypes 0.16.2 (Apache-2.0 OR MIT) - https://github.com/linebender/svgtypes
 - swash 0.2.10 (Apache-2.0 OR MIT) - https://github.com/dfrg/swash | Authors: Chad Brokaw <cbrokaw@gmail.com>
+- syn 1.0.109 (MIT OR Apache-2.0) - https://github.com/dtolnay/syn | Authors: David Tolnay <dtolnay@gmail.com>
 - syn 2.0.119 (MIT OR Apache-2.0) - https://github.com/dtolnay/syn | Authors: David Tolnay <dtolnay@gmail.com>
 - syn 3.0.7 (MIT OR Apache-2.0) - https://github.com/dtolnay/syn | Authors: David Tolnay <dtolnay@gmail.com>
 - sync_wrapper 1.0.2 (Apache-2.0) - https://github.com/Actyx/sync_wrapper | Authors: Actyx AG <developer@actyx.io>
@@ -694,9 +735,11 @@ SUMMARY OF THIRD-PARTY CRATES
 - sysinfo 0.31.4 (MIT) - https://github.com/GuillaumeGomez/sysinfo | Authors: Guillaume Gomez <guillaume1.gomez@gmail.com>
 - system-configuration 0.6.1 (MIT OR Apache-2.0) - https://github.com/mullvad/system-configuration-rs | Authors: Mullvad VPN
 - system-configuration-sys 0.6.0 (MIT OR Apache-2.0) - https://github.com/mullvad/system-configuration-rs | Authors: Mullvad VPN
+- system-deps 6.2.2 (MIT OR Apache-2.0) - https://github.com/gdesmott/system-deps | Authors: Guillaume Desmottes <guillaume.desmottes@collabora.com>, Josh Triplett <josh@joshtriplett.org>
 - taffy 0.15.1 (MIT) - https://github.com/DioxusLabs/taffy | Authors: Alice Cecile <alice.i.cecile@gmail.com>, Johnathan Kelley <jkelleyrtp@gmail.com>, Nico Burns <nico@nicoburns.com>
 - tao-core-video-sys 0.2.0 (MIT) | Authors: luozijun <luozijun.assistant@gmail.com>, michael.laifx <cihv2@163.com>
 - target-features 0.1.6 (MIT OR Apache-2.0) - https://github.com/calebzulawski/target-features | Authors: Caleb Zulawski <caleb.zulawski@gmail.com>
+- target-lexicon 0.12.16 (Apache-2.0 WITH LLVM-exception) - https://github.com/bytecodealliance/target-lexicon | Authors: Dan Gohman <sunfish@mozilla.com>
 - tauri-winres 0.3.6 (MIT) - https://github.com/tauri-apps/winres | Authors: Tauri Programme within The Commons Conservancy, Max Resch <resch.max@gmail.com>
 - tauri-winrt-notification 0.8.1 (MIT OR Apache-2.0) - https://github.com/tauri-apps/winrt-notification | Authors: allenbenz, Tauri Programme within The Commons Conservancy
 - tempfile 3.27.0 (MIT OR Apache-2.0) - https://github.com/Stebalien/tempfile | Authors: Steven Allen <steven@stebalien.com>, The Rust Project Developers, Ashley Mannix <ashleymannix@live.com.au>, Jason White <me@jasonwhite.io>
@@ -707,6 +750,7 @@ SUMMARY OF THIRD-PARTY CRATES
 - thiserror 2.0.21 (MIT OR Apache-2.0) - https://github.com/dtolnay/thiserror | Authors: David Tolnay <dtolnay@gmail.com>
 - thiserror-impl 1.0.69 (MIT OR Apache-2.0) - https://github.com/dtolnay/thiserror | Authors: David Tolnay <dtolnay@gmail.com>
 - thiserror-impl 2.0.21 (MIT OR Apache-2.0) - https://github.com/dtolnay/thiserror | Authors: David Tolnay <dtolnay@gmail.com>
+- thread_local 1.1.10 (MIT OR Apache-2.0) - https://github.com/Amanieu/thread_local-rs | Authors: Amanieu d'Antras <amanieu@gmail.com>
 - tiff 0.11.3 (MIT) - https://github.com/image-rs/image-tiff | Authors: The image-rs Developers
 - time 0.3.55 (MIT OR Apache-2.0) - https://github.com/time-rs/time | Authors: Jacob Pratt <open-source@jhpratt.dev>, Time contributors
 - time-core 0.1.9 (MIT OR Apache-2.0) - https://github.com/time-rs/time | Authors: Jacob Pratt <open-source@jhpratt.dev>, Time contributors
@@ -727,6 +771,8 @@ SUMMARY OF THIRD-PARTY CRATES
 - toml 1.1.8+spec-1.1.0 (MIT OR Apache-2.0) - https://github.com/toml-rs/toml
 - toml_datetime 0.6.11 (MIT OR Apache-2.0) - https://github.com/toml-rs/toml
 - toml_datetime 1.1.2+spec-1.1.0 (MIT OR Apache-2.0) - https://github.com/toml-rs/toml
+- toml_edit 0.19.15 (MIT OR Apache-2.0) - https://github.com/toml-rs/toml | Authors: Andronik Ordian <write@reusable.software>, Ed Page <eopage@gmail.com>
+- toml_edit 0.20.7 (MIT OR Apache-2.0) - https://github.com/toml-rs/toml | Authors: Andronik Ordian <write@reusable.software>, Ed Page <eopage@gmail.com>
 - toml_edit 0.22.27 (MIT OR Apache-2.0) - https://github.com/toml-rs/toml
 - toml_edit 0.25.17+spec-1.1.0 (MIT OR Apache-2.0) - https://github.com/toml-rs/toml
 - toml_parser 1.1.5+spec-1.1.0 (MIT OR Apache-2.0) - https://github.com/toml-rs/toml
@@ -739,6 +785,9 @@ SUMMARY OF THIRD-PARTY CRATES
 - tracing 0.1.44 (MIT) - https://github.com/tokio-rs/tracing | Authors: Eliza Weisman <eliza@buoyant.io>, Tokio Contributors <team@tokio.rs>
 - tracing-attributes 0.1.31 (MIT) - https://github.com/tokio-rs/tracing | Authors: Tokio Contributors <team@tokio.rs>, Eliza Weisman <eliza@buoyant.io>, David Barsky <dbarsky@amazon.com>
 - tracing-core 0.1.36 (MIT) - https://github.com/tokio-rs/tracing | Authors: Tokio Contributors <team@tokio.rs>
+- tracing-log 0.2.0 (MIT) - https://github.com/tokio-rs/tracing | Authors: Tokio Contributors <team@tokio.rs>
+- tracing-subscriber 0.3.23 (MIT) - https://github.com/tokio-rs/tracing | Authors: Eliza Weisman <eliza@buoyant.io>, David Barsky <me@davidbarsky.com>, Tokio Contributors <team@tokio.rs>
+- tray-icon 0.21.3 (MIT OR Apache-2.0) - https://github.com/tauri-apps/tray-icon
 - tree-sitter 0.26.13 (MIT) - https://github.com/tree-sitter/tree-sitter | Authors: Max Brunsfeld <maxbrunsfeld@gmail.com>, Amaan Qureshi <amaanq12@gmail.com>
 - tree-sitter-json 0.24.8 (MIT) - https://github.com/tree-sitter/tree-sitter-json | Authors: Max Brunsfeld <maxbrunsfeld@gmail.com>, Amaan Qureshi <amaanq12@gmail.com>
 - tree-sitter-language 0.1.9 (MIT) - https://github.com/tree-sitter/tree-sitter | Authors: Max Brunsfeld <maxbrunsfeld@gmail.com>, Amaan Qureshi <amaanq12@gmail.com>
@@ -774,7 +823,9 @@ SUMMARY OF THIRD-PARTY CRATES
 - utf8parse 0.2.2 (Apache-2.0 OR MIT) - https://github.com/alacritty/vte | Authors: Joe Wilm <joe@jwilm.com>, Christian Duerr <contact@christianduerr.com>
 - uuid 1.28.0 (Apache-2.0 OR MIT) - https://github.com/uuid-rs/uuid | Authors: Ashley Mannix<ashleymannix@live.com.au>, Dylan DPC<dylan.dpc@gmail.com>, Hunar Roop Kahlon<hunar.roop@gmail.com>
 - v_frame 0.3.9 (BSD-2-Clause) - https://github.com/rust-av/v_frame | Authors: Luca Barbato <lu_zero@gentoo.org>
+- valuable 0.1.1 (MIT) - https://github.com/tokio-rs/valuable
 - vcpkg 0.2.15 (MIT/Apache-2.0) - https://github.com/mcgoo/vcpkg-rs | Authors: Jim McGrath <jimmc2@gmail.com>
+- version-compare 0.2.1 (MIT) - https://gitlab.com/timvisee/version-compare | Authors: Tim Visee <3a4fb3964f@sinenomine.email>
 - version_check 0.9.5 (MIT/Apache-2.0) - https://github.com/SergioBenitez/version_check | Authors: Sergio Benitez <sb@sergio.bz>
 - vswhom 0.1.0 (MIT) - https://github.com/nabijaczleweli/vswhom.rs | Authors: nabijaczleweli <nabijaczleweli@gmail.com>
 - vswhom-sys 0.1.3 (MIT) - https://github.com/nabijaczleweli/vswhom-sys.rs | Authors: наб <nabijaczleweli@nabijaczleweli.xyz>, forrestsmithfb <forrest.smith@fb.com>
@@ -854,6 +905,7 @@ SUMMARY OF THIRD-PARTY CRATES
 - windows-strings 0.5.1 (MIT OR Apache-2.0) - https://github.com/microsoft/windows-rs
 - windows-sys 0.48.0 (MIT OR Apache-2.0) - https://github.com/microsoft/windows-rs | Authors: Microsoft
 - windows-sys 0.52.0 (MIT OR Apache-2.0) - https://github.com/microsoft/windows-rs | Authors: Microsoft
+- windows-sys 0.60.2 (MIT OR Apache-2.0) - https://github.com/microsoft/windows-rs | Authors: Microsoft
 - windows-sys 0.61.2 (MIT OR Apache-2.0) - https://github.com/microsoft/windows-rs
 - windows-targets 0.48.5 (MIT OR Apache-2.0) - https://github.com/microsoft/windows-rs | Authors: Microsoft
 - windows-targets 0.52.6 (MIT OR Apache-2.0) - https://github.com/microsoft/windows-rs | Authors: Microsoft
@@ -884,6 +936,7 @@ SUMMARY OF THIRD-PARTY CRATES
 - windows_x86_64_msvc 0.48.5 (MIT OR Apache-2.0) - https://github.com/microsoft/windows-rs | Authors: Microsoft
 - windows_x86_64_msvc 0.52.6 (MIT OR Apache-2.0) - https://github.com/microsoft/windows-rs | Authors: Microsoft
 - windows_x86_64_msvc 0.53.1 (MIT OR Apache-2.0) - https://github.com/microsoft/windows-rs
+- winnow 0.5.40 (MIT) - https://github.com/winnow-rs/winnow
 - winnow 0.7.15 (MIT) - https://github.com/winnow-rs/winnow
 - winnow 1.0.4 (MIT) - https://github.com/winnow-rs/winnow
 - winreg 0.10.1 (MIT) - https://github.com/gentoo90/winreg-rs | Authors: Igor Shaula <gentoo90@gmail.com>

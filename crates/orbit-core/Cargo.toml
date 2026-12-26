@@ -17,6 +17,7 @@ futures-util.workspace = true
 http.workspace = true
 k8s-openapi.workspace = true
 kube = { workspace = true, default-features = true, features = ["runtime", "derive", "client", "ws"] }
+notify.workspace = true
 portable-pty.workspace = true
 reqwest = { version = "0.13.4", default-features = false, features = ["native-tls", "json"] }
 semver.workspace = true
