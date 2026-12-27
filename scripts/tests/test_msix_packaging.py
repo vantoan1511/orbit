@@ -88,11 +88,13 @@ class TestMsixPackaging(unittest.TestCase):
     def test_render_appx_manifest_respects_overrides_and_escapes_xml(self) -> None:
         xml_text = package_msix.render_appx_manifest(
             "2.0.0-rc.1",
+            display_name="Orbit & Friends K8s",
             identity_name="Custom.Orbit",
             publisher="CN=12345678-1234-1234-1234-1234567890AB",
             publisher_display_name="Orbit & Friends",
         )
         ET.fromstring(xml_text)
+        self.assertIn("<DisplayName>Orbit &amp; Friends K8s</DisplayName>", xml_text)
         self.assertIn('Name="Custom.Orbit"', xml_text)
         self.assertIn('Publisher="CN=12345678-1234-1234-1234-1234567890AB"', xml_text)
         self.assertIn("Orbit &amp; Friends", xml_text)
