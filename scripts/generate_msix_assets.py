@@ -1,18 +1,20 @@
-"""Zero-dependency PNG generator for Orbit Microsoft Store MSIX assets.
+"""Zero-dependency PNG resizer for Orbit Microsoft Store MSIX assets.
 
-Generates crisp, supersampled anti-aliased RGBA PNG icons matching Orbit's noir
-monochrome orb mark (`#09090B` background, concentric orbital rings, crisp core).
+Decodes the canonical high-resolution Orbit icon (`mockups/icon.png`, 1254x1254
+RGBA) using only the Python standard library and produces crisp,
+premultiplied-alpha area-averaged PNGs for all MSIX tile and Store listing slots.
 """
 
 from __future__ import annotations
 
-import math
+import argparse
 from pathlib import Path
 import struct
 import zlib
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_SOURCE_ICON = REPO_ROOT / "mockups" / "icon.png"
 DEFAULT_OUT_DIR = REPO_ROOT / "packaging" / "windows" / "msix" / "assets"
 
 ASSET_SPECS: tuple[tuple[str, int, int], ...] = (
@@ -24,11 +26,9 @@ ASSET_SPECS: tuple[tuple[str, int, int], ...] = (
     ("StoreListingIcon300x300.png", 300, 300),
 )
 
-BG_RGB = (9, 9, 11)          # #09090B noir background
-RING_OUTER_RGB = (63, 63, 70) # #3F3F46 subtle outer ring
-RING_INNER_RGB = (228, 228, 231) # #E4E4E7 orbital ring
-CORE_RGB = (250, 250, 250)   # #FAFAFA crisp core
-ACCENT_RGB = (96, 165, 250)  # #60A5FA satellite dot
+# Matches the solid background inside mockups/icon.png so wide tiles blend cleanly.
+WIDE_BG_RGBA = (0, 0, 0, 255)
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
@@ -46,7 +46,7 @@ def _write_rgba_png(path: Path, width: int, height: int, pixels: bytes) -> None:
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
     idat = zlib.compress(bytes(raw), level=9)
     png = (
-        b"\x89PNG\r\n\x1a\n"
+        PNG_SIGNATURE
         + _png_chunk(b"IHDR", ihdr)
         + _png_chunk(b"IDAT", idat)
         + _png_chunk(b"IEND", b"")
@@ -54,112 +54,222 @@ def _write_rgba_png(path: Path, width: int, height: int, pixels: bytes) -> None:
     path.write_bytes(png)
 
 
-def _blend(base: tuple[float, float, float], fg: tuple[int, int, int], alpha: float) -> tuple[float, float, float]:
-    a = max(0.0, min(1.0, alpha))
-    return (
-        base[0] * (1.0 - a) + fg[0] * a,
-        base[1] * (1.0 - a) + fg[1] * a,
-        base[2] * (1.0 - a) + fg[2] * a,
-    )
+def _paeth_predictor(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa = abs(p - a)
+    pb = abs(p - b)
+    pc = abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
 
 
-def _sample_orbit_mark(nx: float, ny: float) -> tuple[int, int, int]:
-    """Evaluate the Orbit mark at normalized coordinates centered on (0, 0)."""
-    color = (float(BG_RGB[0]), float(BG_RGB[1]), float(BG_RGB[2]))
-    r = math.hypot(nx, ny)
+def _read_rgba_png(path: Path) -> tuple[int, int, bytes]:
+    """Decode an 8-bit non-interlaced RGB or RGBA PNG into raw RGBA bytes."""
+    data = path.read_bytes()
+    if data[:8] != PNG_SIGNATURE:
+        raise ValueError(f"{path} is not a valid PNG file")
 
-    # Subtle radial vignette lift inside the tile
-    if r < 0.72:
-        glow = (1.0 - r / 0.72) ** 2 * 0.10
-        color = _blend(color, (63, 63, 70), glow)
+    pos = 8
+    width = height = bit_depth = color_type = interlace = 0
+    idat_parts: list[bytes] = []
 
-    # Outer faint circular track
-    outer_dist = abs(r - 0.56)
-    if outer_dist < 0.025:
-        color = _blend(color, RING_OUTER_RGB, 1.0 - outer_dist / 0.025)
+    while pos + 8 <= len(data):
+        length = struct.unpack(">I", data[pos : pos + 4])[0]
+        chunk_type = data[pos + 4 : pos + 8]
+        chunk_data = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
 
-    # Tilted elliptical orbit ring (-28 degrees)
-    angle = math.radians(-28.0)
-    ca, sa = math.cos(angle), math.sin(angle)
-    rx = nx * ca - ny * sa
-    ry = nx * sa + ny * ca
-    # Implicit ellipse radius for semi-axes (0.58, 0.24)
-    ellipse_r = math.hypot(rx / 0.58, ry / 0.24)
-    ellipse_dist = abs(ellipse_r - 1.0)
-    if ellipse_dist < 0.095:
-        color = _blend(color, RING_INNER_RGB, 1.0 - ellipse_dist / 0.095)
+        if chunk_type == b"IHDR":
+            width, height, bit_depth, color_type, _, _, interlace = struct.unpack(
+                ">IIBBBBB", chunk_data
+            )
+        elif chunk_type == b"IDAT":
+            idat_parts.append(chunk_data)
+        elif chunk_type == b"IEND":
+            break
 
-    # Center orb (dark ring + crisp bright core)
-    if r < 0.26:
-        edge = max(0.0, min(1.0, (0.26 - r) / 0.02))
-        color = _blend(color, BG_RGB, edge)
-    if r < 0.20:
-        edge = max(0.0, min(1.0, (0.20 - r) / 0.02))
-        color = _blend(color, CORE_RGB, edge)
+    if bit_depth != 8 or interlace != 0 or color_type not in (2, 6):
+        raise ValueError(
+            f"Unsupported PNG format in {path}: "
+            f"bit_depth={bit_depth}, color_type={color_type}, interlace={interlace}"
+        )
 
-    # Satellite dot on the upper-right orbit arc
-    sat_angle = math.radians(32.0)
-    sx_local = 0.58 * math.cos(sat_angle)
-    sy_local = -0.24 * math.sin(sat_angle)
-    sx = sx_local * ca + sy_local * sa
-    sy = -sx_local * sa + sy_local * ca
-    sd = math.hypot(nx - sx, ny - sy)
-    if sd < 0.115:
-        color = _blend(color, BG_RGB, max(0.0, min(1.0, (0.115 - sd) / 0.02)))
-    if sd < 0.078:
-        color = _blend(color, ACCENT_RGB, max(0.0, min(1.0, (0.078 - sd) / 0.02)))
+    bpp = 4 if color_type == 6 else 3
+    stride = width * bpp
+    raw = zlib.decompress(b"".join(idat_parts))
+    expected_len = height * (stride + 1)
+    if len(raw) != expected_len:
+        raise ValueError(f"Corrupt PNG stream in {path}: expected {expected_len} bytes, got {len(raw)}")
 
-    return (
-        max(0, min(255, int(round(color[0])))),
-        max(0, min(255, int(round(color[1])))),
-        max(0, min(255, int(round(color[2])))),
-    )
-
-
-def render_asset_png(path: Path, width: int, height: int, supersample: int = 3) -> None:
-    scale = float(min(width, height)) * 0.5
-    cx = width * 0.5
-    cy = height * 0.5
-    inv_samples = 1.0 / float(supersample * supersample)
-
-    buf = bytearray(width * height * 4)
-    idx = 0
+    rows = bytearray(height * stride)
+    src_pos = 0
     for y in range(height):
-        for x in range(width):
-            tr = tg = tb = 0.0
-            for sy in range(supersample):
-                py = y + (sy + 0.5) / supersample
-                ny = (py - cy) / scale
-                for sx in range(supersample):
-                    px = x + (sx + 0.5) / supersample
-                    nx = (px - cx) / scale
-                    r, g, b = _sample_orbit_mark(nx, ny)
-                    tr += r
-                    tg += g
-                    tb += b
-            buf[idx] = int(round(tr * inv_samples))
-            buf[idx + 1] = int(round(tg * inv_samples))
-            buf[idx + 2] = int(round(tb * inv_samples))
-            buf[idx + 3] = 255
-            idx += 4
+        flt = raw[src_pos]
+        src_pos += 1
+        row_start = y * stride
+        prev_start = (y - 1) * stride
+        for x in range(stride):
+            val = raw[src_pos + x]
+            left = rows[row_start + x - bpp] if x >= bpp else 0
+            up = rows[prev_start + x] if y > 0 else 0
+            up_left = rows[prev_start + x - bpp] if (y > 0 and x >= bpp) else 0
+            if flt == 0:
+                recon = val
+            elif flt == 1:
+                recon = (val + left) & 0xFF
+            elif flt == 2:
+                recon = (val + up) & 0xFF
+            elif flt == 3:
+                recon = (val + ((left + up) >> 1)) & 0xFF
+            elif flt == 4:
+                recon = (val + _paeth_predictor(left, up, up_left)) & 0xFF
+            else:
+                raise ValueError(f"Unsupported PNG filter {flt} in {path}")
+            rows[row_start + x] = recon
+        src_pos += stride
 
-    _write_rgba_png(path, width, height, bytes(buf))
+    if color_type == 6:
+        return width, height, bytes(rows)
+
+    rgba = bytearray(width * height * 4)
+    out_idx = 0
+    for i in range(0, len(rows), 3):
+        rgba[out_idx] = rows[i]
+        rgba[out_idx + 1] = rows[i + 1]
+        rgba[out_idx + 2] = rows[i + 2]
+        rgba[out_idx + 3] = 255
+        out_idx += 4
+    return width, height, bytes(rgba)
 
 
-def generate_all_assets(out_dir: Path = DEFAULT_OUT_DIR) -> list[Path]:
+def _area_downsample_rgba(
+    src_w: int, src_h: int, src: bytes, dst_w: int, dst_h: int
+) -> bytes:
+    """Premultiplied-alpha box/area average downsample for crisp icon edges."""
+    scale_x = src_w / dst_w
+    scale_y = src_h / dst_h
+    out = bytearray(dst_w * dst_h * 4)
+    out_idx = 0
+
+    for dy in range(dst_h):
+        sy0 = dy * scale_y
+        sy1 = (dy + 1) * scale_y
+        iy0 = int(sy0)
+        iy1 = min(src_h, int(sy1) + (1 if sy1 > int(sy1) else 0))
+
+        for dx in range(dst_w):
+            sx0 = dx * scale_x
+            sx1 = (dx + 1) * scale_x
+            ix0 = int(sx0)
+            ix1 = min(src_w, int(sx1) + (1 if sx1 > int(sx1) else 0))
+
+            sum_r = sum_g = sum_b = sum_a = sum_w = 0.0
+            for sy in range(iy0, iy1):
+                wy = min(sy + 1.0, sy1) - max(float(sy), sy0)
+                if wy <= 0.0:
+                    continue
+                row_offset = sy * src_w * 4
+                for sx in range(ix0, ix1):
+                    wx = min(sx + 1.0, sx1) - max(float(sx), sx0)
+                    if wx <= 0.0:
+                        continue
+                    w = wx * wy
+                    p = row_offset + sx * 4
+                    a = src[p + 3] / 255.0
+                    sum_r += src[p] * a * w
+                    sum_g += src[p + 1] * a * w
+                    sum_b += src[p + 2] * a * w
+                    sum_a += a * w
+                    sum_w += w
+
+            if sum_w <= 0.0 or sum_a <= 0.0:
+                out[out_idx : out_idx + 4] = b"\x00\x00\x00\x00"
+            else:
+                out[out_idx] = max(0, min(255, int(round(sum_r / sum_a))))
+                out[out_idx + 1] = max(0, min(255, int(round(sum_g / sum_a))))
+                out[out_idx + 2] = max(0, min(255, int(round(sum_b / sum_a))))
+                out[out_idx + 3] = max(0, min(255, int(round((sum_a / sum_w) * 255.0))))
+            out_idx += 4
+
+    return bytes(out)
+
+
+def _composite_centered(
+    bg_w: int,
+    bg_h: int,
+    bg_rgba: tuple[int, int, int, int],
+    fg_w: int,
+    fg_h: int,
+    fg: bytes,
+) -> bytes:
+    """Alpha-composite a foreground RGBA image centered onto a solid background."""
+    canvas = bytearray(bytes(bg_rgba) * (bg_w * bg_h))
+    ox = (bg_w - fg_w) // 2
+    oy = (bg_h - fg_h) // 2
+
+    for y in range(fg_h):
+        for x in range(fg_w):
+            fp = (y * fg_w + x) * 4
+            fa = fg[fp + 3] / 255.0
+            if fa <= 0.0:
+                continue
+            bp = ((oy + y) * bg_w + (ox + x)) * 4
+            inv = 1.0 - fa
+            canvas[bp] = max(0, min(255, int(round(bg_rgba[0] * inv + fg[fp] * fa))))
+            canvas[bp + 1] = max(0, min(255, int(round(bg_rgba[1] * inv + fg[fp + 1] * fa))))
+            canvas[bp + 2] = max(0, min(255, int(round(bg_rgba[2] * inv + fg[fp + 2] * fa))))
+            canvas[bp + 3] = 255
+
+    return bytes(canvas)
+
+
+def generate_all_assets(
+    out_dir: Path = DEFAULT_OUT_DIR,
+    source_icon: Path = DEFAULT_SOURCE_ICON,
+) -> list[Path]:
+    if not source_icon.is_file():
+        raise FileNotFoundError(f"Canonical source icon not found: {source_icon}")
+
+    src_w, src_h, src_rgba = _read_rgba_png(source_icon)
     out_dir.mkdir(parents=True, exist_ok=True)
     generated: list[Path] = []
+
     for filename, width, height in ASSET_SPECS:
         dest = out_dir / filename
-        render_asset_png(dest, width, height)
+        if width == height:
+            pixels = _area_downsample_rgba(src_w, src_h, src_rgba, width, height)
+        else:
+            # Leave comfortable breathing room on wide tiles (120px inside 310x150).
+            mark_size = int(round(min(width, height) * 0.80))
+            mark = _area_downsample_rgba(src_w, src_h, src_rgba, mark_size, mark_size)
+            pixels = _composite_centered(width, height, WIDE_BG_RGBA, mark_size, mark_size, mark)
+        _write_rgba_png(dest, width, height, pixels)
         generated.append(dest)
+
     return generated
 
 
 def main() -> int:
-    paths = generate_all_assets()
+    parser = argparse.ArgumentParser(description="Resize canonical Orbit icon into MSIX assets.")
+    parser.add_argument(
+        "--source",
+        type=Path,
+        default=DEFAULT_SOURCE_ICON,
+        help="Path to the high-resolution source PNG (default: mockups/icon.png).",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=DEFAULT_OUT_DIR,
+        help="Output directory for generated MSIX PNG assets.",
+    )
+    args = parser.parse_args()
+    paths = generate_all_assets(out_dir=args.out_dir, source_icon=args.source)
     for p in paths:
-        print(f"Generated {p.relative_to(REPO_ROOT)} ({p.stat().st_size} bytes)")
+        print(f"Generated {p} ({p.stat().st_size} bytes)")
     return 0
 
 
