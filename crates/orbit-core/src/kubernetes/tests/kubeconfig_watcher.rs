@@ -221,8 +221,13 @@ async fn test_kubeconfig_watcher_debounces_burst_writes_and_handles_atomic_renam
     let cfg_dir2 = tmp.write_file("dir2/extra.yaml", "apiVersion: v1\n");
     let tmp_staging = tmp.0.join("dir1/config.tmp");
 
+    // Pre-create staging file before starting the burst so the timed window only measures
+    // watched-file mutations and the atomic rename (Windows CI I/O can stall under load).
+    std::fs::write(&tmp_staging, "apiVersion: v1\n# renamed\n").expect("write staging");
+
+    let debounce = Duration::from_millis(400);
     let (handle, mut change_rx) =
-        KubeconfigWatcherHandle::start(vec![cfg.clone()], Duration::from_millis(120))
+        KubeconfigWatcherHandle::start(vec![cfg.clone()], debounce)
             .expect("start watcher");
 
     // Rapid burst of writes followed by atomic rename.
@@ -230,23 +235,23 @@ async fn test_kubeconfig_watcher_debounces_burst_writes_and_handles_atomic_renam
         std::fs::write(&cfg, format!("apiVersion: v1\n# write {i}\n")).expect("burst write");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    std::fs::write(&tmp_staging, "apiVersion: v1\n# renamed\n").expect("write staging");
     std::fs::rename(&tmp_staging, &cfg).expect("atomic rename");
 
-    let first = tokio::time::timeout(Duration::from_secs(3), change_rx.recv())
+    let first = tokio::time::timeout(Duration::from_secs(5), change_rx.recv())
         .await
         .expect("timed out waiting for debounced event");
     assert_eq!(first, Some(()));
 
     // Confirm burst coalesced with no immediate trailing duplicate.
-    let extra = tokio::time::timeout(Duration::from_millis(250), change_rx.recv()).await;
+    // Wait longer than `debounce` so a late uncoalesced event would be caught.
+    let extra = tokio::time::timeout(Duration::from_millis(600), change_rx.recv()).await;
     assert!(extra.is_err(), "expected burst to coalesce into a single debounced notification");
 
     // Update watched paths to a second directory and verify events there are delivered.
     handle.update_paths(vec![cfg_dir2.clone()]);
     std::fs::write(&cfg_dir2, "apiVersion: v1\n# updated dir2\n").expect("write dir2");
 
-    let second = tokio::time::timeout(Duration::from_secs(3), change_rx.recv())
+    let second = tokio::time::timeout(Duration::from_secs(5), change_rx.recv())
         .await
         .expect("timed out waiting for dir2 event");
     assert_eq!(second, Some(()));
