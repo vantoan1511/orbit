@@ -772,3 +772,64 @@ async fn test_reload_kubeconfigs_live_detects_background_pooled_credential_chang
         }
     );
 }
+
+#[test]
+fn test_normalize_unspecified_cluster_url_rewrites_ipv4_and_ipv6_bind_hosts() {
+    let cases = [
+        ("https://0.0.0.0:59189", "https://127.0.0.1:59189"),
+        (
+            "https://0.0.0.0:59189/k8s/clusters/local?timeout=5s",
+            "https://127.0.0.1:59189/k8s/clusters/local?timeout=5s",
+        ),
+        ("https://0.0.0.0", "https://127.0.0.1"),
+        ("http://0.0.0.0:8080", "http://127.0.0.1:8080"),
+        ("https://[::]:6443", "https://[::1]:6443"),
+        ("https://[::]", "https://[::1]"),
+    ];
+
+    for (input, expected) in cases {
+        let uri: http::Uri = input.parse().expect("valid input uri");
+        let expected_uri: http::Uri = expected.parse().expect("valid expected uri");
+        assert_eq!(
+            KubeManager::normalize_unspecified_cluster_url(&uri),
+            expected_uri,
+            "input: {input}"
+        );
+    }
+}
+
+#[test]
+fn test_normalize_unspecified_cluster_url_leaves_routable_hosts_unchanged() {
+    let unchanged = [
+        "https://127.0.0.1:6443",
+        "https://10.0.0.1:6443/api",
+        "https://api.prod.example.com:6443/v1",
+        "https://[::1]:6443",
+        "https://[2001:db8::1]:6443",
+    ];
+
+    for input in unchanged {
+        let uri: http::Uri = input.parse().expect("valid input uri");
+        assert_eq!(
+            KubeManager::normalize_unspecified_cluster_url(&uri),
+            uri,
+            "input should remain unchanged: {input}"
+        );
+    }
+}
+
+#[test]
+fn test_normalized_unspecified_cluster_url_honors_loopback_no_proxy() {
+    let proxy_cfg = serde_json::json!({
+        "enabled": true,
+        "host": "proxy.corp.internal",
+        "port": 8080,
+        "noProxy": "127.0.0.1,localhost,::1"
+    });
+    let k3d_uri: http::Uri = "https://0.0.0.0:59189".parse().expect("valid uri");
+    let normalized = KubeManager::normalize_unspecified_cluster_url(&k3d_uri);
+    assert_eq!(
+        KubeManager::resolve_proxy_uri_for_cluster(&proxy_cfg, &normalized),
+        None
+    );
+}
