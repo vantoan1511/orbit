@@ -59,6 +59,7 @@ def load_store_config(config_path: Path = STORE_CONFIG_PATH) -> dict[str, str]:
 def render_appx_manifest(
     version: str,
     *,
+    display_name: str | None = None,
     identity_name: str | None = None,
     publisher: str | None = None,
     publisher_display_name: str | None = None,
@@ -68,11 +69,13 @@ def render_appx_manifest(
     """Render and validate `AppxManifest.xml` from the parameterized template."""
     config = load_store_config(config_path)
     msix_version = to_msix_version(version)
+    resolved_app_display = (display_name or "").strip() or config.get("displayName", "Orbit")
     resolved_identity = (identity_name or "").strip() or config["identityName"]
     resolved_publisher = (publisher or "").strip() or config["publisher"]
     resolved_display = (publisher_display_name or "").strip() or config["publisherDisplayName"]
 
     replacements = {
+        "${DISPLAY_NAME}": xml_escape(resolved_app_display, {'"': "&quot;"}),
         "${IDENTITY_NAME}": xml_escape(resolved_identity, {'"': "&quot;"}),
         "${PUBLISHER}": xml_escape(resolved_publisher, {'"': "&quot;"}),
         "${PUBLISHER_DISPLAY_NAME}": xml_escape(resolved_display, {'"': "&quot;"}),
@@ -131,6 +134,7 @@ def package_msix(
     binary_path: Path,
     output_path: Path,
     *,
+    display_name: str | None = None,
     identity_name: str | None = None,
     publisher: str | None = None,
     publisher_display_name: str | None = None,
@@ -148,6 +152,7 @@ def package_msix(
 
     manifest_xml = render_appx_manifest(
         version,
+        display_name=display_name,
         identity_name=identity_name,
         publisher=publisher,
         publisher_display_name=publisher_display_name,
@@ -196,6 +201,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--version", required=True, help="Semver version (e.g. 1.2.0)")
     parser.add_argument("--binary", required=True, type=Path, help="Path to orbit.exe")
     parser.add_argument("--output", required=True, type=Path, help="Destination .msix path")
+    parser.add_argument("--display-name", default=None, help="Override Package Properties DisplayName")
     parser.add_argument("--identity-name", default=None, help="Override Package Identity Name")
     parser.add_argument("--publisher", default=None, help="Override Package Identity Publisher")
     parser.add_argument(
@@ -213,6 +219,7 @@ def main(argv: list[str] | None = None) -> int:
             args.version,
             args.binary,
             args.output,
+            display_name=args.display_name,
             identity_name=args.identity_name,
             publisher=args.publisher,
             publisher_display_name=args.publisher_display_name,

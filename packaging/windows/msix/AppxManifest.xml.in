@@ -12,7 +12,7 @@
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>Orbit</DisplayName>
+    <DisplayName>${DISPLAY_NAME}</DisplayName>
     <PublisherDisplayName>${PUBLISHER_DISPLAY_NAME}</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
     <Description>A pure-Rust, GPU-accelerated Kubernetes desktop workspace built with GPUI.</Description>
