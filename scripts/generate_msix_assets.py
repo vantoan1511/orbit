@@ -36,7 +36,8 @@ def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
 
 
-def _write_rgba_png(path: Path, width: int, height: int, pixels: bytes) -> None:
+def encode_rgba_png_bytes(width: int, height: int, pixels: bytes) -> bytes:
+    """Encode raw 8-bit RGBA pixels into an in-memory PNG byte string."""
     raw = bytearray()
     stride = width * 4
     for y in range(height):
@@ -45,13 +46,16 @@ def _write_rgba_png(path: Path, width: int, height: int, pixels: bytes) -> None:
 
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
     idat = zlib.compress(bytes(raw), level=9)
-    png = (
+    return (
         PNG_SIGNATURE
         + _png_chunk(b"IHDR", ihdr)
         + _png_chunk(b"IDAT", idat)
         + _png_chunk(b"IEND", b"")
     )
-    path.write_bytes(png)
+
+
+def _write_rgba_png(path: Path, width: int, height: int, pixels: bytes) -> None:
+    path.write_bytes(encode_rgba_png_bytes(width, height, pixels))
 
 
 def _paeth_predictor(a: int, b: int, c: int) -> int:

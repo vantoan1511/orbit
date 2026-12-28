@@ -17,6 +17,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from xml.sax.saxutils import escape as xml_escape
 
 
@@ -205,6 +206,25 @@ def sign_and_verify_app(app_path: Path, *, codesign_path: str | None = None) -> 
     _run_checked([tool, "--verify", "--deep", "--strict", str(app_path)], "codesign --verify")
 
 
+HDIUTIL_MAX_ATTEMPTS = 3
+
+
+def _run_hdiutil_create(cmd: list[str]) -> None:
+    """Run `hdiutil create`, retrying boundedly on transient macOS Spotlight `Resource busy` errors."""
+    for attempt in range(1, HDIUTIL_MAX_ATTEMPTS + 1):
+        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if result.returncode == 0:
+            return
+        combined = f"{result.stdout}\n{result.stderr}"
+        if "resource busy" in combined.lower() and attempt < HDIUTIL_MAX_ATTEMPTS:
+            time.sleep(attempt)
+            continue
+        raise RuntimeError(
+            f"hdiutil create failed (exit {result.returncode}):\n"
+            f"STDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
+        )
+
+
 def build_and_verify_dmg(
     app_path: Path,
     output_dmg: Path,
@@ -213,6 +233,9 @@ def build_and_verify_dmg(
     hdiutil_path: str | None = None,
 ) -> Path:
     """Stage `Orbit.app` + `/Applications` symlink into a compressed UDZO `.dmg` and verify it."""
+    if output_dmg.suffix.lower() != ".dmg":
+        raise ValueError(f"DMG output path must end with '.dmg': {output_dmg}")
+
     tool = hdiutil_path or _find_tool("hdiutil")
     if not tool:
         raise RuntimeError("hdiutil not found. Run on macOS or pass --app-only.")
@@ -226,7 +249,7 @@ def build_and_verify_dmg(
         shutil.copytree(app_path, stage_dir / app_path.name, symlinks=True)
         (stage_dir / "Applications").symlink_to("/Applications")
 
-        _run_checked(
+        _run_hdiutil_create(
             [
                 tool,
                 "create",
@@ -239,7 +262,6 @@ def build_and_verify_dmg(
                 "UDZO",
                 str(output_dmg),
             ],
-            "hdiutil create",
         )
 
     _run_checked([tool, "verify", str(output_dmg)], "hdiutil verify")

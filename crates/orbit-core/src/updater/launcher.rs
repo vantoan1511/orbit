@@ -78,12 +78,29 @@ impl InstallerLauncher for ShellInstallerLauncher {
 impl InstallerLauncher for ShellInstallerLauncher {
     fn launch(&self, installer: &Path) -> Result<(), InstallerLaunchError> {
         let (program, args) = macos_launch_spec(installer);
-        match std::process::Command::new(program).args(args).spawn() {
-            Ok(_) => Ok(()),
-            Err(e) => Err(InstallerLaunchError::Failed {
-                os_code: e.raw_os_error().map(|c| c as u32),
-                detail: e.to_string(),
-            }),
+        let mut cmd = std::process::Command::new(&program);
+        cmd.args(args);
+
+        if program == "/usr/bin/open" {
+            match cmd.status() {
+                Ok(status) if status.success() => Ok(()),
+                Ok(status) => Err(InstallerLaunchError::Failed {
+                    os_code: status.code().map(|c| c as u32),
+                    detail: format!("/usr/bin/open exited with status {status}"),
+                }),
+                Err(e) => Err(InstallerLaunchError::Failed {
+                    os_code: e.raw_os_error().map(|c| c as u32),
+                    detail: e.to_string(),
+                }),
+            }
+        } else {
+            match cmd.spawn() {
+                Ok(_) => Ok(()),
+                Err(e) => Err(InstallerLaunchError::Failed {
+                    os_code: e.raw_os_error().map(|c| c as u32),
+                    detail: e.to_string(),
+                }),
+            }
         }
     }
 }
