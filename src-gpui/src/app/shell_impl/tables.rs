@@ -260,6 +260,11 @@ impl OrbitShell {
             &self.table_preferences,
             &views::port_forward::port_forward_columns(),
         );
+        self.resources.helm_releases.hydrate_table_preferences(
+            cluster_id,
+            &self.table_preferences,
+            &views::helm_releases::helm_release_columns(),
+        );
     }
 
     pub(crate) fn exemplar_table_mut(

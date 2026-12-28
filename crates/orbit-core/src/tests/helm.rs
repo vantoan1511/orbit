@@ -463,4 +463,112 @@ fn combine_driver_objects_handles_partial_rbac_and_timeout_matrix() {
     let err = combine_driver_objects(Err(HelmError::Timeout("timed out".into())), Ok(vec![]))
         .expect_err("secret timeout with empty configmaps must propagate error");
     assert!(matches!(err, HelmError::Timeout(_)));
+
+    // Empty Secrets + ConfigMap Timeout => Timeout (symmetric; never silently empty)
+    let err = combine_driver_objects(Ok(vec![]), Err(HelmError::Timeout("cm timed out".into())))
+        .expect_err("configmap timeout with empty secrets must propagate error");
+    assert!(matches!(err, HelmError::Timeout(_)));
+
+    // Empty Secrets + ConfigMap 403 => Ok(empty) (ConfigMap 403 still tolerated)
+    let ok = combine_driver_objects(Ok(vec![]), Err(HelmError::Forbidden("403".into())))
+        .expect("configmap 403 should be ignored when secret listing succeeded");
+    assert!(ok.is_empty());
+}
+
+#[test]
+fn storage_identity_overrides_divergent_inner_json_name_and_namespace() {
+    let mut obj = make_storage_object(
+        "inner-ns",
+        "inner-name",
+        1,
+        "deployed",
+        "1.0.0",
+        HelmStorageDriver::Secret,
+    );
+    obj.namespace = "k8s-ns".to_string();
+    obj.release_name = "k8s-release".to_string();
+
+    let summaries = summaries_from_storage_objects(&[obj.clone()]);
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].namespace, "k8s-ns");
+    assert_eq!(summaries[0].name, "k8s-release");
+
+    let detail = detail_from_storage_objects("k8s-ns", "k8s-release", &[obj], None)
+        .expect("detail should match storage identity");
+    assert_eq!(detail.namespace, "k8s-ns");
+    assert_eq!(detail.name, "k8s-release");
+}
+
+#[test]
+fn duplicate_revisions_across_drivers_are_deduplicated_preferring_secret() {
+    let secret_rev2 = make_storage_object(
+        "prod",
+        "api",
+        2,
+        "deployed",
+        "2.0.0",
+        HelmStorageDriver::Secret,
+    );
+    let cm_rev2 = make_storage_object(
+        "prod",
+        "api",
+        2,
+        "deployed",
+        "2.0.0",
+        HelmStorageDriver::ConfigMap,
+    );
+    let cm_rev1 = make_storage_object(
+        "prod",
+        "api",
+        1,
+        "superseded",
+        "1.0.0",
+        HelmStorageDriver::ConfigMap,
+    );
+
+    let objects = vec![cm_rev2, secret_rev2, cm_rev1];
+
+    let summaries = summaries_from_storage_objects(&objects);
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].total_revisions, 2);
+    assert_eq!(summaries[0].driver, HelmStorageDriver::Secret);
+
+    let detail =
+        detail_from_storage_objects("prod", "api", &objects, None).expect("deduped detail");
+    assert_eq!(detail.revisions.len(), 2);
+    assert_eq!(detail.revisions[0].revision, 2);
+    assert_eq!(detail.revisions[0].driver, HelmStorageDriver::Secret);
+    assert_eq!(detail.revisions[1].revision, 1);
+    assert_eq!(detail.revisions[1].driver, HelmStorageDriver::ConfigMap);
+}
+
+#[test]
+fn coalesce_values_prunes_null_keys_inside_newly_introduced_nested_maps() {
+    let defaults = serde_json::json!({
+        "replicaCount": 1
+    });
+    let overrides = serde_json::json!({
+        "extra": {
+            "drop": null,
+            "keep": 42,
+            "nested": {
+                "alsoDrop": null,
+                "ok": true
+            }
+        }
+    });
+
+    let merged = coalesce_values(&defaults, &overrides);
+    assert_eq!(
+        merged,
+        serde_json::json!({
+            "replicaCount": 1,
+            "extra": {
+                "keep": 42,
+                "nested": {
+                    "ok": true
+                }
+            }
+        })
+    );
 }

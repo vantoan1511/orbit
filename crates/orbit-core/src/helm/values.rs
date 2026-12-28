@@ -19,14 +19,28 @@ pub fn coalesce_values(chart_defaults: &Value, user_overrides: &Value) -> Value 
                         merged.insert(key.clone(), coalesce_values(default_val, override_val));
                     }
                     _ => {
-                        merged.insert(key.clone(), override_val.clone());
+                        merged.insert(key.clone(), strip_null_keys(override_val));
                     }
                 }
             }
             Value::Object(merged)
         }
-        (Value::Null, other) => other.clone(),
-        (_, other) => other.clone(),
+        (_, other) => strip_null_keys(other),
+    }
+}
+
+fn strip_null_keys(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut cleaned = Map::with_capacity(map.len());
+            for (k, v) in map {
+                if !v.is_null() {
+                    cleaned.insert(k.clone(), strip_null_keys(v));
+                }
+            }
+            Value::Object(cleaned)
+        }
+        other => other.clone(),
     }
 }
 
