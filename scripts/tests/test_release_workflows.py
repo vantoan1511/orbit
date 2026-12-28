@@ -12,12 +12,21 @@ RELEASE_YML = REPO_ROOT / ".github" / "workflows" / "release.yml"
 RELEASE_OPTIONAL_OS_YML = REPO_ROOT / ".github" / "workflows" / "release-optional-os.yml"
 WINGET_YML = REPO_ROOT / ".github" / "workflows" / "winget.yml"
 MSSTORE_YML = REPO_ROOT / ".github" / "workflows" / "msstore.yml"
+HOMEBREW_YML = REPO_ROOT / ".github" / "workflows" / "homebrew.yml"
 RUST_ACTION_YML = REPO_ROOT / ".github" / "actions" / "setup-rust-env" / "action.yml"
 
 
 class TestReleaseWorkflows(unittest.TestCase):
     def test_no_legacy_node_or_tauri_references(self) -> None:
-        for path in (CI_YML, RELEASE_YML, RELEASE_OPTIONAL_OS_YML, WINGET_YML, MSSTORE_YML, RUST_ACTION_YML):
+        for path in (
+            CI_YML,
+            RELEASE_YML,
+            RELEASE_OPTIONAL_OS_YML,
+            WINGET_YML,
+            MSSTORE_YML,
+            HOMEBREW_YML,
+            RUST_ACTION_YML,
+        ):
             content = path.read_text(encoding="utf-8")
             for forbidden in ("package.json", "npm ", "src-tauri", "tauri:build"):
                 self.assertNotIn(
@@ -40,12 +49,21 @@ class TestReleaseWorkflows(unittest.TestCase):
 
         optional_content = RELEASE_OPTIONAL_OS_YML.read_text(encoding="utf-8")
         for expected in (
-            "orbit-${VERSION}-macos-arm64",
-            "orbit-${VERSION}-macos-x64",
+            "scripts/package_macos.py",
+            "orbit-${VERSION}-macos-arm64.dmg",
+            "orbit-${VERSION}-macos-x64.dmg",
             "-linux-x64",
             "SHA256SUMS.txt",
         ):
             self.assertIn(expected, optional_content, f"Missing '{expected}' in release-optional-os.yml")
+        self.assertNotIn(
+            'cp target/aarch64-apple-darwin/release/orbit "dist/orbit-${VERSION}-macos-arm64"',
+            optional_content,
+        )
+        self.assertNotIn(
+            'cp target/x86_64-apple-darwin/release/orbit "dist/orbit-${VERSION}-macos-x64"',
+            optional_content,
+        )
 
     def test_winget_workflow_uses_cargo_toml_and_native_installer_regex(self) -> None:
         content = WINGET_YML.read_text(encoding="utf-8")
@@ -341,6 +359,29 @@ class TestReleaseWorkflows(unittest.TestCase):
             "microsoft/setup-msstore-cli",
         ):
             self.assertIn(expected, content, f"Missing '{expected}' in msstore.yml")
+
+    def test_homebrew_workflow_mirrors_guards_and_skips_cleanly_without_token(self) -> None:
+        self.assertTrue(HOMEBREW_YML.is_file(), ".github/workflows/homebrew.yml must exist")
+        content = HOMEBREW_YML.read_text(encoding="utf-8")
+        header_section = content.split("jobs:", 1)[0]
+        self.assertIn("contents: read", header_section)
+        self.assertNotIn("contents: write", header_section)
+        self.assertIn("group: publish-homebrew", header_section)
+        for expected in (
+            "workflow_dispatch:",
+            "workflow_run:",
+            'workflows: ["Release Optional OS Artifacts"]',
+            "Build (macos)",
+            "Attach Optional OS Artifacts to Release",
+            "WORKFLOW_RUN_HEAD_SHA",
+            "HOMEBREW_TAP_TOKEN",
+            "should_generate=true",
+            "should_publish=false",
+            "scripts/generate_homebrew_cask.py",
+            "Casks/orbit.rb",
+            "http.https://github.com/.extraheader=",
+        ):
+            self.assertIn(expected, content, f"Missing '{expected}' in homebrew.yml")
 
     def test_legacy_update_manifest_points_to_v1_windows_installer(self) -> None:
         self.assertTrue(

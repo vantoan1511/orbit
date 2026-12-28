@@ -26,6 +26,7 @@ pub use download::{download_and_verify, resolve_staging_paths};
 pub use launcher::{
     ELEVATION_DENIED_CODES, ERROR_ACCESS_DENIED, ERROR_CANCELLED, InstallerLauncher,
     ShellInstallerLauncher, UNKNOWN_SHELL_FAILURE_DETAIL, classify_launch_error,
+    macos_launch_spec,
 };
 pub use types::{
     ApplyOutcome, DownloadProgress, GithubReleaseAsset, GithubReleaseItem, InstallerLaunchError,

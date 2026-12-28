@@ -130,7 +130,7 @@ kubeconfig / OS env ──► orbit-core (kube-rs + tokio) ──► coalesced b
 | :--- | :--- |
 | **`crates/orbit-core/`** | Shared Kubernetes engine (`kube-rs`, `k8s-openapi`), resource models, batch fetchers, real-time watchers, dry-run diff, PTY terminal (`portable-pty`), port forwarding, self-updater, and `~/.orbit/config.json`. |
 | **`src-gpui/`** | Pure-Rust native desktop app (`orbit`) built with GPUI and `gpui-kit`. |
-| **`packaging/` & `scripts/`** | Per-user elevation-free Windows NSIS installer, Microsoft Store MSIX packaging assets/manifest, and Python 3 release/verification scripts. |
+| **`packaging/` & `scripts/`** | Per-user elevation-free Windows NSIS installer, Microsoft Store MSIX assets/manifest, macOS `.app`/`.dmg` + Homebrew Cask tooling, and Python 3 release/verification scripts. |
 
 ---
 
@@ -146,6 +146,17 @@ Microsoft Store (MSIX) builds provide automatic updates and Microsoft-signed pac
 winget install vantoan1511.Orbit
 ```
 
+### macOS (Homebrew)
+
+```bash
+brew install --cask vantoan1511/tap/orbit
+```
+
+> **Note:** Until Apple Developer ID notarization is enabled, macOS Gatekeeper may warn on first launch. You can either pass `--no-quarantine` during install (`brew install --cask --no-quarantine vantoan1511/tap/orbit`) or clear the quarantine attribute after installing:
+> ```bash
+> xattr -cr /Applications/Orbit.app
+> ```
+
 ### Download Release Binaries (Windows, macOS & Linux)
 
 Grab the latest packages from [GitHub Releases](https://github.com/vantoan1511/orbit/releases/latest) (verify with `SHA256SUMS.txt`):
@@ -154,8 +165,8 @@ Grab the latest packages from [GitHub Releases](https://github.com/vantoan1511/o
 | :--- | :--- |
 | **Windows x64 Installer** | `orbit-native-<version>-windows-x64-setup.exe` *(per-user, elevation-free NSIS)* |
 | **Windows x64 Portable** | `orbit-<version>-windows-x64-portable.exe` |
-| **macOS Apple Silicon** | `orbit-<version>-macos-arm64` |
-| **macOS Intel** | `orbit-<version>-macos-x64` |
+| **macOS Apple Silicon** | `orbit-<version>-macos-arm64.dmg` *(native `Orbit.app` bundle)* |
+| **macOS Intel** | `orbit-<version>-macos-x64.dmg` *(native `Orbit.app` bundle)* |
 | **Linux x64** | `orbit-<version>-linux-x64` |
 
 *(Orbit also includes built-in update checking against GitHub Releases.)*

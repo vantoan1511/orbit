@@ -1237,3 +1237,112 @@ fn select_platform_asset_ignores_msix_artifacts() {
     let v1 = semver::Version::new(1, 2, 0);
     assert!(select_platform_asset(&assets, Platform::WindowsX64, &v1).is_none());
 }
+
+#[test]
+fn select_platform_asset_macos_prefers_dmg_and_falls_back_to_raw_binary() {
+    let v1 = semver::Version::new(1, 3, 0);
+
+    let with_dmg = vec![
+        asset(
+            "orbit-1.3.0-macos-arm64.dmg.sha256",
+            "https://example.com/mac-arm64.dmg.sha256",
+        ),
+        asset(
+            "orbit-1.3.0-macos-arm64",
+            "https://example.com/mac-arm64-bin",
+        ),
+        asset(
+            "orbit-1.3.0-macos-arm64.dmg",
+            "https://example.com/mac-arm64.dmg",
+        ),
+        asset(
+            "orbit-1.3.0-macos-x64.dmg.sha256",
+            "https://example.com/mac-x64.dmg.sha256",
+        ),
+        asset("orbit-1.3.0-macos-x64", "https://example.com/mac-x64-bin"),
+        asset(
+            "orbit-1.3.0-macos-x64.dmg",
+            "https://example.com/mac-x64.dmg",
+        ),
+    ];
+
+    let (arm_dmg, arm_kind) =
+        select_platform_asset(&with_dmg, Platform::MacosArm64, &v1).expect("arm64 dmg");
+    assert_eq!(arm_dmg.name, "orbit-1.3.0-macos-arm64.dmg");
+    assert_eq!(arm_kind, UpdateArtifactKind::Installer);
+
+    let (x64_dmg, x64_kind) =
+        select_platform_asset(&with_dmg, Platform::MacosX64, &v1).expect("x64 dmg");
+    assert_eq!(x64_dmg.name, "orbit-1.3.0-macos-x64.dmg");
+    assert_eq!(x64_kind, UpdateArtifactKind::Installer);
+
+    let raw_only = vec![
+        asset(
+            "orbit-1.3.0-macos-arm64",
+            "https://example.com/mac-arm64-bin",
+        ),
+        asset("orbit-1.3.0-macos-x64", "https://example.com/mac-x64-bin"),
+    ];
+
+    let (arm_bin, arm_bin_kind) =
+        select_platform_asset(&raw_only, Platform::MacosArm64, &v1).expect("arm64 bin");
+    assert_eq!(arm_bin.name, "orbit-1.3.0-macos-arm64");
+    assert_eq!(arm_bin_kind, UpdateArtifactKind::Binary);
+
+    let (x64_bin, x64_bin_kind) =
+        select_platform_asset(&raw_only, Platform::MacosX64, &v1).expect("x64 bin");
+    assert_eq!(x64_bin.name, "orbit-1.3.0-macos-x64");
+    assert_eq!(x64_bin_kind, UpdateArtifactKind::Binary);
+}
+
+#[test]
+fn evaluate_github_release_selects_macos_dmg_with_sha256sums() {
+    let release = GithubReleaseItem {
+        tag_name: Some("v1.3.0".to_string()),
+        body: Some("macOS DMG release".to_string()),
+        assets: vec![
+            asset(
+                "orbit-1.3.0-macos-arm64.dmg",
+                "https://github.com/vantoan1511/orbit/releases/download/v1.3.0/orbit-1.3.0-macos-arm64.dmg",
+            ),
+            asset(
+                "SHA256SUMS.txt",
+                "https://github.com/vantoan1511/orbit/releases/download/v1.3.0/SHA256SUMS.txt",
+            ),
+        ],
+        ..Default::default()
+    };
+
+    let (candidate, has_update) =
+        evaluate_github_release(&release, "1.2.1", Platform::MacosArm64).expect("mac candidate");
+    assert!(has_update);
+    assert_eq!(candidate.version, "1.3.0");
+    assert_eq!(candidate.asset_name, "orbit-1.3.0-macos-arm64.dmg");
+    assert_eq!(candidate.artifact_kind, UpdateArtifactKind::Installer);
+    assert_eq!(
+        candidate.checksum_url.as_deref(),
+        Some("https://github.com/vantoan1511/orbit/releases/download/v1.3.0/SHA256SUMS.txt")
+    );
+}
+
+#[test]
+fn macos_launch_spec_uses_open_for_dmg_pkg_app_and_direct_for_binary() {
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    for path in [
+        "/tmp/orbit-1.3.0-macos-arm64.dmg",
+        "/tmp/ORBIT-1.3.0-MACOS-ARM64.DMG",
+        "/tmp/Orbit.pkg",
+        "/tmp/Orbit.app",
+    ] {
+        let (program, args) = launcher::macos_launch_spec(Path::new(path));
+        assert_eq!(program, OsString::from("/usr/bin/open"), "for {path}");
+        assert_eq!(args, vec![OsString::from(path)], "for {path}");
+    }
+
+    let raw_bin = "/tmp/orbit-1.3.0-macos-arm64";
+    let (program, args) = launcher::macos_launch_spec(Path::new(raw_bin));
+    assert_eq!(program, OsString::from(raw_bin));
+    assert!(args.is_empty());
+}
