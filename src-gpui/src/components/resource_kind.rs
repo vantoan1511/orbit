@@ -119,6 +119,12 @@ pub fn resource_kind_meta_from_str(kind: &str, theme: &OrbitTheme) -> ResourceKi
             color: theme.text.secondary,
             k8s_kind: None,
         },
+        "helmrelease" | "helmreleases" | "helm" => ResourceKindMeta {
+            label: "HelmRelease",
+            icon: Icon::Package,
+            color: theme.accent.accent,
+            k8s_kind: None,
+        },
         "limitrange" | "limitranges" => ResourceKindMeta {
             label: "LimitRange",
             icon: Icon::Sliders,

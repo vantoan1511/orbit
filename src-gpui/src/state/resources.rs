@@ -37,6 +37,7 @@ pub struct WorkspaceResourcesState {
     pub events: EventsState,
     pub crds: CrdsState,
     pub dynamic_resources: DynamicResourcesState,
+    pub helm_releases: HelmReleasesState,
     pub optimistic: OptimisticMutationsState,
 }
 
@@ -112,6 +113,7 @@ impl WorkspaceResourcesState {
         self.events.reset_for_disconnected();
         self.crds.reset_for_disconnected();
         self.dynamic_resources.reset_for_disconnected();
+        self.helm_releases.reset_for_disconnected();
         self.list_views.reset_for_disconnected();
         self.optimistic.clear();
     }
@@ -213,6 +215,23 @@ impl WorkspaceResourcesState {
                 if self.crds.needs_load_for_cluster(cluster_id) =>
             {
                 Some(self.crds.begin_load_for_cluster(cluster_id, false))
+            }
+            WorkspaceView::HelmReleases
+                if self.helm_releases.needs_load_for_cluster(cluster_id) =>
+            {
+                let selected = self
+                    .namespaces
+                    .view_filter(WorkspaceView::HelmReleases)
+                    .selected;
+                let namespaces = if selected.is_empty() {
+                    None
+                } else {
+                    Some(selected.to_vec())
+                };
+                Some(
+                    self.helm_releases
+                        .begin_load_for_cluster(cluster_id, namespaces),
+                )
             }
             _ => self.list_views.load_command(view, cluster_id),
         }
@@ -330,6 +349,7 @@ impl WorkspaceResourcesState {
             WorkspaceView::CustomResourceDefinitions => {
                 (self.crds.status == CrdsLoadStatus::Loaded).then_some(self.crds.crds.len())
             }
+            WorkspaceView::HelmReleases => self.helm_releases.badge_count(),
             WorkspaceView::Overview
             | WorkspaceView::WorkloadsOverview
             | WorkspaceView::StorageOverview

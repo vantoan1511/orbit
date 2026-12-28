@@ -19,10 +19,11 @@ pub enum SidebarCategory {
     Storage,
     Config,
     Security,
+    Helm,
 }
 
 impl SidebarCategory {
-    pub const ALL: [SidebarCategory; 7] = [
+    pub const ALL: [SidebarCategory; 8] = [
         SidebarCategory::Clusters,
         SidebarCategory::Core,
         SidebarCategory::Workloads,
@@ -30,6 +31,7 @@ impl SidebarCategory {
         SidebarCategory::Storage,
         SidebarCategory::Config,
         SidebarCategory::Security,
+        SidebarCategory::Helm,
     ];
 
     pub const fn id(self) -> &'static str {
@@ -41,6 +43,7 @@ impl SidebarCategory {
             Self::Storage => "storage",
             Self::Config => "config",
             Self::Security => "security",
+            Self::Helm => "helm",
         }
     }
 
@@ -53,6 +56,7 @@ impl SidebarCategory {
             Self::Storage => "Storage",
             Self::Config => "Config & Secrets",
             Self::Security => "Security",
+            Self::Helm => "Helm",
         }
     }
 
@@ -65,6 +69,7 @@ impl SidebarCategory {
             Self::Storage => Icon::HardDrive,
             Self::Config => Icon::Settings2,
             Self::Security => Icon::ShieldCheck,
+            Self::Helm => Icon::Ship,
         }
     }
 
@@ -77,6 +82,7 @@ impl SidebarCategory {
             Self::Storage => IconName::HardDrive,
             Self::Config => IconName::Settings2,
             Self::Security => IconName::ShieldCheck,
+            Self::Helm => IconName::Ship,
         }
     }
 
@@ -89,6 +95,7 @@ impl SidebarCategory {
             Self::Storage => Some(WorkspaceView::StorageOverview),
             Self::Config => Some(WorkspaceView::ConfigMaps),
             Self::Security => Some(WorkspaceView::SecurityOverview),
+            Self::Helm => Some(WorkspaceView::HelmReleases),
         }
     }
 
@@ -131,6 +138,7 @@ impl SidebarCategory {
                 WorkspaceView::ResourceQuotas,
                 WorkspaceView::AdmissionWebhooks,
             ],
+            Self::Helm => &[WorkspaceView::HelmReleases],
         }
     }
 }
@@ -164,6 +172,7 @@ pub enum WorkspaceView {
     PodSecurity,
     ResourceQuotas,
     AdmissionWebhooks,
+    HelmReleases,
     CustomResourceDefinitions,
 }
 
@@ -452,7 +461,7 @@ impl From<WorkspaceView> for WorkspaceTab {
 }
 
 impl WorkspaceView {
-    pub const ALL: [WorkspaceView; 28] = [
+    pub const ALL: [WorkspaceView; 29] = [
         Self::Overview,
         Self::Nodes,
         Self::Namespaces,
@@ -480,6 +489,7 @@ impl WorkspaceView {
         Self::PodSecurity,
         Self::ResourceQuotas,
         Self::AdmissionWebhooks,
+        Self::HelmReleases,
         Self::CustomResourceDefinitions,
     ];
 
@@ -508,7 +518,8 @@ impl WorkspaceView {
             | Self::SecurityOverview
             | Self::NetworkPolicies
             | Self::PodSecurity
-            | Self::ResourceQuotas => true,
+            | Self::ResourceQuotas
+            | Self::HelmReleases => true,
             Self::Overview
             | Self::Nodes
             | Self::Namespaces
@@ -549,6 +560,7 @@ impl WorkspaceView {
             Self::PodSecurity => "security-pod-security",
             Self::ResourceQuotas => "security-resource",
             Self::AdmissionWebhooks => "security-admission",
+            Self::HelmReleases => "helm-releases",
             Self::CustomResourceDefinitions => "custom-resource-definitions",
         }
     }
@@ -581,6 +593,7 @@ impl WorkspaceView {
             Self::PodSecurity => "Pod Security",
             Self::ResourceQuotas => "Resource Quotas & Limits",
             Self::AdmissionWebhooks => "Admission Webhooks",
+            Self::HelmReleases => "Releases",
             Self::CustomResourceDefinitions => "Definitions",
         }
     }
@@ -614,6 +627,7 @@ impl WorkspaceView {
             Self::PodSecurity => "Pod security standards and admission enforcement.",
             Self::ResourceQuotas => "Namespace CPU, memory, and object count limits.",
             Self::AdmissionWebhooks => "Mutating and validating admission webhook configurations.",
+            Self::HelmReleases => "Helm v3 releases, values, rendered manifests, and revision history.",
             Self::CustomResourceDefinitions => "Cluster Custom Resource Definitions, versions, and OpenAPI schemas.",
         }
     }
@@ -645,6 +659,7 @@ impl WorkspaceView {
             | Self::PodSecurity
             | Self::ResourceQuotas
             | Self::AdmissionWebhooks => Some(SidebarCategory::Security),
+            Self::HelmReleases => Some(SidebarCategory::Helm),
             Self::CustomResourceDefinitions => None,
         }
     }
@@ -678,6 +693,7 @@ impl WorkspaceView {
             Self::PodSecurity => Icon::ShieldAlert,
             Self::ResourceQuotas => Icon::Sliders,
             Self::AdmissionWebhooks => Icon::Webhook,
+            Self::HelmReleases => Icon::Package,
             Self::CustomResourceDefinitions => Icon::Blocks,
         }
     }
@@ -711,6 +727,7 @@ impl WorkspaceView {
             Self::PodSecurity => IconName::ShieldAlert,
             Self::ResourceQuotas => IconName::SlidersHorizontal,
             Self::AdmissionWebhooks => IconName::Webhook,
+            Self::HelmReleases => IconName::Package,
             Self::CustomResourceDefinitions => IconName::Blocks,
         }
     }
@@ -769,6 +786,7 @@ impl WorkspaceView {
             Self::PodSecurity => &["pss", "psa", "podsecurity"],
             Self::ResourceQuotas => &["quota", "limits", "limitrange"],
             Self::AdmissionWebhooks => &["webhook", "admission", "mutating", "validating"],
+            Self::HelmReleases => &["helm", "release", "releases", "chart", "charts"],
             Self::CustomResourceDefinitions => &["crd", "crds", "custom", "customresource", "definitions"],
         }
     }
@@ -931,10 +949,11 @@ mod tests {
                 SidebarCategory::Storage,
                 SidebarCategory::Config,
                 SidebarCategory::Security,
+                SidebarCategory::Helm,
             ]
         );
-        assert_eq!(SidebarCategory::ALL.len(), 7);
-        assert_eq!(WorkspaceView::ALL.len(), 28);
+        assert_eq!(SidebarCategory::ALL.len(), 8);
+        assert_eq!(WorkspaceView::ALL.len(), 29);
         assert_eq!(WorkspaceView::from_id("logs-main"), None);
         assert!(
             SidebarCategory::ALL
@@ -1177,7 +1196,7 @@ mod tests {
 
     #[test]
     fn test_workspace_view_id_roundtrip_and_sidebar_sync_for_view() {
-        assert_eq!(WorkspaceView::ALL.len(), 28);
+        assert_eq!(WorkspaceView::ALL.len(), 29);
         for view in WorkspaceView::ALL {
             assert_eq!(
                 WorkspaceView::from_id(view.id()),
@@ -1239,6 +1258,7 @@ mod tests {
             WorkspaceView::NetworkPolicies,
             WorkspaceView::PodSecurity,
             WorkspaceView::ResourceQuotas,
+            WorkspaceView::HelmReleases,
         ];
         let non_namespaced = [
             WorkspaceView::Overview,

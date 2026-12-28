@@ -29,10 +29,13 @@ pub struct StatusBadgeStyle {
 pub fn classify_status(status: &str) -> SemanticStatus {
     match status.trim().to_ascii_lowercase().as_str() {
         "healthy" | "running" | "connected" | "ready" | "active" | "bound" | "available"
-        | "completed" | "succeeded" | "normal" | "enforced" => SemanticStatus::Success,
+        | "completed" | "succeeded" | "normal" | "enforced" | "deployed" => {
+            SemanticStatus::Success
+        }
         "pending" | "degraded" | "progressing" | "containercreating" | "podinitializing"
         | "released" | "warning" | "scalinglimited" | "suspended" | "paused" | "connecting"
-        | "cordoned" => {
+        | "cordoned" | "pending-install" | "pending-upgrade" | "pending-rollback"
+        | "uninstalling" => {
             SemanticStatus::Warning
         }
         "failed" | "error" | "crashloopbackoff" | "terminating" | "notready" | "lost"

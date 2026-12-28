@@ -124,7 +124,8 @@ pub(crate) fn drawer_target_matches_watch_kind(
         ResourceDrawerTarget::Namespace { .. } => kind == WatchResourceKind::Namespaces,
         ResourceDrawerTarget::Event { .. } => kind == WatchResourceKind::Events,
         ResourceDrawerTarget::CustomResourceDefinition { .. }
-        | ResourceDrawerTarget::CustomResource { .. } => false,
+        | ResourceDrawerTarget::CustomResource { .. }
+        | ResourceDrawerTarget::HelmRelease { .. } => false,
     }
 }
 
@@ -859,6 +860,27 @@ pub fn apply_cluster_event_with_workspace(
                 .crds
                 .apply_failed(&cluster_id, generation, forbidden, message);
         }
+        ClusterBridgeEvent::HelmReleasesLoaded {
+            cluster_id,
+            generation,
+            releases,
+        } => {
+            resources
+                .helm_releases
+                .apply_loaded(&cluster_id, generation, releases);
+        }
+        ClusterBridgeEvent::HelmReleasesLoadFailed {
+            cluster_id,
+            generation,
+            forbidden,
+            message,
+        } => {
+            resources
+                .helm_releases
+                .apply_failed(&cluster_id, generation, forbidden, message);
+        }
+        ClusterBridgeEvent::HelmReleaseDetailLoaded { .. }
+        | ClusterBridgeEvent::HelmReleaseDetailLoadFailed { .. } => {}
         ClusterBridgeEvent::DynamicResourcesLoaded {
             cluster_id,
             generation,
@@ -2447,6 +2469,31 @@ pub fn apply_drawer_lifecycle_for_event(
                 kind,
                 namespace.as_deref(),
                 name,
+                message.clone(),
+            );
+        }
+        ClusterBridgeEvent::HelmReleaseDetailLoaded {
+            cluster_id,
+            generation,
+            detail,
+        } => {
+            drawer.apply_helm_detail_loaded(cluster_id, *generation, detail.clone());
+        }
+        ClusterBridgeEvent::HelmReleaseDetailLoadFailed {
+            cluster_id,
+            generation,
+            namespace,
+            name,
+            revision: _,
+            forbidden,
+            message,
+        } => {
+            drawer.apply_helm_detail_failed(
+                cluster_id,
+                *generation,
+                namespace,
+                name,
+                *forbidden,
                 message.clone(),
             );
         }

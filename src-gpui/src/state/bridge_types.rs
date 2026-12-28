@@ -1,3 +1,4 @@
+use orbit_core::helm::{HelmReleaseDetail, HelmReleaseSummary};
 use orbit_core::kubernetes::crds::{CrdInfo, DynamicResourceItem, DynamicResourceSpec};
 use orbit_core::kubernetes::kubeconfig_import::{
     AddClusterRequest, ClusterEditDetails, UpdateClusterOutcome, UpdateClusterRequest,
@@ -182,6 +183,18 @@ pub enum ClusterBridgeCommand {
         cluster_id: String,
         generation: u64,
         force_refresh: bool,
+    },
+    LoadHelmReleases {
+        cluster_id: String,
+        generation: u64,
+        namespaces: Option<Vec<String>>,
+    },
+    LoadHelmReleaseDetail {
+        cluster_id: String,
+        generation: u64,
+        namespace: String,
+        name: String,
+        revision: Option<i64>,
     },
     LoadDynamicResources {
         cluster_id: String,
@@ -561,6 +574,8 @@ impl ClusterBridgeCommand {
             | Self::LoadResourceEvents { .. }
             | Self::LoadResourceContext { .. }
             | Self::LoadCrds { .. }
+            | Self::LoadHelmReleases { .. }
+            | Self::LoadHelmReleaseDetail { .. }
             | Self::LoadDynamicResources { .. }
             | Self::LoadDynamicResourceYaml { .. }
             | Self::LoadDynamicResourceForEdit { .. }
@@ -1052,6 +1067,31 @@ pub enum ClusterBridgeEvent {
     CrdsLoadFailed {
         cluster_id: String,
         generation: u64,
+        forbidden: bool,
+        message: String,
+    },
+    HelmReleasesLoaded {
+        cluster_id: String,
+        generation: u64,
+        releases: Vec<HelmReleaseSummary>,
+    },
+    HelmReleasesLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        forbidden: bool,
+        message: String,
+    },
+    HelmReleaseDetailLoaded {
+        cluster_id: String,
+        generation: u64,
+        detail: HelmReleaseDetail,
+    },
+    HelmReleaseDetailLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        namespace: String,
+        name: String,
+        revision: Option<i64>,
         forbidden: bool,
         message: String,
     },

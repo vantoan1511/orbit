@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*};
 
@@ -530,6 +532,18 @@ impl OrbitShell {
             ResourceDrawerTarget::CustomResourceDefinition { name } => {
                 self.resources.crds.find_by_name(name).is_some()
             }
+            ResourceDrawerTarget::HelmRelease { name, namespace } => {
+                matches!(
+                    self.resources.helm_releases.status,
+                    crate::state::HelmReleasesLoadStatus::Idle
+                        | crate::state::HelmReleasesLoadStatus::Loading
+                ) || self
+                    .resources
+                    .helm_releases
+                    .releases
+                    .iter()
+                    .any(|rel| rel.name == *name && rel.namespace == *namespace)
+            }
             ResourceDrawerTarget::CustomResource {
                 name, namespace, ..
             } => self
@@ -682,6 +696,145 @@ impl OrbitShell {
                     None,
                     Some(SharedString::from(crd.age.clone())),
                     Some(SharedString::from(crd.scope.as_str())),
+                    tabs,
+                    body,
+                ))
+            }
+            ResourceDrawerTarget::HelmRelease { name, namespace } => {
+                let summary = self
+                    .resources
+                    .helm_releases
+                    .releases
+                    .iter()
+                    .find(|rel| rel.name == *name && rel.namespace == *namespace);
+                let detail = self.drawer.helm_detail.as_ref();
+                let status_str = detail
+                    .map(|d| d.status.clone())
+                    .or_else(|| summary.map(|s| s.status.clone()));
+                let age_str = detail
+                    .map(|d| d.updated_age.clone())
+                    .or_else(|| summary.map(|s| s.updated_age.clone()));
+                let history_badge = detail
+                    .map(|d| SharedString::from(d.revisions.len().to_string()))
+                    .or_else(|| summary.map(|s| SharedString::from(s.total_revisions.to_string())));
+
+                let tabs = vec![
+                    ResourceDrawerTabDef {
+                        id: ResourceDrawerTabId::Overview,
+                        label: SharedString::from("Overview"),
+                        badge: None,
+                    },
+                    ResourceDrawerTabDef {
+                        id: ResourceDrawerTabId::Custom(SharedString::from("values")),
+                        label: SharedString::from("Values"),
+                        badge: None,
+                    },
+                    ResourceDrawerTabDef {
+                        id: ResourceDrawerTabId::Custom(SharedString::from("manifests")),
+                        label: SharedString::from("Manifests"),
+                        badge: None,
+                    },
+                    ResourceDrawerTabDef {
+                        id: ResourceDrawerTabId::Custom(SharedString::from("history")),
+                        label: SharedString::from("History"),
+                        badge: history_badge,
+                    },
+                ];
+
+                let entity_retry = cx.entity().downgrade();
+                let on_retry: crate::views::ActionCallback = Rc::new(move |_w, cx| {
+                    let _ = entity_retry.update(cx, |this, cx| {
+                        let cid = this.active_cluster_id().map(str::to_string);
+                        if let Some(cmd) = this.drawer.retry_helm_detail(cid.as_deref()) {
+                            this.dispatch_command(cmd);
+                        }
+                        cx.notify();
+                    });
+                });
+
+                let entity_latest = cx.entity().downgrade();
+                let on_return_latest: crate::views::ActionCallback = Rc::new(move |_w, cx| {
+                    let _ = entity_latest.update(cx, |this, cx| {
+                        let cid = this.active_cluster_id().map(str::to_string);
+                        if let Some(cmd) = this.drawer.select_helm_revision(cid.as_deref(), None) {
+                            this.dispatch_command(cmd);
+                        }
+                        cx.notify();
+                    });
+                });
+
+                let body = match &self.drawer.active_tab {
+                    ResourceDrawerTabId::Custom(id) if id.as_ref() == "values" => {
+                        let entity_mode = cx.entity().downgrade();
+                        let on_mode_change: crate::views::helm_releases::HelmValuesModeCallback =
+                            Rc::new(move |mode, _w, cx| {
+                            let _ = entity_mode.update(cx, |this, cx| {
+                                this.drawer.set_helm_values_mode(mode);
+                                cx.notify();
+                            });
+                        });
+                        crate::views::helm_releases::render_helm_drawer_values(
+                            self.drawer.helm_detail_status,
+                            detail,
+                            self.drawer.helm_detail_error.as_deref(),
+                            self.drawer.helm_values_mode,
+                            self.yaml_viewer_editor.as_ref(),
+                            on_mode_change,
+                            on_retry,
+                            on_return_latest,
+                            theme,
+                        )
+                    }
+                    ResourceDrawerTabId::Custom(id) if id.as_ref() == "manifests" => {
+                        crate::views::helm_releases::render_helm_drawer_manifests(
+                            self.drawer.helm_detail_status,
+                            detail,
+                            self.drawer.helm_detail_error.as_deref(),
+                            self.yaml_viewer_editor.as_ref(),
+                            on_retry,
+                            on_return_latest,
+                            theme,
+                        )
+                    }
+                    ResourceDrawerTabId::Custom(id) if id.as_ref() == "history" => {
+                        let entity_rev = cx.entity().downgrade();
+                        let on_select_rev: crate::views::helm_releases::HelmRevisionSelectCallback =
+                            Rc::new(move |rev, _w, cx| {
+                                let _ = entity_rev.update(cx, |this, cx| {
+                                    let cid = this.active_cluster_id().map(str::to_string);
+                                    if let Some(cmd) =
+                                        this.drawer.select_helm_revision(cid.as_deref(), Some(rev))
+                                    {
+                                        this.dispatch_command(cmd);
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                        crate::views::helm_releases::render_helm_drawer_history(
+                            self.drawer.helm_detail_status,
+                            detail,
+                            self.drawer.helm_detail_error.as_deref(),
+                            on_select_rev,
+                            on_retry,
+                            theme,
+                        )
+                    }
+                    _ => crate::views::helm_releases::render_helm_drawer_overview(
+                        self.drawer.helm_detail_status,
+                        detail,
+                        self.drawer.helm_detail_error.as_deref(),
+                        on_retry,
+                        on_return_latest,
+                        theme,
+                    ),
+                };
+
+                Some((
+                    SharedString::from(name.clone()),
+                    SharedString::from("HelmRelease"),
+                    Some(SharedString::from(namespace.clone())),
+                    age_str.map(SharedString::from),
+                    status_str.map(SharedString::from),
                     tabs,
                     body,
                 ))
@@ -2326,6 +2479,32 @@ impl OrbitShell {
                 && let Some(yaml) = self.drawer.yaml_content.clone()
             {
                 self.sync_yaml_viewer_editor_text(&yaml, window, cx);
+            }
+        } else if matches!(
+            self.drawer.target,
+            Some(ResourceDrawerTarget::HelmRelease { .. })
+        ) && let Some(detail) = self.drawer.helm_detail.clone()
+        {
+            match &self.drawer.active_tab {
+                ResourceDrawerTabId::Custom(id) if id.as_ref() == "values" => {
+                    let yaml = match self.drawer.helm_values_mode {
+                        crate::components::HelmValuesMode::UserSupplied => {
+                            detail.user_values_yaml.as_str()
+                        }
+                        crate::components::HelmValuesMode::Computed => {
+                            detail.computed_values_yaml.as_str()
+                        }
+                    };
+                    if !yaml.trim().is_empty() {
+                        self.sync_yaml_viewer_editor_text(yaml, window, cx);
+                    }
+                }
+                ResourceDrawerTabId::Custom(id)
+                    if id.as_ref() == "manifests" && !detail.manifest.trim().is_empty() =>
+                {
+                    self.sync_yaml_viewer_editor_text(&detail.manifest, window, cx);
+                }
+                _ => {}
             }
         }
         let target = self.drawer.target.as_ref()?.clone();

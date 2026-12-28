@@ -11,6 +11,7 @@ use gpui::{
     AnyElement, App, CursorStyle, FontWeight, MouseButton, SharedString, Styled,
     UniformListScrollHandle, Window, div, prelude::*, px,
 };
+use orbit_core::helm::HelmReleaseDetail;
 use orbit_core::kubernetes::crds::DynamicResourceSpec;
 use orbit_core::kubernetes::diagnostics::{RelatedResourceRef, ResourceContextSnapshot};
 use orbit_core::kubernetes::models::EventInfo;
@@ -176,6 +177,10 @@ pub enum ResourceDrawerTarget {
         name: String,
         namespace: Option<String>,
     },
+    HelmRelease {
+        name: String,
+        namespace: String,
+    },
 }
 
 impl ResourceDrawerTarget {
@@ -220,6 +225,7 @@ impl ResourceDrawerTarget {
             Self::Event { .. } => "Event",
             Self::CustomResourceDefinition { .. } => "CustomResourceDefinition",
             Self::CustomResource { spec, .. } => spec.kind.as_str(),
+            Self::HelmRelease { .. } => "HelmRelease",
         }
     }
 
@@ -247,7 +253,8 @@ impl ResourceDrawerTarget {
             | Self::Node { name }
             | Self::Namespace { name }
             | Self::CustomResourceDefinition { name }
-            | Self::CustomResource { name, .. } => name.as_str(),
+            | Self::CustomResource { name, .. }
+            | Self::HelmRelease { name, .. } => name.as_str(),
             Self::SecurityPolicy {
                 kind,
                 name,
@@ -314,7 +321,8 @@ impl ResourceDrawerTarget {
             | Self::Node { name }
             | Self::Namespace { name }
             | Self::CustomResourceDefinition { name }
-            | Self::CustomResource { name, .. } => name.as_str(),
+            | Self::CustomResource { name, .. }
+            | Self::HelmRelease { name, .. } => name.as_str(),
             Self::Event { reason, .. } => reason.as_str(),
         }
     }
@@ -337,7 +345,8 @@ impl ResourceDrawerTarget {
             | Self::ResourceQuota { namespace, .. }
             | Self::LimitRange { namespace, .. }
             | Self::Hpa { namespace, .. }
-            | Self::Event { namespace, .. } => Some(namespace.as_str()),
+            | Self::Event { namespace, .. }
+            | Self::HelmRelease { namespace, .. } => Some(namespace.as_str()),
             Self::SecurityPolicy {
                 kind, namespace, ..
             } => {
@@ -362,7 +371,7 @@ impl ResourceDrawerTarget {
     }
 
     pub fn supports_live_yaml(&self) -> bool {
-        !matches!(self, Self::Event { .. })
+        !matches!(self, Self::Event { .. } | Self::HelmRelease { .. })
     }
 
     pub fn supports_rollout_history(&self) -> bool {
@@ -409,7 +418,8 @@ impl ResourceDrawerTarget {
             Self::Event { .. }
             | Self::Namespace { .. }
             | Self::CustomResourceDefinition { .. }
-            | Self::CustomResource { .. } => None,
+            | Self::CustomResource { .. }
+            | Self::HelmRelease { .. } => None,
         }
     }
 
@@ -499,6 +509,23 @@ pub fn resource_drawer_target_for_related_ref(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HelmDetailLoadStatus {
+    #[default]
+    Idle,
+    Loading,
+    Loaded,
+    Forbidden,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HelmValuesMode {
+    #[default]
+    UserSupplied,
+    Computed,
+}
+
 #[derive(Debug, Clone)]
 pub struct ResourceDrawerState {
     pub is_open: bool,
@@ -530,6 +557,13 @@ pub struct ResourceDrawerState {
     pub history: Vec<ResourceDrawerTarget>,
     pub navigated_via_relationship: bool,
     pub revealed_secret_keys: BTreeSet<String>,
+    pub helm_detail_cluster_id: Option<String>,
+    pub helm_detail_generation: u64,
+    pub helm_detail_status: HelmDetailLoadStatus,
+    pub helm_detail: Option<HelmReleaseDetail>,
+    pub helm_detail_error: Option<String>,
+    pub helm_values_mode: HelmValuesMode,
+    pub helm_requested_revision: Option<i64>,
 }
 
 impl Default for ResourceDrawerState {
@@ -564,6 +598,13 @@ impl Default for ResourceDrawerState {
             history: Vec::new(),
             navigated_via_relationship: false,
             revealed_secret_keys: BTreeSet::new(),
+            helm_detail_cluster_id: None,
+            helm_detail_generation: 0,
+            helm_detail_status: HelmDetailLoadStatus::Idle,
+            helm_detail: None,
+            helm_detail_error: None,
+            helm_values_mode: HelmValuesMode::UserSupplied,
+            helm_requested_revision: None,
         }
     }
 }
@@ -591,6 +632,10 @@ impl ResourceDrawerState {
         if !same_target {
             self.target = Some(target);
             self.reset_loaded_target_state(cluster_id);
+        }
+
+        if matches!(self.target, Some(ResourceDrawerTarget::HelmRelease { .. })) {
+            return self.ensure_helm_detail_loaded(cluster_id);
         }
 
         if initial_tab == ResourceDrawerTabId::Yaml {
@@ -940,6 +985,126 @@ impl ResourceDrawerState {
         self.context_snapshot = None;
         self.context_error = None;
         self.revealed_secret_keys.clear();
+        self.helm_detail_cluster_id = cluster_id.map(str::to_string);
+        self.helm_detail_generation = self.helm_detail_generation.saturating_add(1);
+        self.helm_detail_status = HelmDetailLoadStatus::Idle;
+        self.helm_detail = None;
+        self.helm_detail_error = None;
+        self.helm_values_mode = HelmValuesMode::UserSupplied;
+        self.helm_requested_revision = None;
+    }
+
+    pub fn ensure_helm_detail_loaded(
+        &mut self,
+        cluster_id: Option<&str>,
+    ) -> Option<ClusterBridgeCommand> {
+        let same_cluster = self.helm_detail_cluster_id.as_deref() == cluster_id;
+        if same_cluster
+            && matches!(
+                self.helm_detail_status,
+                HelmDetailLoadStatus::Loading | HelmDetailLoadStatus::Loaded
+            )
+        {
+            return None;
+        }
+        self.retry_helm_detail(cluster_id)
+    }
+
+    pub fn retry_helm_detail(
+        &mut self,
+        cluster_id: Option<&str>,
+    ) -> Option<ClusterBridgeCommand> {
+        let Some(ResourceDrawerTarget::HelmRelease { name, namespace }) = self.target.clone()
+        else {
+            return None;
+        };
+        let Some(cid) = cluster_id.filter(|s| !s.trim().is_empty()) else {
+            self.helm_detail_status = HelmDetailLoadStatus::Error;
+            self.helm_detail_error = Some("No active cluster connected.".to_string());
+            return None;
+        };
+        self.helm_detail_cluster_id = Some(cid.to_string());
+        self.helm_detail_generation = self.helm_detail_generation.saturating_add(1);
+        self.helm_detail_status = HelmDetailLoadStatus::Loading;
+        self.helm_detail_error = None;
+        Some(ClusterBridgeCommand::LoadHelmReleaseDetail {
+            cluster_id: cid.to_string(),
+            generation: self.helm_detail_generation,
+            namespace,
+            name,
+            revision: self.helm_requested_revision,
+        })
+    }
+
+    pub fn select_helm_revision(
+        &mut self,
+        cluster_id: Option<&str>,
+        revision: Option<i64>,
+    ) -> Option<ClusterBridgeCommand> {
+        self.helm_requested_revision = revision;
+        self.retry_helm_detail(cluster_id)
+    }
+
+    pub fn set_helm_values_mode(&mut self, mode: HelmValuesMode) {
+        self.helm_values_mode = mode;
+    }
+
+    pub fn apply_helm_detail_loaded(
+        &mut self,
+        cluster_id: &str,
+        generation: u64,
+        detail: HelmReleaseDetail,
+    ) -> bool {
+        if !self.is_open
+            || self.helm_detail_generation != generation
+            || self.helm_detail_cluster_id.as_deref() != Some(cluster_id)
+        {
+            return false;
+        }
+        let Some(ResourceDrawerTarget::HelmRelease { name, namespace }) = &self.target else {
+            return false;
+        };
+        if name != &detail.name || namespace != &detail.namespace {
+            return false;
+        }
+        self.helm_detail_status = HelmDetailLoadStatus::Loaded;
+        self.helm_detail = Some(detail);
+        self.helm_detail_error = None;
+        true
+    }
+
+    pub fn apply_helm_detail_failed(
+        &mut self,
+        cluster_id: &str,
+        generation: u64,
+        namespace: &str,
+        name: &str,
+        forbidden: bool,
+        message: String,
+    ) -> bool {
+        if !self.is_open
+            || self.helm_detail_generation != generation
+            || self.helm_detail_cluster_id.as_deref() != Some(cluster_id)
+        {
+            return false;
+        }
+        let Some(ResourceDrawerTarget::HelmRelease {
+            name: target_name,
+            namespace: target_ns,
+        }) = &self.target
+        else {
+            return false;
+        };
+        if target_name != name || target_ns != namespace {
+            return false;
+        }
+        self.helm_detail_status = if forbidden {
+            HelmDetailLoadStatus::Forbidden
+        } else {
+            HelmDetailLoadStatus::Error
+        };
+        self.helm_detail_error = Some(message);
+        true
     }
 
     pub fn ensure_context_loaded(
@@ -1127,6 +1292,11 @@ impl ResourceDrawerState {
         self.history.clear();
         self.navigated_via_relationship = false;
         self.revealed_secret_keys.clear();
+        self.helm_detail_generation = self.helm_detail_generation.saturating_add(1);
+        self.helm_detail_status = HelmDetailLoadStatus::Idle;
+        self.helm_detail = None;
+        self.helm_detail_error = None;
+        self.helm_requested_revision = None;
     }
 
     pub fn close_if_deleted(&mut self, kind: &str, namespace: &str, name: &str) -> bool {
