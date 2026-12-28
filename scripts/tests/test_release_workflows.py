@@ -292,6 +292,8 @@ class TestReleaseWorkflows(unittest.TestCase):
         self.assertIn("contents: write", attach_section, "attach-release must request contents: write")
         self.assertIn("needs: [prepare, build-macos, build-linux]", attach_section)
         self.assertIn("always()", attach_section, "attach-release must upload whichever optional OS succeeded")
+        self.assertIn('index("SHA256SUMS.txt") != null', attach_section)
+        self.assertNotIn('| grep -Fxq "SHA256SUMS.txt"', attach_section)
 
     def test_winget_workflow_skips_when_release_publish_job_skipped(self) -> None:
         content = WINGET_YML.read_text(encoding="utf-8")
@@ -373,15 +375,24 @@ class TestReleaseWorkflows(unittest.TestCase):
             'workflows: ["Release Optional OS Artifacts"]',
             "Build (macos)",
             "Attach Optional OS Artifacts to Release",
+            "WORKFLOW_RUN_ID",
             "WORKFLOW_RUN_HEAD_SHA",
+            "isDraft",
+            "isPrerelease",
             "HOMEBREW_TAP_TOKEN",
             "should_generate=true",
             "should_publish=false",
             "scripts/generate_homebrew_cask.py",
             "Casks/orbit.rb",
-            "http.https://github.com/.extraheader=",
+            "::add-mask::",
+            'GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"',
         ):
             self.assertIn(expected, content, f"Missing '{expected}' in homebrew.yml")
+        self.assertNotIn(
+            'git -c "http.https://github.com/.extraheader=',
+            content,
+            "homebrew.yml must pass git extraheader via masked env vars, not CLI -c args",
+        )
 
     def test_legacy_update_manifest_points_to_v1_windows_installer(self) -> None:
         self.assertTrue(

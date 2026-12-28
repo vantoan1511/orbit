@@ -261,6 +261,40 @@ class TestMacosPackaging(unittest.TestCase):
             self.assertEqual(res, app_only_out)
             self.assertTrue((app_only_out / "Contents" / "Info.plist").is_file())
 
+    def test_build_and_verify_dmg_rejects_non_dmg_suffix_and_retries_resource_busy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            fake_bin = tmp_dir / "orbit"
+            fake_bin.write_bytes(b"binary-bytes")
+            app_dir = tmp_dir / "Orbit.app"
+            package_macos.assemble_app_bundle("1.3.0", fake_bin, app_dir)
+
+            with self.assertRaises(ValueError):
+                package_macos.build_and_verify_dmg(app_dir, tmp_dir / "orbit-1.3.0-macos-arm64.out", hdiutil_path="hdiutil")
+
+            out_dmg = tmp_dir / "orbit-1.3.0-macos-arm64.dmg"
+            create_attempts = 0
+
+            def flaky_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+                nonlocal create_attempts
+                if cmd[1:3] == ["create", "-volname"]:
+                    create_attempts += 1
+                    if create_attempts < 3:
+                        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="hdiutil: create failed - Resource busy")
+                    Path(cmd[-1]).write_bytes(b"fake-dmg-bytes")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with (
+                mock.patch.object(package_macos.subprocess, "run", side_effect=flaky_run),
+                mock.patch.object(package_macos.time, "sleep") as mock_sleep,
+                mock.patch.object(Path, "symlink_to", autospec=True),
+            ):
+                result = package_macos.build_and_verify_dmg(app_dir, out_dmg, hdiutil_path="hdiutil")
+
+            self.assertEqual(result, out_dmg)
+            self.assertEqual(create_attempts, 3)
+            self.assertEqual(mock_sleep.call_count, 2)
+
 
 class TestHomebrewCask(unittest.TestCase):
     def test_extract_macos_dmg_checksums_parses_sha256sums_and_rejects_missing_or_invalid(self) -> None:

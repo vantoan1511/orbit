@@ -313,7 +313,8 @@ jobs:
           fi
 
           mkdir -p existing-sums
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "SHA256SUMS.txt"; then
+          HAS_EXISTING_SUMS=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | index("SHA256SUMS.txt") != null')
+          if [[ "$HAS_EXISTING_SUMS" == "true" ]]; then
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "SHA256SUMS.txt" --dir existing-sums
           fi
 

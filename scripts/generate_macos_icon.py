@@ -12,16 +12,14 @@ import argparse
 from pathlib import Path
 import struct
 import sys
-import zlib
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.generate_msix_assets import (  # noqa: E402
-    PNG_SIGNATURE,
     _area_downsample_rgba,
-    _png_chunk,
     _read_rgba_png,
+    encode_rgba_png_bytes,
 )
 
 
@@ -43,24 +41,6 @@ ICNS_SPECS: tuple[tuple[bytes, int], ...] = (
     (b"ic13", 256),
     (b"ic14", 512),
 )
-
-
-def encode_rgba_png_bytes(width: int, height: int, pixels: bytes) -> bytes:
-    """Encode raw 8-bit RGBA pixels into an in-memory PNG byte string."""
-    raw = bytearray()
-    stride = width * 4
-    for y in range(height):
-        raw.append(0)
-        raw.extend(pixels[y * stride : (y + 1) * stride])
-
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
-    idat = zlib.compress(bytes(raw), level=9)
-    return (
-        PNG_SIGNATURE
-        + _png_chunk(b"IHDR", ihdr)
-        + _png_chunk(b"IDAT", idat)
-        + _png_chunk(b"IEND", b"")
-    )
 
 
 def build_icns_bytes(src_w: int, src_h: int, src_rgba: bytes) -> bytes:

@@ -12,20 +12,17 @@ from pathlib import Path
 import re
 import sys
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.package_macos import macos_dmg_filename, normalize_semver  # noqa: E402
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TEMPLATE_PATH = REPO_ROOT / "packaging" / "macos" / "homebrew" / "orbit.rb.in"
 
-SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 UNRESOLVED_TOKEN_RE = re.compile(r"\$\{[^}]+\}")
-
-
-def _normalize_version(version: str) -> str:
-    stripped = version.strip()
-    if not SEMVER_RE.match(stripped):
-        raise ValueError(f"Invalid semver version for Homebrew Cask: {version!r}")
-    return stripped.lstrip("v")
 
 
 def _validate_sha256(digest: str, label: str) -> str:
@@ -37,9 +34,8 @@ def _validate_sha256(digest: str, label: str) -> str:
 
 def extract_macos_dmg_checksums(checksums_text: str, version: str) -> tuple[str, str]:
     """Parse `SHA256SUMS.txt` and return `(sha256_arm64, sha256_x64)` for `version`."""
-    normalized_version = _normalize_version(version)
-    arm64_name = f"orbit-{normalized_version}-macos-arm64.dmg"
-    x64_name = f"orbit-{normalized_version}-macos-x64.dmg"
+    arm64_name = macos_dmg_filename(version, "arm64")
+    x64_name = macos_dmg_filename(version, "x64")
 
     entries: dict[str, str] = {}
     for raw_line in checksums_text.splitlines():
@@ -74,7 +70,7 @@ def render_homebrew_cask(
     template_path: Path = DEFAULT_TEMPLATE_PATH,
 ) -> str:
     """Render and validate `orbit.rb` from the Homebrew Cask template."""
-    normalized_version = _normalize_version(version)
+    normalized_version = normalize_semver(version)
     arm_digest = _validate_sha256(sha256_arm64, "arm64")
     x64_digest = _validate_sha256(sha256_x64, "x64")
 
@@ -118,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-    print(f"Generated Homebrew Cask: {args.output} (v{_normalize_version(args.version)})")
+    print(f"Generated Homebrew Cask: {args.output} (v{normalize_semver(args.version)})")
     return 0
 
 
