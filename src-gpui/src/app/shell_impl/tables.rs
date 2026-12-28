@@ -79,10 +79,28 @@ impl OrbitShell {
             && let Some(cluster_id) = self.resources.namespaces.cluster_id.clone()
         {
             self.dispatch_command(ClusterBridgeCommand::SaveNamespaceSelection {
-                cluster_id,
+                cluster_id: cluster_id.clone(),
                 view_id: view.id().to_string(),
-                namespaces,
+                namespaces: namespaces.clone(),
             });
+            if view == WorkspaceView::HelmReleases {
+                let next_ns = if namespaces.is_empty() {
+                    None
+                } else {
+                    Some(namespaces)
+                };
+                if self
+                    .resources
+                    .helm_releases
+                    .needs_reload_for_namespaces(next_ns.as_deref())
+                {
+                    let cmd = self
+                        .resources
+                        .helm_releases
+                        .begin_load_for_cluster(&cluster_id, next_ns);
+                    self.dispatch_command(cmd);
+                }
+            }
         }
         self.reset_page_for_view(view);
         cx.notify();
@@ -372,6 +390,11 @@ impl OrbitShell {
                 "crds",
                 &mut self.resources.crds.table,
                 views::crds::crd_columns(),
+            )),
+            WorkspaceView::HelmReleases => Some((
+                "helm_releases",
+                &mut self.resources.helm_releases.table,
+                views::helm_releases::helm_release_columns(),
             )),
             WorkspaceView::PortForward => Some((
                 "port_forwards",
@@ -718,6 +741,7 @@ impl OrbitShell {
                 &mut self.resources.list_views.admission_webhooks.table,
             )),
             WorkspaceView::CustomResourceDefinitions => Some(("crds", &mut self.resources.crds.table)),
+            WorkspaceView::HelmReleases => Some(("helm_releases", &mut self.resources.helm_releases.table)),
             WorkspaceView::Overview
             | WorkspaceView::WorkloadsOverview
             | WorkspaceView::StorageOverview => None,
@@ -760,6 +784,7 @@ impl OrbitShell {
                 Some(&self.resources.list_views.admission_webhooks.table)
             }
             WorkspaceView::CustomResourceDefinitions => Some(&self.resources.crds.table),
+            WorkspaceView::HelmReleases => Some(&self.resources.helm_releases.table),
             WorkspaceView::Overview
             | WorkspaceView::WorkloadsOverview
             | WorkspaceView::StorageOverview => None,

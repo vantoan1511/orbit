@@ -6,8 +6,9 @@ use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
 mod cluster;
-mod crds;
 mod config;
+mod crds;
+mod helm;
 mod network_policies;
 mod network_services;
 mod security;
@@ -149,6 +150,9 @@ impl OrbitShell {
                 }
                 WorkspaceView::CustomResourceDefinitions => {
                     self.render_crds_workspace(panel_search_input, theme, cx)
+                }
+                WorkspaceView::HelmReleases => {
+                    self.render_helm_releases_workspace(panel_search_input, theme, cx)
                 }
                 _ => self.render_cluster_workspace(
                     *view,

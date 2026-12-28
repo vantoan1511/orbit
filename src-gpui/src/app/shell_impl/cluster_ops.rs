@@ -242,6 +242,25 @@ impl OrbitShell {
                     });
                 self.dispatch_command(cmd);
             }
+            if self.sidebar.active_view == WorkspaceView::HelmReleases
+                || self.resources.helm_releases.cluster_id.is_some()
+            {
+                let selected = self
+                    .resources
+                    .namespaces
+                    .view_filter(WorkspaceView::HelmReleases)
+                    .selected;
+                let namespaces = if selected.is_empty() {
+                    None
+                } else {
+                    Some(selected.to_vec())
+                };
+                let cmd = self
+                    .resources
+                    .helm_releases
+                    .begin_load_for_cluster(cluster_id, namespaces);
+                self.dispatch_command(cmd);
+            }
             if self.sidebar.active_view == WorkspaceView::PersistentVolumes
                 || self.resources.persistent_volumes.cluster_id.is_some()
             {

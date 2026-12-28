@@ -14,6 +14,7 @@ pub mod edit_node;
 pub mod edit_quota;
 pub mod edit_workloads;
 pub mod events;
+pub mod helm_releases;
 pub mod hpas;
 pub mod ingresses;
 pub mod jobs;

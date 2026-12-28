@@ -1,6 +1,7 @@
 pub mod autostart;
 pub mod cache;
 pub mod config;
+pub mod helm;
 pub mod logger;
 pub mod migration;
 pub mod releases;

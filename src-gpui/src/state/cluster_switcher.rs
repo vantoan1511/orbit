@@ -438,6 +438,10 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::SecurityOverviewLoadFailed { .. }
             | ClusterBridgeEvent::CrdsLoaded { .. }
             | ClusterBridgeEvent::CrdsLoadFailed { .. }
+            | ClusterBridgeEvent::HelmReleasesLoaded { .. }
+            | ClusterBridgeEvent::HelmReleasesLoadFailed { .. }
+            | ClusterBridgeEvent::HelmReleaseDetailLoaded { .. }
+            | ClusterBridgeEvent::HelmReleaseDetailLoadFailed { .. }
             | ClusterBridgeEvent::DynamicResourcesLoaded { .. }
             | ClusterBridgeEvent::DynamicResourcesLoadFailed { .. }
             | ClusterBridgeEvent::AdmissionWebhooksLoaded { .. }

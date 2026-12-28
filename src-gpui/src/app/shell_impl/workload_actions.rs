@@ -59,6 +59,7 @@ pub fn bulk_action_capabilities_for_view(view: WorkspaceView) -> &'static [BulkA
         | WorkspaceView::StorageOverview
         | WorkspaceView::SecurityOverview
         | WorkspaceView::PortForward
+        | WorkspaceView::HelmReleases
         | WorkspaceView::CustomResourceDefinitions => &[],
     }
 }
@@ -87,6 +88,7 @@ pub fn resource_kind_for_view(view: WorkspaceView) -> Option<&'static str> {
         WorkspaceView::ResourceQuotas => Some("ResourceQuota"),
         WorkspaceView::AdmissionWebhooks => Some("AdmissionWebhook"),
         WorkspaceView::CustomResourceDefinitions => Some("CustomResourceDefinition"),
+        WorkspaceView::HelmReleases => Some("HelmRelease"),
         WorkspaceView::Events => Some("Event"),
         WorkspaceView::Overview
         | WorkspaceView::WorkloadsOverview

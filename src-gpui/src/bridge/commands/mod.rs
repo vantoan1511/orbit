@@ -11,6 +11,7 @@ mod app_update;
 pub(crate) mod cluster;
 mod crds;
 mod editing;
+mod helm;
 mod loaders_resources;
 mod loaders_workloads;
 pub(crate) mod streams;
@@ -105,6 +106,10 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::DryRunApplyDynamicResource { .. }
         | ClusterBridgeCommand::DeleteDynamicResource { .. }) => {
             let _ = crds::handle(cmd, manager, event_tx, tracker).await;
+        }
+        cmd @ (ClusterBridgeCommand::LoadHelmReleases { .. }
+        | ClusterBridgeCommand::LoadHelmReleaseDetail { .. }) => {
+            let _ = helm::handle(cmd, manager, event_tx, tracker).await;
         }
         cmd @ (ClusterBridgeCommand::LoadResourceYaml { .. }
         | ClusterBridgeCommand::LoadResourceForEdit { .. }
