@@ -763,36 +763,60 @@ impl OrbitShell {
                     });
                 });
 
+                let common_props = crate::views::helm_releases::HelmDrawerCommonProps {
+                    status: self.drawer.helm_detail_status,
+                    detail,
+                    error: self.drawer.helm_detail_error.as_deref(),
+                    on_retry: on_retry.clone(),
+                    on_return_latest,
+                };
+
                 let body = match &self.drawer.active_tab {
                     ResourceDrawerTabId::Custom(id) if id.as_ref() == "values" => {
                         let entity_mode = cx.entity().downgrade();
                         let on_mode_change: crate::views::helm_releases::HelmValuesModeCallback =
                             Rc::new(move |mode, _w, cx| {
-                            let _ = entity_mode.update(cx, |this, cx| {
-                                this.drawer.set_helm_values_mode(mode);
-                                cx.notify();
+                                let _ = entity_mode.update(cx, |this, cx| {
+                                    this.drawer.set_helm_values_mode(mode);
+                                    cx.notify();
+                                });
                             });
-                        });
+                        let copy_entity = cx.entity().clone();
+                        let on_copied: crate::views::helm_releases::HelmCopiedCallback =
+                            Rc::new(move |_copied, _w, cx| {
+                                copy_entity.update(cx, |shell, cx| {
+                                    shell.notify_copied(
+                                        "Copied Values",
+                                        "Copied Helm release values to clipboard",
+                                        cx,
+                                    );
+                                });
+                            });
                         crate::views::helm_releases::render_helm_drawer_values(
-                            self.drawer.helm_detail_status,
-                            detail,
-                            self.drawer.helm_detail_error.as_deref(),
+                            common_props,
                             self.drawer.helm_values_mode,
                             self.yaml_viewer_editor.as_ref(),
                             on_mode_change,
-                            on_retry,
-                            on_return_latest,
+                            Some(on_copied),
                             theme,
                         )
                     }
                     ResourceDrawerTabId::Custom(id) if id.as_ref() == "manifests" => {
+                        let copy_entity = cx.entity().clone();
+                        let on_copied: crate::views::helm_releases::HelmCopiedCallback =
+                            Rc::new(move |_copied, _w, cx| {
+                                copy_entity.update(cx, |shell, cx| {
+                                    shell.notify_copied(
+                                        "Copied Manifests",
+                                        "Copied Helm rendered manifests to clipboard",
+                                        cx,
+                                    );
+                                });
+                            });
                         crate::views::helm_releases::render_helm_drawer_manifests(
-                            self.drawer.helm_detail_status,
-                            detail,
-                            self.drawer.helm_detail_error.as_deref(),
+                            common_props,
                             self.yaml_viewer_editor.as_ref(),
-                            on_retry,
-                            on_return_latest,
+                            Some(on_copied),
                             theme,
                         )
                     }
@@ -819,14 +843,24 @@ impl OrbitShell {
                             theme,
                         )
                     }
-                    _ => crate::views::helm_releases::render_helm_drawer_overview(
-                        self.drawer.helm_detail_status,
-                        detail,
-                        self.drawer.helm_detail_error.as_deref(),
-                        on_retry,
-                        on_return_latest,
-                        theme,
-                    ),
+                    _ => {
+                        let copy_entity = cx.entity().clone();
+                        let on_copied: crate::views::helm_releases::HelmCopiedCallback =
+                            Rc::new(move |_copied, _w, cx| {
+                                copy_entity.update(cx, |shell, cx| {
+                                    shell.notify_copied(
+                                        "Copied Release Notes",
+                                        "Copied Helm release notes to clipboard",
+                                        cx,
+                                    );
+                                });
+                            });
+                        crate::views::helm_releases::render_helm_drawer_overview(
+                            common_props,
+                            Some(on_copied),
+                            theme,
+                        )
+                    }
                 };
 
                 Some((

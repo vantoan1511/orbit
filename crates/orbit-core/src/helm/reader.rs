@@ -111,10 +111,22 @@ pub async fn get_helm_release_detail(
     let cm_fut = tokio::time::timeout(HELM_FETCH_TIMEOUT, cm_api.list(&params));
     let (s_res, c_res) = tokio::join!(secret_fut, cm_fut);
 
-    let objects = combine_driver_objects(
+    let mut objects = combine_driver_objects(
         flatten_secret_list_result(s_res),
         flatten_configmap_list_result(c_res),
     )?;
+    if objects.is_empty() {
+        // Fallback for non-standard Helm storage objects missing the `name` label
+        // (whose release name is parsed from `sh.helm.release.v1.<name>.v<rev>`).
+        let fallback_params = ListParams::default().labels(HELM_RELEASE_LABEL_SELECTOR);
+        let secret_fut = tokio::time::timeout(HELM_FETCH_TIMEOUT, secret_api.list(&fallback_params));
+        let cm_fut = tokio::time::timeout(HELM_FETCH_TIMEOUT, cm_api.list(&fallback_params));
+        let (s_res, c_res) = tokio::join!(secret_fut, cm_fut);
+        objects = combine_driver_objects(
+            flatten_secret_list_result(s_res),
+            flatten_configmap_list_result(c_res),
+        )?;
+    }
     detail_from_storage_objects(namespace, name, &objects, revision)
 }
 
@@ -131,17 +143,28 @@ pub fn summaries_from_storage_objects(objects: &[RawHelmStorageObject]) -> Vec<H
 
     let mut summaries = Vec::with_capacity(grouped.len());
     for ((namespace, release_name), mut entries) in grouped {
-        entries.sort_by_key(|entry| std::cmp::Reverse(entry.revision));
-        let total_revisions = entries.len();
+        entries.sort_by_key(|entry| (std::cmp::Reverse(entry.revision), driver_priority(entry.driver)));
+        let mut deduped: Vec<&RawHelmStorageObject> = Vec::with_capacity(entries.len());
+        for entry in entries {
+            if deduped
+                .last()
+                .is_some_and(|prev| prev.revision == entry.revision)
+            {
+                continue;
+            }
+            deduped.push(entry);
+        }
 
         let mut decoded_latest = None;
-        for candidate in entries {
+        let mut skipped_corrupt = 0usize;
+        for candidate in &deduped {
             match decode_release_payload(&candidate.payload) {
                 Ok(raw) => {
-                    decoded_latest = Some((candidate, raw));
+                    decoded_latest = Some((*candidate, raw));
                     break;
                 }
                 Err(err) => {
+                    skipped_corrupt += 1;
                     warn!(
                         namespace = %namespace,
                         release = %release_name,
@@ -156,6 +179,7 @@ pub fn summaries_from_storage_objects(objects: &[RawHelmStorageObject]) -> Vec<H
         let Some((latest_obj, raw)) = decoded_latest else {
             continue;
         };
+        let total_revisions = deduped.len().saturating_sub(skipped_corrupt);
 
         let updated_at = raw
             .info
@@ -165,15 +189,15 @@ pub fn summaries_from_storage_objects(objects: &[RawHelmStorageObject]) -> Vec<H
         let updated_age = format_rfc3339_age(updated_at.as_deref());
 
         summaries.push(HelmReleaseSummary {
-            name: if raw.name.is_empty() {
-                release_name
-            } else {
+            name: if release_name.is_empty() {
                 raw.name
-            },
-            namespace: if raw.namespace.is_empty() {
-                namespace
             } else {
+                release_name
+            },
+            namespace: if namespace.is_empty() {
                 raw.namespace
+            } else {
+                namespace
             },
             chart_name: raw.chart.metadata.name,
             chart_version: raw.chart.metadata.version,
@@ -214,7 +238,7 @@ pub fn detail_from_storage_objects(
         )));
     }
 
-    matching.sort_by_key(|obj| std::cmp::Reverse(obj.revision));
+    matching.sort_by_key(|obj| (std::cmp::Reverse(obj.revision), driver_priority(obj.driver)));
 
     let mut decoded_entries = Vec::with_capacity(matching.len());
     for obj in matching {
@@ -245,7 +269,18 @@ pub fn detail_from_storage_objects(
         )));
     }
 
-    decoded_entries.sort_by_key(|(rev, _, _)| std::cmp::Reverse(*rev));
+    decoded_entries.sort_by_key(|(rev, driver, _)| (std::cmp::Reverse(*rev), driver_priority(*driver)));
+    let mut deduped_entries = Vec::with_capacity(decoded_entries.len());
+    for entry in decoded_entries {
+        if deduped_entries
+            .last()
+            .is_some_and(|(prev_rev, _, _): &(i64, HelmStorageDriver, _)| *prev_rev == entry.0)
+        {
+            continue;
+        }
+        deduped_entries.push(entry);
+    }
+    let decoded_entries = deduped_entries;
     let latest_revision = decoded_entries[0].0;
 
     let revisions: Vec<HelmRevisionInfo> = decoded_entries
@@ -293,15 +328,15 @@ pub fn detail_from_storage_objects(
     let computed_values_yaml = format_values_yaml(&coalesced);
 
     Ok(HelmReleaseDetail {
-        name: if selected_raw.name.is_empty() {
-            name.to_string()
-        } else {
+        name: if name.is_empty() {
             selected_raw.name
-        },
-        namespace: if selected_raw.namespace.is_empty() {
-            namespace.to_string()
         } else {
+            name.to_string()
+        },
+        namespace: if namespace.is_empty() {
             selected_raw.namespace
+        } else {
+            namespace.to_string()
         },
         revision: selected_rev,
         latest_revision,
@@ -336,8 +371,12 @@ pub(crate) fn combine_driver_objects(
             Ok(secrets)
         }
         (Ok(secrets), Err(err)) => {
-            warn!(error = %err, "ConfigMap driver query failed for Helm releases; continuing with Secret driver results");
-            Ok(secrets)
+            if secrets.is_empty() {
+                Err(err)
+            } else {
+                warn!(error = %err, "ConfigMap driver query failed for Helm releases; continuing with Secret driver results");
+                Ok(secrets)
+            }
         }
         (Err(HelmError::Forbidden(msg)), Ok(configmaps)) => {
             if configmaps.is_empty() {
@@ -388,6 +427,9 @@ fn merge_storage_results(
     }
 
     if any_ok {
+        if let Some(err) = first_forbidden.or(first_error) {
+            warn!(error = %err, "Partial namespace failure while listing Helm releases; returning results from accessible namespaces");
+        }
         Ok(combined)
     } else if let Some(err) = first_forbidden {
         Err(err)
@@ -395,6 +437,13 @@ fn merge_storage_results(
         Err(err)
     } else {
         Ok(combined)
+    }
+}
+
+fn driver_priority(driver: HelmStorageDriver) -> u8 {
+    match driver {
+        HelmStorageDriver::Secret => 0,
+        HelmStorageDriver::ConfigMap => 1,
     }
 }
 

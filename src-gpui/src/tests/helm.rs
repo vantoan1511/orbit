@@ -236,4 +236,136 @@ fn helm_drawer_values_mode_toggle_and_close_invalidates_inflight() {
     assert!(!drawer.apply_helm_detail_loaded("prod", g1, sample_detail("ingress-nginx", "ingress", 5)));
     assert_eq!(drawer.helm_detail_status, HelmDetailLoadStatus::Idle);
     assert!(drawer.helm_detail.is_none());
+    assert_eq!(drawer.helm_values_mode, HelmValuesMode::UserSupplied);
+}
+
+#[test]
+fn helm_releases_state_reloads_on_namespace_change_after_error_or_idle() {
+    let mut state = HelmReleasesState::new();
+    // Idle state always needs reload when narrowing namespace.
+    assert!(state.needs_reload_for_namespaces(Some(&["prod".to_string()])));
+
+    let ClusterBridgeCommand::LoadHelmReleases { generation, .. } =
+        state.begin_load_for_cluster("prod", None)
+    else {
+        panic!("expected LoadHelmReleases");
+    };
+    state.apply_failed("prod", generation, false, "timeout".to_string());
+    assert_eq!(state.status, HelmReleasesLoadStatus::Error);
+    assert!(state.needs_reload_for_namespaces(Some(&["prod".to_string()])));
+}
+
+#[test]
+fn helm_release_columns_define_expected_seven_columns() {
+    let cols = crate::views::helm_releases::helm_release_columns();
+    let ids: Vec<&str> = cols.iter().map(|c| c.id.as_ref()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "name",
+            "namespace",
+            "chart",
+            "app_version",
+            "revision",
+            "status",
+            "updated"
+        ]
+    );
+}
+
+#[test]
+fn filter_and_sort_helm_releases_sorts_by_revision_and_filters_by_chip_and_namespace() {
+    use crate::components::data_table::{SortDirection, SortState};
+    use crate::views::helm_releases::filter_and_sort_helm_releases;
+
+    let mut r1 = sample_summary("ingress-nginx", "ingress");
+    r1.revision = 5;
+    r1.status = "deployed".to_string();
+    let mut r2 = sample_summary("payments-api", "prod");
+    r2.revision = 3;
+    r2.status = "failed".to_string();
+    let mut r3 = sample_summary("redis-cache", "cache");
+    r3.revision = 1;
+    r3.status = "pending-upgrade".to_string();
+    let releases = vec![r1, r2, r3];
+
+    let pending = filter_and_sort_helm_releases(&releases, &[], "", Some("pending"), None);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].name, "redis-cache");
+
+    let by_rev_desc = filter_and_sort_helm_releases(
+        &releases,
+        &[],
+        "",
+        Some("all"),
+        Some(&SortState {
+            column_id: "revision".to_string(),
+            direction: SortDirection::Desc,
+        }),
+    );
+    assert_eq!(by_rev_desc[0].revision, 5);
+    assert_eq!(by_rev_desc[2].revision, 1);
+
+    let ns_filtered =
+        filter_and_sort_helm_releases(&releases, &["prod".to_string()], "", None, None);
+    assert_eq!(ns_filtered.len(), 1);
+    assert_eq!(ns_filtered[0].name, "payments-api");
+}
+
+#[test]
+fn helm_releases_presentation_mode_handles_forbidden_error_and_table() {
+    use crate::views::helm_releases::{
+        HelmReleasesPresentationMode, helm_releases_presentation_mode,
+    };
+
+    let mut state = HelmReleasesState::new();
+    assert_eq!(
+        helm_releases_presentation_mode(&state),
+        HelmReleasesPresentationMode::Table
+    );
+    state.status = HelmReleasesLoadStatus::Forbidden;
+    assert_eq!(
+        helm_releases_presentation_mode(&state),
+        HelmReleasesPresentationMode::ForbiddenCard
+    );
+    state.status = HelmReleasesLoadStatus::Error;
+    assert_eq!(
+        helm_releases_presentation_mode(&state),
+        HelmReleasesPresentationMode::ErrorCard
+    );
+}
+
+#[test]
+fn helm_release_matches_search_and_row_cache_reuses_and_invalidates_on_namespace() {
+    use std::rc::Rc;
+    use crate::views::helm_releases::{
+        cached_filtered_helm_releases, helm_release_matches_search,
+    };
+
+    let rel = sample_summary("ingress-nginx", "ingress");
+    assert!(helm_release_matches_search(&rel, "ingress"));
+    assert!(helm_release_matches_search(&rel, "deployed"));
+    assert!(!helm_release_matches_search(&rel, "nonexistent"));
+
+    let mut state = HelmReleasesState::new();
+    let ClusterBridgeCommand::LoadHelmReleases { generation, .. } =
+        state.begin_load_for_cluster("prod", None)
+    else {
+        panic!("expected LoadHelmReleases");
+    };
+    state.apply_loaded(
+        "prod",
+        generation,
+        vec![rel, sample_summary("payments-api", "prod")],
+    );
+
+    let first = cached_filtered_helm_releases(&state, &[]);
+    let second = cached_filtered_helm_releases(&state, &[]);
+    assert!(Rc::ptr_eq(&first, &second));
+    assert_eq!(first.len(), 2);
+
+    let scoped = cached_filtered_helm_releases(&state, &["prod".to_string()]);
+    assert!(!Rc::ptr_eq(&first, &scoped));
+    assert_eq!(scoped.len(), 1);
+    assert_eq!(scoped[0].name, "payments-api");
 }

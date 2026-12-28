@@ -79,11 +79,17 @@ impl HelmReleasesState {
     }
 
     /// Returns true if switching the active namespace selection requires a fresh API fetch:
-    /// - After a cluster-wide `Forbidden` (403), selecting a specific namespace may succeed.
+    /// - After a cluster-wide `Forbidden`, `Error`, or `Idle` state, selecting a specific
+    ///   namespace (or retrying) should trigger a fresh scoped load.
     /// - If the previous load was scoped to specific namespace(s), changing to a different
     ///   namespace set (or back to `All Namespaces`) requires re-fetching.
     pub fn needs_reload_for_namespaces(&self, next_namespaces: Option<&[String]>) -> bool {
-        if matches!(self.status, HelmReleasesLoadStatus::Forbidden) {
+        if matches!(
+            self.status,
+            HelmReleasesLoadStatus::Forbidden
+                | HelmReleasesLoadStatus::Error
+                | HelmReleasesLoadStatus::Idle
+        ) {
             return true;
         }
         let normalized_next = next_namespaces.and_then(|list| normalize_namespaces(list.to_vec()));

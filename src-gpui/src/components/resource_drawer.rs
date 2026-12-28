@@ -1297,6 +1297,7 @@ impl ResourceDrawerState {
         self.helm_detail = None;
         self.helm_detail_error = None;
         self.helm_requested_revision = None;
+        self.helm_values_mode = HelmValuesMode::UserSupplied;
     }
 
     pub fn close_if_deleted(&mut self, kind: &str, namespace: &str, name: &str) -> bool {

@@ -45,15 +45,19 @@ pub struct HelmReleaseSummary {
     pub driver: HelmStorageDriver,
 }
 
+fn format_chart_display(name: &str, version: &str) -> String {
+    match (name.is_empty(), version.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => name.to_string(),
+        (true, false) => version.to_string(),
+        (false, false) => format!("{name}-{version}"),
+    }
+}
+
 impl HelmReleaseSummary {
     /// Formatted `chart-version` display string (e.g. `ingress-nginx-4.11.0`).
     pub fn chart_display(&self) -> String {
-        match (self.chart_name.is_empty(), self.chart_version.is_empty()) {
-            (true, true) => String::new(),
-            (false, true) => self.chart_name.clone(),
-            (true, false) => self.chart_version.clone(),
-            (false, false) => format!("{}-{}", self.chart_name, self.chart_version),
-        }
+        format_chart_display(&self.chart_name, &self.chart_version)
     }
 }
 
@@ -74,12 +78,7 @@ pub struct HelmRevisionInfo {
 
 impl HelmRevisionInfo {
     pub fn chart_display(&self) -> String {
-        match (self.chart_name.is_empty(), self.chart_version.is_empty()) {
-            (true, true) => String::new(),
-            (false, true) => self.chart_name.clone(),
-            (true, false) => self.chart_version.clone(),
-            (false, false) => format!("{}-{}", self.chart_name, self.chart_version),
-        }
+        format_chart_display(&self.chart_name, &self.chart_version)
     }
 }
 
@@ -108,12 +107,7 @@ pub struct HelmReleaseDetail {
 
 impl HelmReleaseDetail {
     pub fn chart_display(&self) -> String {
-        match (self.chart_name.is_empty(), self.chart_version.is_empty()) {
-            (true, true) => String::new(),
-            (false, true) => self.chart_name.clone(),
-            (true, false) => self.chart_version.clone(),
-            (false, false) => format!("{}-{}", self.chart_name, self.chart_version),
-        }
+        format_chart_display(&self.chart_name, &self.chart_version)
     }
 }
 
