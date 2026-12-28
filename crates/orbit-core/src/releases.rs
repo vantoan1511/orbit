@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -36,22 +37,13 @@ pub struct GithubLatestRelease {
     pub prerelease: bool,
 }
 
-fn parse_semver_triplet(raw: &str) -> Option<(u64, u64, u64)> {
+pub(crate) fn parse_semver(raw: &str) -> Option<semver::Version> {
     let trimmed = raw.trim();
     let stripped = trimmed
         .strip_prefix('v')
         .or_else(|| trimmed.strip_prefix('V'))
         .unwrap_or(trimmed);
-    let without_pre = stripped.split_once('-').map_or(stripped, |(p, _)| p);
-    let core = without_pre.split_once('+').map_or(without_pre, |(p, _)| p);
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next()?.parse::<u64>().ok()?;
-    let patch = parts.next()?.parse::<u64>().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some((major, minor, patch))
+    semver::Version::parse(stripped).ok()
 }
 
 /// Evaluates whether upgrading from `current_version` to `target_version` requires
@@ -60,12 +52,17 @@ pub fn evaluate_bridge_policy(
     current_version: &str,
     target_version: &str,
 ) -> Option<UpdateBridgeDecision> {
-    let current = parse_semver_triplet(current_version)?;
-    let target = parse_semver_triplet(target_version)?;
-    let bridge = parse_semver_triplet(BRIDGE_VERSION)?;
-    let cutover = parse_semver_triplet(NATIVE_CUTOVER_VERSION)?;
+    let current = parse_semver(current_version)?;
+    let target = parse_semver(target_version)?;
+    let bridge = parse_semver(BRIDGE_VERSION)?;
+    let cutover = parse_semver(NATIVE_CUTOVER_VERSION)?;
 
-    if current < bridge && target >= cutover {
+    let current_below_bridge = current.cmp_precedence(&bridge) == Ordering::Less;
+    // Treat 1.0.0 prereleases as crossing the native cutover so pre-bridge clients cannot bypass v0.20.9.
+    let target_reaches_cutover =
+        (target.major, target.minor, target.patch) >= (cutover.major, cutover.minor, cutover.patch);
+
+    if current_below_bridge && target_reaches_cutover {
         Some(UpdateBridgeDecision::RequireBridge {
             bridge_tag: BRIDGE_TAG,
         })
@@ -116,13 +113,13 @@ pub fn parse_latest_release(
         return None;
     }
 
-    let current = parse_semver_triplet(current_version)?;
-    let latest = parse_semver_triplet(tag_name)?;
-    if latest <= current {
+    let current = parse_semver(current_version)?;
+    let latest = parse_semver(tag_name)?;
+    if !latest.pre.is_empty() || latest.cmp_precedence(&current) != Ordering::Greater {
         return None;
     }
 
-    let version = format!("{}.{}.{}", latest.0, latest.1, latest.2);
+    let version = latest.to_string();
     let html_url = release
         .html_url
         .as_deref()
