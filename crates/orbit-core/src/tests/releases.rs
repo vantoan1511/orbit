@@ -160,3 +160,79 @@ fn test_prepend_bridge_notice_formats_and_is_idempotent() {
     );
     assert_eq!(prepend_bridge_notice(Some(combined.clone())), combined);
 }
+
+#[test]
+fn test_parse_semver_preserves_prerelease_precedence_and_ignores_build_metadata() {
+    let versions: Vec<_> = ["1.0.0-alpha.1", "1.0.0-alpha.2", "1.0.0-beta.1", "1.0.0-rc.1", "1.0.0"]
+        .into_iter()
+        .map(|raw| parse_semver(raw).expect("valid semver"))
+        .collect();
+    for pair in versions.windows(2) {
+        assert_eq!(pair[0].cmp_precedence(&pair[1]), Ordering::Less);
+    }
+
+    let with_build = parse_semver("v1.0.0+build.1").expect("valid semver with build");
+    let upper_v = parse_semver("V1.0.0").expect("valid semver with uppercase V");
+    assert_eq!(with_build.cmp_precedence(&upper_v), Ordering::Equal);
+
+    assert_eq!(parse_semver("vv1.0.0"), None);
+    assert_eq!(parse_semver("1.0.0-"), None);
+    assert_eq!(parse_semver("nightly"), None);
+}
+
+#[test]
+fn test_parse_latest_release_detects_stable_upgrade_from_prerelease_and_rejects_prerelease_tags() {
+    let stable = GithubLatestRelease {
+        tag_name: Some("v1.0.0".to_string()),
+        name: Some("Orbit v1.0.0".to_string()),
+        html_url: Some("https://github.com/vantoan1511/orbit/releases/tag/v1.0.0".to_string()),
+        draft: false,
+        prerelease: false,
+    };
+    let upgraded = parse_latest_release("1.0.0-rc.1", &stable)
+        .expect("stable 1.0.0 should supersede 1.0.0-rc.1");
+    assert_eq!(upgraded.version, "1.0.0");
+
+    let unflagged_prerelease = GithubLatestRelease {
+        tag_name: Some("v1.0.0-rc.1".to_string()),
+        name: None,
+        html_url: None,
+        draft: false,
+        prerelease: false,
+    };
+    assert_eq!(parse_latest_release("1.0.0", &unflagged_prerelease), None);
+    assert_eq!(parse_latest_release("0.20.9", &unflagged_prerelease), None);
+
+    let build_meta = GithubLatestRelease {
+        tag_name: Some("v1.0.0+build.42".to_string()),
+        name: None,
+        html_url: None,
+        draft: false,
+        prerelease: false,
+    };
+    assert_eq!(parse_latest_release("1.0.0", &build_meta), None);
+}
+
+#[test]
+fn test_evaluate_bridge_policy_prerelease_boundaries() {
+    assert_eq!(
+        evaluate_bridge_policy("0.20.9-rc.1", "1.0.0"),
+        Some(UpdateBridgeDecision::RequireBridge {
+            bridge_tag: BRIDGE_TAG,
+        })
+    );
+    assert_eq!(
+        evaluate_bridge_policy("0.20.3", "1.0.0-rc.1"),
+        Some(UpdateBridgeDecision::RequireBridge {
+            bridge_tag: BRIDGE_TAG,
+        })
+    );
+    assert_eq!(
+        evaluate_bridge_policy("1.0.0-rc.1", "1.0.0"),
+        Some(UpdateBridgeDecision::AllowDirect)
+    );
+    assert_eq!(
+        evaluate_bridge_policy("0.20.9+build.1", "1.0.0"),
+        Some(UpdateBridgeDecision::AllowDirect)
+    );
+}

@@ -210,6 +210,115 @@ fn aggregate_release_notes_sorts_descending_and_handles_empty_body() {
 }
 
 #[test]
+fn aggregate_release_notes_excludes_drafts_prerelease_flags_and_semver_prerelease_tags() {
+    let releases = vec![
+        GithubReleaseItem {
+            tag_name: Some("v0.7.1".to_string()),
+            body: Some("Draft".to_string()),
+            draft: true,
+            prerelease: false,
+            ..Default::default()
+        },
+        GithubReleaseItem {
+            tag_name: Some("v0.7.0".to_string()),
+            body: Some("Flagged prerelease".to_string()),
+            draft: false,
+            prerelease: true,
+            ..Default::default()
+        },
+        GithubReleaseItem {
+            tag_name: Some("v0.7.0-rc.1".to_string()),
+            body: Some("Unflagged semver prerelease".to_string()),
+            draft: false,
+            prerelease: false,
+            ..Default::default()
+        },
+        GithubReleaseItem {
+            tag_name: Some("v0.6.5".to_string()),
+            body: Some("Stable 0.6.5".to_string()),
+            ..Default::default()
+        },
+        GithubReleaseItem {
+            tag_name: Some("v0.7.2".to_string()),
+            body: Some("Stable 0.7.2".to_string()),
+            ..Default::default()
+        },
+    ];
+
+    let notes = aggregate_release_notes(&releases, "0.7.2", "0.6.0").expect("notes");
+    assert_eq!(
+        notes,
+        "## Release v0.7.2\n\nStable 0.7.2\n\n## Release v0.6.5\n\nStable 0.6.5"
+    );
+
+    let only_non_stable = vec![releases[0].clone(), releases[1].clone(), releases[2].clone()];
+    assert_eq!(
+        aggregate_release_notes(&only_non_stable, "0.7.2", "0.6.0"),
+        None
+    );
+}
+
+#[test]
+fn aggregate_release_notes_includes_stable_release_when_upgrading_from_prerelease() {
+    let releases = vec![
+        GithubReleaseItem {
+            tag_name: Some("v1.0.0-rc.2".to_string()),
+            body: Some("RC 2".to_string()),
+            draft: false,
+            prerelease: false,
+            ..Default::default()
+        },
+        GithubReleaseItem {
+            tag_name: Some("v1.0.0".to_string()),
+            body: Some("GA release".to_string()),
+            draft: false,
+            prerelease: false,
+            ..Default::default()
+        },
+    ];
+
+    let notes = aggregate_release_notes(&releases, "1.0.0", "1.0.0-rc.1").expect("notes");
+    assert_eq!(notes, "## Release v1.0.0\n\nGA release");
+}
+
+#[test]
+fn evaluate_github_release_handles_prerelease_upgrade_and_rejects_prerelease_tag() {
+    let stable = GithubReleaseItem {
+        tag_name: Some("v1.0.0".to_string()),
+        body: Some("GA release".to_string()),
+        assets: vec![asset(
+            "orbit-native-1.0.0-windows-x64.exe",
+            "https://github.com/vantoan1511/orbit/releases/download/v1.0.0/orbit-native-1.0.0-windows-x64.exe",
+        )],
+        ..Default::default()
+    };
+    let (candidate, has_update) =
+        evaluate_github_release(&stable, "1.0.0-rc.1", Platform::WindowsX64)
+            .expect("stable upgrade from prerelease should be accepted");
+    assert!(has_update);
+    assert_eq!(candidate.version, "1.0.0");
+
+    let unflagged_prerelease = GithubReleaseItem {
+        tag_name: Some("v1.0.0-rc.1".to_string()),
+        assets: stable.assets.clone(),
+        ..Default::default()
+    };
+    assert!(
+        evaluate_github_release(&unflagged_prerelease, "0.20.9", Platform::WindowsX64).is_none()
+    );
+
+    let build_meta = GithubReleaseItem {
+        tag_name: Some("v1.0.0+build.1".to_string()),
+        assets: stable.assets,
+        ..Default::default()
+    };
+    let (_, build_has_update) =
+        evaluate_github_release(&build_meta, "1.0.0", Platform::WindowsX64)
+            .expect("build metadata release should still evaluate");
+    assert!(!build_has_update);
+}
+
+#[test]
 fn parse_sha256_for_asset_supports_sums_and_bare_files() {
     let hash = "a".repeat(64);
     let upper_hash = "A".repeat(64);
@@ -707,6 +816,33 @@ async fn fetch_release_notes_falls_back_to_none_on_404_or_empty_body() {
         .await
         .expect("404 returns Ok(None)");
     assert_eq!(missing, None);
+}
+
+#[tokio::test]
+async fn fetch_release_notes_normalizes_uppercase_v_and_rejects_double_vv() {
+    let tag_json = serde_json::json!({
+        "tag_name": "v0.21.0",
+        "body": "Normalized notes",
+        "assets": []
+    })
+    .to_string();
+
+    let base_url = spawn_mock_http_server(vec![(
+        "/repos/vantoan1511/orbit/releases/tags/v0.21.0".to_string(),
+        tag_json.into_bytes(),
+        None,
+    )])
+    .await;
+
+    let upper = fetch_release_notes_for_version_with_base_url("V0.21.0", None, &base_url)
+        .await
+        .expect("uppercase V succeeds");
+    assert_eq!(upper.as_deref(), Some("Normalized notes"));
+
+    let double_v = fetch_release_notes_for_version_with_base_url("vv0.21.0", None, &base_url)
+        .await
+        .expect("double vv rejected cleanly");
+    assert_eq!(double_v, None);
 }
 
 #[derive(Clone)]

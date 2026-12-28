@@ -1,7 +1,9 @@
+use std::cmp::Ordering;
 use std::time::Duration;
 
 use crate::releases::{
-    ORBIT_GITHUB_REPO, UpdateBridgeDecision, evaluate_bridge_policy, prepend_bridge_notice,
+    ORBIT_GITHUB_REPO, UpdateBridgeDecision, evaluate_bridge_policy, parse_semver,
+    prepend_bridge_notice,
 };
 
 use super::checksum::parse_sha256_manifest_entries;
@@ -128,8 +130,11 @@ pub fn evaluate_github_release(
     }
 
     let tag = release.tag_name.as_deref()?.trim();
-    let target_sem = semver::Version::parse(tag.trim_start_matches('v')).ok()?;
-    let current_sem = semver::Version::parse(current_version.trim_start_matches('v')).ok()?;
+    let target_sem = parse_semver(tag)?;
+    if !target_sem.pre.is_empty() {
+        return None;
+    }
+    let current_sem = parse_semver(current_version)?;
 
     if matches!(
         evaluate_bridge_policy(current_version, tag),
@@ -142,7 +147,7 @@ pub fn evaluate_github_release(
     let checksum_url = find_checksum_asset(&release.assets, &asset.name)
         .map(|checksum| checksum.browser_download_url.clone());
 
-    let has_update = target_sem > current_sem;
+    let has_update = target_sem.cmp_precedence(&current_sem) == Ordering::Greater;
     let candidate = UpdateCandidate {
         version: target_sem.to_string(),
         tag_name: tag.to_string(),
@@ -164,15 +169,23 @@ pub fn aggregate_release_notes(
     target_version: &str,
     current_version: &str,
 ) -> Option<String> {
-    let target_sem = semver::Version::parse(target_version.trim_start_matches('v')).ok()?;
-    let current_sem = semver::Version::parse(current_version.trim_start_matches('v')).ok()?;
+    let target_sem = parse_semver(target_version)?;
+    let current_sem = parse_semver(current_version)?;
 
     let mut matching_releases: Vec<(semver::Version, &str, &Option<String>)> = releases
         .iter()
         .filter_map(|release| {
-            let tag = release.tag_name.as_deref()?;
-            let release_sem = semver::Version::parse(tag.trim_start_matches('v')).ok()?;
-            if release_sem > current_sem && release_sem <= target_sem {
+            if release.draft || release.prerelease {
+                return None;
+            }
+            let tag = release.tag_name.as_deref()?.trim();
+            let release_sem = parse_semver(tag)?;
+            if !release_sem.pre.is_empty() {
+                return None;
+            }
+            if release_sem.cmp_precedence(&current_sem) == Ordering::Greater
+                && release_sem.cmp_precedence(&target_sem) != Ordering::Greater
+            {
                 Some((release_sem, tag, &release.body))
             } else {
                 None
@@ -184,7 +197,7 @@ pub fn aggregate_release_notes(
         return None;
     }
 
-    matching_releases.sort_by(|a, b| b.0.cmp(&a.0));
+    matching_releases.sort_by(|a, b| b.0.cmp_precedence(&a.0));
 
     let mut combined_notes = String::new();
     for (_, tag, body) in matching_releases {
@@ -282,9 +295,9 @@ async fn try_web_release_discovery(
         _ => (latest_tag, false),
     };
 
-    let target_sem = semver::Version::parse(effective_tag.trim_start_matches('v')).ok()?;
-    let current_sem = semver::Version::parse(current_version.trim_start_matches('v')).ok()?;
-    if target_sem <= current_sem {
+    let target_sem = parse_semver(&effective_tag)?;
+    let current_sem = parse_semver(current_version)?;
+    if !target_sem.pre.is_empty() || target_sem.cmp_precedence(&current_sem) != Ordering::Greater {
         return Some(None);
     }
 
@@ -485,10 +498,10 @@ pub async fn fetch_release_notes_for_version_with_base_url(
     previous_version: Option<&str>,
     api_base_url: &str,
 ) -> Result<Option<String>, UpdaterError> {
-    let current_norm = current_version.trim().trim_start_matches('v');
-    if current_norm.is_empty() {
+    let Some(current_sem) = parse_semver(current_version) else {
         return Ok(None);
-    }
+    };
+    let current_norm = current_sem.to_string();
 
     let client = reqwest::Client::builder()
         .user_agent(USER_AGENT)
@@ -498,14 +511,13 @@ pub async fn fetch_release_notes_for_version_with_base_url(
 
     let base = api_base_url.trim_end_matches('/');
 
-    if let Some(prev_raw) = previous_version {
-        let prev_norm = prev_raw.trim().trim_start_matches('v');
-        if let (Ok(current_sem), Ok(prev_sem)) = (
-            semver::Version::parse(current_norm),
-            semver::Version::parse(prev_norm),
-        ) && current_sem > prev_sem
-            && let Some(notes) =
-                fetch_aggregated_release_notes(&client, base, current_norm, prev_norm).await
+    if let Some(prev_raw) = previous_version
+        && let Some(prev_sem) = parse_semver(prev_raw)
+        && current_sem.cmp_precedence(&prev_sem) == Ordering::Greater
+    {
+        let prev_norm = prev_sem.to_string();
+        if let Some(notes) =
+            fetch_aggregated_release_notes(&client, base, &current_norm, &prev_norm).await
         {
             return Ok(Some(notes));
         }
