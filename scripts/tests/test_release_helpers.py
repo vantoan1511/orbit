@@ -123,6 +123,8 @@ class TestReleaseHelpers(unittest.TestCase):
         body = build_pr_body("0.22.0", "0.21.0", "main")
         self.assertIn("Cargo.toml", body)
         self.assertIn("Cargo.lock", body)
+        self.assertIn("orbit-0.22.0-macos-arm64.dmg", body)
+        self.assertIn("orbit-0.22.0-macos-x64.dmg", body)
         self.assertNotIn("package.json", body)
         self.assertNotIn("src-tauri", body)
         self.assertNotIn("npm ", body)

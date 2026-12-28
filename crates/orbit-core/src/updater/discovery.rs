@@ -46,6 +46,30 @@ fn find_legacy_windows_installer(assets: &[GithubReleaseAsset]) -> Option<&Githu
     })
 }
 
+fn find_macos_asset<'a>(
+    assets: &'a [GithubReleaseAsset],
+    arch_suffix: &str,
+) -> Option<(&'a GithubReleaseAsset, UpdateArtifactKind)> {
+    let dmg_suffix = format!("-macos-{arch_suffix}.dmg");
+    if let Some(dmg) = assets.iter().find(|asset| {
+        asset.name.starts_with("orbit-")
+            && asset.name.ends_with(&dmg_suffix)
+            && !is_ignored_auxiliary_asset(&asset.name)
+    }) {
+        return Some((dmg, UpdateArtifactKind::Installer));
+    }
+
+    let bin_suffix = format!("-macos-{arch_suffix}");
+    assets
+        .iter()
+        .find(|asset| {
+            asset.name.starts_with("orbit-")
+                && asset.name.ends_with(&bin_suffix)
+                && !is_ignored_auxiliary_asset(&asset.name)
+        })
+        .map(|asset| (asset, UpdateArtifactKind::Binary))
+}
+
 /// Selects the best release asset for `platform` and `target_version`.
 pub fn select_platform_asset<'a>(
     assets: &'a [GithubReleaseAsset],
@@ -75,22 +99,8 @@ pub fn select_platform_asset<'a>(
             find_legacy_windows_installer(assets)
                 .map(|asset| (asset, UpdateArtifactKind::Installer))
         }
-        Platform::MacosArm64 => assets
-            .iter()
-            .find(|asset| {
-                asset.name.starts_with("orbit-")
-                    && asset.name.ends_with("-macos-arm64")
-                    && !is_ignored_auxiliary_asset(&asset.name)
-            })
-            .map(|asset| (asset, UpdateArtifactKind::Binary)),
-        Platform::MacosX64 => assets
-            .iter()
-            .find(|asset| {
-                asset.name.starts_with("orbit-")
-                    && asset.name.ends_with("-macos-x64")
-                    && !is_ignored_auxiliary_asset(&asset.name)
-            })
-            .map(|asset| (asset, UpdateArtifactKind::Binary)),
+        Platform::MacosArm64 => find_macos_asset(assets, "arm64"),
+        Platform::MacosX64 => find_macos_asset(assets, "x64"),
         Platform::LinuxX64 => assets
             .iter()
             .find(|asset| {

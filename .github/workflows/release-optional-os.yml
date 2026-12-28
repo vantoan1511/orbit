@@ -8,7 +8,7 @@ on:
         required: false
         type: string
       include_macos:
-        description: "Build and attach macOS (arm64 + x64) binaries"
+        description: "Build and attach macOS (arm64 + x64) .dmg installers"
         required: false
         default: true
         type: boolean
@@ -161,16 +161,22 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
           shared-key: release-macos
-      - name: Build Native GPUI Binary (macOS)
+      - name: Build and Package macOS App Bundle & DMG
         timeout-minutes: 45
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           mkdir -p dist
           cargo build --release -p orbit-gpui --bin orbit --target aarch64-apple-darwin
-          cp target/aarch64-apple-darwin/release/orbit "dist/orbit-${VERSION}-macos-arm64"
+          python3 scripts/package_macos.py \
+            --version "${VERSION}" \
+            --binary target/aarch64-apple-darwin/release/orbit \
+            --output "dist/orbit-${VERSION}-macos-arm64.dmg"
           cargo build --release -p orbit-gpui --bin orbit --target x86_64-apple-darwin
-          cp target/x86_64-apple-darwin/release/orbit "dist/orbit-${VERSION}-macos-x64"
+          python3 scripts/package_macos.py \
+            --version "${VERSION}" \
+            --binary target/x86_64-apple-darwin/release/orbit \
+            --output "dist/orbit-${VERSION}-macos-x64.dmg"
       - name: Show sccache stats
         if: always()
         continue-on-error: true
@@ -307,7 +313,9 @@ jobs:
           fi
 
           mkdir -p existing-sums
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "SHA256SUMS.txt" --dir existing-sums || true
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "SHA256SUMS.txt"; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "SHA256SUMS.txt" --dir existing-sums
+          fi
 
           (cd optional-artifacts && sha256sum * > ../new-sums.txt && sha256sum -c ../new-sums.txt)
 

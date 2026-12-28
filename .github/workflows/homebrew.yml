@@ -1,0 +1,155 @@
+name: Publish Homebrew Cask
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish to Homebrew tap (e.g. v1.3.0). Empty uses latest release."
+        required: false
+        type: string
+      dry_run:
+        description: "Generate and validate Casks/orbit.rb without pushing to homebrew-tap"
+        required: false
+        default: false
+        type: boolean
+  workflow_run:
+    workflows: ["Release Optional OS Artifacts"]
+    types:
+      - completed
+
+concurrency:
+  group: publish-homebrew
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publish-homebrew:
+    name: Update Homebrew Cask
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve Release Tag & Homebrew Eligibility
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          IS_DRY_RUN="false"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$INPUT_DRY_RUN" == "true" ]]; then
+            IS_DRY_RUN="true"
+          fi
+          echo "dry_run=${IS_DRY_RUN}" >> "$GITHUB_OUTPUT"
+
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
+            JOBS_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${WORKFLOW_RUN_ID}/jobs?per_page=100")
+            BUILD_MACOS_CONCLUSION=$(echo "$JOBS_JSON" | jq -r '[.jobs[] | select(.name == "Build (macos)") | .conclusion][0] // ""')
+            ATTACH_CONCLUSION=$(echo "$JOBS_JSON" | jq -r '[.jobs[] | select(.name == "Attach Optional OS Artifacts to Release") | .conclusion][0] // ""')
+
+            if [[ "$BUILD_MACOS_CONCLUSION" != "success" || "$ATTACH_CONCLUSION" != "success" ]]; then
+              echo "Optional OS run ${WORKFLOW_RUN_ID} did not build and attach macOS artifacts (build_macos=${BUILD_MACOS_CONCLUSION:-not-found}, attach=${ATTACH_CONCLUSION:-not-found}). Skipping Homebrew Cask update."
+              echo "should_generate=false" >> "$GITHUB_OUTPUT"
+              echo "should_publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            if [[ -z "${WORKFLOW_RUN_HEAD_SHA:-}" ]]; then
+              echo "ERROR: workflow_run.head_sha is missing; cannot resolve triggering release tag." >&2
+              exit 1
+            fi
+
+            CARGO_VERSION=$(gh api "repos/${GITHUB_REPOSITORY}/contents/Cargo.toml?ref=${WORKFLOW_RUN_HEAD_SHA}" \
+              --jq '.content' | tr -d '\n' | base64 -d | python3 -c "import sys; from scripts.lib.release_helpers import read_cargo_workspace_version; print(read_cargo_workspace_version(sys.stdin.read()))")
+            TAG="v${CARGO_VERSION#v}"
+          else
+            TRIMMED_TAG=$(echo "${INPUT_TAG:-}" | xargs)
+            if [[ -n "$TRIMMED_TAG" ]]; then
+              TAG="v${TRIMMED_TAG#v}"
+            else
+              TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+            fi
+          fi
+
+          if [[ "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ ]]; then
+            echo "Release ${TAG} is a prerelease. Skipping Homebrew Cask update."
+            echo "should_generate=false" >> "$GITHUB_OUTPUT"
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
+            LATEST_TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+            if [[ "$TAG" != "$LATEST_TAG" ]]; then
+              echo "Release ${TAG} is not latest (${LATEST_TAG}). Skipping automatic Homebrew Cask update."
+              echo "should_generate=false" >> "$GITHUB_OUTPUT"
+              echo "should_publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "should_generate=true" >> "$GITHUB_OUTPUT"
+
+          if [[ -z "${HOMEBREW_TAP_TOKEN:-}" ]]; then
+            MSG="HOMEBREW_TAP_TOKEN secret not configured. Create a fine-grained PAT with contents:write on vantoan1511/homebrew-tap and add it as HOMEBREW_TAP_TOKEN."
+            if [[ "$GITHUB_EVENT_NAME" == "workflow_run" || "$IS_DRY_RUN" == "true" ]]; then
+              echo "$MSG"
+              echo "should_publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "ERROR: $MSG" >&2
+            exit 1
+          fi
+
+          echo "should_publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Download SHA256SUMS.txt and Generate Cask
+        if: steps.resolve.outputs.should_generate == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          mkdir -p dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "SHA256SUMS.txt" --dir dist --clobber
+          python3 scripts/generate_homebrew_cask.py \
+            --version "$VERSION" \
+            --checksums dist/SHA256SUMS.txt \
+            --output dist/orbit.rb
+          cat dist/orbit.rb
+
+      - name: Update vantoan1511/homebrew-tap
+        if: steps.resolve.outputs.should_publish == 'true' && steps.resolve.outputs.dry_run != 'true'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" \
+            clone https://github.com/vantoan1511/homebrew-tap.git tap-repo
+          mkdir -p tap-repo/Casks
+          cp dist/orbit.rb tap-repo/Casks/orbit.rb
+          cd tap-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/orbit.rb
+          if git diff --cached --quiet; then
+            echo "Casks/orbit.rb already up to date for ${TAG}."
+            exit 0
+          fi
+          git commit -m "chore(cask): update orbit to ${VERSION}"
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" push origin HEAD

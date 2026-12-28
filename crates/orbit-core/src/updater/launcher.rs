@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::Path;
 
 use super::types::InstallerLaunchError;
@@ -7,6 +8,29 @@ pub trait InstallerLauncher: Send + Sync {
 }
 
 pub struct ShellInstallerLauncher;
+
+/// Resolves the macOS command and arguments used to open a downloaded update artifact.
+/// Bundle/image extensions (`.dmg`, `.pkg`, `.app`) are opened via `/usr/bin/open`;
+/// raw binaries are executed directly.
+pub fn macos_launch_spec(installer: &Path) -> (OsString, Vec<OsString>) {
+    let is_bundle_or_image = installer
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("dmg")
+                || ext.eq_ignore_ascii_case("pkg")
+                || ext.eq_ignore_ascii_case("app")
+        });
+
+    if is_bundle_or_image {
+        (
+            OsString::from("/usr/bin/open"),
+            vec![installer.as_os_str().to_os_string()],
+        )
+    } else {
+        (installer.as_os_str().to_os_string(), Vec::new())
+    }
+}
 
 #[cfg(windows)]
 impl InstallerLauncher for ShellInstallerLauncher {
@@ -50,7 +74,21 @@ impl InstallerLauncher for ShellInstallerLauncher {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+impl InstallerLauncher for ShellInstallerLauncher {
+    fn launch(&self, installer: &Path) -> Result<(), InstallerLaunchError> {
+        let (program, args) = macos_launch_spec(installer);
+        match std::process::Command::new(program).args(args).spawn() {
+            Ok(_) => Ok(()),
+            Err(e) => Err(InstallerLaunchError::Failed {
+                os_code: e.raw_os_error().map(|c| c as u32),
+                detail: e.to_string(),
+            }),
+        }
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 impl InstallerLauncher for ShellInstallerLauncher {
     fn launch(&self, installer: &Path) -> Result<(), InstallerLaunchError> {
         match std::process::Command::new(installer).spawn() {
