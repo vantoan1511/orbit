@@ -206,10 +206,12 @@ fn rbac_table_filtering_sorting_and_presentation_modes_work() {
     assert!(role_binding_matches_search(&binding, "serviceaccount"));
     assert!(role_binding_matches_search(&binding, "ci-cd"));
 
-    // Singular / plural header count formatting
-    assert_eq!(format_rbac_count(0, "role", "roles"), "0 roles");
-    assert_eq!(format_rbac_count(1, "role", "roles"), "1 role");
-    assert_eq!(format_rbac_count(2, "role", "roles"), "2 roles");
+    // Singular / plural / filtered header count formatting (M-1)
+    assert_eq!(format_rbac_count(0, 0, "role", "roles"), "0 roles");
+    assert_eq!(format_rbac_count(1, 1, "role", "roles"), "1 role");
+    assert_eq!(format_rbac_count(2, 2, "role", "roles"), "2 roles");
+    assert_eq!(format_rbac_count(3, 18, "role", "roles"), "3 of 18 roles");
+    assert_eq!(format_rbac_count(0, 5, "role", "roles"), "0 of 5 roles");
 
     // Back button short_label for all 5 RBAC targets (H-1)
     assert_eq!(
@@ -219,6 +221,14 @@ fn rbac_table_filtering_sorting_and_presentation_modes_work() {
         }
         .short_label(),
         "Back: ServiceAccount/default"
+    );
+    assert_eq!(
+        ResourceDrawerTarget::Role {
+            name: "pod-reader".to_string(),
+            namespace: "prod".to_string(),
+        }
+        .short_label(),
+        "Back: Role/pod-reader"
     );
     assert_eq!(
         ResourceDrawerTarget::ClusterRole {
@@ -234,6 +244,13 @@ fn rbac_table_filtering_sorting_and_presentation_modes_work() {
         }
         .short_label(),
         "Back: RoleBinding/ops-edit"
+    );
+    assert_eq!(
+        ResourceDrawerTarget::ClusterRoleBinding {
+            name: "cluster-admins".to_string(),
+        }
+        .short_label(),
+        "Back: ClusterRoleBinding/cluster-admins"
     );
 
     // Event -> drawer target resolution for all 5 RBAC kinds (M-3)

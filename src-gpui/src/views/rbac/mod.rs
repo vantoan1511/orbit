@@ -155,11 +155,13 @@ pub fn build_rbac_context_menu_entries(
 
 pub type DrawerNavigateCallback = std::rc::Rc<dyn Fn(ResourceDrawerTarget, &mut Window, &mut App)>;
 
-pub fn format_rbac_count(count: usize, singular: &str, plural: &str) -> String {
-    if count == 1 {
+pub fn format_rbac_count(visible: usize, total: usize, singular: &str, plural: &str) -> String {
+    if visible != total {
+        format!("{visible} of {total} {plural}")
+    } else if visible == 1 {
         format!("1 {singular}")
     } else {
-        format!("{count} {plural}")
+        format!("{visible} {plural}")
     }
 }
 
@@ -174,7 +176,7 @@ pub struct RbacTableViewSpec<'a, T: Clone + 'static> {
     pub error_prefix: &'static str,
     pub empty_message: &'a str,
     pub is_loading: bool,
-    pub source_is_empty: bool,
+    pub source_total: usize,
     pub presentation_mode: RbacPresentationMode,
     pub error_message: Option<&'a str>,
     pub rows: Rc<Vec<T>>,
@@ -197,9 +199,9 @@ pub fn render_rbac_table_view<T: Clone + 'static>(
     on_add: Option<ActionCallback>,
     enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
-    let total_count = spec.rows.len();
+    let visible_count = spec.rows.len();
     let on_refresh_rc: ActionCallback = Rc::new(on_refresh);
-    let count_label = format_rbac_count(total_count, spec.singular, spec.plural);
+    let count_label = format_rbac_count(visible_count, spec.source_total, spec.singular, spec.plural);
     let add_button = render_add_resource_button(
         spec.add_btn_id,
         on_add.is_none(),
@@ -236,8 +238,9 @@ pub fn render_rbac_table_view<T: Clone + 'static>(
         }
         RbacPresentationMode::Table => {
             let mut table_state = spec.table.clone();
-            table_state.loading = spec.is_loading && spec.source_is_empty;
-            table_state.refreshing = spec.is_loading && !spec.source_is_empty;
+            let source_is_empty = spec.source_total == 0;
+            table_state.loading = spec.is_loading && source_is_empty;
+            table_state.refreshing = spec.is_loading && !source_is_empty;
             table_state.empty_message = SharedString::from(spec.empty_message);
 
             let key_rows = spec.rows.clone();
@@ -275,7 +278,7 @@ pub fn render_rbac_table_view<T: Clone + 'static>(
                 spec.filter_placeholder,
                 &[],
                 &spec.columns,
-                total_count,
+                visible_count,
                 &table_state,
                 theme,
                 callbacks,

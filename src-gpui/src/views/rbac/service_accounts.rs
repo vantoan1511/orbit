@@ -217,7 +217,7 @@ pub fn render_service_accounts_view(
             error_prefix: "Failed to load service accounts",
             empty_message: service_accounts_empty_message(state),
             is_loading: state.status == ServiceAccountsLoadStatus::Loading,
-            source_is_empty: state.service_accounts.is_empty(),
+            source_total: state.service_accounts.len(),
             presentation_mode: service_accounts_presentation_mode(state),
             error_message: state.error_message.as_deref(),
             rows: filtered_rows,

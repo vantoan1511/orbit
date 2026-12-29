@@ -262,7 +262,7 @@ fn render_role_binding_cell(
             false,
             theme,
         ),
-        "age" => apply_text_step(div(), theme.typography.size_sm)
+        "age" => apply_text_step(div(), theme.typography.size_xs)
             .w_full()
             .flex()
             .justify_end()
@@ -371,7 +371,7 @@ pub fn render_role_bindings_view(
             error_prefix: "Failed to load role bindings",
             empty_message: role_bindings_empty_message(state),
             is_loading: state.status == RoleBindingsLoadStatus::Loading,
-            source_is_empty: state.role_bindings.is_empty(),
+            source_total: state.role_bindings.len(),
             presentation_mode: role_bindings_presentation_mode(state),
             error_message: state.error_message.as_deref(),
             rows: filtered_rows,
@@ -427,7 +427,7 @@ pub fn render_cluster_role_bindings_view(
             error_prefix: "Failed to load cluster role bindings",
             empty_message: cluster_role_bindings_empty_message(state),
             is_loading: state.status == ClusterRoleBindingsLoadStatus::Loading,
-            source_is_empty: state.cluster_role_bindings.is_empty(),
+            source_total: state.cluster_role_bindings.len(),
             presentation_mode: cluster_role_bindings_presentation_mode(state),
             error_message: state.error_message.as_deref(),
             rows: filtered_rows,

@@ -153,6 +153,38 @@ fn test_parse_checked_row_keys_into_bulk_targets() {
             },
         ]
     );
+
+    // Cluster-scoped RBAC views parse bare names with namespace: None
+    let cr_targets =
+        parse_checked_row_keys_for_view(WorkspaceView::ClusterRoles, ["cluster-admin", "view"]);
+    assert_eq!(
+        cr_targets,
+        vec![
+            BulkActionTarget {
+                kind: None,
+                namespace: None,
+                name: "cluster-admin".to_string(),
+            },
+            BulkActionTarget {
+                kind: None,
+                namespace: None,
+                name: "view".to_string(),
+            },
+        ]
+    );
+
+    let crb_targets = parse_checked_row_keys_for_view(
+        WorkspaceView::ClusterRoleBindings,
+        ["admins-binding"],
+    );
+    assert_eq!(
+        crb_targets,
+        vec![BulkActionTarget {
+            kind: None,
+            namespace: None,
+            name: "admins-binding".to_string(),
+        }]
+    );
 }
 
 #[test]

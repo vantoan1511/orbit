@@ -233,7 +233,7 @@ fn render_role_cell(
             false,
             theme,
         ),
-        "rules" => apply_text_step(div(), theme.typography.size_sm)
+        "rules" => apply_text_step(div(), theme.typography.size_xs)
             .w_full()
             .flex()
             .justify_end()
@@ -250,7 +250,7 @@ fn render_role_cell(
             false,
             theme,
         ),
-        "age" => apply_text_step(div(), theme.typography.size_sm)
+        "age" => apply_text_step(div(), theme.typography.size_xs)
             .w_full()
             .flex()
             .justify_end()
@@ -351,7 +351,7 @@ pub fn render_roles_view(
             error_prefix: "Failed to load roles",
             empty_message: roles_empty_message(state),
             is_loading: state.status == RolesLoadStatus::Loading,
-            source_is_empty: state.roles.is_empty(),
+            source_total: state.roles.len(),
             presentation_mode: roles_presentation_mode(state),
             error_message: state.error_message.as_deref(),
             rows: filtered_rows,
@@ -407,7 +407,7 @@ pub fn render_cluster_roles_view(
             error_prefix: "Failed to load cluster roles",
             empty_message: cluster_roles_empty_message(state),
             is_loading: state.status == ClusterRolesLoadStatus::Loading,
-            source_is_empty: state.cluster_roles.is_empty(),
+            source_total: state.cluster_roles.len(),
             presentation_mode: cluster_roles_presentation_mode(state),
             error_message: state.error_message.as_deref(),
             rows: filtered_rows,

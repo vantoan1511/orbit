@@ -197,8 +197,7 @@ fn render_role_ref_section(
         .on_click(move |_, window, cx| cb(target.clone(), window, cx))
         .into_any_element()
     } else {
-        div()
-            .text_size(px(12.0))
+        apply_text_step(div(), theme.typography.size_xs)
             .text_color(theme.text.primary)
             .child(role_ref.name.clone())
             .into_any_element()
@@ -216,9 +215,9 @@ fn render_role_ref_section(
                     .items_center()
                     .gap(px(8.0))
                     .child(
-                        div()
+                        apply_text_step(div(), theme.typography.size_xs)
                             .w(px(96.0))
-                            .text_size(px(12.0))
+                            .flex_shrink_0()
                             .text_color(theme.text.muted)
                             .child("Kind"),
                     )
@@ -230,9 +229,9 @@ fn render_role_ref_section(
                     .items_center()
                     .gap(px(8.0))
                     .child(
-                        div()
+                        apply_text_step(div(), theme.typography.size_xs)
                             .w(px(96.0))
-                            .text_size(px(12.0))
+                            .flex_shrink_0()
                             .text_color(theme.text.muted)
                             .child("Name"),
                     )
@@ -244,15 +243,14 @@ fn render_role_ref_section(
                     .items_center()
                     .gap(px(8.0))
                     .child(
-                        div()
+                        apply_text_step(div(), theme.typography.size_xs)
                             .w(px(96.0))
-                            .text_size(px(12.0))
+                            .flex_shrink_0()
                             .text_color(theme.text.muted)
                             .child("API Group"),
                     )
                     .child(
-                        div()
-                            .text_size(px(12.0))
+                        apply_text_step(div(), theme.typography.size_xs)
                             .text_color(theme.text.secondary)
                             .child(if role_ref.api_group.is_empty() {
                                 "rbac.authorization.k8s.io".to_string()
@@ -275,8 +273,7 @@ fn render_subjects_section(
     if subjects.is_empty() {
         return render_drawer_section(
             "BOUND SUBJECTS",
-            div()
-                .text_size(px(12.0))
+            apply_text_step(div(), theme.typography.size_xs)
                 .text_color(theme.text.muted)
                 .child("No subjects bound.")
                 .into_any_element(),
@@ -289,12 +286,14 @@ fn render_subjects_section(
         let ns_label = subject
             .namespace
             .as_deref()
+            .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|ns| format!("ns: {ns}"))
             .or_else(|| {
                 (subject.kind == "ServiceAccount")
                     .then_some(binding_namespace)
                     .flatten()
+                    .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(|ns| format!("ns: {ns} (inherited)"))
             })

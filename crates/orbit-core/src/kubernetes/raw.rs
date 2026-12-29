@@ -2108,4 +2108,28 @@ mod tests {
         assert!(unsupported.is_err());
         assert!(unsupported.unwrap_err().0.contains("Unsupported"));
     }
+
+    #[test]
+    fn test_prepare_manifest_for_clone_strips_service_account_secrets() {
+        let sa = json!({
+            "apiVersion": "v1",
+            "kind": "ServiceAccount",
+            "metadata": {
+                "name": "deployer",
+                "namespace": "prod",
+                "uid": "sa-uid-1",
+                "resourceVersion": "42"
+            },
+            "secrets": [{ "name": "deployer-token-abc" }],
+            "imagePullSecrets": [{ "name": "regcred" }],
+            "automountServiceAccountToken": false
+        });
+        let cloned = prepare_manifest_for_clone(&sa, "ServiceAccount");
+        assert!(cloned.get("secrets").is_none());
+        assert!(cloned.get("imagePullSecrets").is_some());
+        assert_eq!(
+            cloned["metadata"]["name"].as_str(),
+            Some("deployer-copy")
+        );
+    }
 }

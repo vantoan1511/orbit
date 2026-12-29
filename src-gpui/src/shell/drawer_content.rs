@@ -2672,7 +2672,10 @@ impl OrbitShell {
             if name.is_empty() {
                 return None;
             }
-            let ns_opt = target.namespace().map(str::to_string);
+            let ns_opt = target
+                .namespace()
+                .filter(|ns| !ns.is_empty())
+                .map(str::to_string);
             let is_loading = shell.is_target_kind_idle_or_loading(&target);
             let tabs = vec![
                 ResourceDrawerTabDef {

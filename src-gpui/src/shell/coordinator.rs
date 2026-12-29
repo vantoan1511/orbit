@@ -4203,4 +4203,48 @@ mod tests {
             WatchResourceKind::Events
         ));
     }
+
+    #[test]
+    fn test_refresh_commands_for_rbac_kinds() {
+        let mut resources =
+            WorkspaceResourcesState::from_config(&orbit_core::config::OrbitConfig::default());
+        resources.list_views.service_accounts.cluster_id = Some("c1".to_string());
+        resources.list_views.service_accounts.status =
+            crate::state::ServiceAccountsLoadStatus::Loaded;
+        resources.list_views.roles.cluster_id = Some("c1".to_string());
+        resources.list_views.roles.status = crate::state::RolesLoadStatus::Loaded;
+        resources.list_views.role_bindings.cluster_id = Some("c1".to_string());
+        resources.list_views.role_bindings.status = crate::state::RoleBindingsLoadStatus::Loaded;
+        resources.list_views.cluster_roles.cluster_id = Some("c1".to_string());
+        resources.list_views.cluster_roles.status = crate::state::ClusterRolesLoadStatus::Loaded;
+        resources.list_views.cluster_role_bindings.cluster_id = Some("c1".to_string());
+        resources.list_views.cluster_role_bindings.status =
+            crate::state::ClusterRoleBindingsLoadStatus::Loaded;
+
+        let sa_cmds = refresh_commands_for_resource_kind(&mut resources, "ServiceAccount");
+        assert!(matches!(
+            sa_cmds.as_slice(),
+            [ClusterBridgeCommand::LoadServiceAccounts { .. }]
+        ));
+        let role_cmds = refresh_commands_for_resource_kind(&mut resources, "Role");
+        assert!(matches!(
+            role_cmds.as_slice(),
+            [ClusterBridgeCommand::LoadRoles { .. }]
+        ));
+        let rb_cmds = refresh_commands_for_resource_kind(&mut resources, "RoleBinding");
+        assert!(matches!(
+            rb_cmds.as_slice(),
+            [ClusterBridgeCommand::LoadRoleBindings { .. }]
+        ));
+        let cr_cmds = refresh_commands_for_resource_kind(&mut resources, "ClusterRole");
+        assert!(matches!(
+            cr_cmds.as_slice(),
+            [ClusterBridgeCommand::LoadClusterRoles { .. }]
+        ));
+        let crb_cmds = refresh_commands_for_resource_kind(&mut resources, "ClusterRoleBinding");
+        assert!(matches!(
+            crb_cmds.as_slice(),
+            [ClusterBridgeCommand::LoadClusterRoleBindings { .. }]
+        ));
+    }
 }
