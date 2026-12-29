@@ -379,7 +379,7 @@ pub fn default_resource_manifest(kind: &str, namespace: Option<&str>) -> Option<
             "roleRef": {
                 "apiGroup": "rbac.authorization.k8s.io",
                 "kind": "Role",
-                "name": ""
+                "name": "pod-reader"
             }
         })),
         "ClusterRole" => Some(json!({
@@ -408,7 +408,7 @@ pub fn default_resource_manifest(kind: &str, namespace: Option<&str>) -> Option<
             "roleRef": {
                 "apiGroup": "rbac.authorization.k8s.io",
                 "kind": "ClusterRole",
-                "name": ""
+                "name": "view"
             }
         })),
         _ => None,

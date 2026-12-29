@@ -8,14 +8,12 @@ use kube::{
     Client,
     api::{Api, ListParams},
 };
-use tokio::join;
 
 use crate::kubernetes::models::{
-    ClusterRoleBindingInfo, ClusterRoleInfo, RbacBatchSnapshot, RbacPolicyRule, RbacRoleRef,
-    RbacSubject, RoleBindingInfo, RoleInfo, ServiceAccountInfo,
+    ClusterRoleBindingInfo, ClusterRoleInfo, RbacPolicyRule, RbacRoleRef, RbacSubject,
+    RoleBindingInfo, RoleInfo, ServiceAccountInfo,
 };
 use crate::kubernetes::namespaces::format_age;
-use crate::kubernetes::policies::query_cluster_scoped_if_applicable;
 
 pub const RBAC_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -51,27 +49,31 @@ pub fn format_rules_summary(rules: &[RbacPolicyRule]) -> String {
         return "No rules".to_string();
     };
 
+    let verbs_str = if first.verbs.is_empty() {
+        "-".to_string()
+    } else {
+        first.verbs.join(", ")
+    };
+
     let primary = if first.resources.is_empty() && !first.non_resource_urls.is_empty() {
         let urls = first.non_resource_urls.join(", ");
-        let verbs = first.verbs.join(", ");
-        format!("{urls} ({verbs})")
+        format!("{urls} ({verbs_str})")
     } else {
-        let groups: Vec<&str> = first
-            .api_groups
-            .iter()
-            .map(|g| if g.is_empty() { "core" } else { g.as_str() })
-            .collect();
-        let group_str = if groups.is_empty() {
-            "core".to_string()
+        let group_str = if first.api_groups.is_empty() {
+            "-".to_string()
         } else {
-            groups.join(",")
+            first
+                .api_groups
+                .iter()
+                .map(|g| if g.is_empty() { "core" } else { g.as_str() })
+                .collect::<Vec<_>>()
+                .join(",")
         };
         let resources_str = if first.resources.is_empty() {
-            "*".to_string()
+            "-".to_string()
         } else {
             first.resources.join(", ")
         };
-        let verbs_str = first.verbs.join(", ");
         if group_str == "*" && resources_str == "*" {
             format!("*:* ({verbs_str})")
         } else {
@@ -135,10 +137,7 @@ pub fn map_service_account(sa: &ServiceAccount) -> ServiceAccountInfo {
     ServiceAccountInfo {
         uid: meta.uid.clone().unwrap_or_default(),
         name: meta.name.clone().unwrap_or_default(),
-        namespace: meta
-            .namespace
-            .clone()
-            .unwrap_or_else(|| "default".to_string()),
+        namespace: meta.namespace.clone().unwrap_or_default(),
         secrets,
         image_pull_secrets,
         automount_service_account_token: sa.automount_service_account_token,
@@ -160,10 +159,7 @@ pub fn map_role(role: &Role) -> RoleInfo {
     RoleInfo {
         uid: meta.uid.clone().unwrap_or_default(),
         name: meta.name.clone().unwrap_or_default(),
-        namespace: meta
-            .namespace
-            .clone()
-            .unwrap_or_else(|| "default".to_string()),
+        namespace: meta.namespace.clone().unwrap_or_default(),
         rules,
         rules_summary,
         age: format_age(&meta.creation_timestamp),
@@ -210,10 +206,7 @@ pub fn map_role_binding(binding: &RoleBinding) -> RoleBindingInfo {
     RoleBindingInfo {
         uid: meta.uid.clone().unwrap_or_default(),
         name: meta.name.clone().unwrap_or_default(),
-        namespace: meta
-            .namespace
-            .clone()
-            .unwrap_or_else(|| "default".to_string()),
+        namespace: meta.namespace.clone().unwrap_or_default(),
         role_ref: map_role_ref(&binding.role_ref),
         subjects,
         subjects_summary,
@@ -244,118 +237,31 @@ pub fn map_cluster_role_binding(binding: &ClusterRoleBinding) -> ClusterRoleBind
     }
 }
 
-pub(crate) fn combine_rbac_batch_results<E: std::fmt::Display>(
-    sa_res: Result<Vec<ServiceAccount>, E>,
-    role_res: Result<Vec<Role>, E>,
-    rb_res: Result<Vec<RoleBinding>, E>,
-    cr_res: Option<Result<Vec<ClusterRole>, E>>,
-    crb_res: Option<Result<Vec<ClusterRoleBinding>, E>>,
-) -> Result<RbacBatchSnapshot, E> {
-    let mut snapshot = RbacBatchSnapshot::default();
-    let mut any_ok = false;
-    let mut first_err: Option<E> = None;
-
-    match sa_res {
-        Ok(items) => {
-            any_ok = true;
-            snapshot.service_accounts = items.iter().map(map_service_account).collect();
-        }
-        Err(err) => {
-            snapshot
-                .warnings
-                .push(format!("Failed to list ServiceAccounts: {err}"));
-            if first_err.is_none() {
-                first_err = Some(err);
+fn format_kube_error(err: kube::Error) -> String {
+    match err {
+        kube::Error::Api(api_err) => {
+            if api_err.message.trim().is_empty() {
+                format!("{} ({})", api_err.reason, api_err.code)
+            } else {
+                api_err.message
             }
         }
-    }
-
-    match role_res {
-        Ok(items) => {
-            any_ok = true;
-            snapshot.roles = items.iter().map(map_role).collect();
-        }
-        Err(err) => {
-            snapshot
-                .warnings
-                .push(format!("Failed to list Roles: {err}"));
-            if first_err.is_none() {
-                first_err = Some(err);
-            }
-        }
-    }
-
-    match rb_res {
-        Ok(items) => {
-            any_ok = true;
-            snapshot.role_bindings = items.iter().map(map_role_binding).collect();
-        }
-        Err(err) => {
-            snapshot
-                .warnings
-                .push(format!("Failed to list RoleBindings: {err}"));
-            if first_err.is_none() {
-                first_err = Some(err);
-            }
-        }
-    }
-
-    if let Some(res) = cr_res {
-        match res {
-            Ok(items) => {
-                any_ok = true;
-                snapshot.cluster_roles = items.iter().map(map_cluster_role).collect();
-            }
-            Err(err) => {
-                snapshot
-                    .warnings
-                    .push(format!("Failed to list ClusterRoles: {err}"));
-                if first_err.is_none() {
-                    first_err = Some(err);
-                }
-            }
-        }
-    }
-
-    if let Some(res) = crb_res {
-        match res {
-            Ok(items) => {
-                any_ok = true;
-                snapshot.cluster_role_bindings =
-                    items.iter().map(map_cluster_role_binding).collect();
-            }
-            Err(err) => {
-                snapshot
-                    .warnings
-                    .push(format!("Failed to list ClusterRoleBindings: {err}"));
-                if first_err.is_none() {
-                    first_err = Some(err);
-                }
-            }
-        }
-    }
-
-    if any_ok {
-        Ok(snapshot)
-    } else if let Some(err) = first_err {
-        Err(err)
-    } else {
-        Ok(snapshot)
+        other => other.to_string(),
     }
 }
 
-fn format_kube_error(err: kube::Error) -> String {
-    match err {
-        kube::Error::Api(api_err) => api_err.message,
-        other => other.to_string(),
-    }
+fn normalized_namespace(namespace: &Option<String>) -> Option<&str> {
+    namespace
+        .as_deref()
+        .map(str::trim)
+        .filter(|ns| !ns.is_empty())
 }
 
 pub async fn list_service_accounts(
     client: &Client,
     namespace: Option<String>,
 ) -> Result<Vec<ServiceAccountInfo>, kube::Error> {
-    let api: Api<ServiceAccount> = match namespace.as_deref() {
+    let api: Api<ServiceAccount> = match normalized_namespace(&namespace) {
         Some(ns) => Api::namespaced(client.clone(), ns),
         None => Api::all(client.clone()),
     };
@@ -378,7 +284,7 @@ pub async fn list_roles(
     client: &Client,
     namespace: Option<String>,
 ) -> Result<Vec<RoleInfo>, kube::Error> {
-    let api: Api<Role> = match namespace.as_deref() {
+    let api: Api<Role> = match normalized_namespace(&namespace) {
         Some(ns) => Api::namespaced(client.clone(), ns),
         None => Api::all(client.clone()),
     };
@@ -401,7 +307,7 @@ pub async fn list_role_bindings(
     client: &Client,
     namespace: Option<String>,
 ) -> Result<Vec<RoleBindingInfo>, kube::Error> {
-    let api: Api<RoleBinding> = match namespace.as_deref() {
+    let api: Api<RoleBinding> = match normalized_namespace(&namespace) {
         Some(ns) => Api::namespaced(client.clone(), ns),
         None => Api::all(client.clone()),
     };
@@ -449,52 +355,6 @@ pub async fn fetch_cluster_role_bindings(
         Ok(Ok(list)) => Ok(list),
         Ok(Err(err)) => Err(format_kube_error(err)),
         Err(_) => Err("Timed out fetching cluster role bindings after 10s".to_string()),
-    }
-}
-
-pub async fn list_rbac_batch(
-    client: &Client,
-    namespace: Option<String>,
-) -> Result<RbacBatchSnapshot, kube::Error> {
-    let is_cluster = namespace.is_none();
-    let sa_api: Api<ServiceAccount> = match namespace.as_deref() {
-        Some(ns) => Api::namespaced(client.clone(), ns),
-        None => Api::all(client.clone()),
-    };
-    let role_api: Api<Role> = match namespace.as_deref() {
-        Some(ns) => Api::namespaced(client.clone(), ns),
-        None => Api::all(client.clone()),
-    };
-    let rb_api: Api<RoleBinding> = match namespace.as_deref() {
-        Some(ns) => Api::namespaced(client.clone(), ns),
-        None => Api::all(client.clone()),
-    };
-    let cr_api: Api<ClusterRole> = Api::all(client.clone());
-    let crb_api: Api<ClusterRoleBinding> = Api::all(client.clone());
-
-    let (sa_res, role_res, rb_res, cr_res, crb_res) = join!(
-        async { sa_api.list(&ListParams::default()).await.map(|l| l.items) },
-        async { role_api.list(&ListParams::default()).await.map(|l| l.items) },
-        async { rb_api.list(&ListParams::default()).await.map(|l| l.items) },
-        query_cluster_scoped_if_applicable(is_cluster, || async {
-            cr_api.list(&ListParams::default()).await.map(|l| l.items)
-        }),
-        query_cluster_scoped_if_applicable(is_cluster, || async {
-            crb_api.list(&ListParams::default()).await.map(|l| l.items)
-        }),
-    );
-
-    combine_rbac_batch_results(sa_res, role_res, rb_res, cr_res, crb_res)
-}
-
-pub async fn fetch_rbac_batch(
-    client: &Client,
-    namespace: Option<String>,
-) -> Result<RbacBatchSnapshot, String> {
-    match tokio::time::timeout(RBAC_FETCH_TIMEOUT, list_rbac_batch(client, namespace)).await {
-        Ok(Ok(snapshot)) => Ok(snapshot),
-        Ok(Err(err)) => Err(format_kube_error(err)),
-        Err(_) => Err("Timed out fetching RBAC resources after 10s".to_string()),
     }
 }
 

@@ -1,5 +1,4 @@
 use std::cmp::Ordering;
-use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseDownEvent, SharedString, Window, div,
@@ -8,8 +7,7 @@ use gpui::{
 use orbit_core::kubernetes::models::{ClusterRoleBindingInfo, RoleBindingInfo};
 
 use crate::components::data_table::{
-    DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
-    render_enhanced_data_table, sort_rows_stable,
+    DataTableEnhancementCallbacks, SortState, TableColumn, sort_rows_stable,
 };
 use crate::state::{
     ClusterRoleBindingsLoadStatus, ClusterRoleBindingsState, NamespaceFilterState,
@@ -17,11 +15,7 @@ use crate::state::{
 };
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::rbac::RbacPresentationMode;
-use crate::views::{
-    ActionCallback, parse_age_seconds, render_add_resource_button, render_resource_error_banner,
-    render_resource_error_state, render_resource_table_layout, render_resource_view_header,
-    render_truncated_cell, table_numeric_font,
-};
+use crate::views::{ActionCallback, parse_age_seconds, render_truncated_cell, table_numeric_font};
 
 pub fn role_binding_columns() -> Vec<TableColumn> {
     vec![
@@ -118,29 +112,35 @@ pub fn compare_cluster_role_bindings_by_col(
     }
 }
 
+fn subjects_match_query(subjects: &[orbit_core::kubernetes::models::RbacSubject], q: &str) -> bool {
+    subjects.iter().any(|s| {
+        s.name.to_ascii_lowercase().contains(q)
+            || s.kind.to_ascii_lowercase().contains(q)
+            || s.namespace
+                .as_deref()
+                .is_some_and(|ns| ns.to_ascii_lowercase().contains(q))
+    })
+}
+
 pub fn role_binding_matches_search(rb: &RoleBindingInfo, query: &str) -> bool {
     let q = query.trim().to_ascii_lowercase();
     q.is_empty()
         || rb.name.to_ascii_lowercase().contains(&q)
         || rb.namespace.to_ascii_lowercase().contains(&q)
-        || rb.role_ref.name.to_ascii_lowercase().contains(&q)
-        || rb.role_ref.kind.to_ascii_lowercase().contains(&q)
-        || rb
-            .subjects
-            .iter()
-            .any(|s| s.name.to_ascii_lowercase().contains(&q))
+        || format_role_ref_label(&rb.role_ref.kind, &rb.role_ref.name)
+            .to_ascii_lowercase()
+            .contains(&q)
+        || subjects_match_query(&rb.subjects, &q)
 }
 
 pub fn cluster_role_binding_matches_search(crb: &ClusterRoleBindingInfo, query: &str) -> bool {
     let q = query.trim().to_ascii_lowercase();
     q.is_empty()
         || crb.name.to_ascii_lowercase().contains(&q)
-        || crb.role_ref.name.to_ascii_lowercase().contains(&q)
-        || crb.role_ref.kind.to_ascii_lowercase().contains(&q)
-        || crb
-            .subjects
-            .iter()
-            .any(|s| s.name.to_ascii_lowercase().contains(&q))
+        || format_role_ref_label(&crb.role_ref.kind, &crb.role_ref.name)
+            .to_ascii_lowercase()
+            .contains(&q)
+        || subjects_match_query(&crb.subjects, &q)
 }
 
 pub fn filter_and_sort_role_bindings<'a>(
@@ -311,7 +311,7 @@ fn render_cluster_role_binding_cell(
             false,
             theme,
         ),
-        "age" => apply_text_step(div(), theme.typography.size_sm)
+        "age" => apply_text_step(div(), theme.typography.size_xs)
             .w_full()
             .flex()
             .justify_end()
@@ -327,6 +327,7 @@ fn render_cluster_role_binding_cell(
 pub fn render_role_bindings_view(
     state: &RoleBindingsState,
     namespace_filter: &NamespaceFilterState,
+    namespace_control: Option<AnyElement>,
     theme: &OrbitTheme,
     on_sort: impl 'static + Fn(SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
@@ -337,7 +338,6 @@ pub fn render_role_bindings_view(
     on_add: Option<ActionCallback>,
     enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
-    let columns = role_binding_columns();
     let search_query = state.table.filters.search_query.clone();
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
@@ -358,104 +358,38 @@ pub fn render_role_bindings_view(
         .cloned()
         .collect()
     });
-    let total_count = filtered_rows.len();
-    let is_loading = state.status == RoleBindingsLoadStatus::Loading;
-    let presentation_mode = role_bindings_presentation_mode(state);
-    let on_refresh_rc: ActionCallback = Rc::new(on_refresh);
 
-    let count_label = format!("{total_count} role bindings");
-    let add_button = render_add_resource_button(
-        "role-bindings-add-btn",
-        on_add.is_none(),
-        on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
-    );
-    let header = render_resource_view_header(count_label, None, Some(add_button), theme);
-
-    let error_banner = if presentation_mode == RbacPresentationMode::Table {
-        state.error_message.as_ref().map(|message| {
-            render_resource_error_banner(
-                "role-bindings-retry-btn",
-                format!("Failed to load role bindings: {message}"),
-                is_loading,
-                theme,
-                on_refresh_rc.clone(),
-            )
-        })
-    } else {
-        None
-    };
-
-    let body = match presentation_mode {
-        RbacPresentationMode::ErrorCard => {
-            let message = state
-                .error_message
-                .clone()
-                .unwrap_or_else(|| "Unknown error".to_string());
-            render_resource_error_state(
-                "role-bindings-retry-btn",
-                "Unable to Load RoleBindings",
-                message,
-                is_loading,
-                theme,
-                on_refresh_rc,
-            )
-        }
-        RbacPresentationMode::Table => {
-            let mut table_state = state.table.clone();
-            table_state.loading = is_loading && state.role_bindings.is_empty();
-            table_state.refreshing = is_loading && !state.role_bindings.is_empty();
-            table_state.empty_message = SharedString::from(role_bindings_empty_message(state));
-
-            let key_rows = filtered_rows.clone();
-            let cell_rows = filtered_rows.clone();
-            let ctx_rows = filtered_rows.clone();
-            let has_table_filters = !state.table.filters.search_query.trim().is_empty();
-            let empty_action = crate::views::build_empty_state_action(
-                has_table_filters,
-                enhancements
-                    .as_ref()
-                    .map(|e| e.toolbar.on_clear_filters.clone()),
-                on_refresh_rc,
-            );
-            let callbacks = DataTableCallbacks::new(
-                move |idx| {
-                    key_rows
-                        .get(idx)
-                        .map(|rb| format!("{}/{}", rb.namespace, rb.name))
-                        .unwrap_or_default()
-                },
-                move |idx, col, col_theme| {
-                    cell_rows
-                        .get(idx)
-                        .map(|rb| render_role_binding_cell(idx, rb, col, col_theme))
-                        .unwrap_or_else(|| div().into_any_element())
-                },
-            )
-            .on_sort(on_sort)
-            .on_row_click(on_row_click)
-            .on_row_quick_yaml(on_row_quick_yaml)
-            .on_row_context_menu(move |idx, row_key, event, window, cx| {
-                if let Some(rb) = ctx_rows.get(idx) {
-                    on_row_context_menu(row_key, rb, event, window, cx);
-                }
-            })
-            .on_empty_action(empty_action);
-
-            render_enhanced_data_table(
-                "role-bindings-table",
-                "Filter role bindings...",
-                &[],
-                &columns,
-                total_count,
-                &table_state,
-                theme,
-                callbacks,
-                enhancements,
-            )
-        }
-    };
-
-    render_resource_table_layout(header, None, error_banner, body)
+    crate::views::rbac::render_rbac_table_view(
+        crate::views::rbac::RbacTableViewSpec {
+            table_id: "role-bindings-table",
+            filter_placeholder: "Filter role bindings...",
+            add_btn_id: "role-bindings-add-btn",
+            retry_btn_id: "role-bindings-retry-btn",
+            singular: "role binding",
+            plural: "role bindings",
+            error_title: "Unable to Load RoleBindings",
+            error_prefix: "Failed to load role bindings",
+            empty_message: role_bindings_empty_message(state),
+            is_loading: state.status == RoleBindingsLoadStatus::Loading,
+            source_is_empty: state.role_bindings.is_empty(),
+            presentation_mode: role_bindings_presentation_mode(state),
+            error_message: state.error_message.as_deref(),
+            rows: filtered_rows,
+            columns: role_binding_columns(),
+            table: &state.table,
+            namespace_control,
+        },
+        theme,
+        |rb| format!("{}/{}", rb.namespace, rb.name),
+        render_role_binding_cell,
+        on_sort,
+        on_row_click,
+        on_row_quick_yaml,
+        on_row_context_menu,
+        on_refresh,
+        on_add,
+        enhancements,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -471,7 +405,6 @@ pub fn render_cluster_role_bindings_view(
     on_add: Option<ActionCallback>,
     enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
-    let columns = cluster_role_binding_columns();
     let search_query = state.table.filters.search_query.clone();
     let cache_key = crate::state::RowCacheKey::from_table(state.data_revision, 0, &state.table, 0);
     let filtered_rows = state.row_cache.get_or_compute(cache_key, || {
@@ -481,103 +414,36 @@ pub fn render_cluster_role_bindings_view(
             .cloned()
             .collect()
     });
-    let total_count = filtered_rows.len();
-    let is_loading = state.status == ClusterRoleBindingsLoadStatus::Loading;
-    let presentation_mode = cluster_role_bindings_presentation_mode(state);
-    let on_refresh_rc: ActionCallback = Rc::new(on_refresh);
 
-    let count_label = format!("{total_count} cluster role bindings");
-    let add_button = render_add_resource_button(
-        "cluster-role-bindings-add-btn",
-        on_add.is_none(),
-        on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
-    );
-    let header = render_resource_view_header(count_label, None, Some(add_button), theme);
-
-    let error_banner = if presentation_mode == RbacPresentationMode::Table {
-        state.error_message.as_ref().map(|message| {
-            render_resource_error_banner(
-                "cluster-role-bindings-retry-btn",
-                format!("Failed to load cluster role bindings: {message}"),
-                is_loading,
-                theme,
-                on_refresh_rc.clone(),
-            )
-        })
-    } else {
-        None
-    };
-
-    let body = match presentation_mode {
-        RbacPresentationMode::ErrorCard => {
-            let message = state
-                .error_message
-                .clone()
-                .unwrap_or_else(|| "Unknown error".to_string());
-            render_resource_error_state(
-                "cluster-role-bindings-retry-btn",
-                "Unable to Load ClusterRoleBindings",
-                message,
-                is_loading,
-                theme,
-                on_refresh_rc,
-            )
-        }
-        RbacPresentationMode::Table => {
-            let mut table_state = state.table.clone();
-            table_state.loading = is_loading && state.cluster_role_bindings.is_empty();
-            table_state.refreshing = is_loading && !state.cluster_role_bindings.is_empty();
-            table_state.empty_message =
-                SharedString::from(cluster_role_bindings_empty_message(state));
-
-            let key_rows = filtered_rows.clone();
-            let cell_rows = filtered_rows.clone();
-            let ctx_rows = filtered_rows.clone();
-            let has_table_filters = !state.table.filters.search_query.trim().is_empty();
-            let empty_action = crate::views::build_empty_state_action(
-                has_table_filters,
-                enhancements
-                    .as_ref()
-                    .map(|e| e.toolbar.on_clear_filters.clone()),
-                on_refresh_rc,
-            );
-            let callbacks = DataTableCallbacks::new(
-                move |idx| {
-                    key_rows
-                        .get(idx)
-                        .map(|crb| crb.name.clone())
-                        .unwrap_or_default()
-                },
-                move |idx, col, col_theme| {
-                    cell_rows
-                        .get(idx)
-                        .map(|crb| render_cluster_role_binding_cell(idx, crb, col, col_theme))
-                        .unwrap_or_else(|| div().into_any_element())
-                },
-            )
-            .on_sort(on_sort)
-            .on_row_click(on_row_click)
-            .on_row_quick_yaml(on_row_quick_yaml)
-            .on_row_context_menu(move |idx, row_key, event, window, cx| {
-                if let Some(crb) = ctx_rows.get(idx) {
-                    on_row_context_menu(row_key, crb, event, window, cx);
-                }
-            })
-            .on_empty_action(empty_action);
-
-            render_enhanced_data_table(
-                "cluster-role-bindings-table",
-                "Filter cluster role bindings...",
-                &[],
-                &columns,
-                total_count,
-                &table_state,
-                theme,
-                callbacks,
-                enhancements,
-            )
-        }
-    };
-
-    render_resource_table_layout(header, None, error_banner, body)
+    crate::views::rbac::render_rbac_table_view(
+        crate::views::rbac::RbacTableViewSpec {
+            table_id: "cluster-role-bindings-table",
+            filter_placeholder: "Filter cluster role bindings...",
+            add_btn_id: "cluster-role-bindings-add-btn",
+            retry_btn_id: "cluster-role-bindings-retry-btn",
+            singular: "cluster role binding",
+            plural: "cluster role bindings",
+            error_title: "Unable to Load ClusterRoleBindings",
+            error_prefix: "Failed to load cluster role bindings",
+            empty_message: cluster_role_bindings_empty_message(state),
+            is_loading: state.status == ClusterRoleBindingsLoadStatus::Loading,
+            source_is_empty: state.cluster_role_bindings.is_empty(),
+            presentation_mode: cluster_role_bindings_presentation_mode(state),
+            error_message: state.error_message.as_deref(),
+            rows: filtered_rows,
+            columns: cluster_role_binding_columns(),
+            table: &state.table,
+            namespace_control: None,
+        },
+        theme,
+        |crb| crb.name.clone(),
+        render_cluster_role_binding_cell,
+        on_sort,
+        on_row_click,
+        on_row_quick_yaml,
+        on_row_context_menu,
+        on_refresh,
+        on_add,
+        enhancements,
+    )
 }

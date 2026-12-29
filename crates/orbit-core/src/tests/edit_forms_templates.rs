@@ -135,5 +135,20 @@ fn test_default_resource_manifest_supports_rbac_kinds() {
             .unwrap_or_else(|| panic!("expected default manifest for {kind}"));
         assert_eq!(manifest["apiVersion"], expected_api);
         assert_eq!(manifest["kind"], kind);
+
+        match expected_scope {
+            ResourceApiScope::Namespaced => {
+                assert_eq!(manifest["metadata"]["namespace"], "staging");
+            }
+            ResourceApiScope::ClusterScoped => {
+                assert!(manifest["metadata"].get("namespace").is_none());
+            }
+        }
+
+        if kind == "RoleBinding" {
+            assert_eq!(manifest["roleRef"]["name"], "pod-reader");
+        } else if kind == "ClusterRoleBinding" {
+            assert_eq!(manifest["roleRef"]["name"], "view");
+        }
     }
 }

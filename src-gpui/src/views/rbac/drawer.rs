@@ -7,7 +7,7 @@ use orbit_core::kubernetes::models::{
     RoleBindingInfo, RoleInfo, ServiceAccountInfo,
 };
 
-use crate::theme::OrbitTheme;
+use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::rbac::{
     DrawerNavigateCallback, RbacVerbRisk, classify_rbac_verb, resolve_role_ref_drawer_target,
     resolve_subject_drawer_target,
@@ -17,26 +17,50 @@ use crate::views::{
     render_drawer_section,
 };
 
-fn render_badge_list(items: &[String], empty_label: &str, theme: &OrbitTheme) -> AnyElement {
+fn render_badge_list(
+    items: &[String],
+    empty_label: &str,
+    highlight_wildcard: bool,
+    theme: &OrbitTheme,
+) -> AnyElement {
     if items.is_empty() {
-        return div()
-            .text_size(px(12.0))
+        return apply_text_step(div(), theme.typography.size_xs)
             .text_color(theme.text.muted)
             .child(empty_label.to_string())
             .into_any_element();
     }
 
     div()
+        .flex_1()
+        .min_w(px(0.0))
         .flex()
         .flex_wrap()
         .gap(px(6.0))
         .children(items.iter().map(|item| {
-            Tag::secondary()
-                .small()
-                .outline()
-                .child(item.clone())
-                .into_any_element()
+            let tag = if highlight_wildcard && item == "*" {
+                Tag::warning()
+            } else {
+                Tag::secondary().outline()
+            };
+            tag.small().child(item.clone()).into_any_element()
         }))
+        .into_any_element()
+}
+
+fn render_rule_row(label: &'static str, content: AnyElement, theme: &OrbitTheme) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .items_start()
+        .gap(px(8.0))
+        .child(
+            apply_text_step(div(), theme.typography.size_xs)
+                .w(px(88.0))
+                .flex_shrink_0()
+                .text_color(theme.text.muted)
+                .child(label),
+        )
+        .child(content)
         .into_any_element()
 }
 
@@ -44,8 +68,7 @@ fn render_policy_rules_section(rules: &[RbacPolicyRule], theme: &OrbitTheme) -> 
     if rules.is_empty() {
         return render_drawer_section(
             "PERMISSION RULES",
-            div()
-                .text_size(px(12.0))
+            apply_text_step(div(), theme.typography.size_xs)
                 .text_color(theme.text.muted)
                 .child("No policy rules defined.")
                 .into_any_element(),
@@ -54,33 +77,42 @@ fn render_policy_rules_section(rules: &[RbacPolicyRule], theme: &OrbitTheme) -> 
     }
 
     let cards = rules.iter().enumerate().map(|(idx, rule)| {
-        let groups: Vec<String> = if rule.api_groups.is_empty() {
-            vec!["core (\"\")".to_string()]
-        } else {
-            rule.api_groups
-                .iter()
-                .map(|g| {
-                    if g.is_empty() {
-                        "core (\"\")".to_string()
-                    } else {
-                        g.clone()
-                    }
-                })
-                .collect()
-        };
+        let is_non_resource_only =
+            rule.api_groups.is_empty() && !rule.non_resource_urls.is_empty();
+        let groups: Vec<String> = rule
+            .api_groups
+            .iter()
+            .map(|g| {
+                if g.is_empty() {
+                    "core (\"\")".to_string()
+                } else {
+                    g.clone()
+                }
+            })
+            .collect();
 
-        let verbs = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(4.0))
-            .children(rule.verbs.iter().map(|verb| {
-                let tag = match classify_rbac_verb(verb) {
-                    RbacVerbRisk::Danger => Tag::danger(),
-                    RbacVerbRisk::Warning => Tag::warning(),
-                    RbacVerbRisk::ReadOnly => Tag::secondary().outline(),
-                };
-                tag.small().child(verb.clone()).into_any_element()
-            }));
+        let verbs: AnyElement = if rule.verbs.is_empty() {
+            apply_text_step(div(), theme.typography.size_xs)
+                .text_color(theme.text.muted)
+                .child("-")
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_wrap()
+                .gap(px(4.0))
+                .children(rule.verbs.iter().map(|verb| {
+                    let tag = match classify_rbac_verb(verb) {
+                        RbacVerbRisk::Danger => Tag::danger(),
+                        RbacVerbRisk::Warning => Tag::warning(),
+                        RbacVerbRisk::ReadOnly => Tag::secondary().outline(),
+                    };
+                    tag.small().child(verb.clone()).into_any_element()
+                }))
+                .into_any_element()
+        };
 
         let mut card = div()
             .flex()
@@ -92,98 +124,56 @@ fn render_policy_rules_section(rules: &[RbacPolicyRule], theme: &OrbitTheme) -> 
             .border_color(theme.border.subtle)
             .bg(theme.surface.bg_card)
             .child(
-                div()
-                    .text_size(px(11.0))
+                apply_text_step(div(), theme.typography.size_xs)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text.muted)
                     .child(format!("Rule #{}", idx + 1)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .w(px(88.0))
-                            .text_size(px(11.0))
-                            .text_color(theme.text.muted)
-                            .child("API Groups"),
-                    )
-                    .child(render_badge_list(&groups, "core (\"\")", theme)),
             );
 
+        if !is_non_resource_only {
+            card = card.child(render_rule_row(
+                "API Groups",
+                render_badge_list(&groups, "-", true, theme),
+                theme,
+            ));
+        }
+
         if !rule.resources.is_empty() {
-            card = card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .w(px(88.0))
-                            .text_size(px(11.0))
-                            .text_color(theme.text.muted)
-                            .child("Resources"),
-                    )
-                    .child(render_badge_list(&rule.resources, "-", theme)),
-            );
+            card = card.child(render_rule_row(
+                "Resources",
+                render_badge_list(&rule.resources, "-", true, theme),
+                theme,
+            ));
         }
 
         if !rule.resource_names.is_empty() {
-            card = card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .w(px(88.0))
-                            .text_size(px(11.0))
-                            .text_color(theme.text.muted)
-                            .child("Names"),
-                    )
-                    .child(render_badge_list(&rule.resource_names, "-", theme)),
-            );
+            card = card.child(render_rule_row(
+                "Names",
+                render_badge_list(&rule.resource_names, "-", false, theme),
+                theme,
+            ));
         }
 
         if !rule.non_resource_urls.is_empty() {
-            card = card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .w(px(88.0))
-                            .text_size(px(11.0))
-                            .text_color(theme.text.muted)
-                            .child("URLs"),
-                    )
-                    .child(render_badge_list(&rule.non_resource_urls, "-", theme)),
-            );
+            card = card.child(render_rule_row(
+                "URLs",
+                render_badge_list(&rule.non_resource_urls, "-", false, theme),
+                theme,
+            ));
         }
 
-        card.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .w(px(88.0))
-                        .text_size(px(11.0))
-                        .text_color(theme.text.muted)
-                        .child("Verbs"),
-                )
-                .child(verbs),
-        )
-        .into_any_element()
+        card.child(render_rule_row("Verbs", verbs, theme))
+            .into_any_element()
     });
 
     render_drawer_section(
         "PERMISSION RULES",
-        div().flex().flex_col().gap(px(8.0)).children(cards).into_any_element(),
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .children(cards)
+            .into_any_element(),
         theme,
     )
 }
@@ -301,6 +291,13 @@ fn render_subjects_section(
             .as_deref()
             .filter(|s| !s.is_empty())
             .map(|ns| format!("ns: {ns}"))
+            .or_else(|| {
+                (subject.kind == "ServiceAccount")
+                    .then_some(binding_namespace)
+                    .flatten()
+                    .filter(|s| !s.is_empty())
+                    .map(|ns| format!("ns: {ns} (inherited)"))
+            })
             .unwrap_or_else(|| "-".to_string());
 
         let name_el: AnyElement = if let Some(target) = target {
@@ -315,8 +312,10 @@ fn render_subjects_section(
             .on_click(move |_, window, cx| cb(target.clone(), window, cx))
             .into_any_element()
         } else {
-            div()
-                .text_size(px(12.0))
+            apply_text_step(div(), theme.typography.size_xs)
+                .min_w(px(0.0))
+                .flex_1()
+                .truncate()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text.primary)
                 .child(subject.name.clone())
@@ -336,15 +335,22 @@ fn render_subjects_section(
             .bg(theme.surface.bg_card)
             .child(
                 div()
+                    .min_w(px(0.0))
+                    .flex_1()
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(Tag::secondary().small().outline().child(subject.kind.clone()))
+                    .child(
+                        Tag::secondary()
+                            .small()
+                            .outline()
+                            .child(subject.kind.clone()),
+                    )
                     .child(name_el),
             )
             .child(
-                div()
-                    .text_size(px(11.0))
+                apply_text_step(div(), theme.typography.size_xs)
+                    .flex_shrink_0()
                     .text_color(theme.text.muted)
                     .child(ns_label),
             )
@@ -365,7 +371,7 @@ pub fn render_service_account_drawer_overview(
     let automount = match sa.automount_service_account_token {
         Some(true) => "Enabled (true)",
         Some(false) => "Disabled (false)",
-        None => "Default",
+        None => "Default (enabled)",
     };
 
     let info_rows = vec![
@@ -387,7 +393,7 @@ pub fn render_service_account_drawer_overview(
         ))
         .child(render_drawer_section(
             "SECRETS",
-            render_badge_list(&sa.secrets, "No secrets referenced.", theme),
+            render_badge_list(&sa.secrets, "No secrets referenced.", false, theme),
             theme,
         ))
         .child(render_drawer_section(
@@ -395,6 +401,7 @@ pub fn render_service_account_drawer_overview(
             render_badge_list(
                 &sa.image_pull_secrets,
                 "No image pull secrets configured.",
+                false,
                 theme,
             ),
             theme,

@@ -505,10 +505,11 @@ impl ResourceDrawerTarget {
     }
 
     pub fn short_label(&self) -> String {
-        let Some((kind, _, name)) = self.context_query_scope() else {
+        let name = self.name();
+        if name.is_empty() {
             return String::new();
-        };
-        format_back_button_label(kind, &name)
+        }
+        format_back_button_label(self.kind(), name)
     }
 }
 
@@ -1681,6 +1682,19 @@ pub fn resource_drawer_target_for_event(
         }
         "NetworkPolicy" => namespaced()
             .map(|(name, namespace)| ResourceDrawerTarget::NetworkPolicy { name, namespace }),
+        "ServiceAccount" => namespaced()
+            .map(|(name, namespace)| ResourceDrawerTarget::ServiceAccount { name, namespace }),
+        "Role" => {
+            namespaced().map(|(name, namespace)| ResourceDrawerTarget::Role { name, namespace })
+        }
+        "RoleBinding" => namespaced()
+            .map(|(name, namespace)| ResourceDrawerTarget::RoleBinding { name, namespace }),
+        "ClusterRole" => Some(ResourceDrawerTarget::ClusterRole {
+            name: name.to_string(),
+        }),
+        "ClusterRoleBinding" => Some(ResourceDrawerTarget::ClusterRoleBinding {
+            name: name.to_string(),
+        }),
         _ => None,
     }
 }

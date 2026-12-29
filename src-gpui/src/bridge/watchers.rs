@@ -840,19 +840,25 @@ pub(super) fn spawn_resource_watcher(
         WatchResourceKind::ServiceAccounts => {
             spawn_typed!(
                 ServiceAccount,
-                "serviceaccounts",
+                "rbac:ServiceAccount",
                 None,
                 map_service_account,
                 ResourceWatchPayload::ServiceAccounts
             );
         }
         WatchResourceKind::Roles => {
-            spawn_typed!(Role, "roles", None, map_role, ResourceWatchPayload::Roles);
+            spawn_typed!(
+                Role,
+                "rbac:Role",
+                None,
+                map_role,
+                ResourceWatchPayload::Roles
+            );
         }
         WatchResourceKind::RoleBindings => {
             spawn_typed!(
                 RoleBinding,
-                "rolebindings",
+                "rbac:RoleBinding",
                 None,
                 map_role_binding,
                 ResourceWatchPayload::RoleBindings
@@ -861,7 +867,7 @@ pub(super) fn spawn_resource_watcher(
         WatchResourceKind::ClusterRoles => {
             spawn_typed!(
                 ClusterRole,
-                "clusterroles",
+                "rbac:ClusterRole",
                 None,
                 map_cluster_role,
                 ResourceWatchPayload::ClusterRoles
@@ -870,7 +876,7 @@ pub(super) fn spawn_resource_watcher(
         WatchResourceKind::ClusterRoleBindings => {
             spawn_typed!(
                 ClusterRoleBinding,
-                "clusterrolebindings",
+                "rbac:ClusterRoleBinding",
                 None,
                 map_cluster_role_binding,
                 ResourceWatchPayload::ClusterRoleBindings

@@ -897,6 +897,10 @@ pub fn prepare_manifest_for_clone(raw_json: &Value, kind: &str) -> Value {
         }
     }
 
+    if kind == "ServiceAccount" {
+        root.remove("secrets");
+    }
+
     if let Some(spec) = root.get_mut("spec").and_then(Value::as_object_mut) {
         match kind {
             "Service" => {

@@ -1,5 +1,4 @@
 use std::cmp::Ordering;
-use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseDownEvent, SharedString, Window, div,
@@ -8,17 +7,12 @@ use gpui::{
 use orbit_core::kubernetes::models::ServiceAccountInfo;
 
 use crate::components::data_table::{
-    DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
-    render_enhanced_data_table, sort_rows_stable,
+    DataTableEnhancementCallbacks, SortState, TableColumn, sort_rows_stable,
 };
 use crate::state::{NamespaceFilterState, ServiceAccountsLoadStatus, ServiceAccountsState};
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::rbac::RbacPresentationMode;
-use crate::views::{
-    ActionCallback, parse_age_seconds, render_add_resource_button, render_resource_error_banner,
-    render_resource_error_state, render_resource_table_layout, render_resource_view_header,
-    render_truncated_cell, table_numeric_font,
-};
+use crate::views::{ActionCallback, parse_age_seconds, render_truncated_cell, table_numeric_font};
 
 pub fn service_account_columns() -> Vec<TableColumn> {
     vec![
@@ -147,7 +141,7 @@ fn render_service_account_cell(
             false,
             theme,
         ),
-        "secrets" => apply_text_step(div(), theme.typography.size_sm)
+        "secrets" => apply_text_step(div(), theme.typography.size_xs)
             .w_full()
             .flex()
             .justify_end()
@@ -155,7 +149,7 @@ fn render_service_account_cell(
             .text_color(theme.text.secondary)
             .child(sa.secrets.len().to_string())
             .into_any_element(),
-        "image_pull_secrets" => apply_text_step(div(), theme.typography.size_sm)
+        "image_pull_secrets" => apply_text_step(div(), theme.typography.size_xs)
             .w_full()
             .flex()
             .justify_end()
@@ -163,7 +157,7 @@ fn render_service_account_cell(
             .text_color(theme.text.secondary)
             .child(sa.image_pull_secrets.len().to_string())
             .into_any_element(),
-        "age" => apply_text_step(div(), theme.typography.size_sm)
+        "age" => apply_text_step(div(), theme.typography.size_xs)
             .w_full()
             .flex()
             .justify_end()
@@ -179,6 +173,7 @@ fn render_service_account_cell(
 pub fn render_service_accounts_view(
     state: &ServiceAccountsState,
     namespace_filter: &NamespaceFilterState,
+    namespace_control: Option<AnyElement>,
     theme: &OrbitTheme,
     on_sort: impl 'static + Fn(SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
@@ -189,7 +184,6 @@ pub fn render_service_accounts_view(
     on_add: Option<ActionCallback>,
     enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
-    let columns = service_account_columns();
     let search_query = state.table.filters.search_query.clone();
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
@@ -210,102 +204,36 @@ pub fn render_service_accounts_view(
         .cloned()
         .collect()
     });
-    let total_count = filtered_rows.len();
-    let is_loading = state.status == ServiceAccountsLoadStatus::Loading;
-    let presentation_mode = service_accounts_presentation_mode(state);
-    let on_refresh_rc: ActionCallback = Rc::new(on_refresh);
 
-    let count_label = format!("{total_count} service accounts");
-    let add_button = render_add_resource_button(
-        "service-accounts-add-btn",
-        on_add.is_none(),
-        on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
-    );
-    let header = render_resource_view_header(count_label, None, Some(add_button), theme);
-
-    let error_banner = if presentation_mode == RbacPresentationMode::Table {
-        state.error_message.as_ref().map(|message| {
-            render_resource_error_banner(
-                "service-accounts-retry-btn",
-                format!("Failed to load service accounts: {message}"),
-                is_loading,
-                theme,
-                on_refresh_rc.clone(),
-            )
-        })
-    } else {
-        None
-    };
-
-    let body = match presentation_mode {
-        RbacPresentationMode::ErrorCard => {
-            let message = state
-                .error_message
-                .clone()
-                .unwrap_or_else(|| "Unknown error".to_string());
-            render_resource_error_state(
-                "service-accounts-retry-btn",
-                "Unable to Load ServiceAccounts",
-                message,
-                is_loading,
-                theme,
-                on_refresh_rc,
-            )
-        }
-        RbacPresentationMode::Table => {
-            let mut table_state = state.table.clone();
-            table_state.loading = is_loading && state.service_accounts.is_empty();
-            table_state.refreshing = is_loading && !state.service_accounts.is_empty();
-            table_state.empty_message = SharedString::from(service_accounts_empty_message(state));
-
-            let key_rows = filtered_rows.clone();
-            let cell_rows = filtered_rows.clone();
-            let ctx_rows = filtered_rows.clone();
-            let has_table_filters = !state.table.filters.search_query.trim().is_empty();
-            let empty_action = crate::views::build_empty_state_action(
-                has_table_filters,
-                enhancements
-                    .as_ref()
-                    .map(|e| e.toolbar.on_clear_filters.clone()),
-                on_refresh_rc,
-            );
-            let callbacks = DataTableCallbacks::new(
-                move |idx| {
-                    key_rows
-                        .get(idx)
-                        .map(|sa| format!("{}/{}", sa.namespace, sa.name))
-                        .unwrap_or_default()
-                },
-                move |idx, col, col_theme| {
-                    cell_rows
-                        .get(idx)
-                        .map(|sa| render_service_account_cell(idx, sa, col, col_theme))
-                        .unwrap_or_else(|| div().into_any_element())
-                },
-            )
-            .on_sort(on_sort)
-            .on_row_click(on_row_click)
-            .on_row_quick_yaml(on_row_quick_yaml)
-            .on_row_context_menu(move |idx, row_key, event, window, cx| {
-                if let Some(sa) = ctx_rows.get(idx) {
-                    on_row_context_menu(row_key, sa, event, window, cx);
-                }
-            })
-            .on_empty_action(empty_action);
-
-            render_enhanced_data_table(
-                "service-accounts-table",
-                "Filter service accounts...",
-                &[],
-                &columns,
-                total_count,
-                &table_state,
-                theme,
-                callbacks,
-                enhancements,
-            )
-        }
-    };
-
-    render_resource_table_layout(header, None, error_banner, body)
+    crate::views::rbac::render_rbac_table_view(
+        crate::views::rbac::RbacTableViewSpec {
+            table_id: "service-accounts-table",
+            filter_placeholder: "Filter service accounts...",
+            add_btn_id: "service-accounts-add-btn",
+            retry_btn_id: "service-accounts-retry-btn",
+            singular: "service account",
+            plural: "service accounts",
+            error_title: "Unable to Load ServiceAccounts",
+            error_prefix: "Failed to load service accounts",
+            empty_message: service_accounts_empty_message(state),
+            is_loading: state.status == ServiceAccountsLoadStatus::Loading,
+            source_is_empty: state.service_accounts.is_empty(),
+            presentation_mode: service_accounts_presentation_mode(state),
+            error_message: state.error_message.as_deref(),
+            rows: filtered_rows,
+            columns: service_account_columns(),
+            table: &state.table,
+            namespace_control,
+        },
+        theme,
+        |sa| format!("{}/{}", sa.namespace, sa.name),
+        render_service_account_cell,
+        on_sort,
+        on_row_click,
+        on_row_quick_yaml,
+        on_row_context_menu,
+        on_refresh,
+        on_add,
+        enhancements,
+    )
 }

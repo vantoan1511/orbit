@@ -211,6 +211,8 @@ where
                     | WorkspaceView::Namespaces
                     | WorkspaceView::PersistentVolumes
                     | WorkspaceView::StorageClasses
+                    | WorkspaceView::ClusterRoles
+                    | WorkspaceView::ClusterRoleBindings
             );
             parse_checked_row_keys_into_bulk_targets(keys, cluster_scoped)
         }

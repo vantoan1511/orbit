@@ -152,6 +152,123 @@ fn rbac_table_filtering_sorting_and_presentation_modes_work() {
     assert!(role_matches_search(&role, "pods"));
     assert!(!role_matches_search(&role, "secrets"));
 
+    // Multi-rule search: rule #2+ must be searchable even when not in rules_summary
+    let multi_rule_role = RoleInfo {
+        uid: "u1b".to_string(),
+        name: "app-role".to_string(),
+        namespace: "default".to_string(),
+        rules: vec![
+            orbit_core::kubernetes::models::RbacPolicyRule {
+                api_groups: vec!["".to_string()],
+                resources: vec!["pods".to_string()],
+                resource_names: vec![],
+                non_resource_urls: vec![],
+                verbs: vec!["get".to_string()],
+            },
+            orbit_core::kubernetes::models::RbacPolicyRule {
+                api_groups: vec!["".to_string()],
+                resources: vec!["secrets".to_string()],
+                resource_names: vec!["db-creds".to_string()],
+                non_resource_urls: vec![],
+                verbs: vec!["get".to_string()],
+            },
+        ],
+        rules_summary: "core: pods (get) (+1 more)".to_string(),
+        age: "1d".to_string(),
+        labels: BTreeMap::new(),
+        annotations: BTreeMap::new(),
+    };
+    assert!(role_matches_search(&multi_rule_role, "secrets"));
+    assert!(role_matches_search(&multi_rule_role, "db-creds"));
+
+    // Binding search: combined "Kind/name", subject kind, and subject namespace
+    let binding = RoleBindingInfo {
+        uid: "u-rb".to_string(),
+        name: "ops-edit".to_string(),
+        namespace: "prod".to_string(),
+        role_ref: RbacRoleRef {
+            api_group: "rbac.authorization.k8s.io".to_string(),
+            kind: "ClusterRole".to_string(),
+            name: "edit".to_string(),
+        },
+        subjects: vec![RbacSubject {
+            kind: "ServiceAccount".to_string(),
+            name: "deployer".to_string(),
+            namespace: Some("ci-cd".to_string()),
+            api_group: None,
+        }],
+        subjects_summary: "1 (SA)".to_string(),
+        age: "3d".to_string(),
+        labels: BTreeMap::new(),
+        annotations: BTreeMap::new(),
+    };
+    assert!(role_binding_matches_search(&binding, "ClusterRole/edit"));
+    assert!(role_binding_matches_search(&binding, "serviceaccount"));
+    assert!(role_binding_matches_search(&binding, "ci-cd"));
+
+    // Singular / plural header count formatting
+    assert_eq!(format_rbac_count(0, "role", "roles"), "0 roles");
+    assert_eq!(format_rbac_count(1, "role", "roles"), "1 role");
+    assert_eq!(format_rbac_count(2, "role", "roles"), "2 roles");
+
+    // Back button short_label for all 5 RBAC targets (H-1)
+    assert_eq!(
+        ResourceDrawerTarget::ServiceAccount {
+            name: "default".to_string(),
+            namespace: "prod".to_string(),
+        }
+        .short_label(),
+        "Back: ServiceAccount/default"
+    );
+    assert_eq!(
+        ResourceDrawerTarget::ClusterRole {
+            name: "view".to_string(),
+        }
+        .short_label(),
+        "Back: ClusterRole/view"
+    );
+    assert_eq!(
+        ResourceDrawerTarget::RoleBinding {
+            name: "ops-edit".to_string(),
+            namespace: "prod".to_string(),
+        }
+        .short_label(),
+        "Back: RoleBinding/ops-edit"
+    );
+
+    // Event -> drawer target resolution for all 5 RBAC kinds (M-3)
+    for (kind, ns, expected_some) in [
+        ("ServiceAccount", "default", true),
+        ("Role", "default", true),
+        ("RoleBinding", "default", true),
+        ("ClusterRole", "", true),
+        ("ClusterRoleBinding", "", true),
+        ("Role", "", false),
+    ] {
+        let ev = orbit_core::kubernetes::models::EventInfo {
+            uid: "e1".to_string(),
+            name: "ev-1".to_string(),
+            namespace: ns.to_string(),
+            r#type: "Normal".to_string(),
+            reason: "Updated".to_string(),
+            message: "ok".to_string(),
+            object_kind: kind.to_string(),
+            object_name: "demo".to_string(),
+            source: "kubelet".to_string(),
+            count: 1,
+            first_seen: "1m".to_string(),
+            last_seen: "1m".to_string(),
+            time: "1m".to_string(),
+            labels: BTreeMap::new(),
+            annotations: BTreeMap::new(),
+        };
+        assert_eq!(
+            crate::components::resource_drawer_target_for_event(&ev).is_some(),
+            expected_some,
+            "unexpected event target resolution for {kind} (ns={ns})"
+        );
+    }
+
     let cr = ClusterRoleInfo {
         uid: "u2".to_string(),
         name: "cluster-admin".to_string(),

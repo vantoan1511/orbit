@@ -8,12 +8,21 @@ pub use drawer::*;
 pub use roles::*;
 pub use service_accounts::*;
 
-use gpui::{App, Window};
+use std::rc::Rc;
+
+use gpui::{AnyElement, App, ClickEvent, IntoElement as _, MouseDownEvent, SharedString, Window};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{RbacRoleRef, RbacSubject};
 
-use crate::components::{ContextMenuEntry, ContextMenuItem, ResourceDrawerTarget};
-use crate::views::ActionCallback;
+use crate::components::{
+    ContextMenuEntry, ContextMenuItem, DataTableCallbacks, DataTableEnhancementCallbacks,
+    DataTableState, ResourceDrawerTarget, TableColumn, render_enhanced_data_table,
+};
+use crate::theme::OrbitTheme;
+use crate::views::{
+    ActionCallback, render_add_resource_button, render_resource_error_banner,
+    render_resource_error_state, render_resource_table_layout, render_resource_view_header,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RbacPresentationMode {
@@ -145,6 +154,138 @@ pub fn build_rbac_context_menu_entries(
 }
 
 pub type DrawerNavigateCallback = std::rc::Rc<dyn Fn(ResourceDrawerTarget, &mut Window, &mut App)>;
+
+pub fn format_rbac_count(count: usize, singular: &str, plural: &str) -> String {
+    if count == 1 {
+        format!("1 {singular}")
+    } else {
+        format!("{count} {plural}")
+    }
+}
+
+pub struct RbacTableViewSpec<'a, T: Clone + 'static> {
+    pub table_id: &'static str,
+    pub filter_placeholder: &'static str,
+    pub add_btn_id: &'static str,
+    pub retry_btn_id: &'static str,
+    pub singular: &'static str,
+    pub plural: &'static str,
+    pub error_title: &'static str,
+    pub error_prefix: &'static str,
+    pub empty_message: &'a str,
+    pub is_loading: bool,
+    pub source_is_empty: bool,
+    pub presentation_mode: RbacPresentationMode,
+    pub error_message: Option<&'a str>,
+    pub rows: Rc<Vec<T>>,
+    pub columns: Vec<TableColumn>,
+    pub table: &'a DataTableState,
+    pub namespace_control: Option<AnyElement>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_rbac_table_view<T: Clone + 'static>(
+    spec: RbacTableViewSpec<'_, T>,
+    theme: &OrbitTheme,
+    row_key_fn: impl 'static + Fn(&T) -> String,
+    render_cell: impl 'static + Fn(usize, &T, &TableColumn, &OrbitTheme) -> AnyElement,
+    on_sort: impl 'static + Fn(SharedString, &ClickEvent, &mut Window, &mut App),
+    on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
+    on_row_quick_yaml: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
+    on_row_context_menu: impl 'static + Fn(SharedString, &T, &MouseDownEvent, &mut Window, &mut App),
+    on_refresh: impl 'static + Fn(&mut Window, &mut App),
+    on_add: Option<ActionCallback>,
+    enhancements: Option<DataTableEnhancementCallbacks>,
+) -> AnyElement {
+    let total_count = spec.rows.len();
+    let on_refresh_rc: ActionCallback = Rc::new(on_refresh);
+    let count_label = format_rbac_count(total_count, spec.singular, spec.plural);
+    let add_button = render_add_resource_button(
+        spec.add_btn_id,
+        on_add.is_none(),
+        on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
+    );
+    let header =
+        render_resource_view_header(count_label, spec.namespace_control, Some(add_button), theme);
+
+    let error_banner = if spec.presentation_mode == RbacPresentationMode::Table {
+        spec.error_message.map(|message| {
+            render_resource_error_banner(
+                spec.retry_btn_id,
+                format!("{}: {message}", spec.error_prefix),
+                spec.is_loading,
+                theme,
+                on_refresh_rc.clone(),
+            )
+        })
+    } else {
+        None
+    };
+
+    let body = match spec.presentation_mode {
+        RbacPresentationMode::ErrorCard => {
+            let message = spec.error_message.unwrap_or("Unknown error").to_string();
+            render_resource_error_state(
+                spec.retry_btn_id,
+                spec.error_title,
+                message,
+                spec.is_loading,
+                theme,
+                on_refresh_rc,
+            )
+        }
+        RbacPresentationMode::Table => {
+            let mut table_state = spec.table.clone();
+            table_state.loading = spec.is_loading && spec.source_is_empty;
+            table_state.refreshing = spec.is_loading && !spec.source_is_empty;
+            table_state.empty_message = SharedString::from(spec.empty_message);
+
+            let key_rows = spec.rows.clone();
+            let cell_rows = spec.rows.clone();
+            let ctx_rows = spec.rows;
+            let has_table_filters = !spec.table.filters.search_query.trim().is_empty();
+            let empty_action = crate::views::build_empty_state_action(
+                has_table_filters,
+                enhancements
+                    .as_ref()
+                    .map(|e| e.toolbar.on_clear_filters.clone()),
+                on_refresh_rc,
+            );
+            let callbacks = DataTableCallbacks::new(
+                move |idx| key_rows.get(idx).map(&row_key_fn).unwrap_or_default(),
+                move |idx, col, col_theme| {
+                    cell_rows
+                        .get(idx)
+                        .map(|item| render_cell(idx, item, col, col_theme))
+                        .unwrap_or_else(|| gpui::div().into_any_element())
+                },
+            )
+            .on_sort(on_sort)
+            .on_row_click(on_row_click)
+            .on_row_quick_yaml(on_row_quick_yaml)
+            .on_row_context_menu(move |idx, row_key, event, window, cx| {
+                if let Some(item) = ctx_rows.get(idx) {
+                    on_row_context_menu(row_key, item, event, window, cx);
+                }
+            })
+            .on_empty_action(empty_action);
+
+            render_enhanced_data_table(
+                spec.table_id,
+                spec.filter_placeholder,
+                &[],
+                &spec.columns,
+                total_count,
+                &table_state,
+                theme,
+                callbacks,
+                enhancements,
+            )
+        }
+    };
+
+    render_resource_table_layout(header, None, error_banner, body)
+}
 
 #[cfg(test)]
 #[path = "../tests/rbac.rs"]

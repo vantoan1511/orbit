@@ -12,7 +12,7 @@ use crate::components::{
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
-type DrawerTargetContent = (
+pub(super) type DrawerTargetContent = (
     SharedString,
     SharedString,
     Option<SharedString>,
@@ -427,12 +427,15 @@ impl OrbitShell {
         cx.notify();
     }
 
-    fn events_tab_badge(&self, count: usize) -> Option<SharedString> {
+    pub(super) fn events_tab_badge(&self, count: usize) -> Option<SharedString> {
         (self.drawer.events_status == DrawerEventsLoadStatus::Loaded)
             .then(|| SharedString::from(count.to_string()))
     }
 
-    fn drawer_events_refresh_callback(&self, cx: &mut Context<Self>) -> views::DrawerVoidCallback {
+    pub(super) fn drawer_events_refresh_callback(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> views::DrawerVoidCallback {
         let entity = cx.entity().downgrade();
         std::rc::Rc::new(move |_window, cx| {
             let _ = entity.update(cx, |shell, cx| {
@@ -720,7 +723,7 @@ impl OrbitShell {
         }
     }
 
-    fn render_live_yaml_tab(
+    pub(super) fn render_live_yaml_tab(
         &self,
         subtitle: impl Into<SharedString>,
         theme: &OrbitTheme,
@@ -2173,260 +2176,6 @@ impl OrbitShell {
         }
     }
 
-    fn build_rbac_drawer_content(
-        &self,
-        target: &ResourceDrawerTarget,
-        theme: &OrbitTheme,
-        cx: &mut Context<Self>,
-    ) -> Option<DrawerTargetContent> {
-        let on_navigate = {
-            let entity = cx.entity().downgrade();
-            Rc::new(
-                move |next_target: ResourceDrawerTarget, _w: &mut Window, cx: &mut App| {
-                    let _ = entity.update(cx, |shell, cx| {
-                        shell.navigate_drawer_to_related_target(next_target, cx);
-                    });
-                },
-            )
-        };
-
-        let make_tabs = |events_len: usize| {
-            vec![
-                ResourceDrawerTabDef {
-                    id: ResourceDrawerTabId::Overview,
-                    label: SharedString::from("Overview"),
-                    badge: None,
-                },
-                ResourceDrawerTabDef {
-                    id: ResourceDrawerTabId::Events,
-                    label: SharedString::from("Events"),
-                    badge: self.events_tab_badge(events_len),
-                },
-                ResourceDrawerTabDef {
-                    id: ResourceDrawerTabId::Yaml,
-                    label: SharedString::from("YAML"),
-                    badge: None,
-                },
-            ]
-        };
-
-        let filter_events = |kind: &str, name: &str, ns: Option<&str>| -> Vec<&orbit_core::kubernetes::models::EventInfo> {
-            self.drawer
-                .events
-                .iter()
-                .filter(|ev| {
-                    ev.object_kind.eq_ignore_ascii_case(kind)
-                        && ev.object_name == name
-                        && ns.is_none_or(|n| ev.namespace == n)
-                })
-                .collect()
-        };
-
-        match target {
-            ResourceDrawerTarget::ServiceAccount { name, namespace } => {
-                let sa = self
-                    .resources
-                    .list_views
-                    .service_accounts
-                    .service_accounts
-                    .iter()
-                    .find(|item| item.name == *name && item.namespace == *namespace)?;
-                let matched_events = filter_events("ServiceAccount", &sa.name, Some(&sa.namespace));
-                let tabs = make_tabs(matched_events.len());
-                let body = match self.drawer.active_tab {
-                    ResourceDrawerTabId::Overview => {
-                        views::rbac::render_service_account_drawer_overview(sa, theme)
-                    }
-                    ResourceDrawerTabId::Events => views::rbac::render_rbac_drawer_events(
-                        &matched_events,
-                        self.drawer.events_status,
-                        self.drawer.events_error.as_deref(),
-                        Some(self.drawer_events_refresh_callback(cx)),
-                        theme,
-                    ),
-                    ResourceDrawerTabId::Yaml => {
-                        self.render_live_yaml_tab(format!("{}/{}", sa.namespace, sa.name), theme, cx)
-                    }
-                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
-                        div().into_any_element()
-                    }
-                };
-                Some((
-                    SharedString::from(sa.name.clone()),
-                    SharedString::from("ServiceAccount"),
-                    Some(SharedString::from(sa.namespace.clone())),
-                    Some(SharedString::from(sa.age.clone())),
-                    None,
-                    tabs,
-                    body,
-                ))
-            }
-            ResourceDrawerTarget::Role { name, namespace } => {
-                let role = self
-                    .resources
-                    .list_views
-                    .roles
-                    .roles
-                    .iter()
-                    .find(|item| item.name == *name && item.namespace == *namespace)?;
-                let matched_events = filter_events("Role", &role.name, Some(&role.namespace));
-                let tabs = make_tabs(matched_events.len());
-                let body = match self.drawer.active_tab {
-                    ResourceDrawerTabId::Overview => {
-                        views::rbac::render_role_drawer_overview(role, theme)
-                    }
-                    ResourceDrawerTabId::Events => views::rbac::render_rbac_drawer_events(
-                        &matched_events,
-                        self.drawer.events_status,
-                        self.drawer.events_error.as_deref(),
-                        Some(self.drawer_events_refresh_callback(cx)),
-                        theme,
-                    ),
-                    ResourceDrawerTabId::Yaml => self.render_live_yaml_tab(
-                        format!("{}/{}", role.namespace, role.name),
-                        theme,
-                        cx,
-                    ),
-                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
-                        div().into_any_element()
-                    }
-                };
-                Some((
-                    SharedString::from(role.name.clone()),
-                    SharedString::from("Role"),
-                    Some(SharedString::from(role.namespace.clone())),
-                    Some(SharedString::from(role.age.clone())),
-                    None,
-                    tabs,
-                    body,
-                ))
-            }
-            ResourceDrawerTarget::RoleBinding { name, namespace } => {
-                let rb = self
-                    .resources
-                    .list_views
-                    .role_bindings
-                    .role_bindings
-                    .iter()
-                    .find(|item| item.name == *name && item.namespace == *namespace)?;
-                let matched_events = filter_events("RoleBinding", &rb.name, Some(&rb.namespace));
-                let tabs = make_tabs(matched_events.len());
-                let body = match self.drawer.active_tab {
-                    ResourceDrawerTabId::Overview => {
-                        views::rbac::render_role_binding_drawer_overview(rb, on_navigate, theme)
-                    }
-                    ResourceDrawerTabId::Events => views::rbac::render_rbac_drawer_events(
-                        &matched_events,
-                        self.drawer.events_status,
-                        self.drawer.events_error.as_deref(),
-                        Some(self.drawer_events_refresh_callback(cx)),
-                        theme,
-                    ),
-                    ResourceDrawerTabId::Yaml => self.render_live_yaml_tab(
-                        format!("{}/{}", rb.namespace, rb.name),
-                        theme,
-                        cx,
-                    ),
-                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
-                        div().into_any_element()
-                    }
-                };
-                Some((
-                    SharedString::from(rb.name.clone()),
-                    SharedString::from("RoleBinding"),
-                    Some(SharedString::from(rb.namespace.clone())),
-                    Some(SharedString::from(rb.age.clone())),
-                    None,
-                    tabs,
-                    body,
-                ))
-            }
-            ResourceDrawerTarget::ClusterRole { name } => {
-                let cr = self
-                    .resources
-                    .list_views
-                    .cluster_roles
-                    .cluster_roles
-                    .iter()
-                    .find(|item| item.name == *name)?;
-                let matched_events = filter_events("ClusterRole", &cr.name, None);
-                let tabs = make_tabs(matched_events.len());
-                let body = match self.drawer.active_tab {
-                    ResourceDrawerTabId::Overview => {
-                        views::rbac::render_cluster_role_drawer_overview(cr, theme)
-                    }
-                    ResourceDrawerTabId::Events => views::rbac::render_rbac_drawer_events(
-                        &matched_events,
-                        self.drawer.events_status,
-                        self.drawer.events_error.as_deref(),
-                        Some(self.drawer_events_refresh_callback(cx)),
-                        theme,
-                    ),
-                    ResourceDrawerTabId::Yaml => {
-                        self.render_live_yaml_tab(format!("ClusterRole/{}", cr.name), theme, cx)
-                    }
-                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
-                        div().into_any_element()
-                    }
-                };
-                Some((
-                    SharedString::from(cr.name.clone()),
-                    SharedString::from("ClusterRole"),
-                    None,
-                    Some(SharedString::from(cr.age.clone())),
-                    None,
-                    tabs,
-                    body,
-                ))
-            }
-            ResourceDrawerTarget::ClusterRoleBinding { name } => {
-                let crb = self
-                    .resources
-                    .list_views
-                    .cluster_role_bindings
-                    .cluster_role_bindings
-                    .iter()
-                    .find(|item| item.name == *name)?;
-                let matched_events = filter_events("ClusterRoleBinding", &crb.name, None);
-                let tabs = make_tabs(matched_events.len());
-                let body = match self.drawer.active_tab {
-                    ResourceDrawerTabId::Overview => {
-                        views::rbac::render_cluster_role_binding_drawer_overview(
-                            crb,
-                            on_navigate,
-                            theme,
-                        )
-                    }
-                    ResourceDrawerTabId::Events => views::rbac::render_rbac_drawer_events(
-                        &matched_events,
-                        self.drawer.events_status,
-                        self.drawer.events_error.as_deref(),
-                        Some(self.drawer_events_refresh_callback(cx)),
-                        theme,
-                    ),
-                    ResourceDrawerTabId::Yaml => self.render_live_yaml_tab(
-                        format!("ClusterRoleBinding/{}", crb.name),
-                        theme,
-                        cx,
-                    ),
-                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
-                        div().into_any_element()
-                    }
-                };
-                Some((
-                    SharedString::from(crb.name.clone()),
-                    SharedString::from("ClusterRoleBinding"),
-                    None,
-                    Some(SharedString::from(crb.age.clone())),
-                    None,
-                    tabs,
-                    body,
-                ))
-            }
-            _ => None,
-        }
-    }
-
     fn build_cluster_security_drawer_content(
         &self,
         target: &ResourceDrawerTarget,
@@ -2918,7 +2667,12 @@ impl OrbitShell {
         let target = self.drawer.target.as_ref()?.clone();
         let context_header = self.render_drawer_context_header(&target, theme, cx);
         let fallback_content = |shell: &Self| -> Option<DrawerTargetContent> {
-            let (kind_str, ns, name) = target.context_query_scope()?;
+            let kind_str = target.kind();
+            let name = target.name().to_string();
+            if name.is_empty() {
+                return None;
+            }
+            let ns_opt = target.namespace().map(str::to_string);
             let is_loading = shell.is_target_kind_idle_or_loading(&target);
             let tabs = vec![
                 ResourceDrawerTabDef {
@@ -2952,17 +2706,18 @@ impl OrbitShell {
                     )
                     .into_any_element()
             } else {
-                gpui::component::alert::Alert::warning(
-                    "drawer-resource-not-found",
-                    format!("Resource not found in namespace '{ns}'"),
-                )
-                .xsmall()
-                .into_any_element()
+                let not_found_msg = match &ns_opt {
+                    Some(ns) => format!("Resource not found in namespace '{ns}'"),
+                    None => format!("Resource '{kind_str}/{name}' not found"),
+                };
+                gpui::component::alert::Alert::warning("drawer-resource-not-found", not_found_msg)
+                    .xsmall()
+                    .into_any_element()
             };
             Some((
                 SharedString::from(name),
                 SharedString::from(kind_str),
-                Some(SharedString::from(ns)),
+                ns_opt.map(SharedString::from),
                 None,
                 None,
                 tabs,

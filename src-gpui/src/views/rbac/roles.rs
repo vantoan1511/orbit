@@ -1,5 +1,4 @@
 use std::cmp::Ordering;
-use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseDownEvent, SharedString, Window, div,
@@ -8,19 +7,14 @@ use gpui::{
 use orbit_core::kubernetes::models::{ClusterRoleInfo, RoleInfo};
 
 use crate::components::data_table::{
-    DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
-    render_enhanced_data_table, sort_rows_stable,
+    DataTableEnhancementCallbacks, SortState, TableColumn, sort_rows_stable,
 };
 use crate::state::{
     ClusterRolesLoadStatus, ClusterRolesState, NamespaceFilterState, RolesLoadStatus, RolesState,
 };
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::rbac::RbacPresentationMode;
-use crate::views::{
-    ActionCallback, parse_age_seconds, render_add_resource_button, render_resource_error_banner,
-    render_resource_error_state, render_resource_table_layout, render_resource_view_header,
-    render_truncated_cell, table_numeric_font,
-};
+use crate::views::{ActionCallback, parse_age_seconds, render_truncated_cell, table_numeric_font};
 
 pub fn role_columns() -> Vec<TableColumn> {
     vec![
@@ -107,12 +101,34 @@ pub fn compare_cluster_roles_by_col(
     }
 }
 
+fn rules_match_query(rules: &[orbit_core::kubernetes::models::RbacPolicyRule], q: &str) -> bool {
+    rules.iter().any(|rule| {
+        rule.api_groups
+            .iter()
+            .any(|g| g.to_ascii_lowercase().contains(q) || (g.is_empty() && "core".contains(q)))
+            || rule
+                .resources
+                .iter()
+                .any(|r| r.to_ascii_lowercase().contains(q))
+            || rule
+                .resource_names
+                .iter()
+                .any(|n| n.to_ascii_lowercase().contains(q))
+            || rule
+                .non_resource_urls
+                .iter()
+                .any(|u| u.to_ascii_lowercase().contains(q))
+            || rule.verbs.iter().any(|v| v.to_ascii_lowercase().contains(q))
+    })
+}
+
 pub fn role_matches_search(role: &RoleInfo, query: &str) -> bool {
     let q = query.trim().to_ascii_lowercase();
     q.is_empty()
         || role.name.to_ascii_lowercase().contains(&q)
         || role.namespace.to_ascii_lowercase().contains(&q)
         || role.rules_summary.to_ascii_lowercase().contains(&q)
+        || rules_match_query(&role.rules, &q)
 }
 
 pub fn cluster_role_matches_search(role: &ClusterRoleInfo, query: &str) -> bool {
@@ -120,6 +136,7 @@ pub fn cluster_role_matches_search(role: &ClusterRoleInfo, query: &str) -> bool 
     q.is_empty()
         || role.name.to_ascii_lowercase().contains(&q)
         || role.rules_summary.to_ascii_lowercase().contains(&q)
+        || rules_match_query(&role.rules, &q)
 }
 
 pub fn filter_and_sort_roles<'a>(
@@ -261,7 +278,7 @@ fn render_cluster_role_cell(
             false,
             theme,
         ),
-        "rules" => apply_text_step(div(), theme.typography.size_sm)
+        "rules" => apply_text_step(div(), theme.typography.size_xs)
             .w_full()
             .flex()
             .justify_end()
@@ -278,7 +295,7 @@ fn render_cluster_role_cell(
             false,
             theme,
         ),
-        "age" => apply_text_step(div(), theme.typography.size_sm)
+        "age" => apply_text_step(div(), theme.typography.size_xs)
             .w_full()
             .flex()
             .justify_end()
@@ -294,6 +311,7 @@ fn render_cluster_role_cell(
 pub fn render_roles_view(
     state: &RolesState,
     namespace_filter: &NamespaceFilterState,
+    namespace_control: Option<AnyElement>,
     theme: &OrbitTheme,
     on_sort: impl 'static + Fn(SharedString, &ClickEvent, &mut Window, &mut App),
     on_row_click: impl 'static + Fn(usize, SharedString, &ClickEvent, &mut Window, &mut App),
@@ -304,7 +322,6 @@ pub fn render_roles_view(
     on_add: Option<ActionCallback>,
     enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
-    let columns = role_columns();
     let search_query = state.table.filters.search_query.clone();
     let cache_key = crate::state::RowCacheKey::from_table(
         state.data_revision,
@@ -321,104 +338,38 @@ pub fn render_roles_view(
             .cloned()
             .collect()
     });
-    let total_count = filtered_rows.len();
-    let is_loading = state.status == RolesLoadStatus::Loading;
-    let presentation_mode = roles_presentation_mode(state);
-    let on_refresh_rc: ActionCallback = Rc::new(on_refresh);
 
-    let count_label = format!("{total_count} roles");
-    let add_button = render_add_resource_button(
-        "roles-add-btn",
-        on_add.is_none(),
-        on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
-    );
-    let header = render_resource_view_header(count_label, None, Some(add_button), theme);
-
-    let error_banner = if presentation_mode == RbacPresentationMode::Table {
-        state.error_message.as_ref().map(|message| {
-            render_resource_error_banner(
-                "roles-retry-btn",
-                format!("Failed to load roles: {message}"),
-                is_loading,
-                theme,
-                on_refresh_rc.clone(),
-            )
-        })
-    } else {
-        None
-    };
-
-    let body = match presentation_mode {
-        RbacPresentationMode::ErrorCard => {
-            let message = state
-                .error_message
-                .clone()
-                .unwrap_or_else(|| "Unknown error".to_string());
-            render_resource_error_state(
-                "roles-retry-btn",
-                "Unable to Load Roles",
-                message,
-                is_loading,
-                theme,
-                on_refresh_rc,
-            )
-        }
-        RbacPresentationMode::Table => {
-            let mut table_state = state.table.clone();
-            table_state.loading = is_loading && state.roles.is_empty();
-            table_state.refreshing = is_loading && !state.roles.is_empty();
-            table_state.empty_message = SharedString::from(roles_empty_message(state));
-
-            let key_rows = filtered_rows.clone();
-            let cell_rows = filtered_rows.clone();
-            let ctx_rows = filtered_rows.clone();
-            let has_table_filters = !state.table.filters.search_query.trim().is_empty();
-            let empty_action = crate::views::build_empty_state_action(
-                has_table_filters,
-                enhancements
-                    .as_ref()
-                    .map(|e| e.toolbar.on_clear_filters.clone()),
-                on_refresh_rc,
-            );
-            let callbacks = DataTableCallbacks::new(
-                move |idx| {
-                    key_rows
-                        .get(idx)
-                        .map(|r| format!("{}/{}", r.namespace, r.name))
-                        .unwrap_or_default()
-                },
-                move |idx, col, col_theme| {
-                    cell_rows
-                        .get(idx)
-                        .map(|r| render_role_cell(idx, r, col, col_theme))
-                        .unwrap_or_else(|| div().into_any_element())
-                },
-            )
-            .on_sort(on_sort)
-            .on_row_click(on_row_click)
-            .on_row_quick_yaml(on_row_quick_yaml)
-            .on_row_context_menu(move |idx, row_key, event, window, cx| {
-                if let Some(r) = ctx_rows.get(idx) {
-                    on_row_context_menu(row_key, r, event, window, cx);
-                }
-            })
-            .on_empty_action(empty_action);
-
-            render_enhanced_data_table(
-                "roles-table",
-                "Filter roles...",
-                &[],
-                &columns,
-                total_count,
-                &table_state,
-                theme,
-                callbacks,
-                enhancements,
-            )
-        }
-    };
-
-    render_resource_table_layout(header, None, error_banner, body)
+    crate::views::rbac::render_rbac_table_view(
+        crate::views::rbac::RbacTableViewSpec {
+            table_id: "roles-table",
+            filter_placeholder: "Filter roles...",
+            add_btn_id: "roles-add-btn",
+            retry_btn_id: "roles-retry-btn",
+            singular: "role",
+            plural: "roles",
+            error_title: "Unable to Load Roles",
+            error_prefix: "Failed to load roles",
+            empty_message: roles_empty_message(state),
+            is_loading: state.status == RolesLoadStatus::Loading,
+            source_is_empty: state.roles.is_empty(),
+            presentation_mode: roles_presentation_mode(state),
+            error_message: state.error_message.as_deref(),
+            rows: filtered_rows,
+            columns: role_columns(),
+            table: &state.table,
+            namespace_control,
+        },
+        theme,
+        |role| format!("{}/{}", role.namespace, role.name),
+        render_role_cell,
+        on_sort,
+        on_row_click,
+        on_row_quick_yaml,
+        on_row_context_menu,
+        on_refresh,
+        on_add,
+        enhancements,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -434,7 +385,6 @@ pub fn render_cluster_roles_view(
     on_add: Option<ActionCallback>,
     enhancements: Option<DataTableEnhancementCallbacks>,
 ) -> AnyElement {
-    let columns = cluster_role_columns();
     let search_query = state.table.filters.search_query.clone();
     let cache_key = crate::state::RowCacheKey::from_table(state.data_revision, 0, &state.table, 0);
     let filtered_rows = state.row_cache.get_or_compute(cache_key, || {
@@ -444,102 +394,36 @@ pub fn render_cluster_roles_view(
             .cloned()
             .collect()
     });
-    let total_count = filtered_rows.len();
-    let is_loading = state.status == ClusterRolesLoadStatus::Loading;
-    let presentation_mode = cluster_roles_presentation_mode(state);
-    let on_refresh_rc: ActionCallback = Rc::new(on_refresh);
 
-    let count_label = format!("{total_count} cluster roles");
-    let add_button = render_add_resource_button(
-        "cluster-roles-add-btn",
-        on_add.is_none(),
-        on_add.unwrap_or_else(|| Rc::new(|_, _| {})),
-    );
-    let header = render_resource_view_header(count_label, None, Some(add_button), theme);
-
-    let error_banner = if presentation_mode == RbacPresentationMode::Table {
-        state.error_message.as_ref().map(|message| {
-            render_resource_error_banner(
-                "cluster-roles-retry-btn",
-                format!("Failed to load cluster roles: {message}"),
-                is_loading,
-                theme,
-                on_refresh_rc.clone(),
-            )
-        })
-    } else {
-        None
-    };
-
-    let body = match presentation_mode {
-        RbacPresentationMode::ErrorCard => {
-            let message = state
-                .error_message
-                .clone()
-                .unwrap_or_else(|| "Unknown error".to_string());
-            render_resource_error_state(
-                "cluster-roles-retry-btn",
-                "Unable to Load ClusterRoles",
-                message,
-                is_loading,
-                theme,
-                on_refresh_rc,
-            )
-        }
-        RbacPresentationMode::Table => {
-            let mut table_state = state.table.clone();
-            table_state.loading = is_loading && state.cluster_roles.is_empty();
-            table_state.refreshing = is_loading && !state.cluster_roles.is_empty();
-            table_state.empty_message = SharedString::from(cluster_roles_empty_message(state));
-
-            let key_rows = filtered_rows.clone();
-            let cell_rows = filtered_rows.clone();
-            let ctx_rows = filtered_rows.clone();
-            let has_table_filters = !state.table.filters.search_query.trim().is_empty();
-            let empty_action = crate::views::build_empty_state_action(
-                has_table_filters,
-                enhancements
-                    .as_ref()
-                    .map(|e| e.toolbar.on_clear_filters.clone()),
-                on_refresh_rc,
-            );
-            let callbacks = DataTableCallbacks::new(
-                move |idx| {
-                    key_rows
-                        .get(idx)
-                        .map(|r| r.name.clone())
-                        .unwrap_or_default()
-                },
-                move |idx, col, col_theme| {
-                    cell_rows
-                        .get(idx)
-                        .map(|r| render_cluster_role_cell(idx, r, col, col_theme))
-                        .unwrap_or_else(|| div().into_any_element())
-                },
-            )
-            .on_sort(on_sort)
-            .on_row_click(on_row_click)
-            .on_row_quick_yaml(on_row_quick_yaml)
-            .on_row_context_menu(move |idx, row_key, event, window, cx| {
-                if let Some(r) = ctx_rows.get(idx) {
-                    on_row_context_menu(row_key, r, event, window, cx);
-                }
-            })
-            .on_empty_action(empty_action);
-
-            render_enhanced_data_table(
-                "cluster-roles-table",
-                "Filter cluster roles...",
-                &[],
-                &columns,
-                total_count,
-                &table_state,
-                theme,
-                callbacks,
-                enhancements,
-            )
-        }
-    };
-
-    render_resource_table_layout(header, None, error_banner, body)
+    crate::views::rbac::render_rbac_table_view(
+        crate::views::rbac::RbacTableViewSpec {
+            table_id: "cluster-roles-table",
+            filter_placeholder: "Filter cluster roles...",
+            add_btn_id: "cluster-roles-add-btn",
+            retry_btn_id: "cluster-roles-retry-btn",
+            singular: "cluster role",
+            plural: "cluster roles",
+            error_title: "Unable to Load ClusterRoles",
+            error_prefix: "Failed to load cluster roles",
+            empty_message: cluster_roles_empty_message(state),
+            is_loading: state.status == ClusterRolesLoadStatus::Loading,
+            source_is_empty: state.cluster_roles.is_empty(),
+            presentation_mode: cluster_roles_presentation_mode(state),
+            error_message: state.error_message.as_deref(),
+            rows: filtered_rows,
+            columns: cluster_role_columns(),
+            table: &state.table,
+            namespace_control: None,
+        },
+        theme,
+        |role| role.name.clone(),
+        render_cluster_role_cell,
+        on_sort,
+        on_row_click,
+        on_row_quick_yaml,
+        on_row_context_menu,
+        on_refresh,
+        on_add,
+        enhancements,
+    )
 }

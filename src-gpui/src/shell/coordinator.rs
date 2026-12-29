@@ -1736,6 +1736,31 @@ fn refresh_commands_for_resource_kind(
                 cmds.push(cmd);
             }
         }
+        "ServiceAccount" => {
+            if let Some(cmd) = resources.list_views.service_accounts.begin_refresh() {
+                cmds.push(cmd);
+            }
+        }
+        "Role" => {
+            if let Some(cmd) = resources.list_views.roles.begin_refresh() {
+                cmds.push(cmd);
+            }
+        }
+        "RoleBinding" => {
+            if let Some(cmd) = resources.list_views.role_bindings.begin_refresh() {
+                cmds.push(cmd);
+            }
+        }
+        "ClusterRole" => {
+            if let Some(cmd) = resources.list_views.cluster_roles.begin_refresh() {
+                cmds.push(cmd);
+            }
+        }
+        "ClusterRoleBinding" => {
+            if let Some(cmd) = resources.list_views.cluster_role_bindings.begin_refresh() {
+                cmds.push(cmd);
+            }
+        }
         _ => {}
     }
     cmds
@@ -2435,6 +2460,31 @@ fn refresh_commands_for_kind(
         }
         "Event" => {
             if let Some(cmd) = resources.events.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "ServiceAccount" => {
+            if let Some(cmd) = resources.list_views.service_accounts.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "Role" => {
+            if let Some(cmd) = resources.list_views.roles.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "RoleBinding" => {
+            if let Some(cmd) = resources.list_views.role_bindings.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "ClusterRole" => {
+            if let Some(cmd) = resources.list_views.cluster_roles.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "ClusterRoleBinding" => {
+            if let Some(cmd) = resources.list_views.cluster_role_bindings.begin_refresh() {
                 refresh_commands.push(cmd);
             }
         }

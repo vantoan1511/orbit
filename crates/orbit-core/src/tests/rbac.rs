@@ -162,31 +162,77 @@ fn map_role_binding_and_cluster_role_binding_extract_ref_and_subjects() {
 }
 
 #[test]
-fn combine_rbac_batch_results_handles_all_ok_partial_403_and_all_err() {
+fn format_rules_summary_handles_non_resource_urls_and_empty_fields_safely() {
+    // Non-resource URLs only (e.g. system:discovery): must NOT display core or *
+    let discovery_rule = RbacPolicyRule {
+        api_groups: vec![],
+        resources: vec![],
+        resource_names: vec![],
+        non_resource_urls: vec!["/healthz".to_string(), "/version".to_string()],
+        verbs: vec!["get".to_string()],
+    };
+    assert_eq!(
+        format_rules_summary(&[discovery_rule]),
+        "/healthz, /version (get)"
+    );
+
+    // Empty resources/apiGroups/verbs must render "-" and never synthesize "*" or "core"
+    let inert_rule = RbacPolicyRule {
+        api_groups: vec![],
+        resources: vec![],
+        resource_names: vec![],
+        non_resource_urls: vec![],
+        verbs: vec![],
+    };
+    let summary = format_rules_summary(&[inert_rule]);
+    assert_eq!(summary, "-: - (-)");
+    assert!(!summary.contains('*'));
+    assert!(!summary.contains("core"));
+
+    // Wildcard apiGroups with empty resources must NOT become "*:*"
+    let wildcard_group_empty_res = RbacPolicyRule {
+        api_groups: vec!["*".to_string()],
+        resources: vec![],
+        resource_names: vec![],
+        non_resource_urls: vec![],
+        verbs: vec!["get".to_string()],
+    };
+    assert_eq!(format_rules_summary(&[wildcard_group_empty_res]), "*: - (get)");
+}
+
+#[test]
+fn mappers_default_missing_namespace_to_empty_and_normalize_blank_namespace() {
     let sa = ServiceAccount {
-        metadata: meta("default", Some("default"), "uid-1"),
+        metadata: meta("default", None, "uid-no-ns"),
+        automount_service_account_token: None,
         ..Default::default()
     };
+    let sa_info = map_service_account(&sa);
+    assert_eq!(sa_info.namespace, "");
+    assert_eq!(sa_info.automount_service_account_token, None);
 
-    let partial = combine_rbac_batch_results::<&str>(
-        Ok(vec![sa.clone()]),
-        Err("403 Forbidden: roles"),
-        Ok(vec![]),
-        Some(Err("403 Forbidden: clusterroles")),
-        Some(Ok(vec![])),
-    )
-    .expect("partial success should return snapshot");
-    assert_eq!(partial.service_accounts.len(), 1);
-    assert_eq!(partial.warnings.len(), 2);
-    assert!(partial.warnings[0].contains("Roles"));
-    assert!(partial.warnings[1].contains("ClusterRoles"));
+    let role = Role {
+        metadata: meta("r1", None, "uid-r1"),
+        rules: None,
+    };
+    assert_eq!(map_role(&role).namespace, "");
 
-    let all_failed = combine_rbac_batch_results::<&str>(
-        Err("sa err"),
-        Err("role err"),
-        Err("rb err"),
-        Some(Err("cr err")),
-        Some(Err("crb err")),
+    let rb = RoleBinding {
+        metadata: meta("rb1", None, "uid-rb1"),
+        role_ref: RoleRef {
+            api_group: "rbac.authorization.k8s.io".to_string(),
+            kind: "Role".to_string(),
+            name: "r1".to_string(),
+        },
+        subjects: None,
+    };
+    assert_eq!(map_role_binding(&rb).namespace, "");
+
+    assert_eq!(normalized_namespace(&None), None);
+    assert_eq!(normalized_namespace(&Some("".to_string())), None);
+    assert_eq!(normalized_namespace(&Some("   ".to_string())), None);
+    assert_eq!(
+        normalized_namespace(&Some("  kube-system  ".to_string())),
+        Some("kube-system")
     );
-    assert_eq!(all_failed, Err("sa err"));
 }

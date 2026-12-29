@@ -648,14 +648,3 @@ pub struct ClusterRoleBindingInfo {
     pub labels: std::collections::BTreeMap<String, String>,
     pub annotations: std::collections::BTreeMap<String, String>,
 }
-
-#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct RbacBatchSnapshot {
-    pub service_accounts: Vec<ServiceAccountInfo>,
-    pub roles: Vec<RoleInfo>,
-    pub role_bindings: Vec<RoleBindingInfo>,
-    pub cluster_roles: Vec<ClusterRoleInfo>,
-    pub cluster_role_bindings: Vec<ClusterRoleBindingInfo>,
-    pub warnings: Vec<String>,
-}

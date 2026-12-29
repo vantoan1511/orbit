@@ -265,6 +265,46 @@ impl OrbitShell {
             &self.table_preferences,
             &views::helm_releases::helm_release_columns(),
         );
+        self.resources
+            .list_views
+            .service_accounts
+            .hydrate_table_preferences(
+                cluster_id,
+                &self.table_preferences,
+                &views::rbac::service_account_columns(),
+            );
+        self.resources
+            .list_views
+            .roles
+            .hydrate_table_preferences(
+                cluster_id,
+                &self.table_preferences,
+                &views::rbac::role_columns(),
+            );
+        self.resources
+            .list_views
+            .role_bindings
+            .hydrate_table_preferences(
+                cluster_id,
+                &self.table_preferences,
+                &views::rbac::role_binding_columns(),
+            );
+        self.resources
+            .list_views
+            .cluster_roles
+            .hydrate_table_preferences(
+                cluster_id,
+                &self.table_preferences,
+                &views::rbac::cluster_role_columns(),
+            );
+        self.resources
+            .list_views
+            .cluster_role_bindings
+            .hydrate_table_preferences(
+                cluster_id,
+                &self.table_preferences,
+                &views::rbac::cluster_role_binding_columns(),
+            );
     }
 
     pub(crate) fn exemplar_table_mut(
