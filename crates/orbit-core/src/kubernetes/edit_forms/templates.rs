@@ -343,6 +343,74 @@ pub fn default_resource_manifest(kind: &str, namespace: Option<&str>) -> Option<
             },
             "webhooks": []
         })),
+        "ServiceAccount" => Some(json!({
+            "apiVersion": "v1",
+            "kind": "ServiceAccount",
+            "metadata": {
+                "name": "",
+                "namespace": ns
+            }
+        })),
+        "Role" => Some(json!({
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "Role",
+            "metadata": {
+                "name": "",
+                "namespace": ns
+            },
+            "rules": [{
+                "apiGroups": [""],
+                "resources": ["pods"],
+                "verbs": ["get", "list", "watch"]
+            }]
+        })),
+        "RoleBinding" => Some(json!({
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "RoleBinding",
+            "metadata": {
+                "name": "",
+                "namespace": ns
+            },
+            "subjects": [{
+                "kind": "ServiceAccount",
+                "name": "default",
+                "namespace": ns
+            }],
+            "roleRef": {
+                "apiGroup": "rbac.authorization.k8s.io",
+                "kind": "Role",
+                "name": "pod-reader"
+            }
+        })),
+        "ClusterRole" => Some(json!({
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "ClusterRole",
+            "metadata": {
+                "name": ""
+            },
+            "rules": [{
+                "apiGroups": [""],
+                "resources": ["pods"],
+                "verbs": ["get", "list", "watch"]
+            }]
+        })),
+        "ClusterRoleBinding" => Some(json!({
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "ClusterRoleBinding",
+            "metadata": {
+                "name": ""
+            },
+            "subjects": [{
+                "kind": "ServiceAccount",
+                "name": "default",
+                "namespace": ns
+            }],
+            "roleRef": {
+                "apiGroup": "rbac.authorization.k8s.io",
+                "kind": "ClusterRole",
+                "name": "view"
+            }
+        })),
         _ => None,
     }
 }

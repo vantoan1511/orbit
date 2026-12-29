@@ -517,7 +517,9 @@ fn test_picker_and_command_palette_exclude_standalone_logs() {
         .filter(|item| item.category == CommandPaletteCategory::View)
         .collect();
     assert!(
-        filtered_views.is_empty(),
+        filtered_views
+            .iter()
+            .all(|item| !item.label.eq_ignore_ascii_case("Logs")),
         "Command palette must not return standalone Logs view entries"
     );
 
@@ -918,8 +920,8 @@ fn test_begin_search_everywhere_loads_dispatches_unloaded_collections_and_is_ide
     let first_cmds = resources.begin_search_everywhere_loads("prod-ctx");
     assert_eq!(
         first_cmds.len(),
-        19,
-        "Expected non-blocking load commands for all 19 indexed resource collections"
+        24,
+        "Expected non-blocking load commands for all 24 indexed resource collections"
     );
     assert!(resources.is_loading_search_resources());
 

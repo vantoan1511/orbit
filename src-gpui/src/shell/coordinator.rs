@@ -119,6 +119,13 @@ pub(crate) fn drawer_target_matches_watch_kind(
                 WatchResourceKind::AdmissionWebhooks | WatchResourceKind::SecurityOverview
             )
         }
+        ResourceDrawerTarget::ServiceAccount { .. } => kind == WatchResourceKind::ServiceAccounts,
+        ResourceDrawerTarget::Role { .. } => kind == WatchResourceKind::Roles,
+        ResourceDrawerTarget::RoleBinding { .. } => kind == WatchResourceKind::RoleBindings,
+        ResourceDrawerTarget::ClusterRole { .. } => kind == WatchResourceKind::ClusterRoles,
+        ResourceDrawerTarget::ClusterRoleBinding { .. } => {
+            kind == WatchResourceKind::ClusterRoleBindings
+        }
         ResourceDrawerTarget::SecurityPolicy { .. } => kind == WatchResourceKind::SecurityOverview,
         ResourceDrawerTarget::Node { .. } => kind == WatchResourceKind::Nodes,
         ResourceDrawerTarget::Namespace { .. } => kind == WatchResourceKind::Namespaces,
@@ -246,6 +253,26 @@ pub fn apply_resource_watch_update_for_views(
             .list_views
             .admission_webhooks
             .apply_watch_update_prefixed(cluster_id, generation, prefix, update),
+        ResourceWatchPayload::ServiceAccounts(update) => resources
+            .list_views
+            .service_accounts
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::Roles(update) => resources
+            .list_views
+            .roles
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::RoleBindings(update) => resources
+            .list_views
+            .role_bindings
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::ClusterRoles(update) => resources
+            .list_views
+            .cluster_roles
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::ClusterRoleBindings(update) => resources
+            .list_views
+            .cluster_role_bindings
+            .apply_watch_update(cluster_id, generation, update),
         ResourceWatchPayload::SecurityOverview { prefix, update } => resources
             .list_views
             .security_overview
@@ -1113,7 +1140,17 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::SecurityOverviewLoaded { .. }
         | ClusterBridgeEvent::SecurityOverviewLoadFailed { .. }
         | ClusterBridgeEvent::AdmissionWebhooksLoaded { .. }
-        | ClusterBridgeEvent::AdmissionWebhooksLoadFailed { .. }) => {
+        | ClusterBridgeEvent::AdmissionWebhooksLoadFailed { .. }
+        | ClusterBridgeEvent::ServiceAccountsLoaded { .. }
+        | ClusterBridgeEvent::ServiceAccountsLoadFailed { .. }
+        | ClusterBridgeEvent::RolesLoaded { .. }
+        | ClusterBridgeEvent::RolesLoadFailed { .. }
+        | ClusterBridgeEvent::RoleBindingsLoaded { .. }
+        | ClusterBridgeEvent::RoleBindingsLoadFailed { .. }
+        | ClusterBridgeEvent::ClusterRolesLoaded { .. }
+        | ClusterBridgeEvent::ClusterRolesLoadFailed { .. }
+        | ClusterBridgeEvent::ClusterRoleBindingsLoaded { .. }
+        | ClusterBridgeEvent::ClusterRoleBindingsLoadFailed { .. }) => {
             resources.list_views.apply_event(&other);
         }
         ClusterBridgeEvent::ResourceWatchUpdated {
@@ -1696,6 +1733,31 @@ fn refresh_commands_for_resource_kind(
         }
         "Node" => {
             if let Some(cmd) = resources.nodes.begin_refresh() {
+                cmds.push(cmd);
+            }
+        }
+        "ServiceAccount" => {
+            if let Some(cmd) = resources.list_views.service_accounts.begin_refresh() {
+                cmds.push(cmd);
+            }
+        }
+        "Role" => {
+            if let Some(cmd) = resources.list_views.roles.begin_refresh() {
+                cmds.push(cmd);
+            }
+        }
+        "RoleBinding" => {
+            if let Some(cmd) = resources.list_views.role_bindings.begin_refresh() {
+                cmds.push(cmd);
+            }
+        }
+        "ClusterRole" => {
+            if let Some(cmd) = resources.list_views.cluster_roles.begin_refresh() {
+                cmds.push(cmd);
+            }
+        }
+        "ClusterRoleBinding" => {
+            if let Some(cmd) = resources.list_views.cluster_role_bindings.begin_refresh() {
                 cmds.push(cmd);
             }
         }
@@ -2398,6 +2460,31 @@ fn refresh_commands_for_kind(
         }
         "Event" => {
             if let Some(cmd) = resources.events.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "ServiceAccount" => {
+            if let Some(cmd) = resources.list_views.service_accounts.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "Role" => {
+            if let Some(cmd) = resources.list_views.roles.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "RoleBinding" => {
+            if let Some(cmd) = resources.list_views.role_bindings.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "ClusterRole" => {
+            if let Some(cmd) = resources.list_views.cluster_roles.begin_refresh() {
+                refresh_commands.push(cmd);
+            }
+        }
+        "ClusterRoleBinding" => {
+            if let Some(cmd) = resources.list_views.cluster_role_bindings.begin_refresh() {
                 refresh_commands.push(cmd);
             }
         }
@@ -4114,6 +4201,50 @@ mod tests {
         assert!(!drawer_target_matches_watch_kind(
             &ns,
             WatchResourceKind::Events
+        ));
+    }
+
+    #[test]
+    fn test_refresh_commands_for_rbac_kinds() {
+        let mut resources =
+            WorkspaceResourcesState::from_config(&orbit_core::config::OrbitConfig::default());
+        resources.list_views.service_accounts.cluster_id = Some("c1".to_string());
+        resources.list_views.service_accounts.status =
+            crate::state::ServiceAccountsLoadStatus::Loaded;
+        resources.list_views.roles.cluster_id = Some("c1".to_string());
+        resources.list_views.roles.status = crate::state::RolesLoadStatus::Loaded;
+        resources.list_views.role_bindings.cluster_id = Some("c1".to_string());
+        resources.list_views.role_bindings.status = crate::state::RoleBindingsLoadStatus::Loaded;
+        resources.list_views.cluster_roles.cluster_id = Some("c1".to_string());
+        resources.list_views.cluster_roles.status = crate::state::ClusterRolesLoadStatus::Loaded;
+        resources.list_views.cluster_role_bindings.cluster_id = Some("c1".to_string());
+        resources.list_views.cluster_role_bindings.status =
+            crate::state::ClusterRoleBindingsLoadStatus::Loaded;
+
+        let sa_cmds = refresh_commands_for_resource_kind(&mut resources, "ServiceAccount");
+        assert!(matches!(
+            sa_cmds.as_slice(),
+            [ClusterBridgeCommand::LoadServiceAccounts { .. }]
+        ));
+        let role_cmds = refresh_commands_for_resource_kind(&mut resources, "Role");
+        assert!(matches!(
+            role_cmds.as_slice(),
+            [ClusterBridgeCommand::LoadRoles { .. }]
+        ));
+        let rb_cmds = refresh_commands_for_resource_kind(&mut resources, "RoleBinding");
+        assert!(matches!(
+            rb_cmds.as_slice(),
+            [ClusterBridgeCommand::LoadRoleBindings { .. }]
+        ));
+        let cr_cmds = refresh_commands_for_resource_kind(&mut resources, "ClusterRole");
+        assert!(matches!(
+            cr_cmds.as_slice(),
+            [ClusterBridgeCommand::LoadClusterRoles { .. }]
+        ));
+        let crb_cmds = refresh_commands_for_resource_kind(&mut resources, "ClusterRoleBinding");
+        assert!(matches!(
+            crb_cmds.as_slice(),
+            [ClusterBridgeCommand::LoadClusterRoleBindings { .. }]
         ));
     }
 }

@@ -1,9 +1,10 @@
 use crate::components::data_table::DataTableState;
 use crate::navigation::WorkspaceView;
 use orbit_core::kubernetes::models::{
-    ConfigMapInfo, CronJobInfo, DaemonSetInfo, DeploymentInfo, HpaInfo, IngressInfo, JobInfo,
-    NodeInfo, PersistentVolumeClaimInfo, PersistentVolumeInfo, PodInfo, PodMetricItem, PolicyInfo,
-    ReplicaSetInfo, SecretInfo, StatefulSetInfo, StorageClassInfo,
+    ClusterRoleBindingInfo, ClusterRoleInfo, ConfigMapInfo, CronJobInfo, DaemonSetInfo,
+    DeploymentInfo, HpaInfo, IngressInfo, JobInfo, NodeInfo, PersistentVolumeClaimInfo,
+    PersistentVolumeInfo, PodInfo, PodMetricItem, PolicyInfo, ReplicaSetInfo, RoleBindingInfo,
+    RoleInfo, SecretInfo, ServiceAccountInfo, StatefulSetInfo, StorageClassInfo,
 };
 use orbit_core::kubernetes::watchers::WatchUpdate;
 
@@ -538,15 +539,60 @@ cluster_list_state!(
     LoadAdmissionWebhooks,
     |policy: &PolicyInfo| format!("{}/{}", policy.kind, policy.name)
 );
+cluster_list_state!(
+    paginated: "service_accounts",
+    ServiceAccountsState,
+    ServiceAccountsLoadStatus,
+    service_accounts,
+    ServiceAccountInfo,
+    LoadServiceAccounts
+);
+cluster_list_state!(
+    paginated: "roles",
+    RolesState,
+    RolesLoadStatus,
+    roles,
+    RoleInfo,
+    LoadRoles
+);
+cluster_list_state!(
+    paginated: "role_bindings",
+    RoleBindingsState,
+    RoleBindingsLoadStatus,
+    role_bindings,
+    RoleBindingInfo,
+    LoadRoleBindings
+);
+cluster_list_state!(
+    paginated: "cluster_roles",
+    ClusterRolesState,
+    ClusterRolesLoadStatus,
+    cluster_roles,
+    ClusterRoleInfo,
+    LoadClusterRoles
+);
+cluster_list_state!(
+    paginated: "cluster_role_bindings",
+    ClusterRoleBindingsState,
+    ClusterRoleBindingsLoadStatus,
+    cluster_role_bindings,
+    ClusterRoleBindingInfo,
+    LoadClusterRoleBindings
+);
 
 /// Read-only list views that share the same cluster-scoped load lifecycle
-/// (HPAs, StorageClasses, Security Overview, Admission Webhooks).
+/// (HPAs, StorageClasses, Security Overview, Admission Webhooks, RBAC).
 #[derive(Debug, Clone, Default)]
 pub struct ClusterListViews {
     pub hpas: HpasState,
     pub storage_classes: StorageClassesState,
     pub security_overview: SecurityOverviewState,
     pub admission_webhooks: AdmissionWebhooksState,
+    pub service_accounts: ServiceAccountsState,
+    pub roles: RolesState,
+    pub role_bindings: RoleBindingsState,
+    pub cluster_roles: ClusterRolesState,
+    pub cluster_role_bindings: ClusterRoleBindingsState,
 }
 
 impl ClusterListViews {
@@ -575,6 +621,29 @@ impl ClusterListViews {
             {
                 Some(self.admission_webhooks.begin_load_for_cluster(cluster_id))
             }
+            WorkspaceView::ServiceAccounts
+                if self.service_accounts.needs_load_for_cluster(cluster_id) =>
+            {
+                Some(self.service_accounts.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::Roles if self.roles.needs_load_for_cluster(cluster_id) => {
+                Some(self.roles.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::RoleBindings
+                if self.role_bindings.needs_load_for_cluster(cluster_id) =>
+            {
+                Some(self.role_bindings.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::ClusterRoles
+                if self.cluster_roles.needs_load_for_cluster(cluster_id) =>
+            {
+                Some(self.cluster_roles.begin_load_for_cluster(cluster_id))
+            }
+            WorkspaceView::ClusterRoleBindings
+                if self.cluster_role_bindings.needs_load_for_cluster(cluster_id) =>
+            {
+                Some(self.cluster_role_bindings.begin_load_for_cluster(cluster_id))
+            }
             _ => None,
         }
     }
@@ -599,6 +668,11 @@ impl ClusterListViews {
         connect!(self.storage_classes, WorkspaceView::StorageClasses);
         connect!(self.security_overview, WorkspaceView::SecurityOverview);
         connect!(self.admission_webhooks, WorkspaceView::AdmissionWebhooks);
+        connect!(self.service_accounts, WorkspaceView::ServiceAccounts);
+        connect!(self.roles, WorkspaceView::Roles);
+        connect!(self.role_bindings, WorkspaceView::RoleBindings);
+        connect!(self.cluster_roles, WorkspaceView::ClusterRoles);
+        connect!(self.cluster_role_bindings, WorkspaceView::ClusterRoleBindings);
     }
 
     pub fn reset_for_disconnected(&mut self) {
@@ -606,6 +680,11 @@ impl ClusterListViews {
         self.storage_classes.reset_for_disconnected();
         self.security_overview.reset_for_disconnected();
         self.admission_webhooks.reset_for_disconnected();
+        self.service_accounts.reset_for_disconnected();
+        self.roles.reset_for_disconnected();
+        self.role_bindings.reset_for_disconnected();
+        self.cluster_roles.reset_for_disconnected();
+        self.cluster_role_bindings.reset_for_disconnected();
     }
 
     /// Refresh commands for views that are active or already loaded for this cluster.
@@ -630,6 +709,11 @@ impl ClusterListViews {
         refresh!(self.storage_classes, WorkspaceView::StorageClasses);
         refresh!(self.security_overview, WorkspaceView::SecurityOverview);
         refresh!(self.admission_webhooks, WorkspaceView::AdmissionWebhooks);
+        refresh!(self.service_accounts, WorkspaceView::ServiceAccounts);
+        refresh!(self.roles, WorkspaceView::Roles);
+        refresh!(self.role_bindings, WorkspaceView::RoleBindings);
+        refresh!(self.cluster_roles, WorkspaceView::ClusterRoles);
+        refresh!(self.cluster_role_bindings, WorkspaceView::ClusterRoleBindings);
         commands
     }
 
@@ -698,6 +782,86 @@ impl ClusterListViews {
                 message,
             } => {
                 self.admission_webhooks
+                    .apply_failed(cluster_id, *generation, message.clone());
+            }
+            ClusterBridgeEvent::ServiceAccountsLoaded {
+                cluster_id,
+                generation,
+                service_accounts,
+            } => {
+                self.service_accounts
+                    .apply_loaded(cluster_id, *generation, service_accounts.clone());
+            }
+            ClusterBridgeEvent::ServiceAccountsLoadFailed {
+                cluster_id,
+                generation,
+                message,
+            } => {
+                self.service_accounts
+                    .apply_failed(cluster_id, *generation, message.clone());
+            }
+            ClusterBridgeEvent::RolesLoaded {
+                cluster_id,
+                generation,
+                roles,
+            } => {
+                self.roles
+                    .apply_loaded(cluster_id, *generation, roles.clone());
+            }
+            ClusterBridgeEvent::RolesLoadFailed {
+                cluster_id,
+                generation,
+                message,
+            } => {
+                self.roles
+                    .apply_failed(cluster_id, *generation, message.clone());
+            }
+            ClusterBridgeEvent::RoleBindingsLoaded {
+                cluster_id,
+                generation,
+                role_bindings,
+            } => {
+                self.role_bindings
+                    .apply_loaded(cluster_id, *generation, role_bindings.clone());
+            }
+            ClusterBridgeEvent::RoleBindingsLoadFailed {
+                cluster_id,
+                generation,
+                message,
+            } => {
+                self.role_bindings
+                    .apply_failed(cluster_id, *generation, message.clone());
+            }
+            ClusterBridgeEvent::ClusterRolesLoaded {
+                cluster_id,
+                generation,
+                cluster_roles,
+            } => {
+                self.cluster_roles
+                    .apply_loaded(cluster_id, *generation, cluster_roles.clone());
+            }
+            ClusterBridgeEvent::ClusterRolesLoadFailed {
+                cluster_id,
+                generation,
+                message,
+            } => {
+                self.cluster_roles
+                    .apply_failed(cluster_id, *generation, message.clone());
+            }
+            ClusterBridgeEvent::ClusterRoleBindingsLoaded {
+                cluster_id,
+                generation,
+                cluster_role_bindings,
+            } => {
+                self.cluster_role_bindings
+                    .apply_loaded(cluster_id, *generation, cluster_role_bindings.clone());
+            }
+            ClusterBridgeEvent::ClusterRoleBindingsLoadFailed {
+                cluster_id,
+                generation,
+                message,
+            } => {
+                self.cluster_role_bindings
                     .apply_failed(cluster_id, *generation, message.clone());
             }
             _ => return false,

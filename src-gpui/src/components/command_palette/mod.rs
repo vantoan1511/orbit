@@ -553,6 +553,12 @@ fn append_resource_items(items: &mut Vec<CommandPaletteItem>, resources: &Worksp
             },
         );
     }
+
+    index_namespaced!(&resources.list_views.service_accounts.service_accounts, "ServiceAccount", "sa", WorkspaceView::ServiceAccounts, Icon::UserCog, None, &["sa", "serviceaccount", "serviceaccounts", "rbac"], |sa| ResourceDrawerTarget::ServiceAccount { name: sa.name.clone(), namespace: sa.namespace.clone() });
+    index_namespaced!(&resources.list_views.roles.roles, "Role", "role", WorkspaceView::Roles, Icon::Shield, None, &["role", "roles", "rbac"], |r| ResourceDrawerTarget::Role { name: r.name.clone(), namespace: r.namespace.clone() });
+    index_namespaced!(&resources.list_views.role_bindings.role_bindings, "RoleBinding", "rb", WorkspaceView::RoleBindings, Icon::Link2, None, &["rb", "rolebinding", "rolebindings", "rbac"], |rb| ResourceDrawerTarget::RoleBinding { name: rb.name.clone(), namespace: rb.namespace.clone() });
+    index_cluster!(&resources.list_views.cluster_roles.cluster_roles, "ClusterRole", "cr", WorkspaceView::ClusterRoles, Icon::ShieldPlus, None, &["cr", "clusterrole", "clusterroles", "rbac"], |cr| ResourceDrawerTarget::ClusterRole { name: cr.name.clone() });
+    index_cluster!(&resources.list_views.cluster_role_bindings.cluster_role_bindings, "ClusterRoleBinding", "crb", WorkspaceView::ClusterRoleBindings, Icon::Link, None, &["crb", "clusterrolebinding", "clusterrolebindings", "rbac"], |crb| ResourceDrawerTarget::ClusterRoleBinding { name: crb.name.clone() });
 }
 
 fn append_view_items(items: &mut Vec<CommandPaletteItem>) {

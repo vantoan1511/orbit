@@ -11,6 +11,7 @@ mod crds;
 mod helm;
 mod network_policies;
 mod network_services;
+mod rbac;
 mod security;
 mod storage;
 mod workloads_apps;
@@ -147,6 +148,13 @@ impl OrbitShell {
                 | WorkspaceView::AdmissionWebhooks
                 | WorkspaceView::SecurityOverview => {
                     self.render_security_workspace(*view, panel_search_input, theme, cx)
+                }
+                WorkspaceView::ServiceAccounts
+                | WorkspaceView::Roles
+                | WorkspaceView::RoleBindings
+                | WorkspaceView::ClusterRoles
+                | WorkspaceView::ClusterRoleBindings => {
+                    self.render_rbac_workspace(*view, panel_search_input, theme, cx)
                 }
                 WorkspaceView::CustomResourceDefinitions => {
                     self.render_crds_workspace(panel_search_input, theme, cx)

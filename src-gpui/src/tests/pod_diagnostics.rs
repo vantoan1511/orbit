@@ -439,3 +439,59 @@ fn test_dangling_configmap_reference_keeps_drawer_open_with_back_label(
         });
     });
 }
+
+#[gpui::test]
+fn test_rbac_cross_drawer_navigation_and_cluster_scoped_fallback(cx: &mut gpui::TestAppContext) {
+    let (_window, shell_entity, mut rx) = open_test_shell_with_rx(cx);
+
+    cx.update(|cx| {
+        shell_entity.update(cx, |shell, cx| {
+            shell.state.active_cluster_id = Some("c1".to_string());
+            shell.open_resource_drawer(
+                ResourceDrawerTarget::RoleBinding {
+                    name: "ops-edit".to_string(),
+                    namespace: "prod".to_string(),
+                },
+                ResourceDrawerTabId::Overview,
+                cx,
+            );
+            while rx.try_recv().is_ok() {}
+
+            shell.navigate_drawer_to_related_target(
+                ResourceDrawerTarget::ClusterRole {
+                    name: "view".to_string(),
+                },
+                cx,
+            );
+            shell.reconcile_drawer_target_exists();
+            assert!(shell.drawer.is_open);
+            assert!(shell.drawer.navigated_via_relationship);
+            assert_eq!(
+                shell.drawer.back_button_label().as_deref(),
+                Some("Back: RoleBinding/ops-edit")
+            );
+
+            // Once ClusterRoles finishes loading without the target, the drawer stays open
+            // in not-found fallback mode with the Back button intact.
+            shell.resources.list_views.cluster_roles.status =
+                crate::state::ClusterRolesLoadStatus::Loaded;
+            shell.reconcile_drawer_target_exists();
+            assert!(shell.drawer.is_open);
+            assert_eq!(
+                shell.drawer.back_button_label().as_deref(),
+                Some("Back: RoleBinding/ops-edit")
+            );
+        });
+    });
+
+    let mut saw_load_cluster_roles = false;
+    while let Ok(cmd) = rx.try_recv() {
+        if matches!(cmd, ClusterBridgeCommand::LoadClusterRoles { .. }) {
+            saw_load_cluster_roles = true;
+        }
+    }
+    assert!(
+        saw_load_cluster_roles,
+        "expected LoadClusterRoles for uncached ClusterRole target"
+    );
+}

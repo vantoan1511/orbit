@@ -12,7 +12,7 @@ use crate::components::{
 use crate::theme::OrbitTheme;
 use crate::{OrbitShell, views};
 
-type DrawerTargetContent = (
+pub(super) type DrawerTargetContent = (
     SharedString,
     SharedString,
     Option<SharedString>,
@@ -85,9 +85,11 @@ impl OrbitShell {
 
     fn is_target_kind_idle_or_loading(&self, target: &ResourceDrawerTarget) -> bool {
         use crate::state::{
-            ConfigMapsLoadStatus, CronJobsLoadStatus, DaemonSetsLoadStatus, DeploymentsLoadStatus,
-            IngressesLoadStatus, JobsLoadStatus, PersistentVolumeClaimsLoadStatus, PodsLoadStatus,
-            ReplicaSetsLoadStatus, SecretsLoadStatus, ServicesLoadStatus, StatefulSetsLoadStatus,
+            ClusterRoleBindingsLoadStatus, ClusterRolesLoadStatus, ConfigMapsLoadStatus,
+            CronJobsLoadStatus, DaemonSetsLoadStatus, DeploymentsLoadStatus, IngressesLoadStatus,
+            JobsLoadStatus, PersistentVolumeClaimsLoadStatus, PodsLoadStatus,
+            ReplicaSetsLoadStatus, RoleBindingsLoadStatus, RolesLoadStatus, SecretsLoadStatus,
+            ServiceAccountsLoadStatus, ServicesLoadStatus, StatefulSetsLoadStatus,
         };
         match target {
             ResourceDrawerTarget::Pod { .. } => matches!(
@@ -139,6 +141,26 @@ impl OrbitShell {
                 PersistentVolumeClaimsLoadStatus::Idle
                     | PersistentVolumeClaimsLoadStatus::Loading
             ),
+            ResourceDrawerTarget::ServiceAccount { .. } => matches!(
+                self.resources.list_views.service_accounts.status,
+                ServiceAccountsLoadStatus::Idle | ServiceAccountsLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::Role { .. } => matches!(
+                self.resources.list_views.roles.status,
+                RolesLoadStatus::Idle | RolesLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::RoleBinding { .. } => matches!(
+                self.resources.list_views.role_bindings.status,
+                RoleBindingsLoadStatus::Idle | RoleBindingsLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::ClusterRole { .. } => matches!(
+                self.resources.list_views.cluster_roles.status,
+                ClusterRolesLoadStatus::Idle | ClusterRolesLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::ClusterRoleBinding { .. } => matches!(
+                self.resources.list_views.cluster_role_bindings.status,
+                ClusterRoleBindingsLoadStatus::Idle | ClusterRoleBindingsLoadStatus::Loading
+            ),
             _ => false,
         }
     }
@@ -149,9 +171,11 @@ impl OrbitShell {
         cluster_id: &str,
     ) -> Option<crate::state::ClusterBridgeCommand> {
         use crate::state::{
-            ConfigMapsLoadStatus, CronJobsLoadStatus, DaemonSetsLoadStatus, DeploymentsLoadStatus,
-            IngressesLoadStatus, JobsLoadStatus, PersistentVolumeClaimsLoadStatus, PodsLoadStatus,
-            ReplicaSetsLoadStatus, SecretsLoadStatus, ServicesLoadStatus, StatefulSetsLoadStatus,
+            ClusterRoleBindingsLoadStatus, ClusterRolesLoadStatus, ConfigMapsLoadStatus,
+            CronJobsLoadStatus, DaemonSetsLoadStatus, DeploymentsLoadStatus, IngressesLoadStatus,
+            JobsLoadStatus, PersistentVolumeClaimsLoadStatus, PodsLoadStatus,
+            ReplicaSetsLoadStatus, RoleBindingsLoadStatus, RolesLoadStatus, SecretsLoadStatus,
+            ServiceAccountsLoadStatus, ServicesLoadStatus, StatefulSetsLoadStatus,
         };
         match target {
             ResourceDrawerTarget::Pod { .. }
@@ -236,6 +260,60 @@ impl OrbitShell {
                 Some(
                     self.resources
                         .persistent_volume_claims
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::ServiceAccount { .. }
+                if self.resources.list_views.service_accounts.status
+                    == ServiceAccountsLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .list_views
+                        .service_accounts
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::Role { .. }
+                if self.resources.list_views.roles.status == RolesLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .list_views
+                        .roles
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::RoleBinding { .. }
+                if self.resources.list_views.role_bindings.status
+                    == RoleBindingsLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .list_views
+                        .role_bindings
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::ClusterRole { .. }
+                if self.resources.list_views.cluster_roles.status
+                    == ClusterRolesLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .list_views
+                        .cluster_roles
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::ClusterRoleBinding { .. }
+                if self.resources.list_views.cluster_role_bindings.status
+                    == ClusterRoleBindingsLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .list_views
+                        .cluster_role_bindings
                         .begin_load_for_cluster(cluster_id),
                 )
             }
@@ -349,12 +427,15 @@ impl OrbitShell {
         cx.notify();
     }
 
-    fn events_tab_badge(&self, count: usize) -> Option<SharedString> {
+    pub(super) fn events_tab_badge(&self, count: usize) -> Option<SharedString> {
         (self.drawer.events_status == DrawerEventsLoadStatus::Loaded)
             .then(|| SharedString::from(count.to_string()))
     }
 
-    fn drawer_events_refresh_callback(&self, cx: &mut Context<Self>) -> views::DrawerVoidCallback {
+    pub(super) fn drawer_events_refresh_callback(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> views::DrawerVoidCallback {
         let entity = cx.entity().downgrade();
         std::rc::Rc::new(move |_window, cx| {
             let _ = entity.update(cx, |shell, cx| {
@@ -529,6 +610,41 @@ impl OrbitShell {
                 .classes
                 .iter()
                 .any(|sc| sc.name == *name),
+            ResourceDrawerTarget::ServiceAccount { name, namespace } => self
+                .resources
+                .list_views
+                .service_accounts
+                .service_accounts
+                .iter()
+                .any(|sa| sa.name == *name && sa.namespace == *namespace),
+            ResourceDrawerTarget::Role { name, namespace } => self
+                .resources
+                .list_views
+                .roles
+                .roles
+                .iter()
+                .any(|r| r.name == *name && r.namespace == *namespace),
+            ResourceDrawerTarget::RoleBinding { name, namespace } => self
+                .resources
+                .list_views
+                .role_bindings
+                .role_bindings
+                .iter()
+                .any(|rb| rb.name == *name && rb.namespace == *namespace),
+            ResourceDrawerTarget::ClusterRole { name } => self
+                .resources
+                .list_views
+                .cluster_roles
+                .cluster_roles
+                .iter()
+                .any(|cr| cr.name == *name),
+            ResourceDrawerTarget::ClusterRoleBinding { name } => self
+                .resources
+                .list_views
+                .cluster_role_bindings
+                .cluster_role_bindings
+                .iter()
+                .any(|crb| crb.name == *name),
             ResourceDrawerTarget::CustomResourceDefinition { name } => {
                 self.resources.crds.find_by_name(name).is_some()
             }
@@ -607,7 +723,7 @@ impl OrbitShell {
         }
     }
 
-    fn render_live_yaml_tab(
+    pub(super) fn render_live_yaml_tab(
         &self,
         subtitle: impl Into<SharedString>,
         theme: &OrbitTheme,
@@ -669,6 +785,13 @@ impl OrbitShell {
             | ResourceDrawerTarget::PersistentVolumeClaim { .. }
             | ResourceDrawerTarget::StorageClass { .. } => {
                 self.build_config_storage_drawer_content(target, theme, cx)
+            }
+            ResourceDrawerTarget::ServiceAccount { .. }
+            | ResourceDrawerTarget::Role { .. }
+            | ResourceDrawerTarget::RoleBinding { .. }
+            | ResourceDrawerTarget::ClusterRole { .. }
+            | ResourceDrawerTarget::ClusterRoleBinding { .. } => {
+                self.build_rbac_drawer_content(target, theme, cx)
             }
             ResourceDrawerTarget::CustomResourceDefinition { name } => {
                 let crd = self.resources.crds.find_by_name(name)?;
@@ -2544,7 +2667,15 @@ impl OrbitShell {
         let target = self.drawer.target.as_ref()?.clone();
         let context_header = self.render_drawer_context_header(&target, theme, cx);
         let fallback_content = |shell: &Self| -> Option<DrawerTargetContent> {
-            let (kind_str, ns, name) = target.context_query_scope()?;
+            let kind_str = target.kind();
+            let name = target.name().to_string();
+            if name.is_empty() {
+                return None;
+            }
+            let ns_opt = target
+                .namespace()
+                .filter(|ns| !ns.is_empty())
+                .map(str::to_string);
             let is_loading = shell.is_target_kind_idle_or_loading(&target);
             let tabs = vec![
                 ResourceDrawerTabDef {
@@ -2578,17 +2709,18 @@ impl OrbitShell {
                     )
                     .into_any_element()
             } else {
-                gpui::component::alert::Alert::warning(
-                    "drawer-resource-not-found",
-                    format!("Resource not found in namespace '{ns}'"),
-                )
-                .xsmall()
-                .into_any_element()
+                let not_found_msg = match &ns_opt {
+                    Some(ns) => format!("Resource not found in namespace '{ns}'"),
+                    None => format!("Resource '{kind_str}/{name}' not found"),
+                };
+                gpui::component::alert::Alert::warning("drawer-resource-not-found", not_found_msg)
+                    .xsmall()
+                    .into_any_element()
             };
             Some((
                 SharedString::from(name),
                 SharedString::from(kind_str),
-                Some(SharedString::from(ns)),
+                ns_opt.map(SharedString::from),
                 None,
                 None,
                 tabs,

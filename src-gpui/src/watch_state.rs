@@ -4,10 +4,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use orbit_core::kubernetes::models::{
-    ConfigMapInfo, CronJobInfo, DaemonSetInfo, DeploymentInfo, EventInfo, HpaInfo, IngressInfo,
-    JobInfo, NamespaceInfo, NodeInfo, PersistentVolumeClaimInfo, PersistentVolumeInfo, PodInfo,
-    PodMetricItem, PolicyInfo, ReplicaSetInfo, SecretInfo, ServiceInfo, StatefulSetInfo,
-    StorageClassInfo,
+    ClusterRoleBindingInfo, ClusterRoleInfo, ConfigMapInfo, CronJobInfo, DaemonSetInfo,
+    DeploymentInfo, EventInfo, HpaInfo, IngressInfo, JobInfo, NamespaceInfo, NodeInfo,
+    PersistentVolumeClaimInfo, PersistentVolumeInfo, PodInfo, PodMetricItem, PolicyInfo,
+    ReplicaSetInfo, RoleBindingInfo, RoleInfo, SecretInfo, ServiceAccountInfo, ServiceInfo,
+    StatefulSetInfo, StorageClassInfo,
 };
 use orbit_core::kubernetes::services::ServiceEndpointsSnapshot;
 use orbit_core::kubernetes::watchers::{WatchAction, WatchUpdate};
@@ -39,6 +40,11 @@ pub enum WatchResourceKind {
     PodSecurity,
     ResourceQuotas,
     AdmissionWebhooks,
+    ServiceAccounts,
+    Roles,
+    RoleBindings,
+    ClusterRoles,
+    ClusterRoleBindings,
     SecurityOverview,
     Nodes,
     Events,
@@ -67,6 +73,11 @@ impl WatchResourceKind {
             WorkspaceView::PodSecurity => Some(Self::PodSecurity),
             WorkspaceView::ResourceQuotas => Some(Self::ResourceQuotas),
             WorkspaceView::AdmissionWebhooks => Some(Self::AdmissionWebhooks),
+            WorkspaceView::ServiceAccounts => Some(Self::ServiceAccounts),
+            WorkspaceView::Roles => Some(Self::Roles),
+            WorkspaceView::RoleBindings => Some(Self::RoleBindings),
+            WorkspaceView::ClusterRoles => Some(Self::ClusterRoles),
+            WorkspaceView::ClusterRoleBindings => Some(Self::ClusterRoleBindings),
             WorkspaceView::SecurityOverview => Some(Self::SecurityOverview),
             WorkspaceView::Nodes => Some(Self::Nodes),
             WorkspaceView::Events => Some(Self::Events),
@@ -101,6 +112,11 @@ impl WatchResourceKind {
             Self::PodSecurity => WorkspaceView::PodSecurity,
             Self::ResourceQuotas => WorkspaceView::ResourceQuotas,
             Self::AdmissionWebhooks => WorkspaceView::AdmissionWebhooks,
+            Self::ServiceAccounts => WorkspaceView::ServiceAccounts,
+            Self::Roles => WorkspaceView::Roles,
+            Self::RoleBindings => WorkspaceView::RoleBindings,
+            Self::ClusterRoles => WorkspaceView::ClusterRoles,
+            Self::ClusterRoleBindings => WorkspaceView::ClusterRoleBindings,
             Self::SecurityOverview => WorkspaceView::SecurityOverview,
             Self::Nodes => WorkspaceView::Nodes,
             Self::Events => WorkspaceView::Events,
@@ -138,6 +154,11 @@ pub enum ResourceWatchPayload {
         prefix: &'static str,
         update: WatchUpdate<PolicyInfo>,
     },
+    ServiceAccounts(WatchUpdate<ServiceAccountInfo>),
+    Roles(WatchUpdate<RoleInfo>),
+    RoleBindings(WatchUpdate<RoleBindingInfo>),
+    ClusterRoles(WatchUpdate<ClusterRoleInfo>),
+    ClusterRoleBindings(WatchUpdate<ClusterRoleBindingInfo>),
     SecurityOverview {
         prefix: &'static str,
         update: WatchUpdate<PolicyInfo>,
@@ -169,6 +190,11 @@ impl ResourceWatchPayload {
             Self::PodSecurity(_) => WatchResourceKind::PodSecurity,
             Self::ResourceQuotas { .. } => WatchResourceKind::ResourceQuotas,
             Self::AdmissionWebhooks { .. } => WatchResourceKind::AdmissionWebhooks,
+            Self::ServiceAccounts(_) => WatchResourceKind::ServiceAccounts,
+            Self::Roles(_) => WatchResourceKind::Roles,
+            Self::RoleBindings(_) => WatchResourceKind::RoleBindings,
+            Self::ClusterRoles(_) => WatchResourceKind::ClusterRoles,
+            Self::ClusterRoleBindings(_) => WatchResourceKind::ClusterRoleBindings,
             Self::SecurityOverview { .. } => WatchResourceKind::SecurityOverview,
             Self::Nodes(_) => WatchResourceKind::Nodes,
             Self::Events(_) => WatchResourceKind::Events,
@@ -191,6 +217,31 @@ pub(crate) fn namespaced_key(namespace: &str, name: &str) -> String {
 }
 
 impl IndexedResourceKey for NamespaceInfo {
+    fn indexed_key(&self) -> String {
+        self.name.clone()
+    }
+}
+impl IndexedResourceKey for ServiceAccountInfo {
+    fn indexed_key(&self) -> String {
+        namespaced_key(&self.namespace, &self.name)
+    }
+}
+impl IndexedResourceKey for RoleInfo {
+    fn indexed_key(&self) -> String {
+        namespaced_key(&self.namespace, &self.name)
+    }
+}
+impl IndexedResourceKey for RoleBindingInfo {
+    fn indexed_key(&self) -> String {
+        namespaced_key(&self.namespace, &self.name)
+    }
+}
+impl IndexedResourceKey for ClusterRoleInfo {
+    fn indexed_key(&self) -> String {
+        self.name.clone()
+    }
+}
+impl IndexedResourceKey for ClusterRoleBindingInfo {
     fn indexed_key(&self) -> String {
         self.name.clone()
     }

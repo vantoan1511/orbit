@@ -2,6 +2,7 @@ pub(crate) mod coordinator;
 pub(crate) mod dialog;
 pub(crate) mod dock;
 mod drawer_content;
+mod drawer_rbac;
 pub(crate) mod sheet;
 pub(crate) mod status_bar;
 mod table_navigation;

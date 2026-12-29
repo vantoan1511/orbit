@@ -8,9 +8,10 @@ use k8s_openapi::api::autoscaling::v2::HorizontalPodAutoscaler;
 use k8s_openapi::api::batch::v1::{CronJob, Job};
 use k8s_openapi::api::core::v1::{
     ConfigMap, Event, LimitRange, Namespace, Node, PersistentVolume, PersistentVolumeClaim, Pod,
-    ResourceQuota, Secret, Service,
+    ResourceQuota, Secret, Service, ServiceAccount,
 };
 use k8s_openapi::api::networking::v1::{Ingress, NetworkPolicy};
+use k8s_openapi::api::rbac::v1::{ClusterRole, ClusterRoleBinding, Role, RoleBinding};
 use k8s_openapi::api::storage::v1::StorageClass;
 use kube::{
     api::{Api, DeleteParams},
@@ -40,13 +41,18 @@ pub fn resolve_delete_scope(kind: &str) -> Option<ResourceApiScope> {
         | "ResourceQuota"
         | "LimitRange"
         | "Event"
-        | "Policy" => Some(ResourceApiScope::Namespaced),
+        | "Policy"
+        | "ServiceAccount"
+        | "Role"
+        | "RoleBinding" => Some(ResourceApiScope::Namespaced),
         "Namespace"
         | "PersistentVolume"
         | "Node"
         | "StorageClass"
         | "ValidatingWebhookConfiguration"
-        | "MutatingWebhookConfiguration" => Some(ResourceApiScope::ClusterScoped),
+        | "MutatingWebhookConfiguration"
+        | "ClusterRole"
+        | "ClusterRoleBinding" => Some(ResourceApiScope::ClusterScoped),
         _ => None,
     }
 }
@@ -232,6 +238,26 @@ pub async fn delete_resource(
         }
         "StorageClass" => {
             let api: Api<StorageClass> = Api::all(client.clone());
+            api.delete(name, &delete_params).await?;
+        }
+        "ServiceAccount" => {
+            let api: Api<ServiceAccount> = Api::namespaced(client.clone(), namespace);
+            api.delete(name, &delete_params).await?;
+        }
+        "Role" => {
+            let api: Api<Role> = Api::namespaced(client.clone(), namespace);
+            api.delete(name, &delete_params).await?;
+        }
+        "RoleBinding" => {
+            let api: Api<RoleBinding> = Api::namespaced(client.clone(), namespace);
+            api.delete(name, &delete_params).await?;
+        }
+        "ClusterRole" => {
+            let api: Api<ClusterRole> = Api::all(client.clone());
+            api.delete(name, &delete_params).await?;
+        }
+        "ClusterRoleBinding" => {
+            let api: Api<ClusterRoleBinding> = Api::all(client.clone());
             api.delete(name, &delete_params).await?;
         }
         "Policy" => {

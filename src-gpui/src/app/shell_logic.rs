@@ -295,6 +295,11 @@ pub const fn is_full_bleed_table_view(view: WorkspaceView) -> bool {
             | WorkspaceView::StorageClasses
             | WorkspaceView::SecurityOverview
             | WorkspaceView::AdmissionWebhooks
+            | WorkspaceView::ServiceAccounts
+            | WorkspaceView::Roles
+            | WorkspaceView::RoleBindings
+            | WorkspaceView::ClusterRoles
+            | WorkspaceView::ClusterRoleBindings
             | WorkspaceView::Nodes
             | WorkspaceView::Events
             | WorkspaceView::HelmReleases
@@ -329,6 +334,11 @@ pub struct WorkspaceLoadingFlags {
     pub storage_classes: bool,
     pub security_overview: bool,
     pub admission_webhooks: bool,
+    pub service_accounts: bool,
+    pub roles: bool,
+    pub role_bindings: bool,
+    pub cluster_roles: bool,
+    pub cluster_role_bindings: bool,
     pub nodes: bool,
     pub events: bool,
 }
@@ -363,6 +373,11 @@ pub const fn is_workspace_view_loading(
         WorkspaceView::StorageClasses => loading.storage_classes,
         WorkspaceView::SecurityOverview => loading.security_overview,
         WorkspaceView::AdmissionWebhooks => loading.admission_webhooks,
+        WorkspaceView::ServiceAccounts => loading.service_accounts,
+        WorkspaceView::Roles => loading.roles,
+        WorkspaceView::RoleBindings => loading.role_bindings,
+        WorkspaceView::ClusterRoles => loading.cluster_roles,
+        WorkspaceView::ClusterRoleBindings => loading.cluster_role_bindings,
         WorkspaceView::Nodes => loading.nodes,
         WorkspaceView::Events => loading.events,
         WorkspaceView::HelmReleases => false,

@@ -9552,6 +9552,11 @@ fn test_exemplar_table_wiring_covers_workloads_and_nodes(cx: &mut gpui::TestAppC
                     (WorkspaceView::CronJobs, "cronjobs"),
                     (WorkspaceView::Hpas, "hpas"),
                     (WorkspaceView::Nodes, "nodes"),
+                    (WorkspaceView::ServiceAccounts, "service_accounts"),
+                    (WorkspaceView::Roles, "roles"),
+                    (WorkspaceView::RoleBindings, "role_bindings"),
+                    (WorkspaceView::ClusterRoles, "cluster_roles"),
+                    (WorkspaceView::ClusterRoleBindings, "cluster_role_bindings"),
                 ];
 
                 let mut cluster_filters = HashMap::new();

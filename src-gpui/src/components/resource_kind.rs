@@ -146,6 +146,36 @@ pub fn resource_kind_meta_from_str(kind: &str, theme: &OrbitTheme) -> ResourceKi
             color: theme.text.secondary,
             k8s_kind: None,
         },
+        "serviceaccount" | "serviceaccounts" | "sa" => ResourceKindMeta {
+            label: "ServiceAccount",
+            icon: Icon::UserCog,
+            color: theme.text.secondary,
+            k8s_kind: None,
+        },
+        "role" | "roles" => ResourceKindMeta {
+            label: "Role",
+            icon: Icon::Shield,
+            color: theme.text.secondary,
+            k8s_kind: None,
+        },
+        "rolebinding" | "rolebindings" | "rb" => ResourceKindMeta {
+            label: "RoleBinding",
+            icon: Icon::Link2,
+            color: theme.text.secondary,
+            k8s_kind: None,
+        },
+        "clusterrole" | "clusterroles" | "cr" => ResourceKindMeta {
+            label: "ClusterRole",
+            icon: Icon::ShieldPlus,
+            color: theme.text.secondary,
+            k8s_kind: None,
+        },
+        "clusterrolebinding" | "clusterrolebindings" | "crb" => ResourceKindMeta {
+            label: "ClusterRoleBinding",
+            icon: Icon::Link,
+            color: theme.text.secondary,
+            k8s_kind: None,
+        },
         _ => ResourceKindMeta {
             label: "Resource",
             icon: Icon::Box,
