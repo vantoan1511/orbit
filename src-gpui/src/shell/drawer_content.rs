@@ -85,9 +85,11 @@ impl OrbitShell {
 
     fn is_target_kind_idle_or_loading(&self, target: &ResourceDrawerTarget) -> bool {
         use crate::state::{
-            ConfigMapsLoadStatus, CronJobsLoadStatus, DaemonSetsLoadStatus, DeploymentsLoadStatus,
-            IngressesLoadStatus, JobsLoadStatus, PersistentVolumeClaimsLoadStatus, PodsLoadStatus,
-            ReplicaSetsLoadStatus, SecretsLoadStatus, ServicesLoadStatus, StatefulSetsLoadStatus,
+            ClusterRoleBindingsLoadStatus, ClusterRolesLoadStatus, ConfigMapsLoadStatus,
+            CronJobsLoadStatus, DaemonSetsLoadStatus, DeploymentsLoadStatus, IngressesLoadStatus,
+            JobsLoadStatus, PersistentVolumeClaimsLoadStatus, PodsLoadStatus,
+            ReplicaSetsLoadStatus, RoleBindingsLoadStatus, RolesLoadStatus, SecretsLoadStatus,
+            ServiceAccountsLoadStatus, ServicesLoadStatus, StatefulSetsLoadStatus,
         };
         match target {
             ResourceDrawerTarget::Pod { .. } => matches!(
@@ -139,6 +141,26 @@ impl OrbitShell {
                 PersistentVolumeClaimsLoadStatus::Idle
                     | PersistentVolumeClaimsLoadStatus::Loading
             ),
+            ResourceDrawerTarget::ServiceAccount { .. } => matches!(
+                self.resources.list_views.service_accounts.status,
+                ServiceAccountsLoadStatus::Idle | ServiceAccountsLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::Role { .. } => matches!(
+                self.resources.list_views.roles.status,
+                RolesLoadStatus::Idle | RolesLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::RoleBinding { .. } => matches!(
+                self.resources.list_views.role_bindings.status,
+                RoleBindingsLoadStatus::Idle | RoleBindingsLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::ClusterRole { .. } => matches!(
+                self.resources.list_views.cluster_roles.status,
+                ClusterRolesLoadStatus::Idle | ClusterRolesLoadStatus::Loading
+            ),
+            ResourceDrawerTarget::ClusterRoleBinding { .. } => matches!(
+                self.resources.list_views.cluster_role_bindings.status,
+                ClusterRoleBindingsLoadStatus::Idle | ClusterRoleBindingsLoadStatus::Loading
+            ),
             _ => false,
         }
     }
@@ -149,9 +171,11 @@ impl OrbitShell {
         cluster_id: &str,
     ) -> Option<crate::state::ClusterBridgeCommand> {
         use crate::state::{
-            ConfigMapsLoadStatus, CronJobsLoadStatus, DaemonSetsLoadStatus, DeploymentsLoadStatus,
-            IngressesLoadStatus, JobsLoadStatus, PersistentVolumeClaimsLoadStatus, PodsLoadStatus,
-            ReplicaSetsLoadStatus, SecretsLoadStatus, ServicesLoadStatus, StatefulSetsLoadStatus,
+            ClusterRoleBindingsLoadStatus, ClusterRolesLoadStatus, ConfigMapsLoadStatus,
+            CronJobsLoadStatus, DaemonSetsLoadStatus, DeploymentsLoadStatus, IngressesLoadStatus,
+            JobsLoadStatus, PersistentVolumeClaimsLoadStatus, PodsLoadStatus,
+            ReplicaSetsLoadStatus, RoleBindingsLoadStatus, RolesLoadStatus, SecretsLoadStatus,
+            ServiceAccountsLoadStatus, ServicesLoadStatus, StatefulSetsLoadStatus,
         };
         match target {
             ResourceDrawerTarget::Pod { .. }
@@ -236,6 +260,60 @@ impl OrbitShell {
                 Some(
                     self.resources
                         .persistent_volume_claims
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::ServiceAccount { .. }
+                if self.resources.list_views.service_accounts.status
+                    == ServiceAccountsLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .list_views
+                        .service_accounts
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::Role { .. }
+                if self.resources.list_views.roles.status == RolesLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .list_views
+                        .roles
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::RoleBinding { .. }
+                if self.resources.list_views.role_bindings.status
+                    == RoleBindingsLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .list_views
+                        .role_bindings
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::ClusterRole { .. }
+                if self.resources.list_views.cluster_roles.status
+                    == ClusterRolesLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .list_views
+                        .cluster_roles
+                        .begin_load_for_cluster(cluster_id),
+                )
+            }
+            ResourceDrawerTarget::ClusterRoleBinding { .. }
+                if self.resources.list_views.cluster_role_bindings.status
+                    == ClusterRoleBindingsLoadStatus::Idle =>
+            {
+                Some(
+                    self.resources
+                        .list_views
+                        .cluster_role_bindings
                         .begin_load_for_cluster(cluster_id),
                 )
             }
@@ -529,6 +607,41 @@ impl OrbitShell {
                 .classes
                 .iter()
                 .any(|sc| sc.name == *name),
+            ResourceDrawerTarget::ServiceAccount { name, namespace } => self
+                .resources
+                .list_views
+                .service_accounts
+                .service_accounts
+                .iter()
+                .any(|sa| sa.name == *name && sa.namespace == *namespace),
+            ResourceDrawerTarget::Role { name, namespace } => self
+                .resources
+                .list_views
+                .roles
+                .roles
+                .iter()
+                .any(|r| r.name == *name && r.namespace == *namespace),
+            ResourceDrawerTarget::RoleBinding { name, namespace } => self
+                .resources
+                .list_views
+                .role_bindings
+                .role_bindings
+                .iter()
+                .any(|rb| rb.name == *name && rb.namespace == *namespace),
+            ResourceDrawerTarget::ClusterRole { name } => self
+                .resources
+                .list_views
+                .cluster_roles
+                .cluster_roles
+                .iter()
+                .any(|cr| cr.name == *name),
+            ResourceDrawerTarget::ClusterRoleBinding { name } => self
+                .resources
+                .list_views
+                .cluster_role_bindings
+                .cluster_role_bindings
+                .iter()
+                .any(|crb| crb.name == *name),
             ResourceDrawerTarget::CustomResourceDefinition { name } => {
                 self.resources.crds.find_by_name(name).is_some()
             }
@@ -669,6 +782,13 @@ impl OrbitShell {
             | ResourceDrawerTarget::PersistentVolumeClaim { .. }
             | ResourceDrawerTarget::StorageClass { .. } => {
                 self.build_config_storage_drawer_content(target, theme, cx)
+            }
+            ResourceDrawerTarget::ServiceAccount { .. }
+            | ResourceDrawerTarget::Role { .. }
+            | ResourceDrawerTarget::RoleBinding { .. }
+            | ResourceDrawerTarget::ClusterRole { .. }
+            | ResourceDrawerTarget::ClusterRoleBinding { .. } => {
+                self.build_rbac_drawer_content(target, theme, cx)
             }
             ResourceDrawerTarget::CustomResourceDefinition { name } => {
                 let crd = self.resources.crds.find_by_name(name)?;
@@ -2044,6 +2164,260 @@ impl OrbitShell {
                     SharedString::from("StorageClass"),
                     None,
                     Some(SharedString::from(sc.age.clone())),
+                    None,
+                    tabs,
+                    body,
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    fn build_rbac_drawer_content(
+        &self,
+        target: &ResourceDrawerTarget,
+        theme: &OrbitTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<DrawerTargetContent> {
+        let on_navigate = {
+            let entity = cx.entity().downgrade();
+            Rc::new(
+                move |next_target: ResourceDrawerTarget, _w: &mut Window, cx: &mut App| {
+                    let _ = entity.update(cx, |shell, cx| {
+                        shell.navigate_drawer_to_related_target(next_target, cx);
+                    });
+                },
+            )
+        };
+
+        let make_tabs = |events_len: usize| {
+            vec![
+                ResourceDrawerTabDef {
+                    id: ResourceDrawerTabId::Overview,
+                    label: SharedString::from("Overview"),
+                    badge: None,
+                },
+                ResourceDrawerTabDef {
+                    id: ResourceDrawerTabId::Events,
+                    label: SharedString::from("Events"),
+                    badge: self.events_tab_badge(events_len),
+                },
+                ResourceDrawerTabDef {
+                    id: ResourceDrawerTabId::Yaml,
+                    label: SharedString::from("YAML"),
+                    badge: None,
+                },
+            ]
+        };
+
+        let filter_events = |kind: &str, name: &str, ns: Option<&str>| -> Vec<&orbit_core::kubernetes::models::EventInfo> {
+            self.drawer
+                .events
+                .iter()
+                .filter(|ev| {
+                    ev.object_kind.eq_ignore_ascii_case(kind)
+                        && ev.object_name == name
+                        && ns.is_none_or(|n| ev.namespace == n)
+                })
+                .collect()
+        };
+
+        match target {
+            ResourceDrawerTarget::ServiceAccount { name, namespace } => {
+                let sa = self
+                    .resources
+                    .list_views
+                    .service_accounts
+                    .service_accounts
+                    .iter()
+                    .find(|item| item.name == *name && item.namespace == *namespace)?;
+                let matched_events = filter_events("ServiceAccount", &sa.name, Some(&sa.namespace));
+                let tabs = make_tabs(matched_events.len());
+                let body = match self.drawer.active_tab {
+                    ResourceDrawerTabId::Overview => {
+                        views::rbac::render_service_account_drawer_overview(sa, theme)
+                    }
+                    ResourceDrawerTabId::Events => views::rbac::render_rbac_drawer_events(
+                        &matched_events,
+                        self.drawer.events_status,
+                        self.drawer.events_error.as_deref(),
+                        Some(self.drawer_events_refresh_callback(cx)),
+                        theme,
+                    ),
+                    ResourceDrawerTabId::Yaml => {
+                        self.render_live_yaml_tab(format!("{}/{}", sa.namespace, sa.name), theme, cx)
+                    }
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
+                };
+                Some((
+                    SharedString::from(sa.name.clone()),
+                    SharedString::from("ServiceAccount"),
+                    Some(SharedString::from(sa.namespace.clone())),
+                    Some(SharedString::from(sa.age.clone())),
+                    None,
+                    tabs,
+                    body,
+                ))
+            }
+            ResourceDrawerTarget::Role { name, namespace } => {
+                let role = self
+                    .resources
+                    .list_views
+                    .roles
+                    .roles
+                    .iter()
+                    .find(|item| item.name == *name && item.namespace == *namespace)?;
+                let matched_events = filter_events("Role", &role.name, Some(&role.namespace));
+                let tabs = make_tabs(matched_events.len());
+                let body = match self.drawer.active_tab {
+                    ResourceDrawerTabId::Overview => {
+                        views::rbac::render_role_drawer_overview(role, theme)
+                    }
+                    ResourceDrawerTabId::Events => views::rbac::render_rbac_drawer_events(
+                        &matched_events,
+                        self.drawer.events_status,
+                        self.drawer.events_error.as_deref(),
+                        Some(self.drawer_events_refresh_callback(cx)),
+                        theme,
+                    ),
+                    ResourceDrawerTabId::Yaml => self.render_live_yaml_tab(
+                        format!("{}/{}", role.namespace, role.name),
+                        theme,
+                        cx,
+                    ),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
+                };
+                Some((
+                    SharedString::from(role.name.clone()),
+                    SharedString::from("Role"),
+                    Some(SharedString::from(role.namespace.clone())),
+                    Some(SharedString::from(role.age.clone())),
+                    None,
+                    tabs,
+                    body,
+                ))
+            }
+            ResourceDrawerTarget::RoleBinding { name, namespace } => {
+                let rb = self
+                    .resources
+                    .list_views
+                    .role_bindings
+                    .role_bindings
+                    .iter()
+                    .find(|item| item.name == *name && item.namespace == *namespace)?;
+                let matched_events = filter_events("RoleBinding", &rb.name, Some(&rb.namespace));
+                let tabs = make_tabs(matched_events.len());
+                let body = match self.drawer.active_tab {
+                    ResourceDrawerTabId::Overview => {
+                        views::rbac::render_role_binding_drawer_overview(rb, on_navigate, theme)
+                    }
+                    ResourceDrawerTabId::Events => views::rbac::render_rbac_drawer_events(
+                        &matched_events,
+                        self.drawer.events_status,
+                        self.drawer.events_error.as_deref(),
+                        Some(self.drawer_events_refresh_callback(cx)),
+                        theme,
+                    ),
+                    ResourceDrawerTabId::Yaml => self.render_live_yaml_tab(
+                        format!("{}/{}", rb.namespace, rb.name),
+                        theme,
+                        cx,
+                    ),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
+                };
+                Some((
+                    SharedString::from(rb.name.clone()),
+                    SharedString::from("RoleBinding"),
+                    Some(SharedString::from(rb.namespace.clone())),
+                    Some(SharedString::from(rb.age.clone())),
+                    None,
+                    tabs,
+                    body,
+                ))
+            }
+            ResourceDrawerTarget::ClusterRole { name } => {
+                let cr = self
+                    .resources
+                    .list_views
+                    .cluster_roles
+                    .cluster_roles
+                    .iter()
+                    .find(|item| item.name == *name)?;
+                let matched_events = filter_events("ClusterRole", &cr.name, None);
+                let tabs = make_tabs(matched_events.len());
+                let body = match self.drawer.active_tab {
+                    ResourceDrawerTabId::Overview => {
+                        views::rbac::render_cluster_role_drawer_overview(cr, theme)
+                    }
+                    ResourceDrawerTabId::Events => views::rbac::render_rbac_drawer_events(
+                        &matched_events,
+                        self.drawer.events_status,
+                        self.drawer.events_error.as_deref(),
+                        Some(self.drawer_events_refresh_callback(cx)),
+                        theme,
+                    ),
+                    ResourceDrawerTabId::Yaml => {
+                        self.render_live_yaml_tab(format!("ClusterRole/{}", cr.name), theme, cx)
+                    }
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
+                };
+                Some((
+                    SharedString::from(cr.name.clone()),
+                    SharedString::from("ClusterRole"),
+                    None,
+                    Some(SharedString::from(cr.age.clone())),
+                    None,
+                    tabs,
+                    body,
+                ))
+            }
+            ResourceDrawerTarget::ClusterRoleBinding { name } => {
+                let crb = self
+                    .resources
+                    .list_views
+                    .cluster_role_bindings
+                    .cluster_role_bindings
+                    .iter()
+                    .find(|item| item.name == *name)?;
+                let matched_events = filter_events("ClusterRoleBinding", &crb.name, None);
+                let tabs = make_tabs(matched_events.len());
+                let body = match self.drawer.active_tab {
+                    ResourceDrawerTabId::Overview => {
+                        views::rbac::render_cluster_role_binding_drawer_overview(
+                            crb,
+                            on_navigate,
+                            theme,
+                        )
+                    }
+                    ResourceDrawerTabId::Events => views::rbac::render_rbac_drawer_events(
+                        &matched_events,
+                        self.drawer.events_status,
+                        self.drawer.events_error.as_deref(),
+                        Some(self.drawer_events_refresh_callback(cx)),
+                        theme,
+                    ),
+                    ResourceDrawerTabId::Yaml => self.render_live_yaml_tab(
+                        format!("ClusterRoleBinding/{}", crb.name),
+                        theme,
+                        cx,
+                    ),
+                    ResourceDrawerTabId::RolloutHistory | ResourceDrawerTabId::Custom(_) => {
+                        div().into_any_element()
+                    }
+                };
+                Some((
+                    SharedString::from(crb.name.clone()),
+                    SharedString::from("ClusterRoleBinding"),
+                    None,
+                    Some(SharedString::from(crb.age.clone())),
                     None,
                     tabs,
                     body,

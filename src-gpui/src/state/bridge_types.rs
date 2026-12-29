@@ -6,9 +6,10 @@ use orbit_core::kubernetes::kubeconfig_import::{
 use orbit_core::kubernetes::logs::WorkloadPodTarget;
 use orbit_core::kubernetes::manager::ClusterSwitchOutcome;
 use orbit_core::kubernetes::models::{
-    ClusterInfo, ConfigMapInfo, CronJobInfo, DaemonSetInfo, DeploymentInfo, EventInfo, HpaInfo,
-    IngressInfo, JobInfo, NamespaceInfo, NodeInfo, PersistentVolumeClaimInfo, PersistentVolumeInfo,
-    PodInfo, PolicyInfo, ReplicaSetInfo, SecretInfo, ServiceInfo, StatefulSetInfo,
+    ClusterInfo, ClusterRoleBindingInfo, ClusterRoleInfo, ConfigMapInfo, CronJobInfo,
+    DaemonSetInfo, DeploymentInfo, EventInfo, HpaInfo, IngressInfo, JobInfo, NamespaceInfo,
+    NodeInfo, PersistentVolumeClaimInfo, PersistentVolumeInfo, PodInfo, PolicyInfo, ReplicaSetInfo,
+    RoleBindingInfo, RoleInfo, SecretInfo, ServiceAccountInfo, ServiceInfo, StatefulSetInfo,
     StorageClassInfo, UserProfileInfo,
 };
 use orbit_core::kubernetes::overview::{ClusterOverviewSummary, ClusterTelemetry};
@@ -155,6 +156,26 @@ pub enum ClusterBridgeCommand {
         generation: u64,
     },
     LoadAdmissionWebhooks {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadServiceAccounts {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadRoles {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadRoleBindings {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadClusterRoles {
+        cluster_id: String,
+        generation: u64,
+    },
+    LoadClusterRoleBindings {
         cluster_id: String,
         generation: u64,
     },
@@ -569,6 +590,11 @@ impl ClusterBridgeCommand {
             | Self::LoadStorageClasses { .. }
             | Self::LoadSecurityOverview { .. }
             | Self::LoadAdmissionWebhooks { .. }
+            | Self::LoadServiceAccounts { .. }
+            | Self::LoadRoles { .. }
+            | Self::LoadRoleBindings { .. }
+            | Self::LoadClusterRoles { .. }
+            | Self::LoadClusterRoleBindings { .. }
             | Self::LoadNodes { .. }
             | Self::LoadEvents { .. }
             | Self::LoadResourceEvents { .. }
@@ -999,6 +1025,56 @@ pub enum ClusterBridgeEvent {
         policies: Vec<PolicyInfo>,
     },
     AdmissionWebhooksLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    ServiceAccountsLoaded {
+        cluster_id: String,
+        generation: u64,
+        service_accounts: Vec<ServiceAccountInfo>,
+    },
+    ServiceAccountsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    RolesLoaded {
+        cluster_id: String,
+        generation: u64,
+        roles: Vec<RoleInfo>,
+    },
+    RolesLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    RoleBindingsLoaded {
+        cluster_id: String,
+        generation: u64,
+        role_bindings: Vec<RoleBindingInfo>,
+    },
+    RoleBindingsLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    ClusterRolesLoaded {
+        cluster_id: String,
+        generation: u64,
+        cluster_roles: Vec<ClusterRoleInfo>,
+    },
+    ClusterRolesLoadFailed {
+        cluster_id: String,
+        generation: u64,
+        message: String,
+    },
+    ClusterRoleBindingsLoaded {
+        cluster_id: String,
+        generation: u64,
+        cluster_role_bindings: Vec<ClusterRoleBindingInfo>,
+    },
+    ClusterRoleBindingsLoadFailed {
         cluster_id: String,
         generation: u64,
         message: String,

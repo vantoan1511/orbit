@@ -501,6 +501,132 @@ impl OrbitShell {
                     .move_selection_by_delta(delta, &keys)
                     .is_some()
             }
+            WorkspaceView::ServiceAccounts => {
+                let query = &self
+                    .resources
+                    .list_views
+                    .service_accounts
+                    .table
+                    .filters
+                    .search_query;
+                let keys: Vec<String> = views::rbac::filter_and_sort_service_accounts(
+                    &self.resources.list_views.service_accounts.service_accounts,
+                    &self.resources.namespaces,
+                    self.resources
+                        .list_views
+                        .service_accounts
+                        .table
+                        .sort
+                        .as_ref(),
+                )
+                .into_iter()
+                .filter(|sa| views::rbac::service_account_matches_search(sa, query))
+                .map(|sa| format!("{}/{}", sa.namespace, sa.name))
+                .collect();
+                self.resources
+                    .list_views
+                    .service_accounts
+                    .table
+                    .move_selection_by_delta(delta, &keys)
+                    .is_some()
+            }
+            WorkspaceView::Roles => {
+                let query = &self.resources.list_views.roles.table.filters.search_query;
+                let keys: Vec<String> = views::rbac::filter_and_sort_roles(
+                    &self.resources.list_views.roles.roles,
+                    &self.resources.namespaces,
+                    self.resources.list_views.roles.table.sort.as_ref(),
+                )
+                .into_iter()
+                .filter(|r| views::rbac::role_matches_search(r, query))
+                .map(|r| format!("{}/{}", r.namespace, r.name))
+                .collect();
+                self.resources
+                    .list_views
+                    .roles
+                    .table
+                    .move_selection_by_delta(delta, &keys)
+                    .is_some()
+            }
+            WorkspaceView::RoleBindings => {
+                let query = &self
+                    .resources
+                    .list_views
+                    .role_bindings
+                    .table
+                    .filters
+                    .search_query;
+                let keys: Vec<String> = views::rbac::filter_and_sort_role_bindings(
+                    &self.resources.list_views.role_bindings.role_bindings,
+                    &self.resources.namespaces,
+                    self.resources.list_views.role_bindings.table.sort.as_ref(),
+                )
+                .into_iter()
+                .filter(|rb| views::rbac::role_binding_matches_search(rb, query))
+                .map(|rb| format!("{}/{}", rb.namespace, rb.name))
+                .collect();
+                self.resources
+                    .list_views
+                    .role_bindings
+                    .table
+                    .move_selection_by_delta(delta, &keys)
+                    .is_some()
+            }
+            WorkspaceView::ClusterRoles => {
+                let query = &self
+                    .resources
+                    .list_views
+                    .cluster_roles
+                    .table
+                    .filters
+                    .search_query;
+                let keys: Vec<String> = views::rbac::filter_and_sort_cluster_roles(
+                    &self.resources.list_views.cluster_roles.cluster_roles,
+                    self.resources.list_views.cluster_roles.table.sort.as_ref(),
+                )
+                .into_iter()
+                .filter(|cr| views::rbac::cluster_role_matches_search(cr, query))
+                .map(|cr| cr.name.clone())
+                .collect();
+                self.resources
+                    .list_views
+                    .cluster_roles
+                    .table
+                    .move_selection_by_delta(delta, &keys)
+                    .is_some()
+            }
+            WorkspaceView::ClusterRoleBindings => {
+                let query = &self
+                    .resources
+                    .list_views
+                    .cluster_role_bindings
+                    .table
+                    .filters
+                    .search_query;
+                let keys: Vec<String> = views::rbac::filter_and_sort_cluster_role_bindings(
+                    &self
+                        .resources
+                        .list_views
+                        .cluster_role_bindings
+                        .cluster_role_bindings,
+                    self.resources
+                        .list_views
+                        .cluster_role_bindings
+                        .table
+                        .sort
+                        .as_ref(),
+                )
+                .into_iter()
+                .filter(|crb| views::rbac::cluster_role_binding_matches_search(crb, query))
+                .map(|crb| crb.name.clone())
+                .collect();
+                self.resources
+                    .list_views
+                    .cluster_role_bindings
+                    .table
+                    .move_selection_by_delta(delta, &keys)
+                    .is_some()
+            }
             WorkspaceView::SecurityOverview => {
                 let query = &self
                     .resources
@@ -942,6 +1068,99 @@ impl OrbitShell {
                     .map(|w| ResourceDrawerTarget::AdmissionWebhook {
                         is_mutating: w.kind.contains("Mutating"),
                         name: w.name.clone(),
+                    })
+            }
+            WorkspaceView::ServiceAccounts => {
+                let key = self
+                    .resources
+                    .list_views
+                    .service_accounts
+                    .table
+                    .selected_row_key
+                    .as_deref()?;
+                self.resources
+                    .list_views
+                    .service_accounts
+                    .service_accounts
+                    .iter()
+                    .find(|sa| format!("{}/{}", sa.namespace, sa.name) == key)
+                    .map(|sa| ResourceDrawerTarget::ServiceAccount {
+                        name: sa.name.clone(),
+                        namespace: sa.namespace.clone(),
+                    })
+            }
+            WorkspaceView::Roles => {
+                let key = self
+                    .resources
+                    .list_views
+                    .roles
+                    .table
+                    .selected_row_key
+                    .as_deref()?;
+                self.resources
+                    .list_views
+                    .roles
+                    .roles
+                    .iter()
+                    .find(|r| format!("{}/{}", r.namespace, r.name) == key)
+                    .map(|r| ResourceDrawerTarget::Role {
+                        name: r.name.clone(),
+                        namespace: r.namespace.clone(),
+                    })
+            }
+            WorkspaceView::RoleBindings => {
+                let key = self
+                    .resources
+                    .list_views
+                    .role_bindings
+                    .table
+                    .selected_row_key
+                    .as_deref()?;
+                self.resources
+                    .list_views
+                    .role_bindings
+                    .role_bindings
+                    .iter()
+                    .find(|rb| format!("{}/{}", rb.namespace, rb.name) == key)
+                    .map(|rb| ResourceDrawerTarget::RoleBinding {
+                        name: rb.name.clone(),
+                        namespace: rb.namespace.clone(),
+                    })
+            }
+            WorkspaceView::ClusterRoles => {
+                let key = self
+                    .resources
+                    .list_views
+                    .cluster_roles
+                    .table
+                    .selected_row_key
+                    .as_deref()?;
+                self.resources
+                    .list_views
+                    .cluster_roles
+                    .cluster_roles
+                    .iter()
+                    .find(|cr| cr.name == key)
+                    .map(|cr| ResourceDrawerTarget::ClusterRole {
+                        name: cr.name.clone(),
+                    })
+            }
+            WorkspaceView::ClusterRoleBindings => {
+                let key = self
+                    .resources
+                    .list_views
+                    .cluster_role_bindings
+                    .table
+                    .selected_row_key
+                    .as_deref()?;
+                self.resources
+                    .list_views
+                    .cluster_role_bindings
+                    .cluster_role_bindings
+                    .iter()
+                    .find(|crb| crb.name == key)
+                    .map(|crb| ResourceDrawerTarget::ClusterRoleBinding {
+                        name: crb.name.clone(),
                     })
             }
             WorkspaceView::SecurityOverview => {

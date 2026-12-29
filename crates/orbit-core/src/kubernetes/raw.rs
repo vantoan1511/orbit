@@ -8,9 +8,10 @@ use k8s_openapi::api::autoscaling::v2::HorizontalPodAutoscaler;
 use k8s_openapi::api::batch::v1::{CronJob, Job};
 use k8s_openapi::api::core::v1::{
     ConfigMap, LimitRange, Namespace, Node, PersistentVolume, PersistentVolumeClaim, Pod,
-    ResourceQuota, Secret, Service,
+    ResourceQuota, Secret, Service, ServiceAccount,
 };
 use k8s_openapi::api::networking::v1::{Ingress, NetworkPolicy};
+use k8s_openapi::api::rbac::v1::{ClusterRole, ClusterRoleBinding, Role, RoleBinding};
 use k8s_openapi::api::storage::v1::StorageClass;
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
@@ -47,14 +48,19 @@ pub fn resolve_resource_scope(kind: &str) -> Option<ResourceApiScope> {
         | "Ingress"
         | "HorizontalPodAutoscaler"
         | "ResourceQuota"
-        | "LimitRange" => Some(ResourceApiScope::Namespaced),
+        | "LimitRange"
+        | "ServiceAccount"
+        | "Role"
+        | "RoleBinding" => Some(ResourceApiScope::Namespaced),
         "Node"
         | "Namespace"
         | "PersistentVolume"
         | "StorageClass"
         | "CustomResourceDefinition"
         | "ValidatingWebhookConfiguration"
-        | "MutatingWebhookConfiguration" => Some(ResourceApiScope::ClusterScoped),
+        | "MutatingWebhookConfiguration"
+        | "ClusterRole"
+        | "ClusterRoleBinding" => Some(ResourceApiScope::ClusterScoped),
         _ => None,
     }
 }
@@ -79,7 +85,11 @@ fn default_api_version(kind: &str) -> &'static str {
         | "Namespace"
         | "Node"
         | "ResourceQuota"
-        | "LimitRange" => "v1",
+        | "LimitRange"
+        | "ServiceAccount" => "v1",
+        "Role" | "RoleBinding" | "ClusterRole" | "ClusterRoleBinding" => {
+            "rbac.authorization.k8s.io/v1"
+        }
         "Deployment" | "StatefulSet" | "DaemonSet" | "ReplicaSet" => "apps/v1",
         "Job" | "CronJob" => "batch/v1",
         "HorizontalPodAutoscaler" => "autoscaling/v2",
@@ -238,6 +248,15 @@ pub async fn get_resource_raw(
         "LimitRange" => {
             get_namespaced_raw::<LimitRange>(client, require_namespace()?, kind, name).await
         }
+        "ServiceAccount" => {
+            get_namespaced_raw::<ServiceAccount>(client, require_namespace()?, kind, name).await
+        }
+        "Role" => get_namespaced_raw::<Role>(client, require_namespace()?, kind, name).await,
+        "RoleBinding" => {
+            get_namespaced_raw::<RoleBinding>(client, require_namespace()?, kind, name).await
+        }
+        "ClusterRole" => get_cluster_raw::<ClusterRole>(client, kind, name).await,
+        "ClusterRoleBinding" => get_cluster_raw::<ClusterRoleBinding>(client, kind, name).await,
         "Node" => get_cluster_raw::<Node>(client, kind, name).await,
         "Namespace" => get_cluster_raw::<Namespace>(client, kind, name).await,
         "PersistentVolume" => get_cluster_raw::<PersistentVolume>(client, kind, name).await,
@@ -741,6 +760,53 @@ async fn apply_resource_with_params(
             )
             .await
         }
+        "ServiceAccount" => {
+            replace_namespaced_raw::<ServiceAccount>(
+                client,
+                require_namespace()?,
+                &resolved_kind,
+                name,
+                raw_json,
+                post_params,
+            )
+            .await
+        }
+        "Role" => {
+            replace_namespaced_raw::<Role>(
+                client,
+                require_namespace()?,
+                &resolved_kind,
+                name,
+                raw_json,
+                post_params,
+            )
+            .await
+        }
+        "RoleBinding" => {
+            replace_namespaced_raw::<RoleBinding>(
+                client,
+                require_namespace()?,
+                &resolved_kind,
+                name,
+                raw_json,
+                post_params,
+            )
+            .await
+        }
+        "ClusterRole" => {
+            replace_cluster_raw::<ClusterRole>(client, &resolved_kind, name, raw_json, post_params)
+                .await
+        }
+        "ClusterRoleBinding" => {
+            replace_cluster_raw::<ClusterRoleBinding>(
+                client,
+                &resolved_kind,
+                name,
+                raw_json,
+                post_params,
+            )
+            .await
+        }
         _ => Err(api_error(
             "Failure",
             format!("Unsupported apply resource kind: {kind}"),
@@ -1154,6 +1220,40 @@ async fn create_resource_with_params(
                 post_params,
             )
             .await
+        }
+        "ServiceAccount" => {
+            create_namespaced_raw::<ServiceAccount>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
+        }
+        "Role" => {
+            create_namespaced_raw::<Role>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
+        }
+        "RoleBinding" => {
+            create_namespaced_raw::<RoleBinding>(
+                client,
+                require_namespace()?,
+                kind,
+                raw_json,
+                post_params,
+            )
+            .await
+        }
+        "ClusterRole" => create_cluster_raw::<ClusterRole>(client, kind, raw_json, post_params).await,
+        "ClusterRoleBinding" => {
+            create_cluster_raw::<ClusterRoleBinding>(client, kind, raw_json, post_params).await
         }
         _ => Err(api_error(
             "Failure",

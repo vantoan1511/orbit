@@ -552,3 +552,110 @@ pub struct HpaInfo {
     pub labels: std::collections::BTreeMap<String, String>,
     pub annotations: std::collections::BTreeMap<String, String>,
 }
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RbacPolicyRule {
+    pub api_groups: Vec<String>,
+    pub resources: Vec<String>,
+    pub resource_names: Vec<String>,
+    pub non_resource_urls: Vec<String>,
+    pub verbs: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RbacRoleRef {
+    pub api_group: String,
+    pub kind: String,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RbacSubject {
+    pub kind: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_group: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceAccountInfo {
+    pub uid: String,
+    pub name: String,
+    pub namespace: String,
+    pub secrets: Vec<String>,
+    pub image_pull_secrets: Vec<String>,
+    pub automount_service_account_token: Option<bool>,
+    pub age: String,
+    pub labels: std::collections::BTreeMap<String, String>,
+    pub annotations: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleInfo {
+    pub uid: String,
+    pub name: String,
+    pub namespace: String,
+    pub rules: Vec<RbacPolicyRule>,
+    pub rules_summary: String,
+    pub age: String,
+    pub labels: std::collections::BTreeMap<String, String>,
+    pub annotations: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ClusterRoleInfo {
+    pub uid: String,
+    pub name: String,
+    pub rules: Vec<RbacPolicyRule>,
+    pub rules_summary: String,
+    pub aggregation_selector_count: usize,
+    pub age: String,
+    pub labels: std::collections::BTreeMap<String, String>,
+    pub annotations: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleBindingInfo {
+    pub uid: String,
+    pub name: String,
+    pub namespace: String,
+    pub role_ref: RbacRoleRef,
+    pub subjects: Vec<RbacSubject>,
+    pub subjects_summary: String,
+    pub age: String,
+    pub labels: std::collections::BTreeMap<String, String>,
+    pub annotations: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ClusterRoleBindingInfo {
+    pub uid: String,
+    pub name: String,
+    pub role_ref: RbacRoleRef,
+    pub subjects: Vec<RbacSubject>,
+    pub subjects_summary: String,
+    pub age: String,
+    pub labels: std::collections::BTreeMap<String, String>,
+    pub annotations: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RbacBatchSnapshot {
+    pub service_accounts: Vec<ServiceAccountInfo>,
+    pub roles: Vec<RoleInfo>,
+    pub role_bindings: Vec<RoleBindingInfo>,
+    pub cluster_roles: Vec<ClusterRoleInfo>,
+    pub cluster_role_bindings: Vec<ClusterRoleBindingInfo>,
+    pub warnings: Vec<String>,
+}

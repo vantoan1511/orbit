@@ -11,6 +11,10 @@ use orbit_core::kubernetes::policies::{
     fetch_admission_webhooks, fetch_network_policies, fetch_pod_security_policies, fetch_policies,
     fetch_resource_quotas_and_limits,
 };
+use orbit_core::kubernetes::rbac::{
+    fetch_cluster_role_bindings, fetch_cluster_roles, fetch_role_bindings, fetch_roles,
+    fetch_service_accounts,
+};
 use orbit_core::kubernetes::secrets::fetch_secrets;
 use orbit_core::kubernetes::services::fetch_services;
 use orbit_core::kubernetes::storage::{fetch_pvcs, fetch_pvs, fetch_storage_classes};
@@ -492,6 +496,191 @@ pub(super) async fn handle(
                 });
             } else {
                 let _ = event_tx.send(ClusterBridgeEvent::AdmissionWebhooksLoadFailed {
+                    cluster_id: cluster_id.clone(),
+                    generation,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                });
+            }
+        }
+        ClusterBridgeCommand::LoadServiceAccounts {
+            cluster_id,
+            generation,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    match fetch_service_accounts(&client, None).await {
+                        Ok(service_accounts) => {
+                            let _ = tx.send(ClusterBridgeEvent::ServiceAccountsLoaded {
+                                cluster_id,
+                                generation,
+                                service_accounts,
+                            });
+                        }
+                        Err(message) => {
+                            let _ = tx.send(ClusterBridgeEvent::ServiceAccountsLoadFailed {
+                                cluster_id,
+                                generation,
+                                message,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::ServiceAccountsLoadFailed {
+                    cluster_id: cluster_id.clone(),
+                    generation,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                });
+            }
+        }
+        ClusterBridgeCommand::LoadRoles {
+            cluster_id,
+            generation,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    match fetch_roles(&client, None).await {
+                        Ok(roles) => {
+                            let _ = tx.send(ClusterBridgeEvent::RolesLoaded {
+                                cluster_id,
+                                generation,
+                                roles,
+                            });
+                        }
+                        Err(message) => {
+                            let _ = tx.send(ClusterBridgeEvent::RolesLoadFailed {
+                                cluster_id,
+                                generation,
+                                message,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::RolesLoadFailed {
+                    cluster_id: cluster_id.clone(),
+                    generation,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                });
+            }
+        }
+        ClusterBridgeCommand::LoadRoleBindings {
+            cluster_id,
+            generation,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    match fetch_role_bindings(&client, None).await {
+                        Ok(role_bindings) => {
+                            let _ = tx.send(ClusterBridgeEvent::RoleBindingsLoaded {
+                                cluster_id,
+                                generation,
+                                role_bindings,
+                            });
+                        }
+                        Err(message) => {
+                            let _ = tx.send(ClusterBridgeEvent::RoleBindingsLoadFailed {
+                                cluster_id,
+                                generation,
+                                message,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::RoleBindingsLoadFailed {
+                    cluster_id: cluster_id.clone(),
+                    generation,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                });
+            }
+        }
+        ClusterBridgeCommand::LoadClusterRoles {
+            cluster_id,
+            generation,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    match fetch_cluster_roles(&client).await {
+                        Ok(cluster_roles) => {
+                            let _ = tx.send(ClusterBridgeEvent::ClusterRolesLoaded {
+                                cluster_id,
+                                generation,
+                                cluster_roles,
+                            });
+                        }
+                        Err(message) => {
+                            let _ = tx.send(ClusterBridgeEvent::ClusterRolesLoadFailed {
+                                cluster_id,
+                                generation,
+                                message,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::ClusterRolesLoadFailed {
+                    cluster_id: cluster_id.clone(),
+                    generation,
+                    message: format!("No active Kubernetes client for cluster '{cluster_id}'"),
+                });
+            }
+        }
+        ClusterBridgeCommand::LoadClusterRoleBindings {
+            cluster_id,
+            generation,
+        } => {
+            let client = {
+                let guard = manager.read().await;
+                guard.active_client_for_context(&cluster_id)
+            };
+
+            if let Some(client) = client {
+                let tx = event_tx.clone();
+                tracker.spawn(async move {
+                    match fetch_cluster_role_bindings(&client).await {
+                        Ok(cluster_role_bindings) => {
+                            let _ = tx.send(ClusterBridgeEvent::ClusterRoleBindingsLoaded {
+                                cluster_id,
+                                generation,
+                                cluster_role_bindings,
+                            });
+                        }
+                        Err(message) => {
+                            let _ = tx.send(ClusterBridgeEvent::ClusterRoleBindingsLoadFailed {
+                                cluster_id,
+                                generation,
+                                message,
+                            });
+                        }
+                    }
+                });
+            } else {
+                let _ = event_tx.send(ClusterBridgeEvent::ClusterRoleBindingsLoadFailed {
                     cluster_id: cluster_id.clone(),
                     generation,
                     message: format!("No active Kubernetes client for cluster '{cluster_id}'"),

@@ -446,6 +446,16 @@ impl ClusterSwitcherState {
             | ClusterBridgeEvent::DynamicResourcesLoadFailed { .. }
             | ClusterBridgeEvent::AdmissionWebhooksLoaded { .. }
             | ClusterBridgeEvent::AdmissionWebhooksLoadFailed { .. }
+            | ClusterBridgeEvent::ServiceAccountsLoaded { .. }
+            | ClusterBridgeEvent::ServiceAccountsLoadFailed { .. }
+            | ClusterBridgeEvent::RolesLoaded { .. }
+            | ClusterBridgeEvent::RolesLoadFailed { .. }
+            | ClusterBridgeEvent::RoleBindingsLoaded { .. }
+            | ClusterBridgeEvent::RoleBindingsLoadFailed { .. }
+            | ClusterBridgeEvent::ClusterRolesLoaded { .. }
+            | ClusterBridgeEvent::ClusterRolesLoadFailed { .. }
+            | ClusterBridgeEvent::ClusterRoleBindingsLoaded { .. }
+            | ClusterBridgeEvent::ClusterRoleBindingsLoadFailed { .. }
             | ClusterBridgeEvent::ResourceQuotasLoaded { .. }
             | ClusterBridgeEvent::ResourceQuotasLoadFailed { .. }
             | ClusterBridgeEvent::NodesLoaded { .. }

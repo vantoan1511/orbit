@@ -91,6 +91,11 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::LoadStorageClasses { .. }
         | ClusterBridgeCommand::LoadSecurityOverview { .. }
         | ClusterBridgeCommand::LoadAdmissionWebhooks { .. }
+        | ClusterBridgeCommand::LoadServiceAccounts { .. }
+        | ClusterBridgeCommand::LoadRoles { .. }
+        | ClusterBridgeCommand::LoadRoleBindings { .. }
+        | ClusterBridgeCommand::LoadClusterRoles { .. }
+        | ClusterBridgeCommand::LoadClusterRoleBindings { .. }
         | ClusterBridgeCommand::LoadResourceQuotas { .. }
         | ClusterBridgeCommand::LoadNodes { .. }
         | ClusterBridgeCommand::LoadEvents { .. }

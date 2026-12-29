@@ -137,6 +137,11 @@ impl SidebarCategory {
                 WorkspaceView::PodSecurity,
                 WorkspaceView::ResourceQuotas,
                 WorkspaceView::AdmissionWebhooks,
+                WorkspaceView::ServiceAccounts,
+                WorkspaceView::Roles,
+                WorkspaceView::RoleBindings,
+                WorkspaceView::ClusterRoles,
+                WorkspaceView::ClusterRoleBindings,
             ],
             Self::Helm => &[WorkspaceView::HelmReleases],
         }
@@ -172,6 +177,11 @@ pub enum WorkspaceView {
     PodSecurity,
     ResourceQuotas,
     AdmissionWebhooks,
+    ServiceAccounts,
+    Roles,
+    RoleBindings,
+    ClusterRoles,
+    ClusterRoleBindings,
     HelmReleases,
     CustomResourceDefinitions,
 }
@@ -461,7 +471,7 @@ impl From<WorkspaceView> for WorkspaceTab {
 }
 
 impl WorkspaceView {
-    pub const ALL: [WorkspaceView; 29] = [
+    pub const ALL: [WorkspaceView; 34] = [
         Self::Overview,
         Self::Nodes,
         Self::Namespaces,
@@ -489,6 +499,11 @@ impl WorkspaceView {
         Self::PodSecurity,
         Self::ResourceQuotas,
         Self::AdmissionWebhooks,
+        Self::ServiceAccounts,
+        Self::Roles,
+        Self::RoleBindings,
+        Self::ClusterRoles,
+        Self::ClusterRoleBindings,
         Self::HelmReleases,
         Self::CustomResourceDefinitions,
     ];
@@ -519,6 +534,9 @@ impl WorkspaceView {
             | Self::NetworkPolicies
             | Self::PodSecurity
             | Self::ResourceQuotas
+            | Self::ServiceAccounts
+            | Self::Roles
+            | Self::RoleBindings
             | Self::HelmReleases => true,
             Self::Overview
             | Self::Nodes
@@ -527,6 +545,8 @@ impl WorkspaceView {
             | Self::PersistentVolumes
             | Self::StorageClasses
             | Self::AdmissionWebhooks
+            | Self::ClusterRoles
+            | Self::ClusterRoleBindings
             | Self::CustomResourceDefinitions => false,
         }
     }
@@ -560,6 +580,11 @@ impl WorkspaceView {
             Self::PodSecurity => "security-pod-security",
             Self::ResourceQuotas => "security-resource",
             Self::AdmissionWebhooks => "security-admission",
+            Self::ServiceAccounts => "security-service-accounts",
+            Self::Roles => "security-roles",
+            Self::RoleBindings => "security-role-bindings",
+            Self::ClusterRoles => "security-cluster-roles",
+            Self::ClusterRoleBindings => "security-cluster-role-bindings",
             Self::HelmReleases => "helm-releases",
             Self::CustomResourceDefinitions => "custom-resource-definitions",
         }
@@ -593,6 +618,11 @@ impl WorkspaceView {
             Self::PodSecurity => "Pod Security",
             Self::ResourceQuotas => "Resource Quotas & Limits",
             Self::AdmissionWebhooks => "Admission Webhooks",
+            Self::ServiceAccounts => "ServiceAccounts",
+            Self::Roles => "Roles",
+            Self::RoleBindings => "RoleBindings",
+            Self::ClusterRoles => "ClusterRoles",
+            Self::ClusterRoleBindings => "ClusterRoleBindings",
             Self::HelmReleases => "Releases",
             Self::CustomResourceDefinitions => "Definitions",
         }
@@ -627,6 +657,11 @@ impl WorkspaceView {
             Self::PodSecurity => "Pod security standards and admission enforcement.",
             Self::ResourceQuotas => "Namespace CPU, memory, and object count limits.",
             Self::AdmissionWebhooks => "Mutating and validating admission webhook configurations.",
+            Self::ServiceAccounts => "Namespace-scoped identities for pods and workloads.",
+            Self::Roles => "Namespace-scoped RBAC permission rules.",
+            Self::RoleBindings => "Bindings granting Roles or ClusterRoles within a namespace.",
+            Self::ClusterRoles => "Cluster-scoped RBAC permission rules and aggregations.",
+            Self::ClusterRoleBindings => "Cluster-wide bindings granting ClusterRoles to subjects.",
             Self::HelmReleases => "Helm v3 releases, values, rendered manifests, and revision history.",
             Self::CustomResourceDefinitions => "Cluster Custom Resource Definitions, versions, and OpenAPI schemas.",
         }
@@ -658,7 +693,12 @@ impl WorkspaceView {
             | Self::NetworkPolicies
             | Self::PodSecurity
             | Self::ResourceQuotas
-            | Self::AdmissionWebhooks => Some(SidebarCategory::Security),
+            | Self::AdmissionWebhooks
+            | Self::ServiceAccounts
+            | Self::Roles
+            | Self::RoleBindings
+            | Self::ClusterRoles
+            | Self::ClusterRoleBindings => Some(SidebarCategory::Security),
             Self::HelmReleases => Some(SidebarCategory::Helm),
             Self::CustomResourceDefinitions => None,
         }
@@ -693,6 +733,11 @@ impl WorkspaceView {
             Self::PodSecurity => Icon::ShieldAlert,
             Self::ResourceQuotas => Icon::Sliders,
             Self::AdmissionWebhooks => Icon::Webhook,
+            Self::ServiceAccounts => Icon::UserCog,
+            Self::Roles => Icon::Shield,
+            Self::RoleBindings => Icon::Link2,
+            Self::ClusterRoles => Icon::ShieldPlus,
+            Self::ClusterRoleBindings => Icon::Link,
             Self::HelmReleases => Icon::Package,
             Self::CustomResourceDefinitions => Icon::Blocks,
         }
@@ -727,6 +772,11 @@ impl WorkspaceView {
             Self::PodSecurity => IconName::ShieldAlert,
             Self::ResourceQuotas => IconName::SlidersHorizontal,
             Self::AdmissionWebhooks => IconName::Webhook,
+            Self::ServiceAccounts => IconName::UserCog,
+            Self::Roles => IconName::Shield,
+            Self::RoleBindings => IconName::Link2,
+            Self::ClusterRoles => IconName::ShieldPlus,
+            Self::ClusterRoleBindings => IconName::Link,
             Self::HelmReleases => IconName::Package,
             Self::CustomResourceDefinitions => IconName::Blocks,
         }
@@ -786,6 +836,11 @@ impl WorkspaceView {
             Self::PodSecurity => &["pss", "psa", "podsecurity"],
             Self::ResourceQuotas => &["quota", "limits", "limitrange"],
             Self::AdmissionWebhooks => &["webhook", "admission", "mutating", "validating"],
+            Self::ServiceAccounts => &["sa", "serviceaccount", "serviceaccounts", "rbac", "identity"],
+            Self::Roles => &["role", "roles", "rbac", "permissions"],
+            Self::RoleBindings => &["rb", "rolebinding", "rolebindings", "rbac", "binding"],
+            Self::ClusterRoles => &["cr", "clusterrole", "clusterroles", "rbac", "permissions"],
+            Self::ClusterRoleBindings => &["crb", "clusterrolebinding", "clusterrolebindings", "rbac"],
             Self::HelmReleases => &["helm", "release", "releases", "chart", "charts"],
             Self::CustomResourceDefinitions => &["crd", "crds", "custom", "customresource", "definitions"],
         }
@@ -953,7 +1008,7 @@ mod tests {
             ]
         );
         assert_eq!(SidebarCategory::ALL.len(), 8);
-        assert_eq!(WorkspaceView::ALL.len(), 29);
+        assert_eq!(WorkspaceView::ALL.len(), 34);
         assert_eq!(WorkspaceView::from_id("logs-main"), None);
         assert!(
             SidebarCategory::ALL
@@ -1196,7 +1251,7 @@ mod tests {
 
     #[test]
     fn test_workspace_view_id_roundtrip_and_sidebar_sync_for_view() {
-        assert_eq!(WorkspaceView::ALL.len(), 29);
+        assert_eq!(WorkspaceView::ALL.len(), 34);
         for view in WorkspaceView::ALL {
             assert_eq!(
                 WorkspaceView::from_id(view.id()),
@@ -1258,6 +1313,9 @@ mod tests {
             WorkspaceView::NetworkPolicies,
             WorkspaceView::PodSecurity,
             WorkspaceView::ResourceQuotas,
+            WorkspaceView::ServiceAccounts,
+            WorkspaceView::Roles,
+            WorkspaceView::RoleBindings,
             WorkspaceView::HelmReleases,
         ];
         let non_namespaced = [
@@ -1268,6 +1326,8 @@ mod tests {
             WorkspaceView::PersistentVolumes,
             WorkspaceView::StorageClasses,
             WorkspaceView::AdmissionWebhooks,
+            WorkspaceView::ClusterRoles,
+            WorkspaceView::ClusterRoleBindings,
             WorkspaceView::CustomResourceDefinitions,
         ];
 

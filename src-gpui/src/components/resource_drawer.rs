@@ -152,6 +152,24 @@ pub enum ResourceDrawerTarget {
         is_mutating: bool,
         name: String,
     },
+    ServiceAccount {
+        name: String,
+        namespace: String,
+    },
+    Role {
+        name: String,
+        namespace: String,
+    },
+    RoleBinding {
+        name: String,
+        namespace: String,
+    },
+    ClusterRole {
+        name: String,
+    },
+    ClusterRoleBinding {
+        name: String,
+    },
     SecurityPolicy {
         kind: String,
         name: String,
@@ -211,6 +229,11 @@ impl ResourceDrawerTarget {
             Self::AdmissionWebhook {
                 is_mutating: false, ..
             } => "ValidatingWebhookConfiguration",
+            Self::ServiceAccount { .. } => "ServiceAccount",
+            Self::Role { .. } => "Role",
+            Self::RoleBinding { .. } => "RoleBinding",
+            Self::ClusterRole { .. } => "ClusterRole",
+            Self::ClusterRoleBinding { .. } => "ClusterRoleBinding",
             Self::SecurityPolicy { kind, .. } => match kind.as_str() {
                 "NetworkPolicy" => "NetworkPolicy",
                 "ResourceQuota" => "ResourceQuota",
@@ -250,6 +273,11 @@ impl ResourceDrawerTarget {
             | Self::Hpa { name, .. }
             | Self::StorageClass { name }
             | Self::AdmissionWebhook { name, .. }
+            | Self::ServiceAccount { name, .. }
+            | Self::Role { name, .. }
+            | Self::RoleBinding { name, .. }
+            | Self::ClusterRole { name }
+            | Self::ClusterRoleBinding { name }
             | Self::Node { name }
             | Self::Namespace { name }
             | Self::CustomResourceDefinition { name }
@@ -317,6 +345,11 @@ impl ResourceDrawerTarget {
             | Self::Hpa { name, .. }
             | Self::StorageClass { name }
             | Self::AdmissionWebhook { name, .. }
+            | Self::ServiceAccount { name, .. }
+            | Self::Role { name, .. }
+            | Self::RoleBinding { name, .. }
+            | Self::ClusterRole { name }
+            | Self::ClusterRoleBinding { name }
             | Self::SecurityPolicy { name, .. }
             | Self::Node { name }
             | Self::Namespace { name }
@@ -345,6 +378,9 @@ impl ResourceDrawerTarget {
             | Self::ResourceQuota { namespace, .. }
             | Self::LimitRange { namespace, .. }
             | Self::Hpa { namespace, .. }
+            | Self::ServiceAccount { namespace, .. }
+            | Self::Role { namespace, .. }
+            | Self::RoleBinding { namespace, .. }
             | Self::Event { namespace, .. }
             | Self::HelmRelease { namespace, .. } => Some(namespace.as_str()),
             Self::SecurityPolicy {
@@ -362,6 +398,8 @@ impl ResourceDrawerTarget {
             Self::PersistentVolume { .. }
             | Self::StorageClass { .. }
             | Self::AdmissionWebhook { .. }
+            | Self::ClusterRole { .. }
+            | Self::ClusterRoleBinding { .. }
             | Self::PodSecurity { .. }
             | Self::Node { .. }
             | Self::Namespace { .. }
@@ -399,7 +437,10 @@ impl ResourceDrawerTarget {
             | Self::PodSecurity { namespace, .. }
             | Self::ResourceQuota { namespace, .. }
             | Self::LimitRange { namespace, .. }
-            | Self::Hpa { namespace, .. } => {
+            | Self::Hpa { namespace, .. }
+            | Self::ServiceAccount { namespace, .. }
+            | Self::Role { namespace, .. }
+            | Self::RoleBinding { namespace, .. } => {
                 (!namespace.is_empty()).then(|| (Some(namespace.clone()), None))
             }
             Self::SecurityPolicy {
@@ -414,7 +455,9 @@ impl ResourceDrawerTarget {
             Self::Node { name }
             | Self::PersistentVolume { name }
             | Self::StorageClass { name }
-            | Self::AdmissionWebhook { name, .. } => Some((None, Some(name.clone()))),
+            | Self::AdmissionWebhook { name, .. }
+            | Self::ClusterRole { name }
+            | Self::ClusterRoleBinding { name } => Some((None, Some(name.clone()))),
             Self::Event { .. }
             | Self::Namespace { .. }
             | Self::CustomResourceDefinition { .. }

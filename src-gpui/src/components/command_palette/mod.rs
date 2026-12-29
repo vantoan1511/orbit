@@ -553,6 +553,113 @@ fn append_resource_items(items: &mut Vec<CommandPaletteItem>, resources: &Worksp
             },
         );
     }
+
+    const SERVICE_ACCOUNT: ResourceItemMeta = ResourceItemMeta {
+        kind_label: "ServiceAccount",
+        id_prefix: "sa",
+        view: WorkspaceView::ServiceAccounts,
+        icon: Icon::UserCog,
+        resource_kind: None,
+        aliases: &["sa", "serviceaccount", "serviceaccounts", "rbac"],
+    };
+    for sa in &resources.list_views.service_accounts.service_accounts {
+        push_resource_item(
+            items,
+            &SERVICE_ACCOUNT,
+            &sa.name,
+            Some(&sa.namespace),
+            ResourceDrawerTarget::ServiceAccount {
+                name: sa.name.clone(),
+                namespace: sa.namespace.clone(),
+            },
+        );
+    }
+
+    const ROLE: ResourceItemMeta = ResourceItemMeta {
+        kind_label: "Role",
+        id_prefix: "role",
+        view: WorkspaceView::Roles,
+        icon: Icon::Shield,
+        resource_kind: None,
+        aliases: &["role", "roles", "rbac"],
+    };
+    for role in &resources.list_views.roles.roles {
+        push_resource_item(
+            items,
+            &ROLE,
+            &role.name,
+            Some(&role.namespace),
+            ResourceDrawerTarget::Role {
+                name: role.name.clone(),
+                namespace: role.namespace.clone(),
+            },
+        );
+    }
+
+    const ROLE_BINDING: ResourceItemMeta = ResourceItemMeta {
+        kind_label: "RoleBinding",
+        id_prefix: "rb",
+        view: WorkspaceView::RoleBindings,
+        icon: Icon::Link2,
+        resource_kind: None,
+        aliases: &["rb", "rolebinding", "rolebindings", "rbac"],
+    };
+    for rb in &resources.list_views.role_bindings.role_bindings {
+        push_resource_item(
+            items,
+            &ROLE_BINDING,
+            &rb.name,
+            Some(&rb.namespace),
+            ResourceDrawerTarget::RoleBinding {
+                name: rb.name.clone(),
+                namespace: rb.namespace.clone(),
+            },
+        );
+    }
+
+    const CLUSTER_ROLE: ResourceItemMeta = ResourceItemMeta {
+        kind_label: "ClusterRole",
+        id_prefix: "cr",
+        view: WorkspaceView::ClusterRoles,
+        icon: Icon::ShieldPlus,
+        resource_kind: None,
+        aliases: &["cr", "clusterrole", "clusterroles", "rbac"],
+    };
+    for cr in &resources.list_views.cluster_roles.cluster_roles {
+        push_resource_item(
+            items,
+            &CLUSTER_ROLE,
+            &cr.name,
+            None,
+            ResourceDrawerTarget::ClusterRole {
+                name: cr.name.clone(),
+            },
+        );
+    }
+
+    const CLUSTER_ROLE_BINDING: ResourceItemMeta = ResourceItemMeta {
+        kind_label: "ClusterRoleBinding",
+        id_prefix: "crb",
+        view: WorkspaceView::ClusterRoleBindings,
+        icon: Icon::Link,
+        resource_kind: None,
+        aliases: &["crb", "clusterrolebinding", "clusterrolebindings", "rbac"],
+    };
+    for crb in &resources
+        .list_views
+        .cluster_role_bindings
+        .cluster_role_bindings
+    {
+        push_resource_item(
+            items,
+            &CLUSTER_ROLE_BINDING,
+            &crb.name,
+            None,
+            ResourceDrawerTarget::ClusterRoleBinding {
+                name: crb.name.clone(),
+            },
+        );
+    }
 }
 
 fn append_view_items(items: &mut Vec<CommandPaletteItem>) {

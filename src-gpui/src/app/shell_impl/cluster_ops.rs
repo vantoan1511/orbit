@@ -71,6 +71,16 @@ impl OrbitShell {
                     == crate::state::SecurityOverviewLoadStatus::Loading,
                 admission_webhooks: self.resources.list_views.admission_webhooks.status
                     == crate::state::AdmissionWebhooksLoadStatus::Loading,
+                service_accounts: self.resources.list_views.service_accounts.status
+                    == crate::state::ServiceAccountsLoadStatus::Loading,
+                roles: self.resources.list_views.roles.status
+                    == crate::state::RolesLoadStatus::Loading,
+                role_bindings: self.resources.list_views.role_bindings.status
+                    == crate::state::RoleBindingsLoadStatus::Loading,
+                cluster_roles: self.resources.list_views.cluster_roles.status
+                    == crate::state::ClusterRolesLoadStatus::Loading,
+                cluster_role_bindings: self.resources.list_views.cluster_role_bindings.status
+                    == crate::state::ClusterRoleBindingsLoadStatus::Loading,
                 nodes: self.resources.nodes.status == crate::state::NodesLoadStatus::Loading,
                 events: self.resources.events.status == EventsLoadStatus::Loading,
             },

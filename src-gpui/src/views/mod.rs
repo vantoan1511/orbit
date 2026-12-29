@@ -31,6 +31,7 @@ pub mod persistent_volumes;
 pub mod pod_security;
 pub mod pods;
 pub mod port_forward;
+pub mod rbac;
 pub mod replicasets;
 pub mod resource_quotas;
 pub mod secrets;

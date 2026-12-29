@@ -51,7 +51,12 @@ pub fn bulk_action_capabilities_for_view(view: WorkspaceView) -> &'static [BulkA
         | WorkspaceView::Hpas
         | WorkspaceView::NetworkPolicies
         | WorkspaceView::ResourceQuotas
-        | WorkspaceView::AdmissionWebhooks => &[BulkActionCapability::Delete],
+        | WorkspaceView::AdmissionWebhooks
+        | WorkspaceView::ServiceAccounts
+        | WorkspaceView::Roles
+        | WorkspaceView::RoleBindings
+        | WorkspaceView::ClusterRoles
+        | WorkspaceView::ClusterRoleBindings => &[BulkActionCapability::Delete],
         WorkspaceView::Events
         | WorkspaceView::PodSecurity
         | WorkspaceView::Overview
@@ -87,6 +92,11 @@ pub fn resource_kind_for_view(view: WorkspaceView) -> Option<&'static str> {
         WorkspaceView::PodSecurity => Some("PodSecurity"),
         WorkspaceView::ResourceQuotas => Some("ResourceQuota"),
         WorkspaceView::AdmissionWebhooks => Some("AdmissionWebhook"),
+        WorkspaceView::ServiceAccounts => Some("ServiceAccount"),
+        WorkspaceView::Roles => Some("Role"),
+        WorkspaceView::RoleBindings => Some("RoleBinding"),
+        WorkspaceView::ClusterRoles => Some("ClusterRole"),
+        WorkspaceView::ClusterRoleBindings => Some("ClusterRoleBinding"),
         WorkspaceView::CustomResourceDefinitions => Some("CustomResourceDefinition"),
         WorkspaceView::HelmReleases => Some("HelmRelease"),
         WorkspaceView::Events => Some("Event"),

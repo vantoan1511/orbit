@@ -119,6 +119,13 @@ pub(crate) fn drawer_target_matches_watch_kind(
                 WatchResourceKind::AdmissionWebhooks | WatchResourceKind::SecurityOverview
             )
         }
+        ResourceDrawerTarget::ServiceAccount { .. } => kind == WatchResourceKind::ServiceAccounts,
+        ResourceDrawerTarget::Role { .. } => kind == WatchResourceKind::Roles,
+        ResourceDrawerTarget::RoleBinding { .. } => kind == WatchResourceKind::RoleBindings,
+        ResourceDrawerTarget::ClusterRole { .. } => kind == WatchResourceKind::ClusterRoles,
+        ResourceDrawerTarget::ClusterRoleBinding { .. } => {
+            kind == WatchResourceKind::ClusterRoleBindings
+        }
         ResourceDrawerTarget::SecurityPolicy { .. } => kind == WatchResourceKind::SecurityOverview,
         ResourceDrawerTarget::Node { .. } => kind == WatchResourceKind::Nodes,
         ResourceDrawerTarget::Namespace { .. } => kind == WatchResourceKind::Namespaces,
@@ -246,6 +253,26 @@ pub fn apply_resource_watch_update_for_views(
             .list_views
             .admission_webhooks
             .apply_watch_update_prefixed(cluster_id, generation, prefix, update),
+        ResourceWatchPayload::ServiceAccounts(update) => resources
+            .list_views
+            .service_accounts
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::Roles(update) => resources
+            .list_views
+            .roles
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::RoleBindings(update) => resources
+            .list_views
+            .role_bindings
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::ClusterRoles(update) => resources
+            .list_views
+            .cluster_roles
+            .apply_watch_update(cluster_id, generation, update),
+        ResourceWatchPayload::ClusterRoleBindings(update) => resources
+            .list_views
+            .cluster_role_bindings
+            .apply_watch_update(cluster_id, generation, update),
         ResourceWatchPayload::SecurityOverview { prefix, update } => resources
             .list_views
             .security_overview
@@ -1113,7 +1140,17 @@ pub fn apply_cluster_event_with_workspace(
         | ClusterBridgeEvent::SecurityOverviewLoaded { .. }
         | ClusterBridgeEvent::SecurityOverviewLoadFailed { .. }
         | ClusterBridgeEvent::AdmissionWebhooksLoaded { .. }
-        | ClusterBridgeEvent::AdmissionWebhooksLoadFailed { .. }) => {
+        | ClusterBridgeEvent::AdmissionWebhooksLoadFailed { .. }
+        | ClusterBridgeEvent::ServiceAccountsLoaded { .. }
+        | ClusterBridgeEvent::ServiceAccountsLoadFailed { .. }
+        | ClusterBridgeEvent::RolesLoaded { .. }
+        | ClusterBridgeEvent::RolesLoadFailed { .. }
+        | ClusterBridgeEvent::RoleBindingsLoaded { .. }
+        | ClusterBridgeEvent::RoleBindingsLoadFailed { .. }
+        | ClusterBridgeEvent::ClusterRolesLoaded { .. }
+        | ClusterBridgeEvent::ClusterRolesLoadFailed { .. }
+        | ClusterBridgeEvent::ClusterRoleBindingsLoaded { .. }
+        | ClusterBridgeEvent::ClusterRoleBindingsLoadFailed { .. }) => {
             resources.list_views.apply_event(&other);
         }
         ClusterBridgeEvent::ResourceWatchUpdated {

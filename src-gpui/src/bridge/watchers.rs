@@ -10,9 +10,10 @@ use k8s_openapi::api::autoscaling::v2::HorizontalPodAutoscaler;
 use k8s_openapi::api::batch::v1::{CronJob, Job};
 use k8s_openapi::api::core::v1::{
     ConfigMap, Endpoints, Event, LimitRange, Namespace, Node, PersistentVolume,
-    PersistentVolumeClaim, Pod, ResourceQuota, Secret, Service,
+    PersistentVolumeClaim, Pod, ResourceQuota, Secret, Service, ServiceAccount,
 };
 use k8s_openapi::api::networking::v1::{Ingress, NetworkPolicy};
+use k8s_openapi::api::rbac::v1::{ClusterRole, ClusterRoleBinding, Role, RoleBinding};
 use k8s_openapi::api::storage::v1::StorageClass;
 use orbit_core::kubernetes::batch::{map_cronjob, map_job};
 use orbit_core::kubernetes::configmaps::format_configmap;
@@ -26,6 +27,9 @@ use orbit_core::kubernetes::nodes::map_node;
 use orbit_core::kubernetes::policies::{
     format_limit_range, format_mut_webhook, format_network_policy, format_pod_security_namespace,
     format_resource_quota, format_val_webhook,
+};
+use orbit_core::kubernetes::rbac::{
+    map_cluster_role, map_cluster_role_binding, map_role, map_role_binding, map_service_account,
 };
 use orbit_core::kubernetes::secrets::format_secret;
 use orbit_core::kubernetes::services::{extract_endpoints_summary, map_service};
@@ -303,6 +307,11 @@ enum WatchPayloadSlot {
     PodSecurity,
     ResourceQuotas(&'static str),
     AdmissionWebhooks(&'static str),
+    ServiceAccounts,
+    Roles,
+    RoleBindings,
+    ClusterRoles,
+    ClusterRoleBindings,
     SecurityOverview(&'static str),
     Nodes,
     Events,
@@ -335,6 +344,11 @@ impl WatchPayloadSlot {
             ResourceWatchPayload::AdmissionWebhooks { prefix, .. } => {
                 Self::AdmissionWebhooks(prefix)
             }
+            ResourceWatchPayload::ServiceAccounts(_) => Self::ServiceAccounts,
+            ResourceWatchPayload::Roles(_) => Self::Roles,
+            ResourceWatchPayload::RoleBindings(_) => Self::RoleBindings,
+            ResourceWatchPayload::ClusterRoles(_) => Self::ClusterRoles,
+            ResourceWatchPayload::ClusterRoleBindings(_) => Self::ClusterRoleBindings,
             ResourceWatchPayload::SecurityOverview { prefix, .. } => Self::SecurityOverview(prefix),
             ResourceWatchPayload::Nodes(_) => Self::Nodes,
             ResourceWatchPayload::Events(_) => Self::Events,
@@ -428,6 +442,11 @@ fn merge_watch_payload(existing: &mut ResourceWatchPayload, incoming: ResourceWa
         (P::AdmissionWebhooks { update: a, .. }, P::AdmissionWebhooks { update: b, .. }) => {
             merge_watch_update(a, b);
         }
+        (P::ServiceAccounts(a), P::ServiceAccounts(b)) => merge_watch_update(a, b),
+        (P::Roles(a), P::Roles(b)) => merge_watch_update(a, b),
+        (P::RoleBindings(a), P::RoleBindings(b)) => merge_watch_update(a, b),
+        (P::ClusterRoles(a), P::ClusterRoles(b)) => merge_watch_update(a, b),
+        (P::ClusterRoleBindings(a), P::ClusterRoleBindings(b)) => merge_watch_update(a, b),
         (P::SecurityOverview { update: a, .. }, P::SecurityOverview { update: b, .. }) => {
             merge_watch_update(a, b);
         }
@@ -816,6 +835,45 @@ pub(super) fn spawn_resource_watcher(
                     prefix: "MutatingWebhookConfiguration",
                     update,
                 }
+            );
+        }
+        WatchResourceKind::ServiceAccounts => {
+            spawn_typed!(
+                ServiceAccount,
+                "serviceaccounts",
+                None,
+                map_service_account,
+                ResourceWatchPayload::ServiceAccounts
+            );
+        }
+        WatchResourceKind::Roles => {
+            spawn_typed!(Role, "roles", None, map_role, ResourceWatchPayload::Roles);
+        }
+        WatchResourceKind::RoleBindings => {
+            spawn_typed!(
+                RoleBinding,
+                "rolebindings",
+                None,
+                map_role_binding,
+                ResourceWatchPayload::RoleBindings
+            );
+        }
+        WatchResourceKind::ClusterRoles => {
+            spawn_typed!(
+                ClusterRole,
+                "clusterroles",
+                None,
+                map_cluster_role,
+                ResourceWatchPayload::ClusterRoles
+            );
+        }
+        WatchResourceKind::ClusterRoleBindings => {
+            spawn_typed!(
+                ClusterRoleBinding,
+                "clusterrolebindings",
+                None,
+                map_cluster_role_binding,
+                ResourceWatchPayload::ClusterRoleBindings
             );
         }
         WatchResourceKind::SecurityOverview => {

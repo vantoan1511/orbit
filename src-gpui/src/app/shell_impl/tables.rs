@@ -381,6 +381,31 @@ impl OrbitShell {
                 &mut self.resources.list_views.admission_webhooks.table,
                 views::admission_webhooks::admission_webhook_columns(),
             )),
+            WorkspaceView::ServiceAccounts => Some((
+                "service_accounts",
+                &mut self.resources.list_views.service_accounts.table,
+                views::rbac::service_account_columns(),
+            )),
+            WorkspaceView::Roles => Some((
+                "roles",
+                &mut self.resources.list_views.roles.table,
+                views::rbac::role_columns(),
+            )),
+            WorkspaceView::RoleBindings => Some((
+                "role_bindings",
+                &mut self.resources.list_views.role_bindings.table,
+                views::rbac::role_binding_columns(),
+            )),
+            WorkspaceView::ClusterRoles => Some((
+                "cluster_roles",
+                &mut self.resources.list_views.cluster_roles.table,
+                views::rbac::cluster_role_columns(),
+            )),
+            WorkspaceView::ClusterRoleBindings => Some((
+                "cluster_role_bindings",
+                &mut self.resources.list_views.cluster_role_bindings.table,
+                views::rbac::cluster_role_binding_columns(),
+            )),
             WorkspaceView::Namespaces => Some((
                 "namespaces",
                 &mut self.resources.namespaces_view.table,
@@ -745,6 +770,23 @@ impl OrbitShell {
                 "admission_webhooks",
                 &mut self.resources.list_views.admission_webhooks.table,
             )),
+            WorkspaceView::ServiceAccounts => Some((
+                "service_accounts",
+                &mut self.resources.list_views.service_accounts.table,
+            )),
+            WorkspaceView::Roles => Some(("roles", &mut self.resources.list_views.roles.table)),
+            WorkspaceView::RoleBindings => Some((
+                "role_bindings",
+                &mut self.resources.list_views.role_bindings.table,
+            )),
+            WorkspaceView::ClusterRoles => Some((
+                "cluster_roles",
+                &mut self.resources.list_views.cluster_roles.table,
+            )),
+            WorkspaceView::ClusterRoleBindings => Some((
+                "cluster_role_bindings",
+                &mut self.resources.list_views.cluster_role_bindings.table,
+            )),
             WorkspaceView::CustomResourceDefinitions => Some(("crds", &mut self.resources.crds.table)),
             WorkspaceView::HelmReleases => Some(("helm_releases", &mut self.resources.helm_releases.table)),
             WorkspaceView::Overview
@@ -787,6 +829,15 @@ impl OrbitShell {
             WorkspaceView::ResourceQuotas => Some(&self.resources.resource_quotas.table),
             WorkspaceView::AdmissionWebhooks => {
                 Some(&self.resources.list_views.admission_webhooks.table)
+            }
+            WorkspaceView::ServiceAccounts => {
+                Some(&self.resources.list_views.service_accounts.table)
+            }
+            WorkspaceView::Roles => Some(&self.resources.list_views.roles.table),
+            WorkspaceView::RoleBindings => Some(&self.resources.list_views.role_bindings.table),
+            WorkspaceView::ClusterRoles => Some(&self.resources.list_views.cluster_roles.table),
+            WorkspaceView::ClusterRoleBindings => {
+                Some(&self.resources.list_views.cluster_role_bindings.table)
             }
             WorkspaceView::CustomResourceDefinitions => Some(&self.resources.crds.table),
             WorkspaceView::HelmReleases => Some(&self.resources.helm_releases.table),

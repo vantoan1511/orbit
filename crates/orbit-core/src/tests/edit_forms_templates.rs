@@ -98,3 +98,42 @@ fn test_default_resource_manifest_defaults_namespace_and_rejects_non_creatable()
     assert!(default_resource_manifest("Policy", Some("default")).is_none());
     assert!(default_resource_manifest("UnknownKind", Some("default")).is_none());
 }
+
+#[test]
+fn test_default_resource_manifest_supports_rbac_kinds() {
+    use crate::kubernetes::delete::{resolve_delete_scope, validate_delete_input};
+
+    let rbac_cases = [
+        ("ServiceAccount", "v1", ResourceApiScope::Namespaced),
+        ("Role", "rbac.authorization.k8s.io/v1", ResourceApiScope::Namespaced),
+        ("RoleBinding", "rbac.authorization.k8s.io/v1", ResourceApiScope::Namespaced),
+        ("ClusterRole", "rbac.authorization.k8s.io/v1", ResourceApiScope::ClusterScoped),
+        ("ClusterRoleBinding", "rbac.authorization.k8s.io/v1", ResourceApiScope::ClusterScoped),
+    ];
+
+    for (kind, expected_api, expected_scope) in rbac_cases {
+        assert_eq!(resolve_resource_scope(kind), Some(expected_scope));
+        assert_eq!(resolve_delete_scope(kind), Some(expected_scope));
+
+        match expected_scope {
+            ResourceApiScope::Namespaced => {
+                assert!(validate_delete_input(None, kind, "demo").is_err());
+                assert_eq!(
+                    validate_delete_input(Some("staging"), kind, "demo"),
+                    Ok(ResourceApiScope::Namespaced)
+                );
+            }
+            ResourceApiScope::ClusterScoped => {
+                assert_eq!(
+                    validate_delete_input(None, kind, "demo"),
+                    Ok(ResourceApiScope::ClusterScoped)
+                );
+            }
+        }
+
+        let manifest = default_resource_manifest(kind, Some("staging"))
+            .unwrap_or_else(|| panic!("expected default manifest for {kind}"));
+        assert_eq!(manifest["apiVersion"], expected_api);
+        assert_eq!(manifest["kind"], kind);
+    }
+}

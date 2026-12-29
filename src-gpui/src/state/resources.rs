@@ -77,6 +77,11 @@ impl WorkspaceResourcesState {
         self.list_views.storage_classes.watch_generation = wg;
         self.list_views.security_overview.watch_generation = wg;
         self.list_views.admission_webhooks.watch_generation = wg;
+        self.list_views.service_accounts.watch_generation = wg;
+        self.list_views.roles.watch_generation = wg;
+        self.list_views.role_bindings.watch_generation = wg;
+        self.list_views.cluster_roles.watch_generation = wg;
+        self.list_views.cluster_role_bindings.watch_generation = wg;
         self.nodes.watch_generation = wg;
         self.events.watch_generation = wg;
         wg
@@ -267,6 +272,11 @@ impl WorkspaceResourcesState {
         load_if_needed!(self.list_views.hpas);
         load_if_needed!(self.list_views.storage_classes);
         load_if_needed!(self.list_views.admission_webhooks);
+        load_if_needed!(self.list_views.service_accounts);
+        load_if_needed!(self.list_views.roles);
+        load_if_needed!(self.list_views.role_bindings);
+        load_if_needed!(self.list_views.cluster_roles);
+        load_if_needed!(self.list_views.cluster_role_bindings);
         commands
     }
 
@@ -346,6 +356,25 @@ impl WorkspaceResourcesState {
             WorkspaceView::AdmissionWebhooks => (self.list_views.admission_webhooks.status
                 == AdmissionWebhooksLoadStatus::Loaded)
                 .then_some(self.list_views.admission_webhooks.policies.len()),
+            WorkspaceView::ServiceAccounts => (self.list_views.service_accounts.status
+                == ServiceAccountsLoadStatus::Loaded)
+                .then_some(self.list_views.service_accounts.service_accounts.len()),
+            WorkspaceView::Roles => (self.list_views.roles.status == RolesLoadStatus::Loaded)
+                .then_some(self.list_views.roles.roles.len()),
+            WorkspaceView::RoleBindings => (self.list_views.role_bindings.status
+                == RoleBindingsLoadStatus::Loaded)
+                .then_some(self.list_views.role_bindings.role_bindings.len()),
+            WorkspaceView::ClusterRoles => (self.list_views.cluster_roles.status
+                == ClusterRolesLoadStatus::Loaded)
+                .then_some(self.list_views.cluster_roles.cluster_roles.len()),
+            WorkspaceView::ClusterRoleBindings => (self.list_views.cluster_role_bindings.status
+                == ClusterRoleBindingsLoadStatus::Loaded)
+                .then_some(
+                    self.list_views
+                        .cluster_role_bindings
+                        .cluster_role_bindings
+                        .len(),
+                ),
             WorkspaceView::CustomResourceDefinitions => {
                 (self.crds.status == CrdsLoadStatus::Loaded).then_some(self.crds.crds.len())
             }
@@ -364,7 +393,12 @@ impl WorkspaceResourcesState {
             "AdmissionWebhook"
             | "ValidatingWebhookConfiguration"
             | "MutatingWebhookConfiguration" => format!("{kind}/{name}"),
-            "PersistentVolume" | "StorageClass" | "Namespace" | "Node" => name.to_string(),
+            "PersistentVolume"
+            | "StorageClass"
+            | "Namespace"
+            | "Node"
+            | "ClusterRole"
+            | "ClusterRoleBinding" => name.to_string(),
             _ if ns.is_empty() => name.to_string(),
             _ => namespaced_key(ns, name),
         }
@@ -402,6 +436,11 @@ impl WorkspaceResourcesState {
             "AdmissionWebhook"
             | "ValidatingWebhookConfiguration"
             | "MutatingWebhookConfiguration" => Some(&mut self.list_views.admission_webhooks.table),
+            "ServiceAccount" => Some(&mut self.list_views.service_accounts.table),
+            "Role" => Some(&mut self.list_views.roles.table),
+            "RoleBinding" => Some(&mut self.list_views.role_bindings.table),
+            "ClusterRole" => Some(&mut self.list_views.cluster_roles.table),
+            "ClusterRoleBinding" => Some(&mut self.list_views.cluster_role_bindings.table),
             "HorizontalPodAutoscaler" => Some(&mut self.list_views.hpas.table),
             "StorageClass" => Some(&mut self.list_views.storage_classes.table),
             "Namespace" => Some(&mut self.namespaces_view.table),
