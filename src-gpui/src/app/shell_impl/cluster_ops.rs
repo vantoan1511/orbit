@@ -734,11 +734,74 @@ impl OrbitShell {
         self.optimistic_settings.begin_theme_preset(previous_preset);
         self.pending_theme_rollback = None;
         let updated = OrbitTheme::get(cx).with_preset(preset);
-        apply_theme(updated, window, cx);
+        self.apply_shell_theme(updated, window, cx);
         self.settings_error = None;
         self.dispatch_command(ClusterBridgeCommand::SaveThemePreset {
             preset: preset.id().to_string(),
         });
+        cx.notify();
+    }
+
+    pub(crate) fn ensure_wallpaper_backdrop_loaded(&mut self, cx: &mut gpui::App) {
+        if !self.wallpaper_load_attempted {
+            self.wallpaper_load_attempted = true;
+            self.wallpaper_backdrop = orbit_ui::load_system_wallpaper_backdrop(cx);
+        }
+    }
+
+    pub(crate) fn apply_shell_theme(
+        &mut self,
+        updated: OrbitTheme,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        if updated.glass_background == orbit_ui::GlassBackgroundMode::Wallpaper {
+            self.ensure_wallpaper_backdrop_loaded(cx);
+        }
+        let has_wallpaper = self.wallpaper_backdrop.is_some();
+        self.applied_glass_background = Some(
+            crate::theme::ui_bridge::effective_window_backdrop_mode(
+                updated.glass_background,
+                has_wallpaper,
+            ),
+        );
+        apply_theme_with_backdrop(updated, has_wallpaper, window, cx);
+    }
+
+    pub(crate) fn sync_glass_backdrop(&mut self, window: &mut Window, cx: &mut gpui::App) {
+        let mode = OrbitTheme::get(cx).glass_background;
+        if mode == orbit_ui::GlassBackgroundMode::Wallpaper {
+            self.ensure_wallpaper_backdrop_loaded(cx);
+        }
+        let effective_bg = crate::theme::ui_bridge::effective_window_backdrop_mode(
+            mode,
+            self.wallpaper_backdrop.is_some(),
+        );
+        if self.applied_glass_background != Some(effective_bg) {
+            effective_bg.apply_to_window(window);
+            self.applied_glass_background = Some(effective_bg);
+        }
+    }
+
+    pub fn set_glass_background(
+        &mut self,
+        mode: orbit_ui::GlassBackgroundMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let updated = OrbitTheme::get(cx).with_glass_background(mode);
+        self.apply_shell_theme(updated, window, cx);
+        cx.notify();
+    }
+
+    pub fn set_glass_config(
+        &mut self,
+        config: orbit_ui::GlassConfig,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let updated = OrbitTheme::get(cx).with_glass_config(config);
+        self.apply_shell_theme(updated, window, cx);
         cx.notify();
     }
 

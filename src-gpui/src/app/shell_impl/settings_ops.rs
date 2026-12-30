@@ -29,6 +29,7 @@ impl OrbitShell {
         let updated =
             OrbitTheme::get(cx).with_mono_font_family((!trimmed.is_empty()).then_some(trimmed));
         sync_kit_theme(&updated, cx);
+        crate::theme::ui_bridge::sync_ui_theme(&updated, cx);
         cx.set_global(updated);
     }
     pub(crate) fn set_max_log_files(&mut self, value: usize, cx: &mut Context<Self>) {

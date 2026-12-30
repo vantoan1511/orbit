@@ -249,12 +249,25 @@ pub(crate) fn cluster_display_label(cluster: &ClusterInfo) -> String {
         .unwrap_or_else(|| cluster.name.clone())
 }
 
-pub(crate) fn apply_theme(updated: OrbitTheme, window: &mut Window, cx: &mut App) {
-    let bg = updated.style.window_background;
+pub(crate) fn apply_theme_with_backdrop(
+    updated: OrbitTheme,
+    has_wallpaper_backdrop: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let effective_bg = crate::theme::ui_bridge::effective_window_backdrop_mode(
+        updated.glass_background,
+        has_wallpaper_backdrop,
+    );
     sync_native_titlebar_appearance(window, &updated);
     crate::theme::kit_bridge::sync_kit_theme(&updated, cx);
+    crate::theme::ui_bridge::sync_ui_theme(&updated, cx);
     cx.set_global(updated);
-    window.set_background_appearance(bg);
+    effective_bg.apply_to_window(window);
+}
+
+pub(crate) fn apply_theme(updated: OrbitTheme, window: &mut Window, cx: &mut App) {
+    apply_theme_with_backdrop(updated, false, window, cx);
 }
 
 pub fn nav_item_icon_color(_view: WorkspaceView, is_active: bool, theme: &OrbitTheme) -> Rgba {

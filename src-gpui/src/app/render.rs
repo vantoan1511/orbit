@@ -23,8 +23,9 @@ impl Render for OrbitShell {
         }
         if let Some(prev_preset) = self.pending_theme_rollback.take() {
             let updated = OrbitTheme::get(cx).with_preset(prev_preset);
-            apply_theme(updated, window, cx);
+            self.apply_shell_theme(updated, window, cx);
         }
+        self.sync_glass_backdrop(window, cx);
         self.sync_window_dialog(window, cx);
         self.sync_window_sheet(window, cx);
         self.sync_window_notifications(window, cx);
@@ -45,6 +46,47 @@ impl Render for OrbitShell {
         let is_maximized = window.is_maximized();
         let decorations = window.window_decorations();
         let chrome = resolve_window_chrome_style(&theme, is_window_active, is_maximized);
+
+        let is_solid_backdrop = theme.glass_background == orbit_ui::GlassBackgroundMode::Solid;
+        let glass_wallpaper_layer = if theme.glass_background
+            == orbit_ui::GlassBackgroundMode::Wallpaper
+            && let Some(backdrop) = &self.wallpaper_backdrop
+        {
+            let image_el = if let Some(rect) =
+                orbit_ui::wallpaper_viewport_rect_for_window(window, cx)
+            {
+                gpui::img(std::sync::Arc::clone(&backdrop.image))
+                    .object_fit(gpui::ObjectFit::Cover)
+                    .absolute()
+                    .left(rect.left)
+                    .top(rect.top)
+                    .w(rect.width)
+                    .h(rect.height)
+            } else {
+                gpui::img(std::sync::Arc::clone(&backdrop.image))
+                    .object_fit(gpui::ObjectFit::Cover)
+                    .size_full()
+            };
+            Some(
+                div()
+                    .id("orbit-glass-wallpaper-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .overflow_hidden()
+                    .child(image_el),
+            )
+        } else {
+            None
+        };
+        let glass_window_tint = if is_solid_backdrop {
+            None
+        } else {
+            let tint = orbit_ui::resolve_glass_window_tint(
+                orbit_ui::OrbitTheme::get(cx),
+                theme.glass_background,
+            );
+            (tint.a > 0.001).then_some(tint)
+        };
 
         let root = div()
             .id("orbit-shell-root")
@@ -410,8 +452,18 @@ impl Render for OrbitShell {
             .flex_col()
             .size_full()
             .font(theme.typography.ui_font(FontWeight::NORMAL))
-            .bg(theme.surface.bg_app)
+            .when(is_solid_backdrop, |el| el.bg(theme.surface.bg_app))
             .text_color(theme.text.primary)
+            .when_some(glass_wallpaper_layer, |el, layer| el.child(layer))
+            .when_some(glass_window_tint, |el, tint| {
+                el.child(
+                    div()
+                        .id("orbit-glass-window-tint")
+                        .absolute()
+                        .inset_0()
+                        .bg(tint),
+                )
+            })
             .child(render_custom_titlebar(
                 TitlebarSlots {
                     left_controls: Some(self.render_titlebar_sidebar_toggle(cx)),
