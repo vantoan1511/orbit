@@ -5,6 +5,7 @@ pub mod presets;
 pub mod titlebar;
 pub mod tokens;
 pub mod typography;
+pub mod ui_bridge;
 
 pub use fonts::{
     DEFAULT_MONO_FONT_FAMILY, DEFAULT_UI_FONT_FAMILY, build_mono_font_dropdown_options,
@@ -27,6 +28,15 @@ pub use typography::{TypographyScaleStep, TypographyTokens, apply_text_step, tab
 
 use gpui::{App, Global, Rgba, Styled, WindowAppearance};
 use orbit_core::config::OrbitConfig;
+use orbit_ui::{GlassBackgroundMode, GlassConfig};
+
+fn default_glass_for_ui_style(ui_style: UiStyle) -> (GlassBackgroundMode, GlassConfig) {
+    if ui_style.is_translucent() {
+        (GlassBackgroundMode::Live, GlassConfig::default())
+    } else {
+        (GlassBackgroundMode::Solid, GlassConfig::flat())
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct OrbitTheme {
@@ -43,6 +53,8 @@ pub struct OrbitTheme {
     pub k8s: K8sResourceColors,
     pub style: StyleTokens,
     pub typography: TypographyTokens,
+    pub glass_background: GlassBackgroundMode,
+    pub glass_config: GlassConfig,
 }
 
 impl Global for OrbitTheme {}
@@ -65,6 +77,7 @@ impl OrbitTheme {
         let bundle = palettes::resolve_style_bundle(ui_style, is_dark, &accent);
         let semantic = palettes::resolve_semantic_tokens(&semantic_pref, is_dark);
         let k8s = palettes::resolve_k8s_colors(is_dark);
+        let (glass_background, glass_config) = default_glass_for_ui_style(ui_style);
 
         Self {
             preset,
@@ -80,6 +93,8 @@ impl OrbitTheme {
             k8s,
             style: bundle.style,
             typography: TypographyTokens::default(),
+            glass_background,
+            glass_config,
         }
     }
 
@@ -116,15 +131,28 @@ impl OrbitTheme {
             k8s,
             style: bundle.style,
             typography: TypographyTokens::default(),
+            glass_background: GlassBackgroundMode::Solid,
+            glass_config: GlassConfig::flat(),
         }
+    }
+
+    fn preserve_user_overrides(&self, mut updated: Self) -> Self {
+        updated.typography = self.typography.clone();
+        updated.glass_background = self.glass_background;
+        updated.style.window_background = self.glass_background.window_background_appearance();
+        updated.style.is_translucent = self.glass_background != GlassBackgroundMode::Solid;
+        updated.glass_config = self.glass_config;
+        updated
     }
 
     pub fn with_preset(&self, preset: ThemePreset) -> Self {
         let use_semantic_override = self.semantic_pref != SemanticColorsPreference::default();
-        let mut updated =
-            Self::from_preset_with_semantic(preset, self.semantic_pref.clone(), use_semantic_override);
-        updated.typography = self.typography.clone();
-        updated
+        let updated = Self::from_preset_with_semantic(
+            preset,
+            self.semantic_pref.clone(),
+            use_semantic_override,
+        );
+        self.preserve_user_overrides(updated)
     }
 
     pub fn from_config(config: &OrbitConfig, window_appearance: WindowAppearance) -> Self {
@@ -148,20 +176,33 @@ impl OrbitTheme {
         updated
     }
 
+    pub fn with_glass_background(&self, mode: GlassBackgroundMode) -> Self {
+        let mut updated = self.clone();
+        updated.glass_background = mode;
+        updated.style.window_background = mode.window_background_appearance();
+        updated.style.is_translucent = mode != GlassBackgroundMode::Solid;
+        updated
+    }
+
+    pub fn with_glass_config(&self, config: GlassConfig) -> Self {
+        let mut updated = self.clone();
+        updated.glass_config = config.sanitized();
+        updated
+    }
+
     pub fn get(cx: &App) -> &Self {
         cx.global::<Self>()
     }
 
     pub fn with_mode(&self, mode: ThemeMode, window_appearance: WindowAppearance) -> Self {
-        let mut updated = Self::resolve(
+        let updated = Self::resolve(
             mode,
             self.style.ui_style,
             self.accent_id,
             self.semantic_pref.clone(),
             window_appearance,
         );
-        updated.typography = self.typography.clone();
-        updated
+        self.preserve_user_overrides(updated)
     }
 
     pub fn with_accent_color(
@@ -169,15 +210,14 @@ impl OrbitTheme {
         accent_id: AccentColor,
         window_appearance: WindowAppearance,
     ) -> Self {
-        let mut updated = Self::resolve(
+        let updated = Self::resolve(
             self.mode,
             self.style.ui_style,
             accent_id,
             self.semantic_pref.clone(),
             window_appearance,
         );
-        updated.typography = self.typography.clone();
-        updated
+        self.preserve_user_overrides(updated)
     }
 
     pub fn with_appearance(
@@ -199,15 +239,14 @@ impl OrbitTheme {
     }
 
     pub fn with_window_appearance(&self, window_appearance: WindowAppearance) -> Self {
-        let mut updated = Self::resolve(
+        let updated = Self::resolve(
             self.mode,
             self.style.ui_style,
             self.accent_id,
             self.semantic_pref.clone(),
             window_appearance,
         );
-        updated.typography = self.typography.clone();
-        updated
+        self.preserve_user_overrides(updated)
     }
 
     pub fn k8s_color(&self, kind: K8sResourceKind) -> Rgba {
@@ -420,6 +459,55 @@ mod tests {
         assert_eq!(
             reset_mono.typography.mono_family.as_ref(),
             DEFAULT_MONO_FONT_FAMILY
+        );
+    }
+
+    #[test]
+    fn test_orbit_theme_glass_background_and_config_preserved_across_theme_updates() {
+        let custom_glass = GlassConfig {
+            tint: 0.45,
+            shadows: 0.60,
+            round_corners: 0.75,
+            border: orbit_ui::GlassBorderStyle::Clearer,
+        };
+
+        let base = OrbitTheme::from_preset(ThemePreset::Midnight)
+            .with_glass_background(GlassBackgroundMode::Wallpaper)
+            .with_glass_config(custom_glass);
+        assert_eq!(base.glass_background, GlassBackgroundMode::Wallpaper);
+        assert_eq!(
+            base.style.window_background,
+            WindowBackgroundAppearance::MicaAltBackdrop
+        );
+        assert!(base.style.is_translucent);
+        assert_eq!(base.glass_config, custom_glass);
+
+        let nord = base.with_preset(ThemePreset::Nord);
+        assert_eq!(nord.preset, ThemePreset::Nord);
+        assert_eq!(nord.glass_background, GlassBackgroundMode::Wallpaper);
+        assert_eq!(nord.glass_config, custom_glass);
+
+        let live = nord.with_glass_background(GlassBackgroundMode::Live);
+        assert_eq!(live.glass_background, GlassBackgroundMode::Live);
+        assert_eq!(
+            live.style.window_background,
+            WindowBackgroundAppearance::Blurred
+        );
+        let light = live.with_mode(ThemeMode::Light, WindowAppearance::Light);
+        assert_eq!(light.glass_background, GlassBackgroundMode::Live);
+        assert_eq!(light.glass_config, custom_glass);
+
+        let reset_flat = light.with_appearance(
+            ThemeMode::Dark,
+            UiStyle::Flat,
+            AccentColor::Blue,
+            WindowAppearance::Dark,
+        );
+        assert_eq!(reset_flat.glass_background, GlassBackgroundMode::Solid);
+        assert_eq!(reset_flat.glass_config, GlassConfig::flat());
+        assert_eq!(
+            reset_flat.style.window_background,
+            WindowBackgroundAppearance::Opaque
         );
     }
 }

@@ -82,6 +82,7 @@ fn main() -> std::process::ExitCode {
                 tracing::warn!(error = %err, "Failed to register bundled Inter and Geist Mono fonts");
             }
             startup_timer.mark(StartupPhase::RegisterBundledFonts);
+            orbit_ui::init(cx);
 
             crate::state::apply_orbit_keybindings(&config.keyboard_shortcuts(), cx);
 

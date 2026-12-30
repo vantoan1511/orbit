@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 gpui = { package = "gpui-kit", version = "0.11.0", features = ["tree-sitter-yaml"] }
+orbit-ui = { git = "https://github.com/vantoan1511/orbit-ui", branch = "main" }
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
 k8s-openapi.workspace = true
 kube.workspace = true

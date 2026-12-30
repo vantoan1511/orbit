@@ -127,6 +127,9 @@ pub struct OrbitShell {
     pub(crate) migration_welcome: crate::state::MigrationWelcomeState,
     pub(crate) whats_new: crate::state::WhatsNewState,
     pub(crate) install_channel: orbit_core::updater::InstallChannel,
+    pub(crate) wallpaper_backdrop: Option<orbit_ui::WallpaperBackdrop>,
+    pub(crate) wallpaper_load_attempted: bool,
+    pub(crate) applied_glass_background: Option<orbit_ui::GlassBackgroundMode>,
 }
 
 impl OrbitShell {
@@ -905,6 +908,16 @@ impl OrbitShell {
         self.install_channel = channel;
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_wallpaper_backdrop_for_test(
+        &mut self,
+        backdrop: Option<orbit_ui::WallpaperBackdrop>,
+    ) {
+        self.wallpaper_backdrop = backdrop;
+        self.wallpaper_load_attempted = true;
+        self.applied_glass_background = None;
+    }
+
     pub(crate) fn new_inner(
         config: &OrbitConfig,
         command_tx: tokio::sync::mpsc::UnboundedSender<ClusterBridgeCommand>,
@@ -917,21 +930,28 @@ impl OrbitShell {
             .observe_window_appearance(move |window, cx| {
                 let appearance = window.appearance();
                 let is_system_dark = ThemeMode::System.resolve_is_dark(appearance);
-                appearance_entity.update(cx, |shell, _cx| {
-                    shell.resolved_system_is_dark = is_system_dark;
-                });
                 let current = OrbitTheme::get(cx);
-                if current.mode == ThemeMode::System {
-                    let updated = current.with_window_appearance(appearance);
-                    apply_theme(updated, window, cx);
-                    window.refresh();
-                }
+                let next_theme = (current.mode == ThemeMode::System)
+                    .then(|| current.with_window_appearance(appearance));
+                appearance_entity.update(cx, |shell, cx| {
+                    shell.resolved_system_is_dark = is_system_dark;
+                    if let Some(updated) = next_theme {
+                        shell.apply_shell_theme(updated, window, cx);
+                    }
+                });
                 window.defer(cx, |window, cx| {
                     let theme = OrbitTheme::get(cx).clone();
                     sync_native_titlebar_appearance(window, &theme);
                 });
             })
             .detach();
+
+        cx.observe_window_bounds(window, |_, _, cx| {
+            if OrbitTheme::get(cx).glass_background == orbit_ui::GlassBackgroundMode::Wallpaper {
+                cx.notify();
+            }
+        })
+        .detach();
 
         let resolved_system_is_dark = ThemeMode::System.resolve_is_dark(window.appearance());
 
@@ -1485,8 +1505,16 @@ impl OrbitShell {
             migration_welcome: crate::state::MigrationWelcomeState::default(),
             whats_new: crate::state::WhatsNewState::default(),
             install_channel: orbit_core::updater::detect_install_channel(),
+            wallpaper_backdrop: None,
+            wallpaper_load_attempted: false,
+            applied_glass_background: None,
         };
         shell.hydrate_exemplar_tables();
+        if orbit_ui::OrbitTheme::try_get(cx).is_none() {
+            let orbit = OrbitTheme::get(cx).clone();
+            crate::theme::ui_bridge::sync_ui_theme(&orbit, cx);
+        }
+        shell.sync_glass_backdrop(window, cx);
         shell
     }
 

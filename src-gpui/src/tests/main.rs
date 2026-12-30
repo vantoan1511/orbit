@@ -12495,4 +12495,150 @@ fn test_exemplar_table_mut_covers_all_resource_views_with_locked_name_column(
     });
 }
 
+fn synthetic_test_bmp(width: u32, height: u32, bgra: [u8; 4]) -> Vec<u8> {
+    let pixel_bytes = (width * height * 4) as usize;
+    let file_size = (54 + pixel_bytes) as u32;
+    let mut out = Vec::with_capacity(file_size as usize);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&file_size.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(width as i32).to_le_bytes());
+    out.extend_from_slice(&(-(height as i32)).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+    out.extend_from_slice(&2835i32.to_le_bytes());
+    out.extend_from_slice(&2835i32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    for _ in 0..(width * height) {
+        out.extend_from_slice(&bgra);
+    }
+    out
+}
+
+#[gpui::test]
+fn test_orbit_shell_syncs_orbit_ui_theme_and_switches_glass_backdrop_modes(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::theme::ThemePreset;
+    use gpui::test::TestWindowExt as _;
+
+    let config = OrbitConfig::default();
+    let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
+    let options = OrbitShell::window_options_for_theme(
+        gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1200.0), px(720.0)),
+        ),
+        &initial_theme,
+    );
+    let config_for_window = config.clone();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        orbit_ui::init(cx);
+        gpui::open_window(options, cx, move |window, cx| {
+            let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
+            apply_theme(resolved_theme, window, cx);
+            cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))
+        })
+    });
+    let Ok((window_handle, shell_view)) = opened else {
+        panic!("failed to open OrbitShell test window");
+    };
+
+    // Initial state: Solid backdrop synced to orbit_ui::OrbitTheme.
+    cx.update(|cx| {
+        let orbit = OrbitTheme::get(cx);
+        let ui = orbit_ui::OrbitTheme::get(cx);
+        assert_eq!(orbit.glass_background, orbit_ui::GlassBackgroundMode::Solid);
+        assert_eq!(ui.is_dark, orbit.is_dark);
+        assert_eq!(ui.surface.bg_app, orbit.surface.bg_app);
+        assert_eq!(ui.accent.accent, orbit.accent.accent);
+        assert_eq!(ui.glass_config, orbit_ui::GlassConfig::flat());
+    });
+
+    // Switch Solid -> Live -> Wallpaper (no image fallback -> MicaAltBackdrop).
+    let custom_glass = orbit_ui::GlassConfig {
+        tint: 0.35,
+        shadows: 0.50,
+        round_corners: 0.60,
+        border: orbit_ui::GlassBorderStyle::Normal,
+    };
+    let _ = window_handle.update(cx, |_, window, cx| {
+        shell_view.update(cx, |shell, cx| {
+            shell.set_wallpaper_backdrop_for_test(None);
+            shell.set_glass_config(custom_glass, window, cx);
+            shell.set_glass_background(orbit_ui::GlassBackgroundMode::Live, window, cx);
+            assert_eq!(
+                shell.applied_glass_background,
+                Some(orbit_ui::GlassBackgroundMode::Live)
+            );
+            assert_eq!(orbit_ui::OrbitTheme::get(cx).glass_config, custom_glass);
+
+            shell.set_glass_background(orbit_ui::GlassBackgroundMode::Wallpaper, window, cx);
+            assert_eq!(
+                shell.applied_glass_background,
+                Some(orbit_ui::GlassBackgroundMode::Wallpaper)
+            );
+        });
+        window.render_frame(cx);
+    });
+
+    // Inject a decoded WallpaperBackdrop image and verify Wallpaper mode uses opaque OS window +
+    // renders the in-app blurred wallpaper & tint layers, and preserves settings across preset switch.
+    let bmp = synthetic_test_bmp(8, 8, [220, 120, 40, 255]);
+    let backdrop = cx.read(|cx| orbit_ui::build_wallpaper_backdrop_from_bytes(&bmp, cx));
+    assert!(
+        backdrop.is_some(),
+        "synthetic 8x8 BMP must decode into WallpaperBackdrop"
+    );
+
+    let _ = window_handle.update(cx, |_, window, cx| {
+        shell_view.update(cx, |shell, cx| {
+            shell.set_wallpaper_backdrop_for_test(backdrop);
+            shell.set_glass_background(orbit_ui::GlassBackgroundMode::Wallpaper, window, cx);
+            assert_eq!(
+                shell.applied_glass_background,
+                Some(orbit_ui::GlassBackgroundMode::Solid)
+            );
+
+            shell.select_theme_preset(ThemePreset::Nord, window, cx);
+            assert_eq!(OrbitTheme::get(cx).preset, ThemePreset::Nord);
+            assert_eq!(
+                OrbitTheme::get(cx).glass_background,
+                orbit_ui::GlassBackgroundMode::Wallpaper
+            );
+            assert_eq!(
+                orbit_ui::OrbitTheme::get(cx).surface.bg_app,
+                OrbitTheme::get(cx).surface.bg_app
+            );
+            assert_eq!(orbit_ui::OrbitTheme::get(cx).glass_config, custom_glass);
+
+            OrbitShell::apply_mono_font_theme("Fira Code", cx);
+            assert_eq!(
+                orbit_ui::OrbitTheme::get(cx).typography.mono_family.as_ref(),
+                "Fira Code"
+            );
+        });
+        window.render_frame(cx);
+    });
+
+    // Switch back to Solid cleanly.
+    let _ = window_handle.update(cx, |_, window, cx| {
+        shell_view.update(cx, |shell, cx| {
+            shell.set_glass_background(orbit_ui::GlassBackgroundMode::Solid, window, cx);
+            assert_eq!(
+                shell.applied_glass_background,
+                Some(orbit_ui::GlassBackgroundMode::Solid)
+            );
+        });
+        window.render_frame(cx);
+    });
+}
+
 mod render_perf;
