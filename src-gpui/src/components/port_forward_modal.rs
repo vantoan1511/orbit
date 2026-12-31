@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use gpui::component::dialog::{DialogFooter, DialogHeader, DialogTitle};
 use gpui::{
     AnyElement, App, Entity, Focusable as _, FontWeight, SharedString, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
+use orbit_ui::{DialogFooter, DialogHeader, DialogTitle};
 use orbit_core::kubernetes::models::{
     DeploymentInfo, PodInfo, ReplicaSetInfo, ServiceInfo, StatefulSetInfo,
 };

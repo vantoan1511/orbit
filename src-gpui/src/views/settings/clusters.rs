@@ -1,33 +1,38 @@
-use gpui::assets::IconName;
-use gpui::component::{
-    setting::{SettingField, SettingGroup, SettingItem, SettingPage},
-    switch::Switch,
-};
 use gpui::{Axis, Entity, StyleRefinement, div, prelude::*, px};
-use orbit_ui::{Badge, BadgeSize, Button, ButtonSize, ButtonVariant, StatusTone};
+use lucide_icons::Icon as LucideIcon;
+use orbit_ui::{
+    Badge, BadgeSize, Button, ButtonSize, ButtonVariant, SettingsField, SettingsGroup,
+    SettingsItem, SettingsPage, StatusTone, Switch,
+};
 
 use crate::OrbitShell;
 use crate::components::parse_hex_color;
+use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
 
 pub(super) fn build_clusters_page(
     shell_entity: Entity<OrbitShell>,
     page_header_style: &StyleRefinement,
-) -> SettingPage {
+    theme: &OrbitTheme,
+) -> SettingsPage {
     let shell_add = shell_entity.clone();
     let shell_list = shell_entity;
 
-    SettingPage::new("Clusters")
-        .icon(IconName::Server)
+    SettingsPage::new("Clusters")
+        .icon(render_icon(
+            LucideIcon::Server,
+            px(15.0),
+            theme.text.secondary,
+        ))
         .resettable(false)
         .header_style(page_header_style)
         .group(
-            SettingGroup::new()
+            SettingsGroup::new()
                 .title("Kubeconfig Management")
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Add Kubeconfig",
-                        SettingField::render(move |_, _, _cx| {
+                        SettingsField::render(move |_, _, _cx| {
                             let shell_btn = shell_add.clone();
                             Button::new("settings-add-kubeconfig-btn", "Add Kubeconfig")
                                 .variant(ButtonVariant::Primary)
@@ -46,10 +51,10 @@ pub(super) fn build_clusters_page(
                 ),
         )
         .group(
-            SettingGroup::new().title("Discovered Clusters").item(
-                SettingItem::new(
+            SettingsGroup::new().title("Discovered Clusters").item(
+                SettingsItem::new(
                     "Cluster Contexts",
-                    SettingField::render(move |_, _, cx| {
+                    SettingsField::render(move |_, _, cx| {
                         let theme = OrbitTheme::get(cx);
                         let shell = shell_list.read(cx);
                         let active_id = shell.state.active_cluster_id.clone();
@@ -142,12 +147,11 @@ pub(super) fn build_clusters_page(
                                                         .child("Safe Mode"),
                                                     )
                                                     .child(
-                                                        Switch::new((
-                                                            "cluster-safe-mode-switch",
-                                                            idx,
-                                                        ))
-                                                        .checked(safe_mode)
-                                                        .on_click(move |checked, _window, cx| {
+                                                        Switch::new(
+                                                            ("cluster-safe-mode-switch", idx),
+                                                            safe_mode,
+                                                        )
+                                                        .on_toggle(move |checked, _window, cx| {
                                                             let enabled = *checked;
                                                             let target_id = cluster_id.clone();
                                                             shell_toggle.update(cx, |shell, cx| {

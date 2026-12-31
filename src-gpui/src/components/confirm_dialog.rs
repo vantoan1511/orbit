@@ -1,14 +1,14 @@
 use std::rc::Rc;
 
-use gpui::component::{
-    dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle},
-    text::{SelectionFormat, TextView},
-};
+use gpui::component::text::{SelectionFormat, TextView};
 use gpui::{
     AnyElement, App, Entity, FontWeight, Rgba, SharedString, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
-use orbit_ui::{Alert, AlertSize, Button, ButtonSize, ButtonVariant, InputState};
+use orbit_ui::{
+    Alert, AlertSize, Button, ButtonSize, ButtonVariant, DialogFooter, DialogHeader, DialogTitle,
+    InputState,
+};
 
 use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::icons::render_icon;
@@ -201,8 +201,9 @@ pub fn render_confirm_dialog(
                     theme,
                 ))
                 .child(
-                    DialogDescription::new()
+                    div()
                         .text_xs()
+                        .text_color(theme.text.secondary)
                         .child(state.spec.description.clone()),
                 )
                 .when(state.spec.requires_typed_confirmation, |el| {

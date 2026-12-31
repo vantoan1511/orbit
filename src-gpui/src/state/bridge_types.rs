@@ -357,6 +357,12 @@ pub enum ClusterBridgeCommand {
     SaveKeyboardShortcuts {
         shortcuts: std::collections::HashMap<String, String>,
     },
+    SaveGlassPreferences {
+        preferences: orbit_core::config::GlassPreferences,
+    },
+    SaveMotionPreferences {
+        preferences: orbit_core::config::MotionPreferences,
+    },
     SaveClusterCustomization {
         cluster_id: String,
         customization: orbit_core::kubernetes::models::ClusterCustomization,
@@ -627,6 +633,8 @@ impl ClusterBridgeCommand {
             | Self::SaveNotificationPreferences { .. }
             | Self::SaveProxySettings { .. }
             | Self::SaveKeyboardShortcuts { .. }
+            | Self::SaveGlassPreferences { .. }
+            | Self::SaveMotionPreferences { .. }
             | Self::SaveClusterCustomization { .. }
             | Self::CheckAppUpdate { .. }
             | Self::ApplyStagedUpdate { .. }

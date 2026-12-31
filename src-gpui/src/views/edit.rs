@@ -3,20 +3,19 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, Sizable as _,
+    Sizable as _,
     form::{field, v_form},
     input::{
         AutoClosingPair, BracketPair, Editor, EditorState, IndentationRules, SyntaxContext,
         TabSize, language_config::LanguageConfig, set_language_config,
     },
-    switch::Switch,
     tab::{Tab, TabBar},
 };
 use gpui::{
     AnyElement, App, Entity, Focusable as _, FontWeight, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
-use orbit_ui::{Button, ButtonSize, ButtonVariant, Input, InputState, Select, SelectState};
+use orbit_ui::{Button, ButtonSize, ButtonVariant, Input, InputState, Select, SelectState, Switch};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, EditMode, KeyValueEntry, apply_edit_form, extract_edit_form,
@@ -1236,10 +1235,9 @@ pub fn render_edit_view(
                                 .child("Form"),
                         )
                         .child(
-                            Switch::new("edit-mode-yaml-switch")
-                                .checked(is_yaml)
+                            Switch::new("edit-mode-yaml-switch", is_yaml)
                                 .disabled(session.status != EditTabStatus::Ready)
-                                .on_click({
+                                .on_toggle({
                                     let cb = Rc::clone(&callbacks.on_toggle_yaml_mode);
                                     move |checked, window, cx| cb(*checked, window, cx)
                                 }),
@@ -1831,10 +1829,9 @@ fn render_form_mode_body(
                                     "Sets the storageclass.kubernetes.io/is-default-class annotation.",
                                 )
                                 .child(
-                                    Switch::new("sc-is-default-switch")
-                                        .checked(sc.is_default_class)
+                                    Switch::new("sc-is-default-switch", sc.is_default_class)
                                         .disabled(disabled)
-                                        .on_click({
+                                        .on_toggle({
                                             let mutate = Rc::clone(&callbacks.on_mutate_form);
                                             move |checked, window, cx| {
                                                 let val = *checked;
@@ -1861,10 +1858,12 @@ fn render_form_mode_body(
                                     "Allows PersistentVolumeClaims using this class to expand.",
                                 )
                                 .child(
-                                    Switch::new("sc-allow-expansion-switch")
-                                        .checked(sc.allow_volume_expansion)
-                                        .disabled(disabled)
-                                        .on_click({
+                                    Switch::new(
+                                        "sc-allow-expansion-switch",
+                                        sc.allow_volume_expansion,
+                                    )
+                                    .disabled(disabled)
+                                    .on_toggle({
                                             let mutate = Rc::clone(&callbacks.on_mutate_form);
                                             move |checked, window, cx| {
                                                 let val = *checked;

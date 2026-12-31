@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
 use orbit_core::autostart::AutostartStatusSnapshot;
-use orbit_core::config::{NotificationPreferences, OrbitConfig, ProxySettings};
+use orbit_core::config::{
+    GlassPreferences, MotionPreferences, NotificationPreferences, OrbitConfig, ProxySettings,
+};
 
 /// Typed in-memory settings state hydrated from `OrbitConfig` for the native GPUI shell.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OrbitSettingsState {
     pub max_log_files: usize,
     pub custom_kubeconfig_paths: Vec<String>,
@@ -16,6 +18,8 @@ pub struct OrbitSettingsState {
     pub notification_preferences: NotificationPreferences,
     pub proxy_settings: ProxySettings,
     pub keyboard_shortcuts: HashMap<String, String>,
+    pub glass_preferences: GlassPreferences,
+    pub motion_preferences: MotionPreferences,
     pub autostart_status: Option<AutostartStatusSnapshot>,
 
     // Inline editor draft state for Settings pages
@@ -43,6 +47,8 @@ impl OrbitSettingsState {
             notification_preferences: config.notification_preferences_typed(),
             proxy_settings: config.proxy_settings_typed(),
             keyboard_shortcuts: config.keyboard_shortcuts(),
+            glass_preferences: config.glass_preferences_typed(),
+            motion_preferences: config.motion_preferences_typed(),
             autostart_status: None,
             kubeconfig_path_draft: String::new(),
             kubeconfig_path_error: None,

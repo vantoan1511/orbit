@@ -2,10 +2,8 @@ use std::rc::Rc;
 
 use gpui::component::{
     Sizable as _,
-    dialog::{DialogFooter, DialogHeader, DialogTitle},
     input::{Textarea, TextareaState},
     radio::{Radio, RadioGroup},
-    switch::Switch,
     tab::{Tab, TabBar},
 };
 use gpui::{
@@ -14,7 +12,8 @@ use gpui::{
 use lucide_icons::Icon;
 use orbit_core::kubernetes::kubeconfig_import::ManualAuthType;
 use orbit_ui::{
-    Alert, AlertSize, Badge, BadgeSize, Button, ButtonSize, ButtonVariant, InputState, StatusTone,
+    Alert, AlertSize, Badge, BadgeSize, Button, ButtonSize, ButtonVariant, DialogFooter,
+    DialogHeader, DialogTitle, InputState, StatusTone, Switch,
 };
 
 use crate::add_cluster_state::CLUSTER_COLOR_PRESETS;
@@ -592,11 +591,11 @@ fn render_general_tab(
                         ),
                 )
                 .child(
-                    Switch::new("edit-cluster-safe-mode-switch")
-                        .checked(state.safe_mode)
-                        .on_click(move |_, window, cx| {
+                    Switch::new("edit-cluster-safe-mode-switch", state.safe_mode).on_toggle(
+                        move |_, window, cx| {
                             on_toggle_safe(window, cx);
-                        }),
+                        },
+                    ),
                 ),
         )
         .into_any_element()

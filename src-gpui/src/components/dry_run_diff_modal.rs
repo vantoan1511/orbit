@@ -1,6 +1,6 @@
-use gpui::component::dialog::DialogFooter;
 use gpui::{AnyElement, FontWeight, Rgba, div, prelude::*, px};
 use lucide_icons::Icon;
+use orbit_ui::DialogFooter;
 use orbit_core::kubernetes::yaml_diff::{
     DiffLine, DiffLineKind, YamlDiff, build_side_by_side_rows,
 };

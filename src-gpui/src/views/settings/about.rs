@@ -1,10 +1,12 @@
-use gpui::assets::IconName;
-use gpui::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui::{Entity, StyleRefinement, div, prelude::*};
+use gpui::{Entity, StyleRefinement, div, prelude::*, px};
+use lucide_icons::Icon as LucideIcon;
 use orbit_core::config::OrbitConfig;
-use orbit_ui::{Button, ButtonSize, ButtonVariant};
+use orbit_ui::{
+    Button, ButtonSize, ButtonVariant, SettingsField, SettingsGroup, SettingsItem, SettingsPage,
+};
 
 use crate::OrbitShell;
+use crate::icons::render_icon;
 use crate::state::AppUpdateCheckStatus;
 use crate::theme::OrbitTheme;
 
@@ -12,7 +14,8 @@ pub(super) fn build_about_page(
     shell: &OrbitShell,
     shell_entity: Entity<OrbitShell>,
     page_header_style: &StyleRefinement,
-) -> SettingPage {
+    theme: &OrbitTheme,
+) -> SettingsPage {
     let sidebar_status = if shell.sidebar.is_collapsed {
         "Collapsed".to_string()
     } else {
@@ -33,17 +36,17 @@ pub(super) fn build_about_page(
     let shell_update = shell_entity.clone();
     let shell_diag = shell_entity;
 
-    let mut page = SettingPage::new("About & Updates")
-        .icon(IconName::Info)
+    let mut page = SettingsPage::new("About & Updates")
+        .icon(render_icon(LucideIcon::Info, px(15.0), theme.text.secondary))
         .resettable(false)
         .header_style(page_header_style)
         .group(
-            SettingGroup::new()
+            SettingsGroup::new()
                 .title("Application")
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Version",
-                        SettingField::render(move |_, _, cx| {
+                        SettingsField::render(move |_, _, cx| {
                             let shell_open = shell_whats_new.clone();
                             div()
                                 .flex()
@@ -69,18 +72,18 @@ pub(super) fn build_about_page(
                     .description("Installed Orbit native desktop version."),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Platform",
-                        SettingField::render(move |_, _, cx| {
+                        SettingsField::render(move |_, _, cx| {
                             super::render_mono_value(OrbitTheme::get(cx), arch.clone())
                         }),
                     )
                     .description("Operating system and CPU architecture."),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Updates",
-                        SettingField::render(move |_, _, cx| {
+                        SettingsField::render(move |_, _, cx| {
                             let theme = OrbitTheme::get(cx);
                             if is_store_managed {
                                 let shell_store = shell_update.clone();
@@ -166,12 +169,12 @@ pub(super) fn build_about_page(
                 ),
         )
         .group(
-            SettingGroup::new()
+            SettingsGroup::new()
                 .title("Shell & Storage")
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Config File",
-                        SettingField::render(move |_, _, cx| {
+                        SettingsField::render(move |_, _, cx| {
                             super::render_mono_value(OrbitTheme::get(cx), config_path.clone())
                         }),
                     )
@@ -180,18 +183,18 @@ pub(super) fn build_about_page(
                     ),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Logs Directory",
-                        SettingField::render(move |_, _, cx| {
+                        SettingsField::render(move |_, _, cx| {
                             super::render_mono_value(OrbitTheme::get(cx), logs_dir.clone())
                         }),
                     )
                     .description("Directory where rotating Orbit application logs are stored."),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Sidebar Layout",
-                        SettingField::render(move |_, _, cx| {
+                        SettingsField::render(move |_, _, cx| {
                             super::render_mono_value(OrbitTheme::get(cx), sidebar_status.clone())
                         }),
                     )
@@ -205,24 +208,26 @@ pub(super) fn build_about_page(
         let shell_diag_logs = shell_diag;
 
         page = page.group(
-            SettingGroup::new()
+            SettingsGroup::new()
                 .title("Dev Mode Diagnostics")
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Runtime Mode",
-                        SettingField::render(move |_, _, cx| {
+                        SettingsField::render(move |_, _, cx| {
                             super::render_mono_value(
                                 OrbitTheme::get(cx),
                                 format!("Dev ({})", OrbitConfig::config_dir_name()),
                             )
                         }),
                     )
-                    .description("Isolated development profile active via debug build or ORBIT_DEV=1."),
+                    .description(
+                        "Isolated development profile active via debug build or ORBIT_DEV=1.",
+                    ),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Autostart Backend & State",
-                        SettingField::render(move |_, _, cx| {
+                        SettingsField::render(move |_, _, cx| {
                             let label = shell_diag_auto
                                 .read(cx)
                                 .settings
@@ -234,18 +239,25 @@ pub(super) fn build_about_page(
                                     } else {
                                         "Not Registered"
                                     };
-                                    format!("{} — {} ({})", s.backend_kind.display_label(), state, s.app_name)
+                                    format!(
+                                        "{} — {} ({})",
+                                        s.backend_kind.display_label(),
+                                        state,
+                                        s.app_name
+                                    )
                                 })
                                 .unwrap_or_else(|| "Uninitialized".to_string());
                             super::render_mono_value(OrbitTheme::get(cx), label)
                         }),
                     )
-                    .description("Set ORBIT_ALLOW_DEV_AUTOSTART=1 to target the real OS startup backend in dev mode."),
+                    .description(
+                        "Set ORBIT_ALLOW_DEV_AUTOSTART=1 to target the real OS startup backend in dev mode.",
+                    ),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "System Tray Status",
-                        SettingField::render(move |_, _, cx| {
+                        SettingsField::render(move |_, _, cx| {
                             let status = if shell_diag_tray.read(cx).tray_available {
                                 format!("Active ({})", crate::tray::tray_tooltip_label())
                             } else {
@@ -257,9 +269,9 @@ pub(super) fn build_about_page(
                     .description("Native system tray availability for Close to System Tray."),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Log Retention",
-                        SettingField::render(move |_, _, cx| {
+                        SettingsField::render(move |_, _, cx| {
                             let max_files = shell_diag_logs.read(cx).settings.max_log_files;
                             let count = OrbitConfig::logs_dir()
                                 .map(|d| orbit_core::logger::inspect_log_retention(&d).total_files)
@@ -270,7 +282,9 @@ pub(super) fn build_about_page(
                             )
                         }),
                     )
-                    .description("Active + rotated archive files currently present in the dev logs directory."),
+                    .description(
+                        "Active + rotated archive files currently present in the dev logs directory.",
+                    ),
                 ),
         );
     }

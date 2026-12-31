@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use orbit_core::config::{NotificationPreferences, ProxySettings};
+use orbit_core::config::{
+    GlassPreferences, MotionPreferences, NotificationPreferences, ProxySettings,
+};
 use orbit_core::kubernetes::models::ContainerImageInfo;
 
 use super::bridge_types::{BulkWorkloadActionKind, WorkloadActionKind};
@@ -58,6 +60,8 @@ pub enum SettingsSaveTarget {
     NotificationPreferences,
     ProxySettings,
     KeyboardShortcuts,
+    GlassPreferences,
+    MotionPreferences,
     ClusterCustomization,
     TableConfig,
     ClusterTableFilters,
@@ -251,6 +255,8 @@ pub struct OptimisticSettingsState {
     previous_notification_preferences: Option<NotificationPreferences>,
     previous_proxy_settings: Option<ProxySettings>,
     previous_keyboard_shortcuts: Option<HashMap<String, String>>,
+    previous_glass_preferences: Option<GlassPreferences>,
+    previous_motion_preferences: Option<MotionPreferences>,
     pending_counts: HashMap<SettingsSaveTarget, usize>,
 }
 
@@ -332,6 +338,20 @@ impl OptimisticSettingsState {
         self.begin_target(SettingsSaveTarget::KeyboardShortcuts);
     }
 
+    pub fn begin_glass_preferences(&mut self, previous: GlassPreferences) {
+        if self.previous_glass_preferences.is_none() {
+            self.previous_glass_preferences = Some(previous);
+        }
+        self.begin_target(SettingsSaveTarget::GlassPreferences);
+    }
+
+    pub fn begin_motion_preferences(&mut self, previous: MotionPreferences) {
+        if self.previous_motion_preferences.is_none() {
+            self.previous_motion_preferences = Some(previous);
+        }
+        self.begin_target(SettingsSaveTarget::MotionPreferences);
+    }
+
     pub fn begin_target(&mut self, target: SettingsSaveTarget) {
         *self.pending_counts.entry(target).or_insert(0) += 1;
     }
@@ -372,6 +392,8 @@ impl OptimisticSettingsState {
                 }
                 SettingsSaveTarget::ProxySettings => self.previous_proxy_settings = None,
                 SettingsSaveTarget::KeyboardShortcuts => self.previous_keyboard_shortcuts = None,
+                SettingsSaveTarget::GlassPreferences => self.previous_glass_preferences = None,
+                SettingsSaveTarget::MotionPreferences => self.previous_motion_preferences = None,
                 SettingsSaveTarget::ClusterCustomization
                 | SettingsSaveTarget::TableConfig
                 | SettingsSaveTarget::ClusterTableFilters => {}
@@ -462,6 +484,22 @@ impl OptimisticSettingsState {
     pub fn rollback_keyboard_shortcuts(&mut self) -> Option<HashMap<String, String>> {
         if self.settle_target(SettingsSaveTarget::KeyboardShortcuts) {
             self.previous_keyboard_shortcuts.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn rollback_glass_preferences(&mut self) -> Option<GlassPreferences> {
+        if self.settle_target(SettingsSaveTarget::GlassPreferences) {
+            self.previous_glass_preferences.take()
+        } else {
+            None
+        }
+    }
+
+    pub fn rollback_motion_preferences(&mut self) -> Option<MotionPreferences> {
+        if self.settle_target(SettingsSaveTarget::MotionPreferences) {
+            self.previous_motion_preferences.take()
         } else {
             None
         }

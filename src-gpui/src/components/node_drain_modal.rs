@@ -1,11 +1,10 @@
 use std::rc::Rc;
 
-use gpui::component::{Sizable as _, switch::Switch};
 use gpui::{AnyElement, App, Entity, FontWeight, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_ui::{
     Alert, AlertSize, Button, ButtonSize, ButtonVariant, InputState, NumberInput, ProgressBar,
-    ProgressSize,
+    ProgressSize, Switch,
 };
 use orbit_core::kubernetes::nodes::{
     DEFAULT_DRAIN_TIMEOUT_SECS, DrainPhase, DrainProgressUpdate, DrainReport,
@@ -463,13 +462,21 @@ fn render_option_switch_row(
         .justify_between()
         .gap(px(8.0))
         .child(
-            Switch::new(id)
-                .small()
-                .checked(checked)
-                .label(label)
-                .on_change(move |next, window, cx| {
-                    on_toggle(*next, window, cx);
-                }),
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Switch::new(id, checked).on_toggle(move |next, window, cx| {
+                        on_toggle(*next, window, cx);
+                    }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.text.primary)
+                        .child(label),
+                ),
         )
         .child(
             div()

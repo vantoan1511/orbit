@@ -1,8 +1,7 @@
-use gpui::component::dialog::DialogFooter;
 use gpui::{AnyElement, FontWeight, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::yaml_diff::YamlDiff;
-use orbit_ui::{Button, ButtonSize, ButtonVariant};
+use orbit_ui::{Button, ButtonSize, ButtonVariant, DialogFooter};
 use serde_json::Value;
 
 use crate::components::confirm_dialog::{

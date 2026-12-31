@@ -1,11 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::component::{
-    Disableable as _,
-    form::{field, v_form},
-    switch::Switch,
-};
+use gpui::component::form::{field, v_form};
 use gpui::{AnyElement, Entity, FontWeight, SharedString, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::edit_forms::{
@@ -13,7 +9,7 @@ use orbit_core::kubernetes::edit_forms::{
     DaemonSetFormValues, DeploymentFormValues, EditFormModel, EnvSourceType, JobFormValues,
     KeyValueEntry, PodSpecFormValues, ReplicaSetFormValues, StatefulSetFormValues,
 };
-use orbit_ui::{Button, ButtonSize, ButtonVariant, InputState};
+use orbit_ui::{Button, ButtonSize, ButtonVariant, InputState, Switch};
 
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -923,10 +919,9 @@ fn render_deployment_general(
             )
             .child(
                 field().label("Paused").child(
-                    Switch::new("deployment-paused-switch")
-                        .checked(v.paused)
+                    Switch::new("deployment-paused-switch", v.paused)
                         .disabled(disabled)
-                        .on_click(move |checked, window, cx| {
+                        .on_toggle(move |checked, window, cx| {
                             let next = *checked;
                             pause_cb(
                                 Box::new(move |m| {
@@ -1356,10 +1351,9 @@ fn render_job_general(
             )
             .child(
                 field().label("Suspend").child(
-                    Switch::new("job-suspend-switch")
-                        .checked(v.suspend)
+                    Switch::new("job-suspend-switch", v.suspend)
                         .disabled(disabled)
-                        .on_click(move |checked, window, cx| {
+                        .on_toggle(move |checked, window, cx| {
                             let next = *checked;
                             suspend_cb(
                                 Box::new(move |m| {
@@ -1413,10 +1407,9 @@ fn render_cronjob_general(
             )
             .child(
                 field().label("Suspend").child(
-                    Switch::new("cronjob-suspend-switch")
-                        .checked(v.suspend)
+                    Switch::new("cronjob-suspend-switch", v.suspend)
                         .disabled(disabled)
-                        .on_click(move |checked, window, cx| {
+                        .on_toggle(move |checked, window, cx| {
                             let next = *checked;
                             suspend_cb(
                                 Box::new(move |m| {
@@ -1644,10 +1637,9 @@ fn render_pod_spec_panel(
             )
             .child(
                 field().label("Host Network").child(
-                    Switch::new("podspec-host-net")
-                        .checked(pod_spec.host_network)
+                    Switch::new("podspec-host-net", pod_spec.host_network)
                         .disabled(disabled)
-                        .on_click(move |checked, window, cx| {
+                        .on_toggle(move |checked, window, cx| {
                             let next = *checked;
                             host_net_cb(
                                 Box::new(move |m| {
@@ -1664,10 +1656,9 @@ fn render_pod_spec_panel(
             )
             .child(
                 field().label("Host PID").child(
-                    Switch::new("podspec-host-pid")
-                        .checked(pod_spec.host_pid)
+                    Switch::new("podspec-host-pid", pod_spec.host_pid)
                         .disabled(disabled)
-                        .on_click(move |checked, window, cx| {
+                        .on_toggle(move |checked, window, cx| {
                             let next = *checked;
                             host_pid_cb(
                                 Box::new(move |m| {
@@ -1684,10 +1675,9 @@ fn render_pod_spec_panel(
             )
             .child(
                 field().label("Host IPC").child(
-                    Switch::new("podspec-host-ipc")
-                        .checked(pod_spec.host_ipc)
+                    Switch::new("podspec-host-ipc", pod_spec.host_ipc)
                         .disabled(disabled)
-                        .on_click(move |checked, window, cx| {
+                        .on_toggle(move |checked, window, cx| {
                             let next = *checked;
                             host_ipc_cb(
                                 Box::new(move |m| {

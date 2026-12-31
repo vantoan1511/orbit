@@ -6,10 +6,8 @@ mod notifications;
 mod proxy;
 mod shortcuts;
 
-use gpui::component::{group_box::GroupBoxVariant, setting::Settings};
-use gpui::{
-    AnyElement, App, Entity, FontWeight, StyleRefinement, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, App, Entity, FontWeight, StyleRefinement, Window, div, prelude::*, px};
+use orbit_ui::SettingsLayout;
 
 use crate::OrbitShell;
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -17,6 +15,16 @@ use crate::theme::{OrbitTheme, apply_text_step};
 pub(crate) fn settings_dialog_height_px(viewport_height: f32) -> f32 {
     let max_fit = (viewport_height - 96.0).max(360.0);
     (viewport_height * 0.82).clamp(560.0, 920.0).min(max_fit)
+}
+
+#[cfg(test)]
+pub(super) fn attach_settings_test_support(layout: SettingsLayout) -> SettingsLayout {
+    layout.decorate_element(|el, label| {
+        use gpui::test::TestSupportExt as _;
+        el.aria_label(label.to_string())
+            .test_support()
+            .into_any_element()
+    })
 }
 
 pub fn render_settings_dialog_content(
@@ -27,6 +35,7 @@ pub fn render_settings_dialog_content(
 ) -> AnyElement {
     let save_error = shell.settings_error.clone();
     let is_saving = shell.optimistic_settings.has_any_pending();
+    let theme = OrbitTheme::get(cx);
 
     let mut page_header_style = StyleRefinement::default();
     page_header_style.padding.right = Some(px(44.0).into());
@@ -36,6 +45,7 @@ pub fn render_settings_dialog_content(
             shell_entity.clone(),
             shell.install_channel.is_store_managed(),
             &page_header_style,
+            theme,
         ),
         appearance::build_appearance_page(
             shell_entity.clone(),
@@ -44,19 +54,22 @@ pub fn render_settings_dialog_content(
             &shell.mono_font_scroll_handle,
             window,
             &page_header_style,
+            theme,
         ),
-        notifications::build_notifications_page(shell_entity.clone(), &page_header_style),
-        proxy::build_proxy_page(shell_entity.clone(), &page_header_style),
-        shortcuts::build_shortcuts_page(shell_entity.clone(), &page_header_style),
-        clusters::build_clusters_page(shell_entity.clone(), &page_header_style),
-        about::build_about_page(shell, shell_entity, &page_header_style),
+        notifications::build_notifications_page(shell_entity.clone(), &page_header_style, theme),
+        proxy::build_proxy_page(shell_entity.clone(), &page_header_style, theme),
+        shortcuts::build_shortcuts_page(shell_entity.clone(), &page_header_style, theme),
+        clusters::build_clusters_page(shell_entity.clone(), &page_header_style, theme),
+        about::build_about_page(shell, shell_entity, &page_header_style, theme),
     ];
 
     let dialog_height = settings_dialog_height_px(f32::from(window.viewport_size().height));
-    let settings = Settings::new("orbit-settings")
+    let settings = SettingsLayout::new("orbit-settings")
         .sidebar_width(px(240.0))
-        .with_group_variant(GroupBoxVariant::Outline)
         .pages(pages);
+
+    #[cfg(test)]
+    let settings = attach_settings_test_support(settings);
 
     let container = div()
         .id("orbit-settings-dialog-content")

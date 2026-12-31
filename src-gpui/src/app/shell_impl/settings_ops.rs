@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
-use gpui::{Context, KeyDownEvent};
+use gpui::{Context, KeyDownEvent, Window};
 use orbit_core::config::{
-    MAX_MAX_LOG_FILES, MIN_MAX_LOG_FILES, NotificationPreferences, ProxySettings,
+    GlassPreferences, MAX_MAX_LOG_FILES, MIN_MAX_LOG_FILES, MotionPreferences,
+    NotificationPreferences, ProxySettings,
 };
 use orbit_core::kubernetes::models::ClusterCustomization;
 
@@ -31,6 +32,60 @@ impl OrbitShell {
         sync_kit_theme(&updated, cx);
         crate::theme::ui_bridge::sync_ui_theme(&updated, cx);
         cx.set_global(updated);
+    }
+
+    pub(crate) fn apply_motion_theme(prefs: &MotionPreferences, cx: &mut gpui::App) {
+        let updated = OrbitTheme::get(cx).with_motion_preferences(prefs);
+        sync_kit_theme(&updated, cx);
+        crate::theme::ui_bridge::sync_ui_theme(&updated, cx);
+        cx.set_global(updated);
+    }
+
+    pub(crate) fn set_glass_preferences(
+        &mut self,
+        preferences: GlassPreferences,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sanitized = preferences.sanitized();
+        if self.settings.glass_preferences == sanitized {
+            return;
+        }
+        let previous = self.settings.glass_preferences.clone();
+        self.optimistic_settings.begin_glass_preferences(previous);
+        self.pending_glass_rollback = None;
+        self.settings.glass_preferences = sanitized.clone();
+        let updated = OrbitTheme::get(cx).with_glass_preferences(&sanitized);
+        self.apply_shell_theme(updated, window, cx);
+        self.settings_error = None;
+        let _ = self
+            .command_tx
+            .send(ClusterBridgeCommand::SaveGlassPreferences {
+                preferences: sanitized,
+            });
+        cx.notify();
+    }
+
+    pub(crate) fn set_motion_preferences(
+        &mut self,
+        preferences: MotionPreferences,
+        cx: &mut Context<Self>,
+    ) {
+        let sanitized = preferences.sanitized();
+        if self.settings.motion_preferences == sanitized {
+            return;
+        }
+        let previous = self.settings.motion_preferences.clone();
+        self.optimistic_settings.begin_motion_preferences(previous);
+        self.settings.motion_preferences = sanitized.clone();
+        Self::apply_motion_theme(&sanitized, cx);
+        self.settings_error = None;
+        let _ = self
+            .command_tx
+            .send(ClusterBridgeCommand::SaveMotionPreferences {
+                preferences: sanitized,
+            });
+        cx.notify();
     }
     pub(crate) fn set_max_log_files(&mut self, value: usize, cx: &mut Context<Self>) {
         let clamped = value.clamp(MIN_MAX_LOG_FILES, MAX_MAX_LOG_FILES);

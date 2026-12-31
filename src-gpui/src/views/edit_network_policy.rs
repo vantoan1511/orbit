@@ -1,18 +1,14 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::component::{
-    Disableable as _,
-    form::{field, v_form},
-    switch::Switch,
-};
+use gpui::component::form::{field, v_form};
 use gpui::{AnyElement, Entity, FontWeight, SharedString, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, KeyValueEntry, NetworkPolicyFormValues, NetworkPolicyPeerEntry,
     NetworkPolicyPortEntry, NetworkPolicyRuleEntry,
 };
-use orbit_ui::{Button, ButtonSize, ButtonVariant, InputState};
+use orbit_ui::{Button, ButtonSize, ButtonVariant, InputState, Switch};
 
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -341,10 +337,9 @@ fn render_policy_type_toggle(
                 ),
         )
         .child(
-            Switch::new(id)
-                .checked(checked)
+            Switch::new(id, checked)
                 .disabled(disabled)
-                .on_click(move |val, window, cx| {
+                .on_toggle(move |val, window, cx| {
                     let next = *val;
                     mutate(
                         Box::new(move |m| {

@@ -27,14 +27,74 @@ pub use tokens::{
 pub use typography::{TypographyScaleStep, TypographyTokens, apply_text_step, tabular_features};
 
 use gpui::{App, Global, Rgba, Styled, WindowAppearance};
-use orbit_core::config::OrbitConfig;
-use orbit_ui::{GlassBackgroundMode, GlassConfig};
+use orbit_core::config::{GlassPreferences, MotionPreferences, OrbitConfig};
+use orbit_ui::{
+    GlassBackgroundMode, GlassBorderStyle, GlassConfig, MotionConfig, MotionPreference,
+    MotionSpeed, SpringCharacter,
+};
 
 fn default_glass_for_ui_style(ui_style: UiStyle) -> (GlassBackgroundMode, GlassConfig) {
     if ui_style.is_translucent() {
         (GlassBackgroundMode::Live, GlassConfig::default())
     } else {
         (GlassBackgroundMode::Solid, GlassConfig::flat())
+    }
+}
+
+pub fn glass_background_from_str(raw: &str) -> GlassBackgroundMode {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "live" => GlassBackgroundMode::Live,
+        "wallpaper" => GlassBackgroundMode::Wallpaper,
+        _ => GlassBackgroundMode::Solid,
+    }
+}
+
+pub fn glass_border_from_str(raw: &str) -> GlassBorderStyle {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "off" => GlassBorderStyle::Off,
+        "clearer" => GlassBorderStyle::Clearer,
+        _ => GlassBorderStyle::Normal,
+    }
+}
+
+pub fn motion_config_from_preferences(prefs: &MotionPreferences) -> MotionConfig {
+    let animations = match prefs.animations.trim().to_ascii_lowercase().as_str() {
+        "on" => MotionPreference::On,
+        "off" => MotionPreference::Off,
+        _ => MotionPreference::System,
+    };
+    let character = match prefs.character.trim().to_ascii_lowercase().as_str() {
+        "calm" => SpringCharacter::Calm,
+        _ => SpringCharacter::Springy,
+    };
+    let speed = match prefs.speed.trim().to_ascii_lowercase().as_str() {
+        "relaxed" => MotionSpeed::Relaxed,
+        "snappy" => MotionSpeed::Snappy,
+        _ => MotionSpeed::Normal,
+    };
+    MotionConfig {
+        animations,
+        character,
+        speed,
+    }
+}
+
+fn parse_accent_hex_u32(raw: &str) -> Option<u32> {
+    let hex = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
+    if hex.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok()
+}
+
+fn apply_accent_hex_override(accent: &mut AccentTokens, raw: &str, is_dark: bool) {
+    if let Some(hex) = parse_accent_hex_u32(raw) {
+        let resolved = orbit_ui::resolve_accent_tokens_from_hex(hex, is_dark);
+        accent.accent = resolved.accent;
+        accent.hover = resolved.hover;
+        accent.active = resolved.active;
+        accent.soft = resolved.soft;
+        accent.selection = resolved.selection;
     }
 }
 
@@ -55,6 +115,8 @@ pub struct OrbitTheme {
     pub typography: TypographyTokens,
     pub glass_background: GlassBackgroundMode,
     pub glass_config: GlassConfig,
+    pub glass_accent_hex: Option<String>,
+    pub motion: MotionConfig,
 }
 
 impl Global for OrbitTheme {}
@@ -95,6 +157,8 @@ impl OrbitTheme {
             typography: TypographyTokens::default(),
             glass_background,
             glass_config,
+            glass_accent_hex: None,
+            motion: MotionConfig::default(),
         }
     }
 
@@ -133,6 +197,8 @@ impl OrbitTheme {
             typography: TypographyTokens::default(),
             glass_background: GlassBackgroundMode::Solid,
             glass_config: GlassConfig::flat(),
+            glass_accent_hex: None,
+            motion: MotionConfig::default(),
         }
     }
 
@@ -142,6 +208,11 @@ impl OrbitTheme {
         updated.style.window_background = self.glass_background.window_background_appearance();
         updated.style.is_translucent = self.glass_background != GlassBackgroundMode::Solid;
         updated.glass_config = self.glass_config;
+        updated.glass_accent_hex = self.glass_accent_hex.clone();
+        if let Some(hex) = &self.glass_accent_hex {
+            apply_accent_hex_override(&mut updated.accent, hex, updated.is_dark);
+        }
+        updated.motion = self.motion;
         updated
     }
 
@@ -167,7 +238,44 @@ impl OrbitTheme {
         let mut theme =
             Self::from_preset_with_semantic(preset, semantic_pref, use_semantic_override);
         theme.typography = TypographyTokens::with_mono_family(config.mono_font_family().as_deref());
+        let glass_prefs = config.glass_preferences_typed();
+        let motion_prefs = config.motion_preferences_typed();
+        theme = theme.with_glass_preferences(&glass_prefs);
+        theme = theme.with_motion_preferences(&motion_prefs);
         theme
+    }
+
+    pub fn with_glass_preferences(&self, prefs: &GlassPreferences) -> Self {
+        let sanitized = prefs.sanitized();
+        let mode = glass_background_from_str(&sanitized.background);
+        let config = GlassConfig {
+            tint: sanitized.tint,
+            shadows: sanitized.shadows,
+            round_corners: sanitized.round_corners,
+            border: glass_border_from_str(&sanitized.border),
+        }
+        .sanitized();
+
+        let mut updated = self.clone();
+        updated.glass_background = mode;
+        updated.style.window_background = mode.window_background_appearance();
+        updated.style.is_translucent = mode != GlassBackgroundMode::Solid;
+        updated.glass_config = config;
+        updated.glass_accent_hex = sanitized.accent_hex.clone();
+
+        // Rebase accent from the active preset palette first so clearing `accent_hex` restores preset accent.
+        let base_palette = palettes::resolve_preset_palette(updated.preset);
+        updated.accent = base_palette.accent;
+        if let Some(hex) = &sanitized.accent_hex {
+            apply_accent_hex_override(&mut updated.accent, hex, updated.is_dark);
+        }
+        updated
+    }
+
+    pub fn with_motion_preferences(&self, prefs: &MotionPreferences) -> Self {
+        let mut updated = self.clone();
+        updated.motion = motion_config_from_preferences(prefs);
+        updated
     }
 
     pub fn with_mono_font_family(&self, mono_family: Option<&str>) -> Self {

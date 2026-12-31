@@ -6632,6 +6632,7 @@ fn test_shell_titlebar_interactive_controls_do_not_block_empty_drag_or_lose_clic
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -6827,6 +6828,7 @@ fn test_table_event_column_widths_changed_updates_and_persists_config(
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -6923,6 +6925,7 @@ fn test_table_event_select_row_selects_without_opening_drawer_and_double_click_o
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -7326,6 +7329,7 @@ fn test_port_forward_view_renders_deployment_tunnel_with_nonzero_table_height(
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -7496,6 +7500,7 @@ fn test_port_forward_selection_column_toggles_rows_and_header_state_without_row_
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -7774,6 +7779,7 @@ fn test_kit_table_column_resize_release_persists_once_and_allows_immediate_sort_
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -7961,6 +7967,7 @@ fn test_kit_table_hydration_clamps_persisted_widths_in_narrow_window(
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -8082,6 +8089,7 @@ fn test_tab_picker_auto_focuses_text_input_filters_on_type_and_closes_on_escape(
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -8173,6 +8181,7 @@ fn test_namespace_dropdown_auto_focuses_text_input_filters_and_closes_on_escape(
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -8315,6 +8324,7 @@ fn test_set_namespace_dropdown_open_is_idempotent_and_syncs_focus(cx: &mut gpui:
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -8442,6 +8452,7 @@ fn test_namespace_popover_multi_select_stays_open_and_outside_click_closes(
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -8613,6 +8624,7 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -8866,6 +8878,7 @@ fn test_split_view_namespace_triggers_show_independent_labels_and_open_independe
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -9131,6 +9144,7 @@ fn test_filter_by_namespace_for_view_targets_explicit_pane_not_active_tab(
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -9195,6 +9209,7 @@ fn open_inline_edit_test_shell(
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -9591,7 +9606,7 @@ fn test_exemplar_table_wiring_covers_workloads_and_nodes(cx: &mut gpui::TestAppC
 
 #[gpui::test]
 fn test_copy_images_to_clipboard_writes_clipboard_and_emits_toast(cx: &mut gpui::TestAppContext) {
-    use gpui::component::WindowExt as _;
+    use orbit_ui::OverlayWindowExt as _;
 
     let (window, view, _rx) = open_inline_edit_test_shell(cx);
 
@@ -9630,7 +9645,7 @@ fn test_copy_images_to_clipboard_writes_clipboard_and_emits_toast(cx: &mut gpui:
 
     cx.update(|cx| {
         let _ = window.update(cx, |_, window, cx| {
-            assert_eq!(window.notifications(cx).len(), 1);
+            assert_eq!(window.toasts(cx).len(), 1);
         });
     });
 }
@@ -9639,7 +9654,7 @@ fn test_copy_images_to_clipboard_writes_clipboard_and_emits_toast(cx: &mut gpui:
 fn test_sync_window_notifications_routes_all_severities_to_gpui_kit_list(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::component::WindowExt as _;
+    use orbit_ui::OverlayWindowExt as _;
 
     let (window, view, _rx) = open_inline_edit_test_shell(cx);
 
@@ -9659,14 +9674,14 @@ fn test_sync_window_notifications_routes_all_severities_to_gpui_kit_list(
 
     cx.update(|cx| {
         let _ = window.update(cx, |_, window, cx| {
-            assert_eq!(window.notifications(cx).len(), 4);
+            assert_eq!(window.toasts(cx).len(), 4);
         });
     });
 }
 
 #[gpui::test]
 fn test_disconnect_clears_active_action_toast_notifications(cx: &mut gpui::TestAppContext) {
-    use gpui::component::WindowExt as _;
+    use orbit_ui::OverlayWindowExt as _;
 
     let (window, view, _rx) = open_inline_edit_test_shell(cx);
 
@@ -9683,7 +9698,7 @@ fn test_disconnect_clears_active_action_toast_notifications(cx: &mut gpui::TestA
 
     cx.update(|cx| {
         let _ = window.update(cx, |_, window, cx| {
-            assert_eq!(window.notifications(cx).len(), 1);
+            assert_eq!(window.toasts(cx).len(), 1);
         });
         let _ = window.update(cx, |_, _window, cx| {
             view.update(cx, |shell, cx| {
@@ -9700,7 +9715,7 @@ fn test_disconnect_clears_active_action_toast_notifications(cx: &mut gpui::TestA
 
     cx.update(|cx| {
         let _ = window.update(cx, |_, window, cx| {
-            assert!(window.notifications(cx).is_empty());
+            assert!(window.toasts(cx).is_empty());
             view.update(cx, |shell, _cx| {
                 assert!(shell.action_toast.current().is_none());
                 assert!(!shell.action_toast.take_clear_requested());
@@ -9861,7 +9876,7 @@ fn test_desired_active_dialog_priority_order(cx: &mut gpui::TestAppContext) {
 fn test_command_palette_opens_in_gpui_kit_dialog_layer_and_dismisses_on_escape(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::component::WindowExt as _;
+    use orbit_ui::OverlayWindowExt as _;
     use gpui::component::theme::Theme as KitTheme;
 
     let (window, view, _rx) = open_inline_edit_test_shell(cx);
@@ -10050,7 +10065,7 @@ fn test_command_palette_dialog_tab_and_shift_tab_switch_categories(
 fn test_add_cluster_port_forward_workload_and_confirm_modals_mount_in_dialog_layer(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::component::WindowExt as _;
+    use orbit_ui::OverlayWindowExt as _;
 
     let (window, view, mut rx) = open_inline_edit_test_shell(cx);
 
@@ -10492,7 +10507,7 @@ fn test_is_alert_dialog_classifies_critical_dialogs() {
 fn test_command_palette_add_cluster_action_transitions_cleanly_between_dialogs(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::component::WindowExt as _;
+    use orbit_ui::OverlayWindowExt as _;
 
     let (window, view, _rx) = open_inline_edit_test_shell(cx);
 
@@ -11527,7 +11542,7 @@ fn test_command_palette_open_settings_mounts_settings_dialog_without_changing_vi
 fn test_settings_dialog_dismiss_on_escape_and_close_restores_focus(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::component::WindowExt as _;
+    use orbit_ui::OverlayWindowExt as _;
 
     let (window, view, _rx) = open_inline_edit_test_shell(cx);
 
@@ -11591,7 +11606,7 @@ fn test_settings_dialog_dismiss_on_escape_and_close_restores_focus(
 
 #[gpui::test]
 fn test_settings_whats_new_closes_dialog_and_allows_reopen(cx: &mut gpui::TestAppContext) {
-    use gpui::component::WindowExt as _;
+    use orbit_ui::OverlayWindowExt as _;
 
     let (window, view, _rx) = open_inline_edit_test_shell(cx);
 
@@ -11658,7 +11673,7 @@ fn test_settings_whats_new_closes_dialog_and_allows_reopen(cx: &mut gpui::TestAp
 
 #[gpui::test]
 fn test_sync_window_dialog_self_heals_after_external_close_dialog(cx: &mut gpui::TestAppContext) {
-    use gpui::component::WindowExt as _;
+    use orbit_ui::OverlayWindowExt as _;
 
     let (window, view, _rx) = open_inline_edit_test_shell(cx);
 
@@ -11725,7 +11740,7 @@ fn test_sync_window_dialog_self_heals_after_external_close_dialog(cx: &mut gpui:
 fn test_sync_window_dialog_ignores_missing_window_dialog_while_mount_pending(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::component::WindowExt as _;
+    use orbit_ui::OverlayWindowExt as _;
 
     let (window, view, _rx) = open_inline_edit_test_shell(cx);
 
@@ -11773,7 +11788,7 @@ fn test_sync_window_sheet_opens_swaps_and_closes_all_three_drawers(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::shell::sheet::ActiveShellSheet;
-    use gpui::component::WindowExt as _;
+    use orbit_ui::OverlayWindowExt as _;
 
     let (window, view, _rx) = open_inline_edit_test_shell(cx);
 
@@ -11884,7 +11899,7 @@ fn test_sheet_on_close_clears_orbit_drawer_state_and_stops_resize(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::shell::sheet::ActiveShellSheet;
-    use gpui::component::WindowExt as _;
+    use orbit_ui::OverlayWindowExt as _;
 
     let (window, view, _rx) = open_inline_edit_test_shell(cx);
 
@@ -11916,7 +11931,7 @@ fn test_sheet_on_close_clears_orbit_drawer_state_and_stops_resize(
                     Some(ActiveShellSheet::ResourceDetail)
                 );
                 assert!(view.read(cx).drawer.is_resizing);
-                window.dispatch_action(Box::new(gpui::base::actions::Cancel), cx);
+                window.dispatch_action(Box::new(orbit_ui::CancelOverlay), cx);
             })
             .expect("window update");
     });
@@ -12095,7 +12110,7 @@ fn test_confirm_dialog_typed_confirmation_allows_selecting_and_copying_name(
 fn test_edit_cluster_modal_mounts_in_dialog_layer_and_blocks_dismiss_while_submitting(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::component::WindowExt as _;
+    use orbit_ui::OverlayWindowExt as _;
 
     let (window, view, _rx) = open_inline_edit_test_shell(cx);
 
@@ -12272,6 +12287,7 @@ fn test_kit_table_renders_empty_and_loading_states_via_delegate(cx: &mut gpui::T
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let mut state = crate::state::JobsState::new();
             state.status = crate::state::JobsLoadStatus::Loading;
@@ -12361,6 +12377,7 @@ fn test_custom_resource_tab_initializes_kit_table_and_handles_column_changes(
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
@@ -12420,6 +12437,7 @@ fn test_exemplar_table_mut_covers_all_resource_views_with_locked_name_column(
 
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         gpui::open_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);

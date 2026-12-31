@@ -455,6 +455,26 @@ pub(super) async fn handle(
                 event_tx,
             );
         }
+        ClusterBridgeCommand::SaveGlassPreferences { preferences } => {
+            let mut guard = manager.write().await;
+            guard.config.update_glass_preferences(preferences);
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::GlassPreferences,
+                "glass appearance",
+                event_tx,
+            );
+        }
+        ClusterBridgeCommand::SaveMotionPreferences { preferences } => {
+            let mut guard = manager.write().await;
+            guard.config.update_motion_preferences(preferences);
+            persist_settings_target(
+                &guard.config,
+                SettingsSaveTarget::MotionPreferences,
+                "motion preferences",
+                event_tx,
+            );
+        }
         ClusterBridgeCommand::SaveClusterCustomization {
             cluster_id,
             customization,

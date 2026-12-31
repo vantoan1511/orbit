@@ -88,6 +88,9 @@ pub struct OrbitShell {
     pub(crate) settings_error: Option<String>,
     pub(crate) optimistic_settings: OptimisticSettingsState,
     pub(crate) pending_theme_rollback: Option<ThemePreset>,
+    pub(crate) pending_glass_rollback: Option<orbit_core::config::GlassPreferences>,
+    pub(crate) overlay_state: gpui::Entity<orbit_ui::OverlayState>,
+    pub(crate) _overlay_obs: gpui::Subscription,
     pub(crate) context_menu: ContextMenuState,
     pub(crate) add_cluster: AddClusterModalState,
     pub(crate) add_cluster_inputs: Option<AddClusterInputs>,
@@ -1395,6 +1398,8 @@ impl OrbitShell {
         let status_bar_view = cx.new(|cx| {
             crate::shell::status_bar::ShellStatusBarView::new(shell_weak, terminal.clone(), cx)
         });
+        let overlay_state = orbit_ui::OverlayState::attach(window, cx);
+        let overlay_obs = cx.observe(&overlay_state, |_, _, cx| cx.notify());
 
         let mut shell = Self {
             state: ClusterSwitcherState::new(),
@@ -1459,6 +1464,9 @@ impl OrbitShell {
             settings_error: None,
             optimistic_settings: OptimisticSettingsState::default(),
             pending_theme_rollback: None,
+            pending_glass_rollback: None,
+            overlay_state,
+            _overlay_obs: overlay_obs,
             context_menu: ContextMenuState::new(),
             add_cluster: AddClusterModalState::default(),
             add_cluster_inputs: None,
@@ -1663,6 +1671,18 @@ impl OrbitShell {
                                 &self.settings.keyboard_shortcuts,
                                 cx,
                             );
+                        }
+                    }
+                    SettingsSaveTarget::GlassPreferences => {
+                        if let Some(prev) = self.optimistic_settings.rollback_glass_preferences() {
+                            self.settings.glass_preferences = prev.clone();
+                            self.pending_glass_rollback = Some(prev);
+                        }
+                    }
+                    SettingsSaveTarget::MotionPreferences => {
+                        if let Some(prev) = self.optimistic_settings.rollback_motion_preferences() {
+                            self.settings.motion_preferences = prev.clone();
+                            Self::apply_motion_theme(&prev, cx);
                         }
                     }
                     SettingsSaveTarget::ClusterCustomization

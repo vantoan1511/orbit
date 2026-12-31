@@ -1,19 +1,17 @@
 use std::rc::Rc;
 
-use gpui::assets::IconName;
-use gpui::component::{
-    VirtualListScrollHandle,
-    group_box::GroupBoxVariant,
-    scroll::Scrollbar,
-    setting::{RenderOptions, SettingField, SettingGroup, SettingItem, SettingPage},
-    v_virtual_list,
-};
+use gpui::component::{VirtualListScrollHandle, scroll::Scrollbar, v_virtual_list};
 use gpui::{
     Anchor, AnyElement, App, Axis, CursorStyle, Entity, FontWeight, MouseButton, ScrollStrategy,
     SharedString, StyleRefinement, Window, div, prelude::*, px, size,
 };
 use lucide_icons::Icon as LucideIcon;
-use orbit_ui::{Button, ButtonSize, ButtonVariant, Popover, PopoverState};
+use orbit_core::config::{GlassPreferences, MotionPreferences};
+use orbit_ui::{
+    Button, ButtonSize, ButtonVariant, Popover, PopoverState, SegmentOption, SegmentedControl,
+    SettingsField, SettingsGroup, SettingsItem, SettingsPage, SettingsRenderOptions, Slider,
+    SliderVariant, rgb_hex, rgba_hex,
+};
 
 use crate::OrbitShell;
 use crate::icons::render_icon;
@@ -26,6 +24,77 @@ const MONO_FONT_ROW_HEIGHT: f32 = 28.0;
 const MONO_FONT_LIST_WIDTH: f32 = 240.0;
 const MONO_FONT_LIST_MAX_HEIGHT: f32 = 260.0;
 
+#[derive(Debug, Clone, Copy)]
+struct GlassAccentSwatch {
+    id: &'static str,
+    badge: Option<&'static str>,
+    hex: Option<&'static str>,
+    preview_hex: u32,
+}
+
+const GLASS_ACCENT_SWATCHES: [GlassAccentSwatch; 10] = [
+    GlassAccentSwatch {
+        id: "auto",
+        badge: Some("A"),
+        hex: None,
+        preview_hex: 0x749bff,
+    },
+    GlassAccentSwatch {
+        id: "blue",
+        badge: None,
+        hex: Some("#749bff"),
+        preview_hex: 0x749bff,
+    },
+    GlassAccentSwatch {
+        id: "lavender",
+        badge: None,
+        hex: Some("#a88bff"),
+        preview_hex: 0xa88bff,
+    },
+    GlassAccentSwatch {
+        id: "pink",
+        badge: None,
+        hex: Some("#f46eb0"),
+        preview_hex: 0xf46eb0,
+    },
+    GlassAccentSwatch {
+        id: "coral",
+        badge: None,
+        hex: Some("#f66a70"),
+        preview_hex: 0xf66a70,
+    },
+    GlassAccentSwatch {
+        id: "orange",
+        badge: None,
+        hex: Some("#f59342"),
+        preview_hex: 0xf59342,
+    },
+    GlassAccentSwatch {
+        id: "yellow",
+        badge: None,
+        hex: Some("#f9ce34"),
+        preview_hex: 0xf9ce34,
+    },
+    GlassAccentSwatch {
+        id: "mint",
+        badge: None,
+        hex: Some("#4ce07c"),
+        preview_hex: 0x4ce07c,
+    },
+    GlassAccentSwatch {
+        id: "teal",
+        badge: None,
+        hex: Some("#36d4b8"),
+        preview_hex: 0x36d4b8,
+    },
+    GlassAccentSwatch {
+        id: "white",
+        badge: None,
+        hex: Some("#ffffff"),
+        preview_hex: 0xffffff,
+    },
+];
+
 pub(super) fn build_appearance_page(
     shell_entity: Entity<OrbitShell>,
     installed_font_names: &[String],
@@ -33,10 +102,24 @@ pub(super) fn build_appearance_page(
     mono_font_scroll_handle: &VirtualListScrollHandle,
     window: &Window,
     page_header_style: &StyleRefinement,
-) -> SettingPage {
+    theme: &OrbitTheme,
+) -> SettingsPage {
     let window_handle = window.window_handle();
     let shell_for_grid = shell_entity.clone();
     let shell_for_reset = shell_entity.clone();
+    let shell_for_bg = shell_entity.clone();
+    let shell_for_bg_check = shell_entity.clone();
+    let shell_for_bg_reset = shell_entity.clone();
+    let shell_for_tint = shell_entity.clone();
+    let shell_for_shadows = shell_entity.clone();
+    let shell_for_corners = shell_entity.clone();
+    let shell_for_border = shell_entity.clone();
+    let shell_for_accent = shell_entity.clone();
+    let shell_for_anim = shell_entity.clone();
+    let shell_for_anim_check = shell_entity.clone();
+    let shell_for_anim_reset = shell_entity.clone();
+    let shell_for_char = shell_entity.clone();
+    let shell_for_speed = shell_entity.clone();
     let shell_for_mono_picker = shell_entity.clone();
     let shell_for_mono_reset = shell_entity.clone();
     let shell_mono_input_get = shell_entity.clone();
@@ -49,19 +132,22 @@ pub(super) fn build_appearance_page(
     let selected_mono_value = normalized_mono_font_value(current_mono_override);
     let mono_scroll_handle = mono_font_scroll_handle.clone();
 
-    SettingPage::new("Appearance")
-        .icon(IconName::Palette)
+    SettingsPage::new("Appearance")
+        .icon(render_icon(
+            LucideIcon::Palette,
+            px(15.0),
+            theme.text.secondary,
+        ))
         .resettable(true)
         .header_style(page_header_style)
         .group(
-            SettingGroup::new()
+            SettingsGroup::new()
                 .title("Theme")
                 .description(
                     "Each theme is a full token set, so resource and status colors stay readable in all eight.",
                 )
-                .variant(GroupBoxVariant::Normal)
                 .item(
-                    SettingItem::render(move |_, _window, cx| {
+                    SettingsItem::render(move |_, _window, cx| {
                         let active_preset = OrbitTheme::get(cx).preset;
                         render_theme_preset_grid(
                             active_preset,
@@ -95,13 +181,12 @@ pub(super) fn build_appearance_page(
                 ),
         )
         .group(
-            SettingGroup::new()
+            SettingsGroup::new()
                 .title("Typography")
-                .variant(GroupBoxVariant::Normal)
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Monospace Font",
-                        SettingField::render(move |options, _window, cx| {
+                        SettingsField::render(move |options, _window, cx| {
                             render_mono_font_picker(
                                 options,
                                 shell_for_mono_picker.clone(),
@@ -126,9 +211,9 @@ pub(super) fn build_appearance_page(
                     .description("Pick an installed font for Logs, YAML, and Terminal."),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Custom Monospace Font Family",
-                        SettingField::input(
+                        SettingsField::input(
                             move |cx| {
                                 SharedString::from(
                                     shell_mono_input_get
@@ -152,6 +237,442 @@ pub(super) fn build_appearance_page(
                     ),
                 ),
         )
+        .group(
+            SettingsGroup::new()
+                .title("Glass")
+                .description(
+                    "Tune backdrop translucency, tint density, outer halo shadows, corner roundness, and rim clarity.",
+                )
+                .item(
+                    SettingsItem::new(
+                        "Background",
+                        SettingsField::render(move |_, _window, cx| {
+                            let current = shell_for_bg.read(cx).settings.glass_preferences.clone();
+                            let selected = match current.background.as_str() {
+                                "live" => "Live",
+                                "wallpaper" => "Wallpaper",
+                                _ => "Solid",
+                            };
+                            let shell = shell_for_bg.clone();
+                            SegmentedControl::new(
+                                "appearance-seg-background",
+                                selected,
+                                [
+                                    SegmentOption::new("Live", "Live"),
+                                    SegmentOption::new("Wallpaper", "Wallpaper"),
+                                    SegmentOption::new("Solid", "Solid"),
+                                ],
+                            )
+                            .on_select(move |id, window, cx| {
+                                let mode = match id.as_ref() {
+                                    "Live" => "live",
+                                    "Wallpaper" => "wallpaper",
+                                    _ => "solid",
+                                };
+                                shell.update(cx, |shell, cx| {
+                                    let mut next = shell.settings.glass_preferences.clone();
+                                    let was_flat_default = next == GlassPreferences::default();
+                                    next.background = mode.to_string();
+                                    if was_flat_default && mode != "solid" {
+                                        next.tint = 0.25;
+                                        next.shadows = 0.40;
+                                        next.round_corners = 0.50;
+                                    }
+                                    shell.set_glass_preferences(next, window, cx);
+                                });
+                            })
+                        })
+                        .on_reset(
+                            move |cx: &App| {
+                                shell_for_bg_check.read(cx).settings.glass_preferences
+                                    != GlassPreferences::default()
+                            },
+                            move |window: &mut Window, cx: &mut App| {
+                                shell_for_bg_reset.update(cx, |shell, cx| {
+                                    shell.set_glass_preferences(
+                                        GlassPreferences::default(),
+                                        window,
+                                        cx,
+                                    );
+                                });
+                            },
+                        ),
+                    )
+                    .keywords(["glass", "background", "live", "wallpaper", "solid", "blur", "mica"])
+                    .description("Live blurs what is behind; wallpaper costs less."),
+                )
+                .item(
+                    SettingsItem::new(
+                        "Tint",
+                        SettingsField::render(move |_, _window, cx| {
+                            let tint = shell_for_tint.read(cx).settings.glass_preferences.tint;
+                            let shell = shell_for_tint.clone();
+                            Slider::new("appearance-slider-tint", tint)
+                                .variant(SliderVariant::Knob)
+                                .width(px(210.0))
+                                .on_change(move |&val, window, cx| {
+                                    shell.update(cx, |shell, cx| {
+                                        let mut next = shell.settings.glass_preferences.clone();
+                                        next.tint = val;
+                                        shell.set_glass_preferences(next, window, cx);
+                                    });
+                                })
+                        }),
+                    )
+                    .keywords(["tint", "opacity", "frost", "glass"])
+                    .description("How strongly the glass is coloured."),
+                )
+                .item(
+                    SettingsItem::new(
+                        "Shadows",
+                        SettingsField::render(move |_, _window, cx| {
+                            let theme = OrbitTheme::get(cx);
+                            let shadows =
+                                shell_for_shadows.read(cx).settings.glass_preferences.shadows;
+                            let pct = format!("{}%", (shadows * 100.0).round() as u32);
+                            let shell = shell_for_shadows.clone();
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(12.0))
+                                .child(
+                                    Slider::new("appearance-slider-shadows", shadows)
+                                        .variant(SliderVariant::Capsule)
+                                        .width(px(150.0))
+                                        .on_change(move |&val, window, cx| {
+                                            shell.update(cx, |shell, cx| {
+                                                let mut next =
+                                                    shell.settings.glass_preferences.clone();
+                                                next.shadows = val;
+                                                shell.set_glass_preferences(next, window, cx);
+                                            });
+                                        }),
+                                )
+                                .child(render_percent_readout(pct, theme))
+                        }),
+                    )
+                    .keywords(["shadows", "elevation", "glow", "halo"]),
+                )
+                .item(
+                    SettingsItem::new(
+                        "Round corners",
+                        SettingsField::render(move |_, _window, cx| {
+                            let theme = OrbitTheme::get(cx);
+                            let corners = shell_for_corners
+                                .read(cx)
+                                .settings
+                                .glass_preferences
+                                .round_corners;
+                            let pct = format!("{}%", (corners * 100.0).round() as u32);
+                            let shell = shell_for_corners.clone();
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(12.0))
+                                .child(
+                                    Slider::new("appearance-slider-corners", corners)
+                                        .variant(SliderVariant::Capsule)
+                                        .width(px(150.0))
+                                        .on_change(move |&val, window, cx| {
+                                            shell.update(cx, |shell, cx| {
+                                                let mut next =
+                                                    shell.settings.glass_preferences.clone();
+                                                next.round_corners = val;
+                                                shell.set_glass_preferences(next, window, cx);
+                                            });
+                                        }),
+                                )
+                                .child(render_percent_readout(pct, theme))
+                        }),
+                    )
+                    .keywords(["corners", "radius", "round"]),
+                )
+                .item(
+                    SettingsItem::new(
+                        "Border",
+                        SettingsField::render(move |_, _window, cx| {
+                            let border = shell_for_border
+                                .read(cx)
+                                .settings
+                                .glass_preferences
+                                .border
+                                .clone();
+                            let selected = match border.as_str() {
+                                "off" => "Off",
+                                "clearer" => "Clearer",
+                                _ => "Normal",
+                            };
+                            let shell = shell_for_border.clone();
+                            SegmentedControl::new(
+                                "appearance-seg-border",
+                                selected,
+                                [
+                                    SegmentOption::new("Off", "Off"),
+                                    SegmentOption::new("Normal", "Normal"),
+                                    SegmentOption::new("Clearer", "Clearer"),
+                                ],
+                            )
+                            .on_select(move |id, window, cx| {
+                                let next_border = match id.as_ref() {
+                                    "Off" => "off",
+                                    "Clearer" => "clearer",
+                                    _ => "normal",
+                                };
+                                shell.update(cx, |shell, cx| {
+                                    let mut next = shell.settings.glass_preferences.clone();
+                                    next.border = next_border.to_string();
+                                    shell.set_glass_preferences(next, window, cx);
+                                });
+                            })
+                        }),
+                    )
+                    .keywords(["border", "rim", "outline"]),
+                )
+                .item(
+                    SettingsItem::new(
+                        "Accent",
+                        SettingsField::render(move |_, _window, cx| {
+                            let theme = OrbitTheme::get(cx);
+                            let active_hex = shell_for_accent
+                                .read(cx)
+                                .settings
+                                .glass_preferences
+                                .accent_hex
+                                .clone();
+                            render_glass_accent_swatches(
+                                active_hex.as_deref(),
+                                shell_for_accent.clone(),
+                                theme,
+                            )
+                        }),
+                    )
+                    .keywords(["accent", "highlight", "swatch", "colour"])
+                    .description("Automatic follows the active theme preset."),
+                ),
+        )
+        .group(
+            SettingsGroup::new()
+                .title("Motion")
+                .item(
+                    SettingsItem::new(
+                        "Animations",
+                        SettingsField::render(move |_, _window, cx| {
+                            let anim = shell_for_anim
+                                .read(cx)
+                                .settings
+                                .motion_preferences
+                                .animations
+                                .clone();
+                            let selected = match anim.as_str() {
+                                "on" => "On",
+                                "off" => "Off",
+                                _ => "Like Windows",
+                            };
+                            let shell = shell_for_anim.clone();
+                            SegmentedControl::new(
+                                "appearance-seg-animations",
+                                selected,
+                                [
+                                    SegmentOption::new("Like Windows", "Like Windows"),
+                                    SegmentOption::new("On", "On"),
+                                    SegmentOption::new("Off", "Off"),
+                                ],
+                            )
+                            .on_select(move |id, _window, cx| {
+                                let next_anim = match id.as_ref() {
+                                    "On" => "on",
+                                    "Off" => "off",
+                                    _ => "system",
+                                };
+                                shell.update(cx, |shell, cx| {
+                                    let mut next = shell.settings.motion_preferences.clone();
+                                    next.animations = next_anim.to_string();
+                                    shell.set_motion_preferences(next, cx);
+                                });
+                            })
+                        })
+                        .on_reset(
+                            move |cx: &App| {
+                                shell_for_anim_check.read(cx).settings.motion_preferences
+                                    != MotionPreferences::default()
+                            },
+                            move |_window: &mut Window, cx: &mut App| {
+                                shell_for_anim_reset.update(cx, |shell, cx| {
+                                    shell.set_motion_preferences(MotionPreferences::default(), cx);
+                                });
+                            },
+                        ),
+                    )
+                    .keywords(["motion", "animations", "reduce"]),
+                )
+                .item(
+                    SettingsItem::new(
+                        "Character",
+                        SettingsField::render(move |_, _window, cx| {
+                            let ch = shell_for_char
+                                .read(cx)
+                                .settings
+                                .motion_preferences
+                                .character
+                                .clone();
+                            let selected = if ch == "calm" { "Calm" } else { "Springy" };
+                            let shell = shell_for_char.clone();
+                            SegmentedControl::new(
+                                "appearance-seg-character",
+                                selected,
+                                [
+                                    SegmentOption::new("Springy", "Springy"),
+                                    SegmentOption::new("Calm", "Calm"),
+                                ],
+                            )
+                            .on_select(move |id, _window, cx| {
+                                let next_char = if id.as_ref() == "Calm" {
+                                    "calm"
+                                } else {
+                                    "springy"
+                                };
+                                shell.update(cx, |shell, cx| {
+                                    let mut next = shell.settings.motion_preferences.clone();
+                                    next.character = next_char.to_string();
+                                    shell.set_motion_preferences(next, cx);
+                                });
+                            })
+                        }),
+                    )
+                    .keywords(["spring", "character", "calm", "springy"]),
+                )
+                .item(
+                    SettingsItem::new(
+                        "Speed",
+                        SettingsField::render(move |_, _window, cx| {
+                            let speed = shell_for_speed
+                                .read(cx)
+                                .settings
+                                .motion_preferences
+                                .speed
+                                .clone();
+                            let selected = match speed.as_str() {
+                                "relaxed" => "Relaxed",
+                                "snappy" => "Snappy",
+                                _ => "Normal",
+                            };
+                            let shell = shell_for_speed.clone();
+                            SegmentedControl::new(
+                                "appearance-seg-speed",
+                                selected,
+                                [
+                                    SegmentOption::new("Relaxed", "Relaxed"),
+                                    SegmentOption::new("Normal", "Normal"),
+                                    SegmentOption::new("Snappy", "Snappy"),
+                                ],
+                            )
+                            .on_select(move |id, _window, cx| {
+                                let next_speed = match id.as_ref() {
+                                    "Relaxed" => "relaxed",
+                                    "Snappy" => "snappy",
+                                    _ => "normal",
+                                };
+                                shell.update(cx, |shell, cx| {
+                                    let mut next = shell.settings.motion_preferences.clone();
+                                    next.speed = next_speed.to_string();
+                                    shell.set_motion_preferences(next, cx);
+                                });
+                            })
+                        }),
+                    )
+                    .keywords(["speed", "relaxed", "snappy", "motion"]),
+                ),
+        )
+}
+
+fn render_percent_readout(value: String, theme: &OrbitTheme) -> AnyElement {
+    apply_text_step(div(), theme.typography.size_xs)
+        .w(px(36.0))
+        .text_right()
+        .font(theme.typography.mono_font(FontWeight::MEDIUM))
+        .text_color(theme.text.primary)
+        .child(value)
+        .into_any_element()
+}
+
+fn render_glass_accent_swatches(
+    active_hex: Option<&str>,
+    shell_entity: Entity<OrbitShell>,
+    theme: &OrbitTheme,
+) -> AnyElement {
+    let ring_color = if theme.is_dark {
+        rgba_hex(0xffffff, 0.92)
+    } else {
+        rgba_hex(0x0f172a, 0.85)
+    };
+    let badge_fg = rgb_hex(0x0d1220);
+
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .flex_shrink_0();
+
+    for swatch in GLASS_ACCENT_SWATCHES {
+        let is_selected = match (active_hex, swatch.hex) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            _ => false,
+        };
+        let fill = if swatch.hex.is_none() {
+            resolve_preset_palette(theme.preset).accent.accent
+        } else {
+            rgb_hex(swatch.preview_hex)
+        };
+        let shell_click = shell_entity.clone();
+        let target_hex = swatch.hex.map(ToString::to_string);
+        let id = SharedString::from(format!("appearance-accent-{}", swatch.id));
+
+        let mut dot = div()
+            .id(id)
+            .w(px(22.0))
+            .h(px(22.0))
+            .rounded_full()
+            .bg(fill)
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(CursorStyle::PointingHand)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                let accent = target_hex.clone();
+                shell_click.update(cx, |shell, cx| {
+                    let mut next = shell.settings.glass_preferences.clone();
+                    next.accent_hex = accent;
+                    shell.set_glass_preferences(next, window, cx);
+                });
+            });
+
+        if let Some(letter) = swatch.badge {
+            dot = dot.child(
+                apply_text_step(div(), theme.typography.size_3xs)
+                    .font(theme.typography.ui_font(FontWeight::BOLD))
+                    .text_color(badge_fg)
+                    .child(letter),
+            );
+        }
+
+        let wrapped = if is_selected {
+            div()
+                .p(px(2.0))
+                .rounded_full()
+                .border_2()
+                .border_color(ring_color)
+                .child(dot)
+        } else {
+            div().p(px(2.0)).child(dot)
+        };
+        row = row.child(wrapped);
+    }
+
+    row.into_any_element()
 }
 
 fn normalized_mono_font_value(raw: &str) -> SharedString {
@@ -164,7 +685,7 @@ fn normalized_mono_font_value(raw: &str) -> SharedString {
 }
 
 fn render_mono_font_picker(
-    render_options: &RenderOptions,
+    render_options: &SettingsRenderOptions,
     shell_entity: Entity<OrbitShell>,
     options: Rc<Vec<(SharedString, SharedString)>>,
     selected_value: SharedString,

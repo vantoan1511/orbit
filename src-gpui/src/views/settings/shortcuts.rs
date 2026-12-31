@@ -1,28 +1,33 @@
 use std::collections::HashMap;
 
-use gpui::assets::IconName;
-use gpui::component::{
-    kbd::Kbd,
-    setting::{SettingField, SettingGroup, SettingItem, SettingPage},
-};
 use gpui::{Entity, Keystroke, SharedString, StyleRefinement, div, prelude::*, px};
-use orbit_ui::{Button, ButtonSize, ButtonVariant};
+use lucide_icons::Icon as LucideIcon;
+use orbit_ui::{
+    Button, ButtonSize, ButtonVariant, Kbd, SettingsField, SettingsGroup, SettingsItem,
+    SettingsPage,
+};
 
 use crate::OrbitShell;
+use crate::icons::render_icon;
 use crate::state::{ORBIT_SHORTCUT_DEFINITIONS, ShortcutCategory, resolve_shortcut_binding};
 use crate::theme::{OrbitTheme, apply_text_step};
 
 pub(super) fn build_shortcuts_page(
     shell_entity: Entity<OrbitShell>,
     page_header_style: &StyleRefinement,
-) -> SettingPage {
-    let mut page = SettingPage::new("Keyboard Shortcuts")
-        .icon(IconName::SquareTerminal)
+    theme: &OrbitTheme,
+) -> SettingsPage {
+    let mut page = SettingsPage::new("Keyboard Shortcuts")
+        .icon(render_icon(
+            LucideIcon::SquareTerminal,
+            px(15.0),
+            theme.text.secondary,
+        ))
         .resettable(true)
         .header_style(page_header_style);
 
     for category in ShortcutCategory::ALL {
-        let mut group = SettingGroup::new().title(category.label());
+        let mut group = SettingsGroup::new().title(category.label());
         for def in ORBIT_SHORTCUT_DEFINITIONS
             .iter()
             .filter(|def| def.category == category)
@@ -35,9 +40,9 @@ pub(super) fn build_shortcuts_page(
             let shell_for_reset = shell_entity.clone();
 
             group = group.item(
-                SettingItem::new(
+                SettingsItem::new(
                     def.name,
-                    SettingField::render(move |_, _, cx| {
+                    SettingsField::render(move |_, _, cx| {
                         let theme = OrbitTheme::get(cx);
                         let settings = &shell_for_get.read(cx).settings;
                         let overrides = &settings.keyboard_shortcuts;
@@ -56,7 +61,7 @@ pub(super) fn build_shortcuts_page(
 
                         let kbd_el = Keystroke::parse_with_os(&active, os)
                             .ok()
-                            .map(|ks| Kbd::new(ks).into_any_element())
+                            .map(|ks| Kbd::from_keystroke(&ks).into_any_element())
                             .unwrap_or_else(|| super::render_mono_value(theme, active.clone()));
 
                         div()
@@ -179,10 +184,10 @@ pub(super) fn build_shortcuts_page(
     }
 
     let shell_reset_all = shell_entity;
-    page.group(SettingGroup::new().title("Manage Shortcuts").item(
-        SettingItem::new(
+    page.group(SettingsGroup::new().title("Manage Shortcuts").item(
+        SettingsItem::new(
             "Reset All Shortcuts",
-            SettingField::render(move |_, _, cx| {
+            SettingsField::render(move |_, _, cx| {
                 let has_overrides = !shell_reset_all
                     .read(cx)
                     .settings

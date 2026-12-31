@@ -1,13 +1,16 @@
-use gpui::assets::IconName;
-use gpui::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui::{Axis, Entity, SharedString, StyleRefinement};
+use gpui::{Axis, Entity, SharedString, StyleRefinement, px};
+use lucide_icons::Icon as LucideIcon;
+use orbit_ui::{SettingsField, SettingsGroup, SettingsItem, SettingsPage};
 
 use crate::OrbitShell;
+use crate::icons::render_icon;
+use crate::theme::OrbitTheme;
 
 pub(super) fn build_proxy_page(
     shell_entity: Entity<OrbitShell>,
     page_header_style: &StyleRefinement,
-) -> SettingPage {
+    theme: &OrbitTheme,
+) -> SettingsPage {
     let shell_enabled_get = shell_entity.clone();
     let shell_enabled_set = shell_entity.clone();
 
@@ -20,17 +23,21 @@ pub(super) fn build_proxy_page(
     let shell_no_proxy_get = shell_entity.clone();
     let shell_no_proxy_set = shell_entity;
 
-    SettingPage::new("Network & Proxy")
-        .icon(IconName::Globe)
+    SettingsPage::new("Network & Proxy")
+        .icon(render_icon(
+            LucideIcon::Globe,
+            px(15.0),
+            theme.text.secondary,
+        ))
         .resettable(true)
         .header_style(page_header_style)
         .group(
-            SettingGroup::new()
+            SettingsGroup::new()
                 .title("HTTP / HTTPS Proxy")
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Enable Proxy",
-                        SettingField::switch(
+                        SettingsField::switch(
                             move |cx| shell_enabled_get.read(cx).settings.proxy_settings.enabled,
                             move |enabled, cx| {
                                 shell_enabled_set.update(cx, |shell, cx| {
@@ -47,12 +54,17 @@ pub(super) fn build_proxy_page(
                     ),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "HTTP Proxy",
-                        SettingField::input(
+                        SettingsField::input(
                             move |cx| {
                                 SharedString::from(
-                                    shell_http_get.read(cx).settings.proxy_settings.http_proxy.clone(),
+                                    shell_http_get
+                                        .read(cx)
+                                        .settings
+                                        .proxy_settings
+                                        .http_proxy
+                                        .clone(),
                                 )
                             },
                             move |val: SharedString, cx| {
@@ -69,9 +81,9 @@ pub(super) fn build_proxy_page(
                     .description("HTTP proxy URL (e.g. http://127.0.0.1:8080)."),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "HTTPS Proxy",
-                        SettingField::input(
+                        SettingsField::input(
                             move |cx| {
                                 SharedString::from(
                                     shell_https_get
@@ -96,9 +108,9 @@ pub(super) fn build_proxy_page(
                     .description("HTTPS proxy URL (e.g. https://127.0.0.1:8443)."),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "No Proxy",
-                        SettingField::input(
+                        SettingsField::input(
                             move |cx| {
                                 SharedString::from(
                                     shell_no_proxy_get
