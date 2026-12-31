@@ -12562,15 +12562,18 @@ fn test_orbit_shell_syncs_orbit_ui_theme_and_switches_glass_backdrop_modes(
         panic!("failed to open OrbitShell test window");
     };
 
-    // Initial state: Solid backdrop synced to orbit_ui::OrbitTheme.
+    // Initial state: Smooth Glass Live backdrop synced to orbit_ui::OrbitTheme.
     cx.update(|cx| {
         let orbit = OrbitTheme::get(cx);
         let ui = orbit_ui::OrbitTheme::get(cx);
-        assert_eq!(orbit.glass_background, orbit_ui::GlassBackgroundMode::Solid);
+        assert_eq!(orbit.glass_background, orbit_ui::GlassBackgroundMode::Live);
         assert_eq!(ui.is_dark, orbit.is_dark);
         assert_eq!(ui.surface.bg_app, orbit.surface.bg_app);
         assert_eq!(ui.accent.accent, orbit.accent.accent);
-        assert_eq!(ui.glass_config, orbit_ui::GlassConfig::flat());
+        assert_eq!(
+            ui.glass_config,
+            crate::theme::default_smooth_glass_config()
+        );
     });
 
     // Switch Solid -> Live -> Wallpaper (no image fallback -> MicaAltBackdrop).

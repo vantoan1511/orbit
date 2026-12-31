@@ -64,19 +64,19 @@ pub struct ProxySettings {
 }
 
 fn default_glass_background() -> String {
-    "solid".to_string()
+    "live".to_string()
 }
 
 fn default_glass_tint() -> f32 {
-    1.0
+    0.16
 }
 
 fn default_glass_shadows() -> f32 {
-    0.0
+    0.40
 }
 
 fn default_glass_round_corners() -> f32 {
-    0.25
+    0.50
 }
 
 fn default_glass_border() -> String {
@@ -1107,7 +1107,7 @@ impl OrbitConfig {
         }
     }
 
-    /// Updates `glassAppearance`, sanitizing values and omitting the flat default.
+    /// Updates `glassAppearance`, sanitizing values and omitting the Smooth Glass default.
     pub fn update_glass_preferences(&mut self, prefs: GlassPreferences) {
         let normalized = prefs.sanitized();
         if normalized == GlassPreferences::default() {

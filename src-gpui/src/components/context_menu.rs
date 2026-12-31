@@ -13,7 +13,9 @@ use crate::theme::{OrbitTheme, apply_text_step};
 
 pub const CONTEXT_MENU_WIDTH: f32 = 220.0;
 pub const CONTEXT_MENU_VIEWPORT_MARGIN: f32 = 8.0;
-pub const CONTEXT_MENU_OVERLAY_PRIORITY: usize = 10;
+/// Must stay above `orbit_ui`'s sheet (20), dialog (30), and toast (40) deferred layers
+/// so context menus opened over drawers or modals receive hits first.
+pub const CONTEXT_MENU_OVERLAY_PRIORITY: usize = 50;
 
 pub type ContextMenuCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 

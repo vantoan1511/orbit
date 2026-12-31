@@ -271,13 +271,7 @@ pub(super) fn build_appearance_page(
                                 };
                                 shell.update(cx, |shell, cx| {
                                     let mut next = shell.settings.glass_preferences.clone();
-                                    let was_flat_default = next == GlassPreferences::default();
                                     next.background = mode.to_string();
-                                    if was_flat_default && mode != "solid" {
-                                        next.tint = 0.25;
-                                        next.shadows = 0.40;
-                                        next.round_corners = 0.50;
-                                    }
                                     shell.set_glass_preferences(next, window, cx);
                                 });
                             })
