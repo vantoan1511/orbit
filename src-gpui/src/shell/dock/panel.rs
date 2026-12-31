@@ -1,12 +1,12 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::component::input::{InputEvent, InputState};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use lucide_icons::Icon;
+use orbit_ui::{InputEvent, InputState};
 
 use crate::OrbitShell;
 use crate::components::{

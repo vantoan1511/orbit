@@ -1,13 +1,12 @@
 use std::rc::Rc;
 
-use gpui::component::{
-    Sizable as _,
-    input::{InputState, NumberInput},
-    switch::Switch,
-};
+use gpui::component::{Sizable as _, switch::Switch};
 use gpui::{AnyElement, App, Entity, FontWeight, Window, div, prelude::*, px};
 use lucide_icons::Icon;
-use orbit_ui::{Alert, AlertSize, Button, ButtonSize, ButtonVariant, ProgressBar, ProgressSize};
+use orbit_ui::{
+    Alert, AlertSize, Button, ButtonSize, ButtonVariant, InputState, NumberInput, ProgressBar,
+    ProgressSize,
+};
 use orbit_core::kubernetes::nodes::{
     DEFAULT_DRAIN_TIMEOUT_SECS, DrainPhase, DrainProgressUpdate, DrainReport,
     MAX_DRAIN_TIMEOUT_SECS, MAX_GRACE_PERIOD_SECS, MIN_DRAIN_TIMEOUT_SECS, NodeDrainOptions,

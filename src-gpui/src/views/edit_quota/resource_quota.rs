@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::component::input::InputState;
+use orbit_ui::InputState;
 use gpui::{AnyElement, Entity, SharedString, div, prelude::*};
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, RESOURCE_QUOTA_SCOPES, ResourceQuotaFormValues,

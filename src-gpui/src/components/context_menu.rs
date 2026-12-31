@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
-use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use gpui::{
     AnyElement, App, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement,
     MouseButton, Pixels, Point, SharedString, Size, Styled, Subscription, Window, anchored,
     deferred, div, prelude::*, px,
 };
 use lucide_icons::Icon;
+use orbit_ui::{MenuItem, PopupMenu};
 
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -136,7 +136,7 @@ impl ContextMenuState {
     }
 }
 
-fn build_popup_menu_item(item: ContextMenuItem) -> PopupMenuItem {
+fn build_popup_menu_item(item: ContextMenuItem) -> MenuItem {
     let on_select = item.on_select.clone();
     let disabled = item.disabled;
     let danger = item.danger;
@@ -145,7 +145,7 @@ fn build_popup_menu_item(item: ContextMenuItem) -> PopupMenuItem {
     let icon = item.icon;
     let shortcut = item.shortcut.clone();
 
-    let mut popup_item = PopupMenuItem::element(move |_window, cx| {
+    let mut popup_item = MenuItem::element(move |_window, cx| {
         let theme = OrbitTheme::get(cx);
         let icon_color = if disabled {
             theme.text.disabled
@@ -199,12 +199,12 @@ fn build_popup_menu_item(item: ContextMenuItem) -> PopupMenuItem {
             );
         }
 
-        row
+        row.into_any_element()
     })
     .disabled(disabled);
 
     if !disabled && let Some(cb) = on_select {
-        popup_item = popup_item.on_click(move |_, window, cx| {
+        popup_item = popup_item.on_click(move |window, cx| {
             cb(window, cx);
         });
     }

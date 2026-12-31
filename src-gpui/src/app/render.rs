@@ -1,4 +1,3 @@
-use gpui::component::{Sizable as _, button::ButtonVariants as _};
 use gpui::{
     ClipboardItem, Context, FontWeight, KeyDownEvent, MouseButton, MouseMoveEvent, Window, div,
     prelude::*, px,
@@ -549,15 +548,14 @@ impl Render for OrbitShell {
                         .top(px(Self::tab_picker_top_offset()))
                         .right(px(16.0))
                         .child(
-                            gpui::component::popover::Popover::new("dock-tab-picker-popover")
+                            orbit_ui::Popover::new("dock-tab-picker-popover")
                                 .anchor(gpui::Anchor::TopRight)
                                 .p_0()
                                 .overlay_closable(true)
                                 .open(true)
                                 .trigger(
-                                    gpui::component::button::Button::new("dock-tab-picker-anchor")
-                                        .ghost()
-                                        .xsmall()
+                                    div()
+                                        .id("dock-tab-picker-anchor")
                                         .w(px(1.0))
                                         .h(px(1.0))
                                         .opacity(0.0),

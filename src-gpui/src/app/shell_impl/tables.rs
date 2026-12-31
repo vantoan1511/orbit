@@ -1,4 +1,4 @@
-use gpui::component::input::InputState;
+use orbit_ui::InputState;
 use gpui::{Context, DismissEvent, Entity, Focusable, Pixels, Point, Window, div, prelude::*};
 
 use super::super::*;

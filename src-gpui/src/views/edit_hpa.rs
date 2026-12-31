@@ -1,14 +1,12 @@
 use std::collections::HashMap;
 
-use gpui::component::{
-    form::{field, v_form},
-    input::InputState,
-};
+use gpui::component::form::{field, v_form};
 use gpui::{AnyElement, Entity, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, HpaFormValues, HpaMetricEntry, HpaMetricTargetType, KeyValueEntry,
 };
+use orbit_ui::InputState;
 
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};

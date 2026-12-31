@@ -3,7 +3,7 @@ mod resource_quota;
 
 use std::collections::HashMap;
 
-use gpui::component::input::InputState;
+use orbit_ui::InputState;
 use gpui::{AnyElement, Entity};
 use orbit_core::kubernetes::edit_forms::{EditFormModel, KeyValueEntry};
 

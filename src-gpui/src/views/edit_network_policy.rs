@@ -4,7 +4,6 @@ use std::rc::Rc;
 use gpui::component::{
     Disableable as _,
     form::{field, v_form},
-    input::InputState,
     switch::Switch,
 };
 use gpui::{AnyElement, Entity, FontWeight, SharedString, div, prelude::*, px};
@@ -13,7 +12,7 @@ use orbit_core::kubernetes::edit_forms::{
     EditFormModel, KeyValueEntry, NetworkPolicyFormValues, NetworkPolicyPeerEntry,
     NetworkPolicyPortEntry, NetworkPolicyRuleEntry,
 };
-use orbit_ui::{Button, ButtonSize, ButtonVariant};
+use orbit_ui::{Button, ButtonSize, ButtonVariant, InputState};
 
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};

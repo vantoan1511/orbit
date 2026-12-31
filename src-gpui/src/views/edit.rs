@@ -3,13 +3,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, IndexPath, Sizable as _,
+    Disableable as _, Sizable as _,
     form::{field, v_form},
     input::{
-        AutoClosingPair, BracketPair, Editor, EditorState, IndentationRules, Input, InputState,
-        SyntaxContext, TabSize, language_config::LanguageConfig, set_language_config,
+        AutoClosingPair, BracketPair, Editor, EditorState, IndentationRules, SyntaxContext,
+        TabSize, language_config::LanguageConfig, set_language_config,
     },
-    select::{SearchableVec, Select, SelectState},
     switch::Switch,
     tab::{Tab, TabBar},
 };
@@ -17,7 +16,7 @@ use gpui::{
     AnyElement, App, Entity, Focusable as _, FontWeight, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
-use orbit_ui::{Button, ButtonSize, ButtonVariant};
+use orbit_ui::{Button, ButtonSize, ButtonVariant, Input, InputState, Select, SelectState};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, EditMode, KeyValueEntry, apply_edit_form, extract_edit_form,
@@ -717,7 +716,7 @@ impl EditSessionState {
 pub struct EditTabEntities {
     pub yaml_editor: Entity<EditorState>,
     pub form_inputs: HashMap<String, Entity<InputState>>,
-    pub create_namespace_select: Option<Entity<SelectState<SearchableVec<SharedString>>>>,
+    pub create_namespace_select: Option<Entity<SelectState>>,
     /// Kept separate from `subscriptions` so `truncate(1)` on form structure changes
     /// never drops the namespace dropdown listener.
     pub namespace_select_subscription: Option<Subscription>,
@@ -860,12 +859,9 @@ pub fn resolve_create_namespace_options(
 pub fn find_namespace_option_index(
     items: &[SharedString],
     target: Option<&str>,
-) -> Option<IndexPath> {
+) -> Option<usize> {
     let trimmed = target.map(str::trim).filter(|ns| !ns.is_empty())?;
-    items
-        .iter()
-        .position(|item| item.as_ref() == trimmed)
-        .map(IndexPath::new)
+    items.iter().position(|item| item.as_ref() == trimmed)
 }
 
 pub fn collect_session_form_input_specs(
@@ -1414,7 +1410,7 @@ fn render_form_mode_body(
     session: &EditSessionState,
     form_model: &EditFormModel,
     inputs: &HashMap<String, Entity<InputState>>,
-    create_namespace_select: Option<&Entity<SelectState<SearchableVec<SharedString>>>>,
+    create_namespace_select: Option<&Entity<SelectState>>,
     disabled: bool,
     theme: &OrbitTheme,
     callbacks: &EditViewCallbacks,
@@ -2328,7 +2324,7 @@ pub(crate) fn render_input_or_placeholder(
     theme: &OrbitTheme,
 ) -> AnyElement {
     if let Some(state) = inputs.get(field_id) {
-        Input::new(state)
+        Input::new(SharedString::from(format!("edit-form-{field_id}")), state)
             .small()
             .disabled(disabled)
             .into_any_element()
@@ -3447,11 +3443,11 @@ mod tests {
         let items: Vec<SharedString> = vec!["default".into(), "prod".into(), "staging".into()];
         assert_eq!(
             find_namespace_option_index(&items, Some("prod")),
-            Some(IndexPath::new(1))
+            Some(1)
         );
         assert_eq!(
             find_namespace_option_index(&items, Some("  prod  ")),
-            Some(IndexPath::new(1))
+            Some(1)
         );
         assert_eq!(find_namespace_option_index(&items, Some("missing")), None);
         assert_eq!(find_namespace_option_index(&items, None), None);

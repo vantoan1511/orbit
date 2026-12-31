@@ -428,6 +428,8 @@ impl OrbitShell {
             .gap_3()
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap_1()

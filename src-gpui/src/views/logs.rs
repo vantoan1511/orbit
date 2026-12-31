@@ -2,10 +2,6 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use gpui::component::{
-    Selectable as _, Sizable as _,
-    button::Button,
-    input::InputState,
-    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::Scrollbar,
     toolbar::{Toolbar, ToolbarGroup},
 };
@@ -18,7 +14,7 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::logs::{LogExportRow, WorkloadPodTarget, parse_k8s_log_line};
 use orbit_ui::{
     Alert as UiAlert, AlertSize as UiAlertSize, Button as UiButton, ButtonSize as UiButtonSize,
-    ButtonVariant as UiButtonVariant, CopyButton,
+    ButtonVariant as UiButtonVariant, CopyButton, DropdownMenu, InputState, MenuItem,
 };
 
 use crate::components::CopiedCallback;
@@ -1468,12 +1464,13 @@ pub fn render_logs_view(
                             let on_select_pod = callbacks.on_select_pod.clone();
                             let active_pod = selected_pod.clone();
                             let pods = pod_names.clone();
-                            el.content(
-                                Button::new("logs-pod-filter")
-                                    .outline()
-                                    .xsmall()
+                            el.content(DropdownMenu::new(
+                                "logs-pod-filter-menu",
+                                UiButton::new("logs-pod-filter", pod_label)
+                                    .variant(UiButtonVariant::Outline)
+                                    .size(UiButtonSize::Xs)
                                     .selected(active_pod.is_some())
-                                    .child(render_icon(
+                                    .leading(render_icon(
                                         Icon::Box,
                                         px(12.0),
                                         if active_pod.is_some() {
@@ -1482,35 +1479,36 @@ pub fn render_logs_view(
                                             theme.text.secondary
                                         },
                                     ))
-                                    .child(pod_label)
-                                    .dropdown_caret(true)
-                                    .dropdown_menu(move |mut menu, _, _| {
-                                        let cb_all = on_select_pod.clone();
+                                    .trailing(render_icon(
+                                        Icon::ChevronDown,
+                                        px(11.0),
+                                        theme.text.muted,
+                                    )),
+                                move |mut menu, _, _| {
+                                    let cb_all = on_select_pod.clone();
+                                    menu = menu.item(
+                                        MenuItem::new("All Pods")
+                                            .checked(active_pod.is_none())
+                                            .on_click(move |window, cx| {
+                                                cb_all(None, window, cx);
+                                            }),
+                                    );
+                                    for pod_name in &pods {
+                                        let cb = on_select_pod.clone();
+                                        let name = pod_name.clone();
+                                        let is_checked =
+                                            active_pod.as_deref() == Some(pod_name.as_str());
                                         menu = menu.item(
-                                            PopupMenuItem::new("All Pods")
-                                                .checked(active_pod.is_none())
-                                                .on_click(move |_, window, cx| {
-                                                    cb_all(None, window, cx);
-                                                }),
-                                        );
-                                        for pod_name in &pods {
-                                            let cb = on_select_pod.clone();
-                                            let name = pod_name.clone();
-                                            let is_checked =
-                                                active_pod.as_deref() == Some(pod_name.as_str());
-                                            menu = menu.item(
-                                                PopupMenuItem::new(SharedString::from(
-                                                    pod_name.clone(),
-                                                ))
+                                            MenuItem::new(SharedString::from(pod_name.clone()))
                                                 .checked(is_checked)
-                                                .on_click(move |_, window, cx| {
+                                                .on_click(move |window, cx| {
                                                     cb(Some(name.clone()), window, cx);
                                                 }),
-                                            );
-                                        }
-                                        menu
-                                    }),
-                            )
+                                        );
+                                    }
+                                    menu
+                                },
+                            ))
                         })
                         .when(
                             has_multiple_containers || state.selected_container.is_some(),
@@ -1518,12 +1516,13 @@ pub fn render_logs_view(
                                 let on_select_container = callbacks.on_select_container.clone();
                                 let active_container = selected_container.clone();
                                 let containers = available_containers.clone();
-                                el.content(
-                                    Button::new("logs-container-filter")
-                                        .outline()
-                                        .xsmall()
+                                el.content(DropdownMenu::new(
+                                    "logs-container-filter-menu",
+                                    UiButton::new("logs-container-filter", container_label)
+                                        .variant(UiButtonVariant::Outline)
+                                        .size(UiButtonSize::Xs)
                                         .selected(active_container.is_some())
-                                        .child(render_icon(
+                                        .leading(render_icon(
                                             Icon::Layers,
                                             px(12.0),
                                             if active_container.is_some() {
@@ -1532,35 +1531,38 @@ pub fn render_logs_view(
                                                 theme.text.secondary
                                             },
                                         ))
-                                        .child(container_label)
-                                        .dropdown_caret(true)
-                                        .dropdown_menu(move |mut menu, _, _| {
-                                            let cb_all = on_select_container.clone();
+                                        .trailing(render_icon(
+                                            Icon::ChevronDown,
+                                            px(11.0),
+                                            theme.text.muted,
+                                        )),
+                                    move |mut menu, _, _| {
+                                        let cb_all = on_select_container.clone();
+                                        menu = menu.item(
+                                            MenuItem::new("All Containers")
+                                                .checked(active_container.is_none())
+                                                .on_click(move |window, cx| {
+                                                    cb_all(None, window, cx);
+                                                }),
+                                        );
+                                        for container_name in &containers {
+                                            let cb = on_select_container.clone();
+                                            let name = container_name.clone();
+                                            let is_checked = active_container.as_deref()
+                                                == Some(container_name.as_str());
                                             menu = menu.item(
-                                                PopupMenuItem::new("All Containers")
-                                                    .checked(active_container.is_none())
-                                                    .on_click(move |_, window, cx| {
-                                                        cb_all(None, window, cx);
-                                                    }),
+                                                MenuItem::new(SharedString::from(
+                                                    container_name.clone(),
+                                                ))
+                                                .checked(is_checked)
+                                                .on_click(move |window, cx| {
+                                                    cb(Some(name.clone()), window, cx);
+                                                }),
                                             );
-                                            for container_name in &containers {
-                                                let cb = on_select_container.clone();
-                                                let name = container_name.clone();
-                                                let is_checked = active_container.as_deref()
-                                                    == Some(container_name.as_str());
-                                                menu = menu.item(
-                                                    PopupMenuItem::new(SharedString::from(
-                                                        container_name.clone(),
-                                                    ))
-                                                    .checked(is_checked)
-                                                    .on_click(move |_, window, cx| {
-                                                        cb(Some(name.clone()), window, cx);
-                                                    }),
-                                                );
-                                            }
-                                            menu
-                                        }),
-                                )
+                                        }
+                                        menu
+                                    },
+                                ))
                             },
                         )
                         .content(toolbar_pill_button(
@@ -1573,29 +1575,38 @@ pub fn render_logs_view(
                         ))
                         .content({
                             let on_select_tail = callbacks.on_select_tail_lines.clone();
-                            Button::new("logs-tail-lines")
-                                .outline()
-                                .xsmall()
-                                .child(render_icon(
+                            DropdownMenu::new(
+                                "logs-tail-lines-menu",
+                                UiButton::new(
+                                    "logs-tail-lines",
+                                    format!("{current_tail_lines} lines"),
+                                )
+                                .variant(UiButtonVariant::Outline)
+                                .size(UiButtonSize::Xs)
+                                .leading(render_icon(
                                     Icon::ListOrdered,
                                     px(12.0),
                                     theme.text.secondary,
                                 ))
-                                .child(format!("{current_tail_lines} lines"))
-                                .dropdown_caret(true)
-                                .dropdown_menu(move |mut menu, _, _| {
+                                .trailing(render_icon(
+                                    Icon::ChevronDown,
+                                    px(11.0),
+                                    theme.text.muted,
+                                )),
+                                move |mut menu, _, _| {
                                     for &limit in &LOG_LINE_LIMIT_OPTIONS {
                                         let cb = on_select_tail.clone();
                                         menu = menu.item(
-                                            PopupMenuItem::new(format!("{limit} lines"))
+                                            MenuItem::new(format!("{limit} lines"))
                                                 .checked(current_tail_lines == limit)
-                                                .on_click(move |_, window, cx| {
+                                                .on_click(move |window, cx| {
                                                     cb(limit, window, cx);
                                                 }),
                                         );
                                     }
                                     menu
-                                })
+                                },
+                            )
                         }),
                 )
                 .content(
@@ -1702,34 +1713,40 @@ pub fn render_logs_view(
                         .content({
                             let on_select_since = callbacks.on_select_since_preset.clone();
                             let is_filtered = current_since_preset != LogSincePreset::All;
-                            Button::new("logs-since-preset")
-                                .outline()
-                                .xsmall()
-                                .selected(is_filtered)
-                                .child(render_icon(
-                                    Icon::Clock,
-                                    px(12.0),
-                                    if is_filtered {
-                                        theme.accent.accent
-                                    } else {
-                                        theme.text.secondary
-                                    },
-                                ))
-                                .child(current_since_preset.label())
-                                .dropdown_caret(true)
-                                .dropdown_menu(move |mut menu, _, _| {
+                            DropdownMenu::new(
+                                "logs-since-preset-menu",
+                                UiButton::new("logs-since-preset", current_since_preset.label())
+                                    .variant(UiButtonVariant::Outline)
+                                    .size(UiButtonSize::Xs)
+                                    .selected(is_filtered)
+                                    .leading(render_icon(
+                                        Icon::Clock,
+                                        px(12.0),
+                                        if is_filtered {
+                                            theme.accent.accent
+                                        } else {
+                                            theme.text.secondary
+                                        },
+                                    ))
+                                    .trailing(render_icon(
+                                        Icon::ChevronDown,
+                                        px(11.0),
+                                        theme.text.muted,
+                                    )),
+                                move |mut menu, _, _| {
                                     for &preset in &LOG_SINCE_PRESET_OPTIONS {
                                         let cb = on_select_since.clone();
                                         menu = menu.item(
-                                            PopupMenuItem::new(preset.label())
+                                            MenuItem::new(preset.label())
                                                 .checked(current_since_preset == preset)
-                                                .on_click(move |_, window, cx| {
+                                                .on_click(move |window, cx| {
                                                     cb(preset, window, cx);
                                                 }),
                                         );
                                     }
                                     menu
-                                })
+                                },
+                            )
                         })
                         .content(severity_chip(
                             "logs-severity-error",

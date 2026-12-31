@@ -1,10 +1,9 @@
-use gpui::component::{Selectable as _, Sizable as _, button::Button as KitButton, popover::Popover};
 use gpui::{
     Anchor, AnyElement, App, ClickEvent, Context, FontWeight, MouseButton, SharedString, Window,
     div, prelude::*, px,
 };
 use lucide_icons::Icon;
-use orbit_ui::{Alert, AlertSize, Button, ButtonSize, ButtonVariant};
+use orbit_ui::{Alert, AlertSize, Button, ButtonSize, ButtonVariant, Popover};
 
 use super::super::*;
 use super::namespace_menu::{namespace_popover_id, namespace_selector_btn_id};
@@ -31,37 +30,43 @@ impl OrbitShell {
         } else {
             theme.text.secondary
         };
-        let accessibility_label = format!("Namespace filter: {}", ns_pres.label);
+        let trigger_id = SharedString::from(namespace_selector_btn_id(tab_id));
+        let trigger_inner = Button::new(
+            SharedString::from(format!("{trigger_id}-inner")),
+            ns_pres.label,
+        )
+        .variant(ButtonVariant::Outline)
+        .size(ButtonSize::Sm)
+        .selected(ns_pres.is_filtered)
+        .leading(render_icon(Icon::Layers, px(13.0), ns_pres.indicator_color))
+        .trailing(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .when(ns_pres.is_loading, |el| {
+                    el.child(
+                        apply_text_step(div(), theme.typography.size_xs)
+                            .text_color(theme.text.muted)
+                            .child("…"),
+                    )
+                })
+                .when(ns_pres.is_error, |el| {
+                    el.child(render_icon(
+                        Icon::TriangleAlert,
+                        px(12.0),
+                        theme.semantic.danger.solid,
+                    ))
+                })
+                .child(render_icon(Icon::ChevronDown, px(12.0), label_color)),
+        );
 
-        let trigger = KitButton::new(SharedString::from(namespace_selector_btn_id(tab_id)))
-            .outline()
-            .small()
-            .selected(ns_pres.is_filtered)
-            .dropdown_caret(true)
-            .accessibility_label(accessibility_label)
-            .child(render_icon(Icon::Layers, px(13.0), ns_pres.indicator_color))
-            .child(
-                apply_text_step(div(), theme.typography.size_xs)
-                    .font_weight(FontWeight::MEDIUM)
-                    .max_w(px(180.0))
-                    .truncate()
-                    .text_color(label_color)
-                    .child(ns_pres.label),
-            )
-            .when(ns_pres.is_loading, |el| {
-                el.child(
-                    apply_text_step(div(), theme.typography.size_xs)
-                        .text_color(theme.text.muted)
-                        .child("…"),
-                )
-            })
-            .when(ns_pres.is_error, |el| {
-                el.child(render_icon(
-                    Icon::TriangleAlert,
-                    px(12.0),
-                    theme.semantic.danger.solid,
-                ))
-            });
+        let trigger = div().id(trigger_id).child(trigger_inner);
+        #[cfg(test)]
+        let trigger = {
+            use gpui::test::TestSupportExt as _;
+            trigger.test_support()
+        };
 
         let shell_for_open = cx.entity().clone();
         let shell_for_content = cx.entity().clone();
@@ -94,7 +99,9 @@ impl OrbitShell {
             });
 
         div()
-            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+            .flex_shrink_0()
+            .on_mouse_down(MouseButton::Left, |_event, window, cx| {
+                window.prevent_default();
                 cx.stop_propagation();
             })
             .child(popover)

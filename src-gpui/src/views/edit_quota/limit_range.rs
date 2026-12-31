@@ -1,13 +1,11 @@
 use std::collections::HashMap;
 
-use gpui::component::{
-    form::{field, v_form},
-    input::InputState,
-};
+use gpui::component::form::{field, v_form};
 use gpui::{AnyElement, Entity, div, prelude::*};
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, LIMIT_RANGE_TYPES, LimitRangeFormValues, LimitRangeItemEntry,
 };
+use orbit_ui::InputState;
 
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::edit::{

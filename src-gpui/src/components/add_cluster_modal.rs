@@ -4,7 +4,7 @@ use gpui::component::{
     Sizable as _,
     collapsible::Collapsible,
     dialog::{DialogFooter, DialogHeader, DialogTitle},
-    input::{InputState, Textarea, TextareaState},
+    input::{Textarea, TextareaState},
     radio::{Radio, RadioGroup},
     tab::{Tab, TabBar},
 };
@@ -15,7 +15,7 @@ use gpui::{
 use lucide_icons::Icon;
 use orbit_core::kubernetes::kubeconfig_import::ManualAuthType;
 use orbit_ui::{
-    Alert, AlertSize, Badge, BadgeSize, Button, ButtonSize, ButtonVariant, StatusTone,
+    Alert, AlertSize, Badge, BadgeSize, Button, ButtonSize, ButtonVariant, InputState, StatusTone,
 };
 
 use crate::add_cluster_state::{

@@ -1,7 +1,6 @@
-use gpui::{
-    AnyElement, Entity, FontWeight, MouseButton, component::input::InputState, div, prelude::*, px,
-};
+use gpui::{AnyElement, Entity, FontWeight, MouseButton, div, prelude::*, px};
 use lucide_icons::Icon;
+use orbit_ui::InputState;
 
 use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::icons::render_icon;

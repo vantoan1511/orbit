@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::component::input::InputState;
+use orbit_ui::InputState;
 use gpui::{AnyElement, Context, Entity, Pixels, Point, Window, div, prelude::*, px};
 use orbit_ui::{Button, ButtonSize, ButtonVariant};
 

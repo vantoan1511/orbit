@@ -4,13 +4,13 @@ use std::rc::Rc;
 use gpui::component::{
     Disableable as _,
     form::{field, v_form},
-    input::InputState,
     switch::Switch,
 };
 use gpui::{AnyElement, Entity, div, prelude::*};
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, KeyValueEntry, NodeFormValues, NodeTaintEntry,
 };
+use orbit_ui::InputState;
 
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::edit::{

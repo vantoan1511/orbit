@@ -2,10 +2,9 @@ use gpui::{
     Anchor, AnyElement, Context, CursorStyle, FontWeight, MouseButton, SharedString,
     assets::IconName,
     component::{
-        ActiveTheme as _, Icon, Side, Sizable as _,
+        ActiveTheme as _, Icon, Side,
         badge::Badge,
         h_flex,
-        menu::{DropdownMenu as _, PopupMenuItem},
         sidebar::{
             Sidebar, SidebarCollapsible, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu,
             SidebarMenuItem,
@@ -16,9 +15,12 @@ use gpui::{
     prelude::*,
     px, relative,
 };
+use lucide_icons::Icon as LucideIcon;
+use orbit_ui::{DropdownMenu, Input, MenuItem};
 
 use super::super::*;
 use crate::components::ActiveShellDrawer;
+use crate::icons::render_icon;
 use crate::navigation::{SidebarCategory, WorkspaceView};
 use crate::state::ClusterConnectionState;
 
@@ -133,7 +135,7 @@ impl OrbitShell {
             );
         let entity = cx.entity().clone();
 
-        SidebarHeader::new()
+        let header = SidebarHeader::new()
             .w_full()
             .items_center()
             .child(
@@ -178,15 +180,17 @@ impl OrbitShell {
                 Icon::new(IconName::ChevronsUpDown)
                     .size_4()
                     .text_color(cx.theme().muted_foreground),
-            )
-            .dropdown_menu(move |mut menu, _window, cx| {
+            );
+
+        DropdownMenu::new(
+            "sidebar-cluster-switcher-menu",
+            header,
+            move |mut menu, _window, cx| {
+                let orbit_theme = crate::theme::OrbitTheme::get(cx).clone();
                 if !connected_entries.is_empty() {
-                    menu = menu.item(PopupMenuItem::label(format!(
-                        "CONNECTED ({})",
-                        connected_entries.len()
-                    )));
-                    let success_color = cx.theme().success;
-                    let muted_color = cx.theme().muted_foreground;
+                    menu = menu.label(format!("CONNECTED ({})", connected_entries.len()));
+                    let success_color = orbit_theme.semantic.success.solid;
+                    let muted_color = orbit_theme.text.muted;
                     for (idx, entry) in connected_entries.iter().enumerate() {
                         let select_entity = entity.clone();
                         let disconnect_entity = entity.clone();
@@ -195,12 +199,18 @@ impl OrbitShell {
                         let label = entry.label.clone();
                         let is_active = entry.is_active;
                         let icon = if is_active {
-                            IconName::Check
+                            LucideIcon::Check
                         } else {
-                            IconName::Server
+                            LucideIcon::Server
                         };
+                        let icon_color = if is_active {
+                            orbit_theme.accent.accent
+                        } else {
+                            orbit_theme.text.muted
+                        };
+                        let primary_fg = orbit_theme.text.primary;
                         menu = menu.item(
-                            PopupMenuItem::element(move |_window, _cx| {
+                            MenuItem::element(move |_window, _cx| {
                                 let disconnect_entity = disconnect_entity.clone();
                                 let disconnect_id = disconnect_id.clone();
                                 h_flex()
@@ -214,7 +224,7 @@ impl OrbitShell {
                                             .min_w_0()
                                             .items_center()
                                             .gap_1p5()
-                                            .child(Icon::new(icon).size_3p5().flex_shrink_0())
+                                            .child(render_icon(icon, px(13.0), icon_color))
                                             .child(
                                                 div()
                                                     .size(px(6.0))
@@ -222,7 +232,13 @@ impl OrbitShell {
                                                     .flex_shrink_0()
                                                     .bg(success_color),
                                             )
-                                            .child(div().truncate().child(label.clone())),
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(primary_fg)
+                                                    .truncate()
+                                                    .child(label.clone()),
+                                            ),
                                     )
                                     .child(
                                         div()
@@ -230,7 +246,6 @@ impl OrbitShell {
                                             .p_0p5()
                                             .rounded(px(4.0))
                                             .cursor_pointer()
-                                            .text_color(muted_color)
                                             .on_mouse_down(
                                                 MouseButton::Left,
                                                 move |_, _window, cx| {
@@ -243,10 +258,15 @@ impl OrbitShell {
                                                     });
                                                 },
                                             )
-                                            .child(Icon::new(IconName::Unplug).size_3p5()),
+                                            .child(render_icon(
+                                                LucideIcon::Unplug,
+                                                px(13.0),
+                                                muted_color,
+                                            )),
                                     )
+                                    .into_any_element()
                             })
-                            .on_click(move |_, _window, cx| {
+                            .on_click(move |_window, cx| {
                                 select_entity.update(cx, |shell, cx| {
                                     shell.select_cluster(&switch_id, cx);
                                 });
@@ -254,7 +274,7 @@ impl OrbitShell {
                         );
                     }
                     if !available_entries.is_empty() {
-                        menu = menu.separator().item(PopupMenuItem::label("AVAILABLE"));
+                        menu = menu.separator().label("AVAILABLE");
                     }
                 }
 
@@ -262,14 +282,21 @@ impl OrbitShell {
                     let select_entity = entity.clone();
                     let cluster_id = entry.id.clone();
                     let icon = if entry.is_active {
-                        IconName::Check
+                        LucideIcon::Check
                     } else {
-                        IconName::Server
+                        LucideIcon::Server
+                    };
+                    let icon_color = if entry.is_active {
+                        orbit_theme.accent.accent
+                    } else {
+                        orbit_theme.text.muted
                     };
                     menu = menu.item(
-                        PopupMenuItem::new(SharedString::from(entry.label.clone()))
-                            .icon(icon)
-                            .on_click(move |_, _window, cx| {
+                        MenuItem::new(SharedString::from(entry.label.clone()))
+                            .icon(move |_, _| {
+                                render_icon(icon, px(13.0), icon_color).into_any_element()
+                            })
+                            .on_click(move |_window, cx| {
                                 select_entity.update(cx, |shell, cx| {
                                     shell.select_cluster(&cluster_id, cx);
                                 });
@@ -281,22 +308,34 @@ impl OrbitShell {
                     let reconnect_entity = entity.clone();
                     let edit_entity = entity.clone();
                     let disconnect_entity = entity.clone();
+                    let muted = orbit_theme.text.muted;
+                    let disabled_fg = orbit_theme.text.disabled;
                     menu = menu
                         .separator()
                         .item(
-                            PopupMenuItem::new("Reconnect")
-                                .icon(IconName::RefreshCw)
+                            MenuItem::new("Reconnect")
+                                .icon(move |_, _| {
+                                    render_icon(
+                                        LucideIcon::RefreshCw,
+                                        px(13.0),
+                                        if can_reconnect { muted } else { disabled_fg },
+                                    )
+                                    .into_any_element()
+                                })
                                 .disabled(!can_reconnect)
-                                .on_click(move |_, _window, cx| {
+                                .on_click(move |_window, cx| {
                                     reconnect_entity.update(cx, |shell, cx| {
                                         shell.reconnect_cluster(cx);
                                     });
                                 }),
                         )
                         .item(
-                            PopupMenuItem::new("Edit Active Cluster")
-                                .icon(IconName::Settings)
-                                .on_click(move |_, window, cx| {
+                            MenuItem::new("Edit Active Cluster")
+                                .icon(move |_, _| {
+                                    render_icon(LucideIcon::Settings, px(13.0), muted)
+                                        .into_any_element()
+                                })
+                                .on_click(move |window, cx| {
                                     let target_id = active_id.clone();
                                     edit_entity.update(cx, |shell, cx| {
                                         shell.open_edit_cluster_modal(&target_id, window, cx);
@@ -304,9 +343,12 @@ impl OrbitShell {
                                 }),
                         )
                         .item(
-                            PopupMenuItem::new("Disconnect")
-                                .icon(IconName::Unplug)
-                                .on_click(move |_, _window, cx| {
+                            MenuItem::new("Disconnect")
+                                .icon(move |_, _| {
+                                    render_icon(LucideIcon::Unplug, px(13.0), muted)
+                                        .into_any_element()
+                                })
+                                .on_click(move |_window, cx| {
                                     disconnect_entity.update(cx, |shell, cx| {
                                         shell.disconnect_cluster(cx);
                                     });
@@ -319,17 +361,21 @@ impl OrbitShell {
                 }
 
                 let add_entity = entity.clone();
+                let muted = orbit_theme.text.muted;
                 menu.item(
-                    PopupMenuItem::new("Add Cluster…")
-                        .icon(IconName::Plus)
-                        .on_click(move |_, window, cx| {
+                    MenuItem::new("Add Cluster…")
+                        .icon(move |_, _| {
+                            render_icon(LucideIcon::Plus, px(13.0), muted).into_any_element()
+                        })
+                        .on_click(move |window, cx| {
                             add_entity.update(cx, |shell, cx| {
                                 shell.open_add_cluster_modal(window, cx);
                             });
                         }),
                 )
-            })
-            .into_any_element()
+            },
+        )
+        .into_any_element()
     }
 
     fn cluster_header_presentation(
@@ -553,7 +599,7 @@ impl OrbitShell {
                                 .disable(true)
                                 .suffix(move |_window, _cx| {
                                     div().w_full().child(
-                                        gpui::component::input::Input::new(&filter_input)
+                                        Input::new("crd-sidebar-filter-input", &filter_input)
                                             .xsmall(),
                                     )
                                 }),
@@ -688,26 +734,35 @@ impl OrbitShell {
                 .child(Icon::new(IconName::ChevronsUpDown).text_color(cx.theme().muted_foreground));
         }
 
-        footer
-            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |mut menu, _window, _cx| {
+        DropdownMenu::new(
+            "sidebar-profile-footer-menu",
+            footer,
+            move |mut menu, _window, cx| {
+                let orbit_theme = crate::theme::OrbitTheme::get(cx).clone();
+                let muted = orbit_theme.text.muted;
                 let profile_entity = entity.clone();
                 let notifications_entity = entity.clone();
                 let settings_entity = entity.clone();
 
                 menu = menu
                     .item(
-                        PopupMenuItem::new("User Profile")
-                            .icon(IconName::CircleUser)
-                            .on_click(move |_, _window, cx| {
+                        MenuItem::new("User Profile")
+                            .icon(move |_, _| {
+                                render_icon(LucideIcon::CircleUser, px(13.0), muted)
+                                    .into_any_element()
+                            })
+                            .on_click(move |_window, cx| {
                                 profile_entity.update(cx, |shell, cx| {
                                     shell.toggle_shell_drawer(ActiveShellDrawer::UserProfile, cx);
                                 });
                             }),
                     )
                     .item(
-                        PopupMenuItem::new(SharedString::from(notifications_label.clone()))
-                            .icon(IconName::Bell)
-                            .on_click(move |_, _window, cx| {
+                        MenuItem::new(SharedString::from(notifications_label.clone()))
+                            .icon(move |_, _| {
+                                render_icon(LucideIcon::Bell, px(13.0), muted).into_any_element()
+                            })
+                            .on_click(move |_window, cx| {
                                 notifications_entity.update(cx, |shell, cx| {
                                     shell.toggle_shell_drawer(
                                         ActiveShellDrawer::Notifications,
@@ -720,9 +775,12 @@ impl OrbitShell {
 
                 if ORBIT_SHELL_CHROME.show_activity_settings_btn {
                     menu = menu.item(
-                        PopupMenuItem::new("Settings")
-                            .icon(IconName::Settings)
-                            .on_click(move |_, window, cx| {
+                        MenuItem::new("Settings")
+                            .icon(move |_, _| {
+                                render_icon(LucideIcon::Settings, px(13.0), muted)
+                                    .into_any_element()
+                            })
+                            .on_click(move |window, cx| {
                                 settings_entity.update(cx, |shell, cx| {
                                     shell.open_settings_dialog(window, cx);
                                 });
@@ -731,13 +789,17 @@ impl OrbitShell {
                 }
 
                 menu.separator().item(
-                    PopupMenuItem::new("GitHub Repository")
-                        .icon(IconName::GitBranch)
-                        .on_click(|_, _window, cx| {
+                    MenuItem::new("GitHub Repository")
+                        .icon(move |_, _| {
+                            render_icon(LucideIcon::GitBranch, px(13.0), muted).into_any_element()
+                        })
+                        .on_click(|_window, cx| {
                             cx.open_url(ORBIT_GITHUB_REPO_URL);
                         }),
                 )
-            })
-            .into_any_element()
+            },
+        )
+        .anchor(Anchor::BottomLeft)
+        .into_any_element()
     }
 }

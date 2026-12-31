@@ -711,8 +711,8 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use gpui::component::input::{InputEvent, InputState};
-        use gpui::component::select::{SearchableVec, SelectEvent, SelectState};
+        use gpui::component::input::InputEvent as EditorInputEvent;
+        use orbit_ui::{InputEvent, InputState, SelectEvent, SelectState};
 
         let namespaces_revision = self.resources.namespaces.data_revision;
         let namespace_source = &self.resources.namespaces.namespaces;
@@ -734,8 +734,8 @@ impl OrbitShell {
             let sub = cx.subscribe_in(
                 &entities.yaml_editor,
                 window,
-                move |shell, editor, event: &InputEvent, _window, cx| {
-                    if matches!(event, InputEvent::Change) && !suppress.get() {
+                move |shell, editor, event: &EditorInputEvent, _window, cx| {
+                    if matches!(event, EditorInputEvent::Change) && !suppress.get() {
                         let next_yaml = editor.read(cx).value().to_string();
                         if let Some(entry) = shell.edit_tabs.get_mut(&target_clone) {
                             if let Some(ent) = entry.entities.as_mut() {
@@ -813,19 +813,14 @@ impl OrbitShell {
                         current_ns.as_deref(),
                     );
                     let ns_select = cx.new(|cx| {
-                        SelectState::new(SearchableVec::new(items), initial_ix, window, cx)
-                            .searchable(true)
+                        SelectState::new(items, initial_ix, window, cx).searchable(true)
                     });
                     let target_clone = target.clone();
                     let suppress = std::rc::Rc::clone(&entities.suppress_events);
                     let sub = cx.subscribe_in(
                         &ns_select,
                         window,
-                        move |shell,
-                              _select,
-                              event: &SelectEvent<SearchableVec<gpui::SharedString>>,
-                              _window,
-                              cx| {
+                        move |shell, _select, event: &SelectEvent, _window, cx| {
                             if let SelectEvent::Confirm(Some(ns)) = event
                                 && !suppress.get()
                                 && let Some(entry) = shell.edit_tabs.get_mut(&target_clone)
@@ -857,7 +852,7 @@ impl OrbitShell {
                     );
                     entities.suppress_events.set(true);
                     ns_select.update(cx, |select, cx| {
-                        select.set_items(SearchableVec::new(items), window, cx);
+                        select.set_items(items, window, cx);
                         if namespace_changed {
                             match current_ns.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                                 Some(ns) => {

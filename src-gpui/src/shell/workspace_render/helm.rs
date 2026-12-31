@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::component::input::InputState;
+use orbit_ui::InputState;
 use gpui::{AnyElement, Context, Entity, SharedString};
 
 use super::*;

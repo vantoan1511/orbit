@@ -2,10 +2,8 @@ use std::rc::Rc;
 
 use gpui::assets::IconName;
 use gpui::component::{
-    Disableable as _, Sizable as _, VirtualListScrollHandle,
-    button::Button,
+    VirtualListScrollHandle,
     group_box::GroupBoxVariant,
-    popover::Popover,
     scroll::Scrollbar,
     setting::{RenderOptions, SettingField, SettingGroup, SettingItem, SettingPage},
     v_virtual_list,
@@ -15,6 +13,7 @@ use gpui::{
     SharedString, StyleRefinement, Window, div, prelude::*, px, size,
 };
 use lucide_icons::Icon as LucideIcon;
+use orbit_ui::{Button, ButtonSize, ButtonVariant, Popover, PopoverState};
 
 use crate::OrbitShell;
 use crate::icons::render_icon;
@@ -102,13 +101,14 @@ pub(super) fn build_appearance_page(
                 .item(
                     SettingItem::new(
                         "Monospace Font",
-                        SettingField::render(move |options, _window, _cx| {
+                        SettingField::render(move |options, _window, cx| {
                             render_mono_font_picker(
                                 options,
                                 shell_for_mono_picker.clone(),
                                 mono_font_options.clone(),
                                 selected_mono_value.clone(),
                                 mono_scroll_handle.clone(),
+                                OrbitTheme::get(cx),
                             )
                         })
                         .on_reset(
@@ -169,6 +169,7 @@ fn render_mono_font_picker(
     options: Rc<Vec<(SharedString, SharedString)>>,
     selected_value: SharedString,
     scroll_handle: VirtualListScrollHandle,
+    theme: &OrbitTheme,
 ) -> AnyElement {
     let selected_label = options
         .iter()
@@ -176,16 +177,27 @@ fn render_mono_font_picker(
         .map(|(_, label)| label.clone())
         .unwrap_or_else(|| selected_value.clone());
 
-    let trigger = Button::new("mono-font-dropdown-trigger")
-        .when(render_options.layout() == Axis::Vertical, |this| {
-            this.w_full()
-        })
-        .accessibility_label(format!("Monospace Font: {selected_label}"))
-        .label(selected_label)
-        .dropdown_caret(true)
-        .outline()
+    let trigger_inner = Button::new("mono-font-dropdown-trigger-inner", selected_label)
+        .variant(ButtonVariant::Outline)
+        .size(ButtonSize::Sm)
+        .full_width(render_options.layout() == Axis::Vertical)
         .disabled(render_options.is_disabled())
-        .with_size(render_options.size());
+        .trailing(render_icon(
+            LucideIcon::ChevronDown,
+            px(12.0),
+            theme.text.muted,
+        ));
+
+    let trigger = div()
+        .id("mono-font-dropdown-trigger")
+        .when(render_options.layout() == Axis::Vertical, |el| el.w_full())
+        .child(trigger_inner);
+
+    #[cfg(test)]
+    let trigger = {
+        use gpui::test::TestSupportExt as _;
+        trigger.test_support()
+    };
 
     let options_for_open = options.clone();
     let selected_for_open = selected_value;
@@ -204,7 +216,7 @@ fn render_mono_font_picker(
                 scroll_for_open.scroll_to_item(ix, ScrollStrategy::Center);
             }
         })
-        .content(move |_state, _window, cx| {
+        .content(move |popover_state, _window, _cx| {
             let list_height = px(
                 (options.len() as f32 * MONO_FONT_ROW_HEIGHT).min(MONO_FONT_LIST_MAX_HEIGHT),
             );
@@ -212,7 +224,7 @@ fn render_mono_font_picker(
                 size(px(MONO_FONT_LIST_WIDTH), px(MONO_FONT_ROW_HEIGHT));
                 options.len()
             ]);
-            let popover_entity = cx.entity();
+            let popover_entity = popover_state.clone();
             let options_for_list = options.clone();
             let shell_for_click = shell_entity.clone();
             let scroll_for_list = scroll_handle.clone();
@@ -250,6 +262,7 @@ fn render_mono_font_picker(
                     .track_scroll(&scroll_for_list),
                 )
                 .child(Scrollbar::vertical(&scroll_for_list))
+                .into_any_element()
         })
         .into_any_element()
 }
@@ -260,7 +273,7 @@ fn render_mono_font_row(
     label: SharedString,
     is_selected: bool,
     shell_entity: Entity<OrbitShell>,
-    popover_entity: Entity<gpui::component::popover::PopoverState>,
+    popover_entity: Entity<PopoverState>,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let hover_bg = theme.surface.bg_hover;

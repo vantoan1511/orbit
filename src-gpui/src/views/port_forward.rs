@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use gpui::component::input::InputState;
+use orbit_ui::InputState;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent,
     SharedString, Window, div, prelude::*, px,

@@ -1,15 +1,9 @@
-use gpui::component::{
-    Selectable as _, Sizable as _,
-    button::Button as KitButton,
-    input::InputState,
-    popover::Popover,
-};
 use gpui::{
     Anchor, AnyElement, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
     MouseButton, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use lucide_icons::Icon;
-use orbit_ui::{Button, ButtonSize, ButtonVariant};
+use orbit_ui::{Button, ButtonSize, ButtonVariant, InputState, Popover, Tooltip};
 
 use super::*;
 use crate::components::checkbox::{CheckboxProps, render_checkbox};
@@ -427,28 +421,24 @@ pub fn render_columns_popover_button(
     let table_id_owned = table_id.to_string();
     let theme_for_content = theme.clone();
 
-    let trigger = KitButton::new(SharedString::from(format!("{table_id}-columns-btn")))
-        .outline()
-        .small()
-        .selected(cols_open)
-        .dropdown_caret(true)
-        .tooltip("Configure columns")
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .child(render_icon(
-                    Icon::SlidersHorizontal,
-                    px(13.0),
-                    if cols_open {
-                        theme.accent.accent
-                    } else {
-                        theme.text.secondary
-                    },
-                ))
-                .child("Columns"),
-        );
+    let trigger = Button::new(
+        SharedString::from(format!("{table_id}-columns-btn")),
+        "Columns",
+    )
+    .variant(ButtonVariant::Outline)
+    .size(ButtonSize::Sm)
+    .selected(cols_open)
+    .tooltip(Tooltip::new("Configure columns"))
+    .leading(render_icon(
+        Icon::SlidersHorizontal,
+        px(13.0),
+        if cols_open {
+            theme.accent.accent
+        } else {
+            theme.text.secondary
+        },
+    ))
+    .trailing(render_icon(Icon::ChevronDown, px(12.0), theme.text.muted));
 
     let on_open_change = callbacks.on_open_change;
     let on_toggle_all = callbacks.on_toggle_all;
@@ -605,6 +595,7 @@ pub fn render_columns_popover_button(
                     ))
                     .on_click(move |_, window, cx| on_reset(window, cx)),
                 )
+                .into_any_element()
         });
 
     div()

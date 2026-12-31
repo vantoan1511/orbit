@@ -11060,7 +11060,7 @@ fn test_create_tab_namespace_select_initializes_and_syncs_with_cluster_namespace
         crate::navigation::EditTabTarget::new_create("Deployment", Some("staging".into()));
     cx.update(|_, cx| {
         ns_select.update(cx, |_, cx| {
-            cx.emit(gpui::component::select::SelectEvent::Confirm(Some(
+            cx.emit(orbit_ui::SelectEvent::Confirm(Some(
                 gpui::SharedString::from("canary"),
             )));
         });
@@ -11946,7 +11946,7 @@ fn test_confirm_dialog_typed_confirmation_allows_selecting_and_copying_name(
 
     struct ConfirmDialogHarness {
         state: ConfirmDialogState,
-        typed_input: gpui::Entity<gpui::component::input::InputState>,
+        typed_input: gpui::Entity<orbit_ui::InputState>,
         theme: OrbitTheme,
     }
 
@@ -11989,7 +11989,7 @@ fn test_confirm_dialog_typed_confirmation_allows_selecting_and_copying_name(
     });
 
     let (root, visual_cx) = cx.add_window_view(move |window, cx| {
-        let typed_input = cx.new(|cx| gpui::component::input::InputState::new(window, cx));
+        let typed_input = cx.new(|cx| orbit_ui::InputState::new(window, cx));
         let state = ConfirmDialogState::new(crate::components::ConfirmDialogSpec {
             cluster_name: "rancher-desktop".to_string(),
             kind: "Namespace".to_string(),
