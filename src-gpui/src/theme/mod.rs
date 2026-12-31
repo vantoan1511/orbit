@@ -245,7 +245,7 @@ impl OrbitTheme {
             self.surface.control_hover =
                 with_a(self.surface.control_hover, orbit_ui::lerp(0.52, 0.84, t));
             self.surface.input_bg = with_a(self.surface.input_bg, orbit_ui::lerp(0.42, 0.78, t));
-            let overlay_a = orbit_ui::lerp(0.86, 0.96, t);
+            let overlay_a = orbit_ui::lerp(0.94, 0.98, t);
             self.surface.overlay_bg = with_a(self.surface.overlay_bg, overlay_a);
             self.surface.dialog_bg = with_a(self.surface.dialog_bg, overlay_a);
         } else {
@@ -259,7 +259,7 @@ impl OrbitTheme {
             self.surface.control_hover =
                 with_a(self.surface.control_hover, orbit_ui::lerp(0.62, 0.90, t));
             self.surface.input_bg = with_a(self.surface.input_bg, orbit_ui::lerp(0.54, 0.86, t));
-            let overlay_a = orbit_ui::lerp(0.90, 0.97, t);
+            let overlay_a = orbit_ui::lerp(0.95, 0.99, t);
             self.surface.overlay_bg = with_a(self.surface.overlay_bg, overlay_a);
             self.surface.dialog_bg = with_a(self.surface.dialog_bg, overlay_a);
         }
@@ -514,6 +514,7 @@ mod tests {
             WindowBackgroundAppearance::Blurred
         );
         assert_eq!(dark_theme.surface.bg_app.a, 0.0);
+        assert!(dark_theme.surface.overlay_bg.a >= 0.94);
         assert_eq!(dark_theme.accent_id, AccentColor::Blue);
         assert_eq!(dark_theme.semantic.success.solid, rgb_hex(0x14b8a6));
 
@@ -526,6 +527,7 @@ mod tests {
             light_theme.style.window_background,
             WindowBackgroundAppearance::Blurred
         );
+        assert!(light_theme.surface.overlay_bg.a >= 0.95);
         assert_eq!(light_theme.accent_id, AccentColor::Blue);
         assert_eq!(light_theme.semantic.success.solid, rgb_hex(0x0f766e));
     }
