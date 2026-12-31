@@ -297,13 +297,14 @@ fn open_test_shell_with_rx(
     let mut shell_entity: Option<gpui::Entity<crate::OrbitShell>> = None;
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         let theme = crate::theme::OrbitTheme::from_config(&config, gpui::WindowAppearance::Dark);
         cx.set_global(theme.clone());
         crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
         gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
             let shell = cx.new(|cx| crate::OrbitShell::new_inner(&config, tx, None, window, cx));
             shell_entity = Some(shell.clone());
-            cx.new(|cx| gpui::base::Root::new(shell, window, cx))
+            cx.new(|cx| orbit_ui::OverlayRoot::new(shell, window, cx))
         })
     });
     let Ok((window, _root)) = opened else {

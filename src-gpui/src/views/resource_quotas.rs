@@ -1,16 +1,13 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use gpui::component::{
-    Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup},
-};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseDownEvent, SharedString, Window, div,
     prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{EventInfo, PolicyInfo};
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::components::data_table::{
     DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
@@ -401,9 +398,11 @@ pub fn render_resource_quotas_view(
             format!("{visible_count} of {total_count} resource policies")
         };
 
-    let kind_chips = ButtonGroup::new("rq-kind-filter-group")
-        .xsmall()
-        .outline()
+    let kind_chips = div()
+        .id("rq-kind-filter-group")
+        .flex()
+        .items_center()
+        .gap_1()
         .children(ResourceQuotaKindFilter::ALL_OPTIONS.into_iter().map(|opt| {
             let active = state.kind_filter == opt;
             let cb = on_kind_filter_rc.clone();
@@ -412,8 +411,9 @@ pub fn render_resource_quotas_view(
                 ResourceQuotaKindFilter::ResourceQuota => "rq-kind-chip-quota",
                 ResourceQuotaKindFilter::LimitRange => "rq-kind-chip-limit",
             };
-            Button::new(chip_id)
-                .label(opt.label())
+            Button::new(chip_id, opt.label())
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Xs)
                 .selected(active)
                 .on_click(move |_, window, cx| cb(opt, window, cx))
         }));

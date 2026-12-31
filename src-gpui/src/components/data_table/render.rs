@@ -1,14 +1,10 @@
-use gpui::component::{
-    Sizable as _,
-    button::Button,
-    empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant},
-    skeleton::Skeleton,
-};
+use gpui::component::skeleton::Skeleton;
 use gpui::{
     AnyElement, Div, ElementId, InteractiveElement, IntoElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use lucide_icons::Icon;
+use orbit_ui::{Button, ButtonSize, ButtonVariant, EmptyState, Spinner, SpinnerSize};
 
 use super::*;
 use crate::components::checkbox::CheckboxProps;
@@ -163,8 +159,6 @@ pub fn render_table_cell(col: &TableColumn, theme: &OrbitTheme, content: impl In
 }
 
 pub(super) fn render_pending_cell_content(content: AnyElement, theme: &OrbitTheme) -> AnyElement {
-    use gpui::component::{Sizable as _, Size, spinner::Spinner};
-
     div()
         .w_full()
         .min_w(px(0.0))
@@ -175,8 +169,9 @@ pub(super) fn render_pending_cell_content(content: AnyElement, theme: &OrbitThem
         .child(div().flex_1().min_w(px(0.0)).overflow_hidden().child(content))
         .child(
             Spinner::new()
-                .with_size(Size::XSmall)
-                .color(theme.accent.accent.into()),
+                .id("table-cell-pending-spinner")
+                .size(SpinnerSize::Xs)
+                .color(theme.accent.accent),
         )
         .into_any_element()
 }
@@ -271,33 +266,21 @@ pub fn render_empty_state_with_action(
     action: Option<&EmptyStateAction>,
     theme: &OrbitTheme,
 ) -> AnyElement {
-    let mut empty = Empty::new().min_h(px(160.0)).header(
-        EmptyHeader::new()
-            .media(
-                EmptyMedia::new()
-                    .with_variant(EmptyMediaVariant::Icon)
-                    .child(render_icon(Icon::Info, px(18.0), theme.text.muted)),
-            )
-            .description(EmptyDescription::new().child(empty_message)),
-    );
+    let mut empty = EmptyState::new(empty_message)
+        .icon(render_icon(Icon::Info, px(18.0), theme.text.muted))
+        .compact(true);
 
     if let Some(act) = action {
         let on_click = act.on_click.clone();
-        empty = empty.content(
-            EmptyContent::new().child(
-                Button::new(SharedString::from(format!("{table_id}-empty-action")))
-                    .outline()
-                    .small()
-                    .on_click(move |_, window, cx| on_click(window, cx))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(render_icon(act.icon, px(13.0), theme.text.secondary))
-                            .child(act.label.clone()),
-                    ),
-            ),
+        empty = empty.action(
+            Button::new(
+                SharedString::from(format!("{table_id}-empty-action")),
+                act.label.clone(),
+            )
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm)
+            .leading(render_icon(act.icon, px(13.0), theme.text.secondary))
+            .on_click(move |_, window, cx| on_click(window, cx)),
         );
     }
 
@@ -305,7 +288,11 @@ pub fn render_empty_state_with_action(
         .id(SharedString::from(format!("{table_id}-empty")))
         .flex_1()
         .w_full()
+        .min_h(px(160.0))
+        .p_4()
         .flex()
+        .items_center()
+        .justify_center()
         .child(empty)
         .into_any_element()
 }

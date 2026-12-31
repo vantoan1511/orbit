@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
-use gpui::component::input::InputState;
 use gpui::{
     AnyElement, App, ElementId, Entity, MouseButton, SharedString, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::ContainerImageInfo;
+use orbit_ui::InputState;
 
 use crate::components::{
     MAX_SCALE_REPLICAS, TextInputProps, TextTooltip, render_text_input,

@@ -1,8 +1,8 @@
-use gpui::component::{Sizable as _, button::ButtonVariants as _};
 use gpui::{
     ClipboardItem, Context, FontWeight, KeyDownEvent, MouseButton, MouseMoveEvent, Window, div,
     prelude::*, px,
 };
+use orbit_ui::{CancelOverlay, OverlayLayer, OverlayWindowExt as _};
 
 use super::*;
 use crate::components::{
@@ -23,6 +23,10 @@ impl Render for OrbitShell {
         }
         if let Some(prev_preset) = self.pending_theme_rollback.take() {
             let updated = OrbitTheme::get(cx).with_preset(prev_preset);
+            self.apply_shell_theme(updated, window, cx);
+        }
+        if let Some(prev_glass) = self.pending_glass_rollback.take() {
+            let updated = OrbitTheme::get(cx).with_glass_preferences(&prev_glass);
             self.apply_shell_theme(updated, window, cx);
         }
         self.sync_glass_backdrop(window, cx);
@@ -88,9 +92,18 @@ impl Render for OrbitShell {
             (tint.a > 0.001).then_some(tint)
         };
 
+        let has_active_overlay =
+            self.mounted_dialog.is_some() || self.mounted_sheet.is_some();
+
         let root = div()
             .id("orbit-shell-root")
             .track_focus(&self.focus_handle)
+            .when(has_active_overlay, |el| {
+                el.key_context("OrbitOverlay")
+                    .on_action(|_: &CancelOverlay, window, cx| {
+                        window.dismiss_active_overlay(cx);
+                    })
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                 if this.resources.namespaces.is_dropdown_open() {
                     this.close_all_namespace_dropdowns(window, cx);
@@ -549,15 +562,14 @@ impl Render for OrbitShell {
                         .top(px(Self::tab_picker_top_offset()))
                         .right(px(16.0))
                         .child(
-                            gpui::component::popover::Popover::new("dock-tab-picker-popover")
+                            orbit_ui::Popover::new("dock-tab-picker-popover")
                                 .anchor(gpui::Anchor::TopRight)
                                 .p_0()
                                 .overlay_closable(true)
                                 .open(true)
                                 .trigger(
-                                    gpui::component::button::Button::new("dock-tab-picker-anchor")
-                                        .ghost()
-                                        .xsmall()
+                                    div()
+                                        .id("dock-tab-picker-anchor")
                                         .w(px(1.0))
                                         .h(px(1.0))
                                         .opacity(0.0),
@@ -594,6 +606,7 @@ impl Render for OrbitShell {
                 )
             })
             .when_some(context_menu_overlay, |el, overlay| el.child(overlay))
+            .child(OverlayLayer::new(self.overlay_state.clone()))
             .when(
                 cfg!(target_os = "linux")
                     && matches!(decorations, gpui::Decorations::Client { .. })

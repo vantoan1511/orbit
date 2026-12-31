@@ -1,6 +1,6 @@
-use gpui::component::{Sizable as _, alert::Alert};
 use gpui::{AnyElement, App, FontWeight, Window, div, prelude::*, px};
 use lucide_icons::Icon;
+use orbit_ui::{Alert, AlertSize};
 
 use crate::components::{SemanticStatus, StatusBadgeVariant, render_status_badge};
 use crate::icons::render_icon;
@@ -92,7 +92,9 @@ pub fn render_offline_view(
     }
 
     card = card
-        .child(Alert::error("offline-error-alert", model.error_message.clone()).xsmall())
+        .child(
+            Alert::danger("offline-error-alert", model.error_message.clone()).size(AlertSize::Sm),
+        )
         .child(render_offline_actions(
             model.can_retry,
             model.can_disconnect,
@@ -306,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn test_offline_view_uses_gpui_kit_alert_for_error_message() {
+    fn test_offline_view_uses_orbit_ui_alert_for_error_message() {
         let model = offline_view_model(&ClusterConnectionState::Unreachable {
             cluster_id: "ctx-1".to_string(),
             display_name: "Ctx 1".to_string(),
@@ -320,6 +322,6 @@ mod tests {
         );
         let _el = render_offline_view(&model, &theme, |_, _| {}, |_, _| {}, |_, _| {});
         let src = include_str!("offline.rs");
-        assert!(src.contains("Alert::error(\"offline-error-alert\""));
+        assert!(src.contains("Alert::danger(\"offline-error-alert\""));
     }
 }

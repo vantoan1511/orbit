@@ -1055,17 +1055,17 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use gpui::component::WindowExt as _;
+        use orbit_ui::OverlayWindowExt as _;
 
-        if window.root::<gpui::base::Root>().flatten().is_none() {
+        if !window.has_overlay_host(cx) {
             return;
         }
 
         if self.action_toast.take_clear_requested() {
-            window.remove_notification::<OrbitActionToast>(cx);
+            window.remove_toasts::<OrbitActionToast>(cx);
         }
         for toast in self.action_toast.drain_pending() {
-            window.push_notification(toast.to_notification(), cx);
+            window.push_toast(toast.to_toast(), cx);
         }
     }
 

@@ -1,4 +1,4 @@
-use gpui::component::input::InputState;
+use orbit_ui::InputState;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, FontWeight, MouseDownEvent, SharedString,
     Window, div, prelude::*, px,
@@ -582,7 +582,7 @@ impl OrbitShell {
                                     .bg(theme.semantic.success.soft)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.semantic.success.solid)
-                                    .child(format!("{display_name} • {version_label}")),
+                                    .child(format!("{display_name} â€¢ {version_label}")),
                             ),
                     )
                     .child(views::render_detail_row(

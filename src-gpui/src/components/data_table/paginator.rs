@@ -1,13 +1,10 @@
-use gpui::component::{
-    Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup},
-    pagination::Pagination,
-};
+use gpui::component::{Disableable as _, Sizable as _, pagination::Pagination};
 use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, SharedString, Styled, div,
     prelude::*, px,
 };
 use orbit_core::config::ALLOWED_TABLE_PAGE_SIZES;
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 
 use super::*;
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -75,15 +72,21 @@ pub(super) fn render_paginator_size_pills(
                 .child("Rows:"),
         )
         .child(
-            ButtonGroup::new(SharedString::from(format!("{table_id}-pg-size-group")))
-                .xsmall()
-                .outline()
+            div()
+                .id(SharedString::from(format!("{table_id}-pg-size-group")))
+                .flex()
+                .items_center()
+                .gap_1()
                 .children(ALLOWED_TABLE_PAGE_SIZES.iter().map(|&sz| {
                     let active = sz == effective_size;
                     let cb = on_page_change.clone();
-                    let mut btn = Button::new(SharedString::from(format!("{table_id}-pg-size-{sz}")))
-                        .label(sz.to_string())
-                        .selected(active);
+                    let mut btn = Button::new(
+                        SharedString::from(format!("{table_id}-pg-size-{sz}")),
+                        sz.to_string(),
+                    )
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Xs)
+                    .selected(active);
                     if let Some(cb) = cb {
                         btn = btn.on_click(move |_, window, cx| cb(0, sz, window, cx));
                     }

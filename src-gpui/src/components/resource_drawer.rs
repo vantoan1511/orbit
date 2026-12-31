@@ -1,12 +1,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use gpui::component::{
-    Sizable as _, Size,
-    button::{Button, ButtonVariants as _},
-    clipboard::Clipboard,
-    tab::{Tab, TabBar},
-};
+use gpui::component::tab::{Tab, TabBar};
 use gpui::{
     AnyElement, App, CursorStyle, FontWeight, MouseButton, SharedString, Styled,
     UniformListScrollHandle, Window, div, prelude::*, px,
@@ -16,6 +11,7 @@ use orbit_core::kubernetes::crds::DynamicResourceSpec;
 use orbit_core::kubernetes::diagnostics::{RelatedResourceRef, ResourceContextSnapshot};
 use orbit_core::kubernetes::models::EventInfo;
 use orbit_core::kubernetes::rollouts::RolloutHistorySnapshot;
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::components::resource_kind::render_resource_kind_badge;
 use crate::components::status_badge::{StatusBadgeVariant, render_status_badge_from_str};
@@ -1476,21 +1472,14 @@ pub fn render_resource_drawer(
         .when_some(props.back_label.zip(props.on_navigate_back), |el, (label, on_back)| {
             el.child(
                 div().flex().items_center().child(
-                    Button::new("resource-drawer-back")
-                        .ghost()
-                        .xsmall()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(crate::icons::render_icon(
-                                    lucide_icons::Icon::ArrowLeft,
-                                    px(12.0),
-                                    theme.text.secondary,
-                                ))
-                                .child(label),
-                        )
+                    Button::new("resource-drawer-back", label)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .leading(crate::icons::render_icon(
+                            lucide_icons::Icon::ArrowLeft,
+                            px(12.0),
+                            theme.text.secondary,
+                        ))
                         .on_click(move |_, window, cx| on_back(window, cx)),
                 ),
             )
@@ -1519,13 +1508,18 @@ pub fn render_resource_drawer(
                 .when_some(props.header_action, |el, action| el.child(action)),
         )
         .child({
-            let copy_title = Clipboard::new("resource-drawer-copy-title")
+            let mut copy_title = orbit_ui::CopyButton::new("resource-drawer-copy-title")
                 .value(props.title.clone())
+                .icon(crate::icons::render_icon(
+                    lucide_icons::Icon::Copy,
+                    px(12.0),
+                    theme.text.secondary,
+                ))
                 .tooltip("Copy resource name")
-                .with_size(Size::XSmall)
-                .when_some(props.on_copied_title, |el, cb| {
-                    el.on_copied(move |copied, window, cx| cb(copied, window, cx))
-                });
+                .size(orbit_ui::ButtonSize::Xs);
+            if let Some(cb) = props.on_copied_title {
+                copy_title = copy_title.on_copied(move |copied, window, cx| cb(copied, window, cx));
+            }
             div()
                 .w_full()
                 .min_w_0()

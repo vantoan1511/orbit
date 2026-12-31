@@ -1,11 +1,9 @@
-use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::tag::Tag;
-use gpui::component::Sizable as _;
 use gpui::{AnyElement, FontWeight, SharedString, div, prelude::*, px};
 use orbit_core::kubernetes::models::{
     ClusterRoleBindingInfo, ClusterRoleInfo, EventInfo, RbacPolicyRule, RbacRoleRef, RbacSubject,
     RoleBindingInfo, RoleInfo, ServiceAccountInfo,
 };
+use orbit_ui::{Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, StatusTone};
 
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::rbac::{
@@ -37,12 +35,14 @@ fn render_badge_list(
         .flex_wrap()
         .gap(px(6.0))
         .children(items.iter().map(|item| {
-            let tag = if highlight_wildcard && item == "*" {
-                Tag::warning()
+            let badge = if highlight_wildcard && item == "*" {
+                Badge::new(item.clone()).tone(StatusTone::Warning)
             } else {
-                Tag::secondary().outline()
+                Badge::new(item.clone())
+                    .tone(StatusTone::Neutral)
+                    .variant(BadgeVariant::Outline)
             };
-            tag.small().child(item.clone()).into_any_element()
+            badge.size(BadgeSize::Sm).into_any_element()
         }))
         .into_any_element()
 }
@@ -104,12 +104,14 @@ fn render_policy_rules_section(rules: &[RbacPolicyRule], theme: &OrbitTheme) -> 
                 .flex_wrap()
                 .gap(px(4.0))
                 .children(rule.verbs.iter().map(|verb| {
-                    let tag = match classify_rbac_verb(verb) {
-                        RbacVerbRisk::Danger => Tag::danger(),
-                        RbacVerbRisk::Warning => Tag::warning(),
-                        RbacVerbRisk::ReadOnly => Tag::secondary().outline(),
+                    let badge = match classify_rbac_verb(verb) {
+                        RbacVerbRisk::Danger => Badge::new(verb.clone()).tone(StatusTone::Danger),
+                        RbacVerbRisk::Warning => Badge::new(verb.clone()).tone(StatusTone::Warning),
+                        RbacVerbRisk::ReadOnly => Badge::new(verb.clone())
+                            .tone(StatusTone::Neutral)
+                            .variant(BadgeVariant::Outline),
                     };
-                    tag.small().child(verb.clone()).into_any_element()
+                    badge.size(BadgeSize::Sm).into_any_element()
                 }))
                 .into_any_element()
         };
@@ -187,13 +189,12 @@ fn render_role_ref_section(
     let target = resolve_role_ref_drawer_target(role_ref, binding_namespace);
     let name_el: AnyElement = if let Some(target) = target {
         let cb = on_navigate.clone();
-        Button::new(SharedString::from(format!(
-            "rbac-roleref-{}",
-            role_ref.name
-        )))
-        .link()
-        .xsmall()
-        .label(format!("{} ->", role_ref.name))
+        Button::new(
+            SharedString::from(format!("rbac-roleref-{}", role_ref.name)),
+            format!("{} ->", role_ref.name),
+        )
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
         .on_click(move |_, window, cx| cb(target.clone(), window, cx))
         .into_any_element()
     } else {
@@ -221,7 +222,12 @@ fn render_role_ref_section(
                             .text_color(theme.text.muted)
                             .child("Kind"),
                     )
-                    .child(Tag::secondary().small().outline().child(role_ref.kind.clone())),
+                    .child(
+                        Badge::new(role_ref.kind.clone())
+                            .tone(StatusTone::Neutral)
+                            .variant(BadgeVariant::Outline)
+                            .size(BadgeSize::Sm),
+                    ),
             )
             .child(
                 div()
@@ -301,13 +307,12 @@ fn render_subjects_section(
 
         let name_el: AnyElement = if let Some(target) = target {
             let cb = on_navigate.clone();
-            Button::new(SharedString::from(format!(
-                "rbac-subject-{idx}-{}",
-                subject.name
-            )))
-            .link()
-            .xsmall()
-            .label(format!("{} ->", subject.name))
+            Button::new(
+                SharedString::from(format!("rbac-subject-{idx}-{}", subject.name)),
+                format!("{} ->", subject.name),
+            )
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Xs)
             .on_click(move |_, window, cx| cb(target.clone(), window, cx))
             .into_any_element()
         } else {
@@ -340,10 +345,10 @@ fn render_subjects_section(
                     .items_center()
                     .gap(px(8.0))
                     .child(
-                        Tag::secondary()
-                            .small()
-                            .outline()
-                            .child(subject.kind.clone()),
+                        Badge::new(subject.kind.clone())
+                            .tone(StatusTone::Neutral)
+                            .variant(BadgeVariant::Outline)
+                            .size(BadgeSize::Sm),
                     )
                     .child(name_el),
             )

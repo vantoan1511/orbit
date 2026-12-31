@@ -1,18 +1,14 @@
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::component::{
-    Disableable as _, IconName, Sizable as _, Size,
-    button::{Button, ButtonVariants as _},
-    clipboard::Clipboard,
-    description_list::{DescriptionItem, DescriptionList},
-    empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
-    tab::{Tab, TabBar},
-    tag::Tag,
-};
+use gpui::component::tab::{Tab, TabBar};
 use gpui::{AnyElement, App, FontWeight, MouseButton, Styled, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{ClusterInfo, UserProfileInfo};
+use orbit_ui::{
+    Badge, BadgeSize, Button, ButtonSize, ButtonVariant, CopyButton, DescriptionItem,
+    DescriptionList, EmptyState, StatusTone, Tooltip,
+};
 
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -229,7 +225,12 @@ pub fn render_notification_sheet_title(
                 .gap_2()
                 .child("Notifications")
                 .when(unread > 0, |el| {
-                    el.child(Tag::danger().small().child(format!("{unread}")))
+                    el.child(
+                        Badge::new(format!("{unread}"))
+                            .tone(StatusTone::Danger)
+                            .size(BadgeSize::Sm)
+                            .tabular(true),
+                    )
                 }),
         )
         .child(
@@ -238,20 +239,18 @@ pub fn render_notification_sheet_title(
                 .items_center()
                 .gap_1()
                 .child(
-                    Button::new("notifications-mark-all-read-btn")
-                        .ghost()
-                        .small()
-                        .label("Mark read")
+                    Button::new("notifications-mark-all-read-btn", "Mark read")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
                         .disabled(unread == 0)
                         .on_click(move |_, window, cx| {
                             on_mark_all_read(window, cx);
                         }),
                 )
                 .child(
-                    Button::new("notifications-clear-all-btn")
-                        .ghost()
-                        .small()
-                        .label("Clear")
+                    Button::new("notifications-clear-all-btn", "Clear")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
                         .disabled(total == 0)
                         .on_click(move |_, window, cx| {
                             on_clear_all(window, cx);
@@ -322,16 +321,10 @@ pub fn render_notification_drawer(
             .justify_center()
             .px_6()
             .child(
-                Empty::new().header(
-                    EmptyHeader::new()
-                        .media(
-                            EmptyMedia::new()
-                                .with_variant(EmptyMediaVariant::Icon)
-                                .child(render_icon(empty_icon, px(20.0), theme.text.muted)),
-                        )
-                        .title(EmptyTitle::new().child(empty_title))
-                        .description(EmptyDescription::new().child(empty_subtitle)),
-                ),
+                EmptyState::new(empty_title)
+                    .icon(render_icon(empty_icon, px(20.0), theme.text.muted))
+                    .description(empty_subtitle)
+                    .compact(true),
             )
             .into_any_element()
     } else {
@@ -477,10 +470,15 @@ pub fn render_notification_drawer(
                                         cx.stop_propagation();
                                     })
                                     .child(
-                                        Clipboard::new(("notification-copy-btn", item_id))
+                                        CopyButton::new(("notification-copy-btn", item_id))
                                             .value(copy_payload)
+                                            .icon(render_icon(
+                                                Icon::Copy,
+                                                px(12.0),
+                                                theme.text.secondary,
+                                            ))
                                             .tooltip("Copy")
-                                            .with_size(Size::XSmall)
+                                            .size(ButtonSize::Xs)
                                             .on_copied(move |copied, window, cx| {
                                                 on_copy(copied.to_string(), window, cx);
                                             }),
@@ -492,14 +490,16 @@ pub fn render_notification_drawer(
                                         cx.stop_propagation();
                                     })
                                     .child(
-                                        Button::new(("notification-remove-btn", item_id))
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::Close)
-                                            .tooltip("Remove")
-                                            .on_click(move |_, window, cx| {
-                                                on_remove(item_id, window, cx);
-                                            }),
+                                        Button::icon(
+                                            ("notification-remove-btn", item_id),
+                                            render_icon(Icon::X, px(12.0), theme.text.secondary),
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Xs)
+                                        .tooltip(Tooltip::new("Remove"))
+                                        .on_click(move |_, window, cx| {
+                                            on_remove(item_id, window, cx);
+                                        }),
                                     ),
                             ),
                     )
@@ -530,7 +530,11 @@ pub fn render_profile_sheet_title(profile: Option<&UserProfileInfo>) -> AnyEleme
         .gap_2()
         .child("User Profile")
         .when_some(k8s_version, |el, version| {
-            el.child(Tag::secondary().small().child(version))
+            el.child(
+                Badge::new(version)
+                    .tone(StatusTone::Neutral)
+                    .size(BadgeSize::Sm),
+            )
         })
         .into_any_element()
 }
@@ -597,32 +601,34 @@ pub fn render_profile_drawer(
                                         .child(user_name),
                                 ),
                         )
-                        .child(Tag::primary().small().child(p.auth_type.clone())),
+                        .child(
+                            Badge::new(p.auth_type.clone())
+                                .tone(StatusTone::Info)
+                                .size(BadgeSize::Sm),
+                        ),
                 )
                 .child(
-                    DescriptionList::horizontal()
+                    DescriptionList::new()
                         .columns(1)
                         .bordered(true)
-                        .small()
-                        .child(
-                            DescriptionItem::new("Context").value(
+                        .compact(true)
+                        .item(
+                            DescriptionItem::new("Context").value_element(
                                 apply_text_step(div(), theme.typography.size_xs)
                                     .font(theme.typography.mono_font(FontWeight::NORMAL))
                                     .text_color(theme.text.primary)
                                     .truncate()
-                                    .child(active_context)
-                                    .into_any_element(),
+                                    .child(active_context),
                             ),
                         )
-                        .child(DescriptionItem::new("Cluster").value(cluster_name))
-                        .child(
-                            DescriptionItem::new("Server").value(
+                        .item(DescriptionItem::new("Cluster").value_text(cluster_name))
+                        .item(
+                            DescriptionItem::new("Server").value_element(
                                 apply_text_step(div(), theme.typography.size_xs)
                                     .font(theme.typography.mono_font(FontWeight::NORMAL))
                                     .text_color(theme.text.primary)
                                     .truncate()
-                                    .child(server_url)
-                                    .into_any_element(),
+                                    .child(server_url),
                             ),
                         ),
                 )
@@ -724,10 +730,9 @@ pub fn render_profile_drawer(
                         .child(format!("AVAILABLE CLUSTERS ({})", clusters.len())),
                 )
                 .child(
-                    Button::new("profile-add-cluster-btn")
-                        .outline()
-                        .small()
-                        .label("Add Cluster")
+                    Button::new("profile-add-cluster-btn", "Add Cluster")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
                         .on_click(move |_, window, cx| {
                             on_add_cluster(window, cx);
                         }),
@@ -843,10 +848,18 @@ pub fn render_profile_drawer(
                                 .gap_1()
                                 .flex_shrink_0()
                                 .when(is_active, |el| {
-                                    el.child(Tag::primary().small().child("Active"))
+                                    el.child(
+                                        Badge::new("Active")
+                                            .tone(StatusTone::Info)
+                                            .size(BadgeSize::Sm),
+                                    )
                                 })
                                 .when(!is_active && is_connected, |el| {
-                                    el.child(Tag::success().small().child("Connected"))
+                                    el.child(
+                                        Badge::new("Connected")
+                                            .tone(StatusTone::Success)
+                                            .size(BadgeSize::Sm),
+                                    )
                                 })
                                 .when(is_connected, |el| {
                                     el.child(
@@ -937,19 +950,17 @@ pub fn render_profile_drawer(
         .justify_end()
         .gap_2()
         .child(
-            Button::new("profile-refresh-btn")
-                .outline()
-                .small()
-                .label("Refresh")
+            Button::new("profile-refresh-btn", "Refresh")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
                 .on_click(move |_, window, cx| {
                     on_refresh(window, cx);
                 }),
         )
         .child(
-            Button::new("profile-settings-btn")
-                .outline()
-                .small()
-                .label("Settings")
+            Button::new("profile-settings-btn", "Settings")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
                 .on_click(move |_, window, cx| {
                     on_open_settings(window, cx);
                 }),
@@ -1141,6 +1152,7 @@ mod tests {
                 WindowAppearance::Dark,
             );
             crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
             gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| NotificationDrawerHarness {
                     state,
@@ -1208,6 +1220,7 @@ mod tests {
             );
             cx.set_global(theme.clone());
             crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
             gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| EmptyNotificationsHarness {
                     state: NotificationCenterState::default(),
@@ -1273,6 +1286,7 @@ mod tests {
             );
             cx.set_global(theme.clone());
             crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
             gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| ProfileDrawerHarness {
                     profile: Some(UserProfileInfo {

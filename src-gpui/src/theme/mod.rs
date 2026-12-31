@@ -27,14 +27,85 @@ pub use tokens::{
 pub use typography::{TypographyScaleStep, TypographyTokens, apply_text_step, tabular_features};
 
 use gpui::{App, Global, Rgba, Styled, WindowAppearance};
-use orbit_core::config::OrbitConfig;
-use orbit_ui::{GlassBackgroundMode, GlassConfig};
+use orbit_core::config::{GlassPreferences, MotionPreferences, OrbitConfig};
+use orbit_ui::{
+    GlassBackgroundMode, GlassBorderStyle, GlassConfig, MotionConfig, MotionPreference,
+    MotionSpeed, SpringCharacter,
+};
+
+/// Canonical Smooth Glass optics defaults aligned with `orbit-ui` gallery (`Live`, 16% tint,
+/// 40% outer halo shadows, 50% round corners, normal glass rim).
+pub const fn default_smooth_glass_config() -> GlassConfig {
+    GlassConfig {
+        tint: 0.16,
+        shadows: 0.40,
+        round_corners: 0.50,
+        border: GlassBorderStyle::Normal,
+    }
+}
 
 fn default_glass_for_ui_style(ui_style: UiStyle) -> (GlassBackgroundMode, GlassConfig) {
     if ui_style.is_translucent() {
-        (GlassBackgroundMode::Live, GlassConfig::default())
+        (GlassBackgroundMode::Live, default_smooth_glass_config())
     } else {
         (GlassBackgroundMode::Solid, GlassConfig::flat())
+    }
+}
+
+pub fn glass_background_from_str(raw: &str) -> GlassBackgroundMode {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "live" => GlassBackgroundMode::Live,
+        "wallpaper" => GlassBackgroundMode::Wallpaper,
+        _ => GlassBackgroundMode::Solid,
+    }
+}
+
+pub fn glass_border_from_str(raw: &str) -> GlassBorderStyle {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "off" => GlassBorderStyle::Off,
+        "clearer" => GlassBorderStyle::Clearer,
+        _ => GlassBorderStyle::Normal,
+    }
+}
+
+pub fn motion_config_from_preferences(prefs: &MotionPreferences) -> MotionConfig {
+    let animations = match prefs.animations.trim().to_ascii_lowercase().as_str() {
+        "on" => MotionPreference::On,
+        "off" => MotionPreference::Off,
+        _ => MotionPreference::System,
+    };
+    let character = match prefs.character.trim().to_ascii_lowercase().as_str() {
+        "calm" => SpringCharacter::Calm,
+        _ => SpringCharacter::Springy,
+    };
+    let speed = match prefs.speed.trim().to_ascii_lowercase().as_str() {
+        "relaxed" => MotionSpeed::Relaxed,
+        "snappy" => MotionSpeed::Snappy,
+        _ => MotionSpeed::Normal,
+    };
+    MotionConfig {
+        animations,
+        character,
+        speed,
+    }
+}
+
+fn parse_accent_hex_u32(raw: &str) -> Option<u32> {
+    let hex = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
+    if hex.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok()
+}
+
+fn apply_accent_hex_override(accent: &mut AccentTokens, raw: &str, is_dark: bool) {
+    if let Some(hex) = parse_accent_hex_u32(raw) {
+        let resolved = orbit_ui::resolve_accent_tokens_from_hex(hex, is_dark);
+        accent.accent = resolved.accent;
+        accent.hover = resolved.hover;
+        accent.active = resolved.active;
+        accent.soft = resolved.soft;
+        accent.selection = resolved.selection;
     }
 }
 
@@ -55,6 +126,8 @@ pub struct OrbitTheme {
     pub typography: TypographyTokens,
     pub glass_background: GlassBackgroundMode,
     pub glass_config: GlassConfig,
+    pub glass_accent_hex: Option<String>,
+    pub motion: MotionConfig,
 }
 
 impl Global for OrbitTheme {}
@@ -95,6 +168,8 @@ impl OrbitTheme {
             typography: TypographyTokens::default(),
             glass_background,
             glass_config,
+            glass_accent_hex: None,
+            motion: MotionConfig::default(),
         }
     }
 
@@ -117,7 +192,7 @@ impl OrbitTheme {
         };
         let k8s = palettes::resolve_k8s_colors(is_dark);
 
-        Self {
+        let mut theme = Self {
             preset,
             mode: preset.theme_mode(),
             is_dark,
@@ -131,17 +206,87 @@ impl OrbitTheme {
             k8s,
             style: bundle.style,
             typography: TypographyTokens::default(),
-            glass_background: GlassBackgroundMode::Solid,
-            glass_config: GlassConfig::flat(),
+            glass_background: GlassBackgroundMode::Live,
+            glass_config: default_smooth_glass_config(),
+            glass_accent_hex: None,
+            motion: MotionConfig::default(),
+        };
+        theme.apply_glass_surface_optics();
+        theme
+    }
+
+    fn apply_glass_surface_optics(&mut self) {
+        let palette = palettes::resolve_preset_palette(self.preset);
+        let cfg = self.glass_config.sanitized();
+        let is_translucent = self.glass_background != GlassBackgroundMode::Solid;
+
+        self.surface = palette.surface;
+        self.surface.selection = self.accent.selection;
+        self.border = palette.border;
+        self.style.is_translucent = is_translucent;
+        self.style.window_background = self.glass_background.window_background_appearance();
+        self.style.radius_card = gpui::px(orbit_ui::lerp(4.0, 20.0, cfg.round_corners));
+        self.style.radius_control = gpui::px(orbit_ui::lerp(2.0, 14.0, cfg.round_corners));
+
+        if !is_translucent {
+            return;
         }
+
+        let t = cfg.tint;
+        let with_a = |c: Rgba, a: f32| Rgba { a, ..c };
+        if self.is_dark {
+            self.surface.bg_app = with_a(self.surface.bg_app, 0.0);
+            self.surface.bg_sidebar = with_a(self.surface.bg_sidebar, orbit_ui::lerp(0.18, 0.56, t));
+            self.surface.bg_panel = with_a(self.surface.bg_panel, orbit_ui::lerp(0.28, 0.68, t));
+            self.surface.bg_card = with_a(self.surface.bg_card, orbit_ui::lerp(0.34, 0.76, t));
+            self.surface.bg_hover = with_a(self.surface.bg_hover, orbit_ui::lerp(0.42, 0.78, t));
+            self.surface.bg_active = with_a(self.surface.bg_active, orbit_ui::lerp(0.50, 0.84, t));
+            self.surface.control_bg = with_a(self.surface.control_bg, orbit_ui::lerp(0.42, 0.78, t));
+            self.surface.control_hover =
+                with_a(self.surface.control_hover, orbit_ui::lerp(0.52, 0.84, t));
+            self.surface.input_bg = with_a(self.surface.input_bg, orbit_ui::lerp(0.42, 0.78, t));
+            let overlay_a = orbit_ui::lerp(0.72, 0.94, t);
+            self.surface.overlay_bg = with_a(self.surface.overlay_bg, overlay_a);
+            self.surface.dialog_bg = with_a(self.surface.dialog_bg, overlay_a);
+        } else {
+            self.surface.bg_app = with_a(self.surface.bg_app, 0.0);
+            self.surface.bg_sidebar = with_a(self.surface.bg_sidebar, orbit_ui::lerp(0.30, 0.68, t));
+            self.surface.bg_panel = with_a(self.surface.bg_panel, orbit_ui::lerp(0.42, 0.78, t));
+            self.surface.bg_card = with_a(self.surface.bg_card, orbit_ui::lerp(0.50, 0.84, t));
+            self.surface.bg_hover = with_a(self.surface.bg_hover, orbit_ui::lerp(0.56, 0.86, t));
+            self.surface.bg_active = with_a(self.surface.bg_active, orbit_ui::lerp(0.64, 0.90, t));
+            self.surface.control_bg = with_a(self.surface.control_bg, orbit_ui::lerp(0.54, 0.86, t));
+            self.surface.control_hover =
+                with_a(self.surface.control_hover, orbit_ui::lerp(0.62, 0.90, t));
+            self.surface.input_bg = with_a(self.surface.input_bg, orbit_ui::lerp(0.54, 0.86, t));
+            let overlay_a = orbit_ui::lerp(0.78, 0.96, t);
+            self.surface.overlay_bg = with_a(self.surface.overlay_bg, overlay_a);
+            self.surface.dialog_bg = with_a(self.surface.dialog_bg, overlay_a);
+        }
+
+        let rim_rgb = if self.is_dark { 0xffffff } else { 0x0f172a };
+        let rim_scale: f32 = match cfg.border {
+            GlassBorderStyle::Off => 0.0,
+            GlassBorderStyle::Normal => 1.0,
+            GlassBorderStyle::Clearer => 2.0,
+        };
+        self.border.subtle = rgba_hex(rim_rgb, (0.07 * rim_scale).clamp(0.0, 0.50));
+        self.border.default = rgba_hex(rim_rgb, (0.12 * rim_scale).clamp(0.0, 0.65));
+        self.border.card = rgba_hex(rim_rgb, (0.14 * rim_scale).clamp(0.0, 0.70));
+        self.border.strong = rgba_hex(rim_rgb, (0.20 * rim_scale).clamp(0.0, 0.80));
+        self.border.input = rgba_hex(rim_rgb, (0.14 * rim_scale).clamp(0.0, 0.70));
     }
 
     fn preserve_user_overrides(&self, mut updated: Self) -> Self {
         updated.typography = self.typography.clone();
         updated.glass_background = self.glass_background;
-        updated.style.window_background = self.glass_background.window_background_appearance();
-        updated.style.is_translucent = self.glass_background != GlassBackgroundMode::Solid;
         updated.glass_config = self.glass_config;
+        updated.glass_accent_hex = self.glass_accent_hex.clone();
+        if let Some(hex) = &self.glass_accent_hex {
+            apply_accent_hex_override(&mut updated.accent, hex, updated.is_dark);
+        }
+        updated.motion = self.motion;
+        updated.apply_glass_surface_optics();
         updated
     }
 
@@ -167,7 +312,43 @@ impl OrbitTheme {
         let mut theme =
             Self::from_preset_with_semantic(preset, semantic_pref, use_semantic_override);
         theme.typography = TypographyTokens::with_mono_family(config.mono_font_family().as_deref());
+        let glass_prefs = config.glass_preferences_typed();
+        let motion_prefs = config.motion_preferences_typed();
+        theme = theme.with_glass_preferences(&glass_prefs);
+        theme = theme.with_motion_preferences(&motion_prefs);
         theme
+    }
+
+    pub fn with_glass_preferences(&self, prefs: &GlassPreferences) -> Self {
+        let sanitized = prefs.sanitized();
+        let mode = glass_background_from_str(&sanitized.background);
+        let config = GlassConfig {
+            tint: sanitized.tint,
+            shadows: sanitized.shadows,
+            round_corners: sanitized.round_corners,
+            border: glass_border_from_str(&sanitized.border),
+        }
+        .sanitized();
+
+        let mut updated = self.clone();
+        updated.glass_background = mode;
+        updated.glass_config = config;
+        updated.glass_accent_hex = sanitized.accent_hex.clone();
+
+        // Rebase accent from the active preset palette first so clearing `accent_hex` restores preset accent.
+        let base_palette = palettes::resolve_preset_palette(updated.preset);
+        updated.accent = base_palette.accent;
+        if let Some(hex) = &sanitized.accent_hex {
+            apply_accent_hex_override(&mut updated.accent, hex, updated.is_dark);
+        }
+        updated.apply_glass_surface_optics();
+        updated
+    }
+
+    pub fn with_motion_preferences(&self, prefs: &MotionPreferences) -> Self {
+        let mut updated = self.clone();
+        updated.motion = motion_config_from_preferences(prefs);
+        updated
     }
 
     pub fn with_mono_font_family(&self, mono_family: Option<&str>) -> Self {
@@ -179,14 +360,14 @@ impl OrbitTheme {
     pub fn with_glass_background(&self, mode: GlassBackgroundMode) -> Self {
         let mut updated = self.clone();
         updated.glass_background = mode;
-        updated.style.window_background = mode.window_background_appearance();
-        updated.style.is_translucent = mode != GlassBackgroundMode::Solid;
+        updated.apply_glass_surface_optics();
         updated
     }
 
     pub fn with_glass_config(&self, config: GlassConfig) -> Self {
         let mut updated = self.clone();
         updated.glass_config = config.sanitized();
+        updated.apply_glass_surface_optics();
         updated
     }
 
@@ -326,10 +507,14 @@ mod tests {
         assert_eq!(dark_theme.preset, ThemePreset::Midnight);
         assert_eq!(dark_theme.mode, ThemeMode::Dark);
         assert_eq!(dark_theme.style.ui_style, UiStyle::Flat);
+        assert_eq!(dark_theme.glass_background, GlassBackgroundMode::Live);
+        assert_eq!(dark_theme.glass_config, default_smooth_glass_config());
         assert_eq!(
             dark_theme.style.window_background,
-            WindowBackgroundAppearance::Opaque
+            WindowBackgroundAppearance::Blurred
         );
+        assert_eq!(dark_theme.surface.bg_app.a, 0.0);
+        assert!(dark_theme.surface.overlay_bg.a >= 0.72 && dark_theme.surface.overlay_bg.a < 0.85);
         assert_eq!(dark_theme.accent_id, AccentColor::Blue);
         assert_eq!(dark_theme.semantic.success.solid, rgb_hex(0x14b8a6));
 
@@ -337,10 +522,12 @@ mod tests {
         assert!(!light_theme.is_dark);
         assert_eq!(light_theme.preset, ThemePreset::Light);
         assert_eq!(light_theme.style.ui_style, UiStyle::Flat);
+        assert_eq!(light_theme.glass_background, GlassBackgroundMode::Live);
         assert_eq!(
             light_theme.style.window_background,
-            WindowBackgroundAppearance::Opaque
+            WindowBackgroundAppearance::Blurred
         );
+        assert!(light_theme.surface.overlay_bg.a >= 0.78 && light_theme.surface.overlay_bg.a < 0.88);
         assert_eq!(light_theme.accent_id, AccentColor::Blue);
         assert_eq!(light_theme.semantic.success.solid, rgb_hex(0x0f766e));
     }

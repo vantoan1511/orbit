@@ -54,6 +54,8 @@ pub async fn handle_bridge_command_with_tracker(
         | ClusterBridgeCommand::SaveNotificationPreferences { .. }
         | ClusterBridgeCommand::SaveProxySettings { .. }
         | ClusterBridgeCommand::SaveKeyboardShortcuts { .. }
+        | ClusterBridgeCommand::SaveGlassPreferences { .. }
+        | ClusterBridgeCommand::SaveMotionPreferences { .. }
         | ClusterBridgeCommand::SaveClusterCustomization { .. }
         | ClusterBridgeCommand::CheckAppUpdate { .. }
         | ClusterBridgeCommand::ApplyStagedUpdate { .. }

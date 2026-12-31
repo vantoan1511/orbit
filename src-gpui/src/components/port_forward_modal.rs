@@ -1,21 +1,17 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use gpui::component::{
-    Disableable as _, IconName, IndexPath, Selectable as _, Sizable as _,
-    alert::Alert,
-    button::{Button, ButtonGroup, ButtonVariants as _},
-    description_list::{DescriptionItem, DescriptionList},
-    dialog::{DialogFooter, DialogHeader, DialogTitle},
-    input::{Input, InputState},
-    select::{SearchableVec, Select, SelectState},
-};
 use gpui::{
     AnyElement, App, Entity, Focusable as _, FontWeight, SharedString, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
+use orbit_ui::{DialogFooter, DialogHeader, DialogTitle};
 use orbit_core::kubernetes::models::{
     DeploymentInfo, PodInfo, ReplicaSetInfo, ServiceInfo, StatefulSetInfo,
+};
+use orbit_ui::{
+    Alert, AlertSize, Button, ButtonSize, ButtonVariant, DescriptionItem, DescriptionList, Input,
+    InputState, Select, SelectState,
 };
 
 use crate::icons::render_icon;
@@ -385,18 +381,15 @@ pub struct PortForwardModalCallbacks {
 
 pub struct PortForwardInputs {
     pub resource_name: Entity<InputState>,
-    pub namespace_select: Entity<SelectState<SearchableVec<SharedString>>>,
-    pub resource_select: Entity<SelectState<SearchableVec<SharedString>>>,
+    pub namespace_select: Entity<SelectState>,
+    pub resource_select: Entity<SelectState>,
     pub local: Entity<InputState>,
     pub remote: Entity<InputState>,
     resource_scope: std::cell::RefCell<(String, String)>,
 }
 
-fn find_item_index(items: &[SharedString], target: &str) -> Option<IndexPath> {
-    items
-        .iter()
-        .position(|item| item.as_ref() == target)
-        .map(IndexPath::new)
+fn find_item_index(items: &[SharedString], target: &str) -> Option<usize> {
+    items.iter().position(|item| item.as_ref() == target)
 }
 
 impl PortForwardInputs {
@@ -431,22 +424,10 @@ impl PortForwardInputs {
                 .default_value(name_init)
         });
         let namespace_select = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::new(namespace_items),
-                initial_ns_index,
-                window,
-                cx,
-            )
-            .searchable(true)
+            SelectState::new(namespace_items, initial_ns_index, window, cx).searchable(true)
         });
         let resource_select = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::new(resource_items),
-                initial_res_index,
-                window,
-                cx,
-            )
-            .searchable(true)
+            SelectState::new(resource_items, initial_res_index, window, cx).searchable(true)
         });
         let local = cx.new(|cx| {
             InputState::new(window, cx)
@@ -519,7 +500,7 @@ impl PortForwardInputs {
                     .collect();
                 let selected_ix = find_item_index(&names, &state.name);
                 self.resource_select.update(cx, |select, cx| {
-                    select.set_items(SearchableVec::new(names), window, cx);
+                    select.set_items(names, window, cx);
                     select.set_selected_index(selected_ix, window, cx);
                 });
             } else {
@@ -653,11 +634,11 @@ pub fn render_port_forward_modal(
                         state.local_port_input.trim()
                     ),
                 )
-                .xsmall(),
+                .size(AlertSize::Sm),
             )
         })
         .when_some(state.error.as_ref(), |el, err| {
-            el.child(Alert::error("pf-modal-error-alert", err.clone()).xsmall())
+            el.child(Alert::danger("pf-modal-error-alert", err.clone()).size(AlertSize::Sm))
         });
 
     div()
@@ -686,14 +667,16 @@ pub fn render_port_forward_modal(
                                 .child(DialogTitle::new().text_sm().child("Port Forward")),
                         )
                         .child(
-                            Button::new("port-forward-modal-close")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Close)
-                                .on_click(move |_, window, cx| {
-                                    cx.stop_propagation();
-                                    on_close_btn(window, cx);
-                                }),
+                            Button::icon(
+                                "port-forward-modal-close",
+                                render_icon(Icon::X, px(13.0), theme.text.secondary),
+                            )
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                on_close_btn(window, cx);
+                            }),
                         ),
                 ),
         )
@@ -706,10 +689,9 @@ pub fn render_port_forward_modal(
                 .border_color(theme.border.default)
                 .bg(theme.surface.bg_panel)
                 .child(
-                    Button::new("port-forward-modal-cancel")
-                        .outline()
-                        .small()
-                        .label("Cancel")
+                    Button::new("port-forward-modal-cancel", "Cancel")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
                         .disabled(state.submitting)
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();
@@ -717,19 +699,21 @@ pub fn render_port_forward_modal(
                         }),
                 )
                 .child(
-                    Button::new("port-forward-modal-submit")
-                        .primary()
-                        .small()
-                        .label(if state.submitting {
+                    Button::new(
+                        "port-forward-modal-submit",
+                        if state.submitting {
                             "Starting..."
                         } else {
                             "Start Forward"
-                        })
-                        .disabled(!can_submit)
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            on_submit_btn(window, cx);
-                        }),
+                        },
+                    )
+                    .variant(ButtonVariant::Primary)
+                    .size(ButtonSize::Sm)
+                    .disabled(!can_submit)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        on_submit_btn(window, cx);
+                    }),
                 ),
         )
         .into_any_element()
@@ -741,13 +725,13 @@ fn render_target_summary(
     namespace: &str,
     name: &str,
 ) -> AnyElement {
-    DescriptionList::horizontal()
+    DescriptionList::new()
         .columns(1)
         .bordered(true)
-        .small()
-        .child(DescriptionItem::new("Target").value(format!("{kind}/{name}")))
-        .child(DescriptionItem::new("Namespace").value(namespace.to_string()))
-        .child(DescriptionItem::new("Cluster").value(cluster_name.to_string()))
+        .compact(true)
+        .item(DescriptionItem::new("Target").value_text(format!("{kind}/{name}")))
+        .item(DescriptionItem::new("Namespace").value_text(namespace.to_string()))
+        .item(DescriptionItem::new("Cluster").value_text(cluster_name.to_string()))
         .into_any_element()
 }
 
@@ -768,15 +752,18 @@ fn render_kind_selector(
                 .child("Resource Kind"),
         )
         .child(
-            ButtonGroup::new("pf-kind-selector-group")
-                .xsmall()
-                .outline()
+            div()
+                .id("pf-kind-selector-group")
+                .flex()
+                .items_center()
+                .gap_1()
                 .children(PORT_FORWARD_KINDS.iter().map(|&kind| {
                     let is_active = active_kind.eq_ignore_ascii_case(kind);
                     let cb = on_select_kind.clone();
                     let kind_owned = kind.to_string();
-                    Button::new(SharedString::from(format!("pf-kind-{kind}")))
-                        .label(kind)
+                    Button::new(SharedString::from(format!("pf-kind-{kind}")), kind)
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Xs)
                         .selected(is_active)
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();
@@ -788,7 +775,7 @@ fn render_kind_selector(
 }
 
 fn render_namespace_selector(
-    namespace_select: &Entity<SelectState<SearchableVec<SharedString>>>,
+    namespace_select: &Entity<SelectState>,
     disabled: bool,
     theme: &OrbitTheme,
 ) -> AnyElement {
@@ -814,7 +801,7 @@ fn render_namespace_selector(
 }
 
 fn render_resource_selector(
-    resource_select: &Entity<SelectState<SearchableVec<SharedString>>>,
+    resource_select: &Entity<SelectState>,
     resource_name: &Entity<InputState>,
     has_matches: bool,
     disabled: bool,
@@ -843,8 +830,7 @@ fn render_resource_selector(
                 }),
         )
         .child(
-            Input::new(resource_name)
-                .id("pf-resource-name-input")
+            Input::new("pf-resource-name-input", resource_name)
                 .small()
                 .disabled(disabled),
         )
@@ -869,19 +855,26 @@ fn render_detected_ports_chips(
                 .child("Detected Ports"),
         )
         .child(
-            ButtonGroup::new("pf-detected-ports-group")
-                .xsmall()
-                .outline()
+            div()
+                .id("pf-detected-ports-group")
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap_1()
                 .children(ports.iter().map(|&port| {
                     let is_active = active_remote == Some(port);
                     let cb = on_select_port.clone();
-                    Button::new(SharedString::from(format!("pf-detected-port-{port}")))
-                        .label(format!(":{port}"))
-                        .selected(is_active)
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            cb(port, window, cx);
-                        })
+                    Button::new(
+                        SharedString::from(format!("pf-detected-port-{port}")),
+                        format!(":{port}"),
+                    )
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Xs)
+                    .selected(is_active)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        cb(port, window, cx);
+                    })
                 })),
         )
         .into_any_element()
@@ -907,11 +900,18 @@ fn render_port_input(
                 .child(label),
         )
         .child(
-            Input::new(input_state)
-                .id(id)
-                .small()
-                .disabled(disabled)
-                .when(invalid, |el| el.border_color(theme.semantic.danger.solid)),
+            div()
+                .w_full()
+                .rounded(theme.style.radius_control)
+                .when(invalid, |el| {
+                    el.border_1().border_color(theme.semantic.danger.solid)
+                })
+                .child(
+                    Input::new(id, input_state)
+                        .small()
+                        .bordered(!invalid)
+                        .disabled(disabled),
+                ),
         )
         .into_any_element()
 }
@@ -1082,8 +1082,8 @@ mod tests {
 
     #[gpui::test]
     fn test_port_forward_local_input_updates_modal_state(cx: &mut gpui::TestAppContext) {
-        use gpui::component::input::InputEvent;
         use gpui::test::TestWindowExt as _;
+        use orbit_ui::InputEvent;
 
         struct ModalHarness {
             state: PortForwardModalState,
@@ -1265,11 +1265,11 @@ mod tests {
     }
 
     #[test]
-    fn test_port_forward_modal_alerts_use_gpui_kit_alert() {
+    fn test_port_forward_modal_alerts_use_orbit_ui_alert() {
         let src = include_str!("port_forward_modal.rs");
         assert!(src.contains("Alert::warning("));
         assert!(src.contains("\"pf-local-port-collision-alert\""));
-        assert!(src.contains("Alert::error(\"pf-modal-error-alert\""));
+        assert!(src.contains("Alert::danger(\"pf-modal-error-alert\""));
     }
 
     #[test]

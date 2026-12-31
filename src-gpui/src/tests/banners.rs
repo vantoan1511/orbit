@@ -1,10 +1,10 @@
-use gpui::component::alert::AlertVariant;
 use orbit_core::updater::{StagedUpdate, UpdateArtifactKind, VerificationMode};
+use orbit_ui::AlertVariant;
 
 use super::*;
 
 #[test]
-fn test_workspace_banner_variant_maps_to_gpui_kit_alert_variant() {
+fn test_workspace_banner_variant_maps_to_orbit_ui_alert_variant() {
     assert_eq!(
         WorkspaceBannerVariant::Info.to_alert_variant(),
         AlertVariant::Info
@@ -19,7 +19,7 @@ fn test_workspace_banner_variant_maps_to_gpui_kit_alert_variant() {
     );
     assert_eq!(
         WorkspaceBannerVariant::Error.to_alert_variant(),
-        AlertVariant::Error
+        AlertVariant::Danger
     );
 }
 

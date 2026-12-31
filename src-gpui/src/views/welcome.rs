@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
-use gpui::component::{Sizable as _, alert::Alert};
 use gpui::{
     AnyElement, App, FontWeight, InteractiveElement, MouseButton, SharedString,
     StatefulInteractiveElement, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::ClusterInfo;
+use orbit_ui::{Alert, AlertSize};
 
 use crate::icons::render_icon;
 use crate::navigation::WorkspaceView;
@@ -219,8 +219,9 @@ fn render_cluster_section(
         );
 
     if let Some(err) = kubeconfig_error {
-        section =
-            section.child(Alert::error("welcome-kubeconfig-error-alert", err.to_string()).xsmall());
+        section = section.child(
+            Alert::danger("welcome-kubeconfig-error-alert", err.to_string()).size(AlertSize::Sm),
+        );
     }
 
     if !prompt.is_empty {

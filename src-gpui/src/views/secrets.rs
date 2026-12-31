@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use gpui::component::{Sizable as _, Size, clipboard::Clipboard};
+use orbit_ui::{ButtonSize, CopyButton};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseButton, MouseDownEvent, SharedString,
     Window, div, prelude::*, px,
@@ -678,10 +678,15 @@ pub fn render_secret_drawer_data(
                                     )
                                     .child(
                                         div().flex_shrink_0().child(
-                                            Clipboard::new(("secret-copy-key", idx))
+                                            CopyButton::new(("secret-copy-key", idx))
                                                 .value(key.clone())
+                                                .icon(render_icon(
+                                                    Icon::Copy,
+                                                    px(12.0),
+                                                    theme.text.secondary,
+                                                ))
                                                 .tooltip("Copy key")
-                                                .with_size(Size::XSmall)
+                                                .size(ButtonSize::Xs)
                                                 .on_copied(move |copied, window, cx| {
                                                     copy_key_cb("key", copied, window, cx);
                                                 }),
@@ -711,11 +716,16 @@ pub fn render_secret_drawer_data(
                                     ))
                                     .when_some(copy_value, |el, value_for_copy| {
                                         el.child(
-                                            Clipboard::new(("secret-copy-value", idx))
+                                            CopyButton::new(("secret-copy-value", idx))
                                                 .value(value_for_copy)
+                                                .icon(render_icon(
+                                                    Icon::Copy,
+                                                    px(12.0),
+                                                    theme.text.secondary,
+                                                ))
                                                 .label("Copy")
                                                 .tooltip("Copy value")
-                                                .with_size(Size::XSmall)
+                                                .size(ButtonSize::Xs)
                                                 .on_copied(move |copied, window, cx| {
                                                     copy_val_cb("value", copied, window, cx);
                                                 }),

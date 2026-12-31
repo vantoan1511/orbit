@@ -1,4 +1,4 @@
-use gpui::component::input::InputState;
+use orbit_ui::InputState;
 use gpui::{AnyElement, App, Context, Entity, Window};
 
 use crate::navigation::{WorkspaceTab, WorkspaceView};

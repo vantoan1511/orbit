@@ -1,12 +1,8 @@
 use std::rc::Rc;
 
-use gpui::component::{
-    Disableable as _, Sizable as _,
-    alert::Alert,
-    input::{InputState, NumberInput},
-};
 use gpui::{AnyElement, App, Entity, FontWeight, Window, div, prelude::*, px};
 use lucide_icons::Icon;
+use orbit_ui::{Alert, AlertSize, InputState, NumberInput};
 
 use crate::components::confirm_dialog::{
     ConfirmDialogCallbacks, ConfirmDialogKeyResult, ConfirmDialogSpec, ConfirmDialogState,
@@ -696,8 +692,7 @@ fn render_scale_modal_card(
                             div().w(px(140.0)).child(
                                 NumberInput::new(scale_input)
                                     .small()
-                                    .disabled(scale.submitting)
-                                    .accessibility_label("Desired Replicas"),
+                                    .disabled(scale.submitting),
                             ),
                         ),
                 )
@@ -719,7 +714,7 @@ fn render_scale_modal_card(
                                 "Scaling to 0 replicas will stop all pods for the selected workloads."
                             },
                         )
-                        .xsmall(),
+                        .size(AlertSize::Sm),
                     )
                 })
                 .when_some(scale.error.as_ref(), |el, err| {

@@ -1,29 +1,33 @@
 use std::collections::HashMap;
 
-use gpui::assets::IconName;
-use gpui::component::{
-    Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    kbd::Kbd,
-    setting::{SettingField, SettingGroup, SettingItem, SettingPage},
-};
 use gpui::{Entity, Keystroke, SharedString, StyleRefinement, div, prelude::*, px};
+use lucide_icons::Icon as LucideIcon;
+use orbit_ui::{
+    Button, ButtonSize, ButtonVariant, Kbd, SettingsField, SettingsGroup, SettingsItem,
+    SettingsPage,
+};
 
 use crate::OrbitShell;
+use crate::icons::render_icon;
 use crate::state::{ORBIT_SHORTCUT_DEFINITIONS, ShortcutCategory, resolve_shortcut_binding};
 use crate::theme::{OrbitTheme, apply_text_step};
 
 pub(super) fn build_shortcuts_page(
     shell_entity: Entity<OrbitShell>,
     page_header_style: &StyleRefinement,
-) -> SettingPage {
-    let mut page = SettingPage::new("Keyboard Shortcuts")
-        .icon(IconName::SquareTerminal)
+    theme: &OrbitTheme,
+) -> SettingsPage {
+    let mut page = SettingsPage::new("Keyboard Shortcuts")
+        .icon(render_icon(
+            LucideIcon::SquareTerminal,
+            px(15.0),
+            theme.text.secondary,
+        ))
         .resettable(true)
         .header_style(page_header_style);
 
     for category in ShortcutCategory::ALL {
-        let mut group = SettingGroup::new().title(category.label());
+        let mut group = SettingsGroup::new().title(category.label());
         for def in ORBIT_SHORTCUT_DEFINITIONS
             .iter()
             .filter(|def| def.category == category)
@@ -36,9 +40,9 @@ pub(super) fn build_shortcuts_page(
             let shell_for_reset = shell_entity.clone();
 
             group = group.item(
-                SettingItem::new(
+                SettingsItem::new(
                     def.name,
-                    SettingField::render(move |_, _, cx| {
+                    SettingsField::render(move |_, _, cx| {
                         let theme = OrbitTheme::get(cx);
                         let settings = &shell_for_get.read(cx).settings;
                         let overrides = &settings.keyboard_shortcuts;
@@ -57,7 +61,7 @@ pub(super) fn build_shortcuts_page(
 
                         let kbd_el = Keystroke::parse_with_os(&active, os)
                             .ok()
-                            .map(|ks| Kbd::new(ks).into_any_element())
+                            .map(|ks| Kbd::from_keystroke(&ks).into_any_element())
                             .unwrap_or_else(|| super::render_mono_value(theme, active.clone()));
 
                         div()
@@ -71,20 +75,32 @@ pub(super) fn build_shortcuts_page(
                                     .items_center()
                                     .gap_2()
                                     .when(!is_editing, |el| {
-                                        el.child(kbd_el).child(
-                                            Button::new(SharedString::from(format!(
-                                                "edit-shortcut-{id}"
-                                            )))
-                                            .label("Edit")
-                                            .ghost()
-                                            .xsmall()
-                                            .on_click(move |_, window, cx| {
-                                                shell_edit.update(cx, |shell, cx| {
-                                                    shell.begin_shortcut_recording(id, cx);
-                                                    shell.dialog_focus_handle.focus(window, cx);
-                                                });
-                                            }),
-                                        )
+                                        let edit_btn = div()
+                                            .id(SharedString::from(format!("edit-shortcut-{id}")))
+                                            .child(
+                                                Button::new(
+                                                    SharedString::from(format!(
+                                                        "edit-shortcut-inner-{id}"
+                                                    )),
+                                                    "Edit",
+                                                )
+                                                .variant(ButtonVariant::Ghost)
+                                                .size(ButtonSize::Xs)
+                                                .on_click(move |_, window, cx| {
+                                                    shell_edit.update(cx, |shell, cx| {
+                                                        shell.begin_shortcut_recording(id, cx);
+                                                        shell
+                                                            .dialog_focus_handle
+                                                            .focus(window, cx);
+                                                    });
+                                                }),
+                                            );
+                                        #[cfg(test)]
+                                        let edit_btn = {
+                                            use gpui::test::TestSupportExt as _;
+                                            edit_btn.test_support()
+                                        };
+                                        el.child(kbd_el).child(edit_btn)
                                     })
                                     .when(is_editing, |el| {
                                         let recorder = apply_text_step(
@@ -112,29 +128,38 @@ pub(super) fn build_shortcuts_page(
                                             use gpui::test::TestSupportExt as _;
                                             recorder.test_support()
                                         };
-                                        el.child(recorder)
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "cancel-shortcut-{id}"
-                                            )))
-                                            .label("Cancel")
-                                            .ghost()
-                                            .xsmall()
-                                            .on_click(move |_, _, cx| {
-                                                shell_cancel.update(cx, |shell, cx| {
-                                                    shell.cancel_shortcut_recording(cx);
-                                                });
-                                            }),
-                                        )
+                                        let cancel_btn = div()
+                                            .id(SharedString::from(format!("cancel-shortcut-{id}")))
+                                            .child(
+                                                Button::new(
+                                                    SharedString::from(format!(
+                                                        "cancel-shortcut-inner-{id}"
+                                                    )),
+                                                    "Cancel",
+                                                )
+                                                .variant(ButtonVariant::Ghost)
+                                                .size(ButtonSize::Xs)
+                                                .on_click(move |_, _, cx| {
+                                                    shell_cancel.update(cx, |shell, cx| {
+                                                        shell.cancel_shortcut_recording(cx);
+                                                    });
+                                                }),
+                                            );
+                                        #[cfg(test)]
+                                        let cancel_btn = {
+                                            use gpui::test::TestSupportExt as _;
+                                            cancel_btn.test_support()
+                                        };
+                                        el.child(recorder).child(cancel_btn)
                                     })
                                     .when(is_custom, |el| {
                                         el.child(
-                                            Button::new(SharedString::from(format!(
-                                                "reset-shortcut-{id}"
-                                            )))
-                                            .label("Reset")
-                                            .ghost()
-                                            .xsmall()
+                                            Button::new(
+                                                SharedString::from(format!("reset-shortcut-{id}")),
+                                                "Reset",
+                                            )
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ButtonSize::Xs)
                                             .on_click(move |_, _, cx| {
                                                 shell_reset.update(cx, |shell, cx| {
                                                     shell.reset_shortcut_binding(id, cx);
@@ -159,10 +184,10 @@ pub(super) fn build_shortcuts_page(
     }
 
     let shell_reset_all = shell_entity;
-    page.group(SettingGroup::new().title("Manage Shortcuts").item(
-        SettingItem::new(
+    page.group(SettingsGroup::new().title("Manage Shortcuts").item(
+        SettingsItem::new(
             "Reset All Shortcuts",
-            SettingField::render(move |_, _, cx| {
+            SettingsField::render(move |_, _, cx| {
                 let has_overrides = !shell_reset_all
                     .read(cx)
                     .settings
@@ -170,10 +195,9 @@ pub(super) fn build_shortcuts_page(
                     .is_empty();
                 let shell_btn = shell_reset_all.clone();
 
-                Button::new("reset-all-shortcuts-btn")
-                    .label("Reset to Defaults")
-                    .ghost()
-                    .xsmall()
+                Button::new("reset-all-shortcuts-btn", "Reset to Defaults")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
                     .disabled(!has_overrides)
                     .on_click(move |_, _, cx| {
                         shell_btn.update(cx, |shell, cx| {

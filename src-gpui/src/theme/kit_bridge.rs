@@ -37,6 +37,8 @@ pub fn sync_kit_theme(orbit: &OrbitTheme, cx: &mut App) {
             kit.tokens.tab_bar = Hsla::from(orbit.surface.bg_sidebar).into();
         });
     }
+
+    crate::theme::ui_bridge::sync_ui_theme(orbit, cx);
 }
 
 fn project_orbit_colors(orbit: &OrbitTheme, colors: &mut ThemeColor) {

@@ -96,6 +96,7 @@ pub fn project_orbit_theme(orbit: &OrbitTheme) -> UiTheme {
     };
     ui.glass = resolve_glass_tokens(orbit.is_dark);
     ui.glass_config = orbit.glass_config.sanitized();
+    ui.motion = orbit.motion;
     ui.typography.ui_family = orbit.typography.ui_family.clone();
     ui.typography.mono_family = orbit.typography.mono_family.clone();
     ui

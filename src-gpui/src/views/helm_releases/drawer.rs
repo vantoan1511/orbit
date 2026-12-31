@@ -1,21 +1,17 @@
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, Sizable as _,
-    button::Button,
-    clipboard::Clipboard,
-    empty::{
-        Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant,
-        EmptyTitle,
-    },
+    Sizable as _,
     input::EditorState,
-    spinner::Spinner,
     tab::{Tab, TabBar},
-    tag::Tag,
 };
 use gpui::{AnyElement, App, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::helm::{HelmReleaseDetail, HelmRevisionInfo};
+use orbit_ui::{
+    Badge, BadgeSize, Button, ButtonSize, ButtonVariant, CopyButton, EmptyState, Spinner,
+    SpinnerSize, StatusTone,
+};
 
 use crate::components::status_badge::{StatusBadgeVariant, render_status_badge_from_str};
 use crate::components::yaml_viewer::{YamlLoadStatus, YamlViewerProps, render_yaml_viewer};
@@ -71,10 +67,9 @@ pub fn render_helm_drawer_revision_banner(
                     )),
             )
             .child(
-                Button::new("helm-return-latest-btn")
-                    .outline()
-                    .xsmall()
-                    .label("Return to latest")
+                Button::new("helm-return-latest-btn", "Return to latest")
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Xs)
                     .on_click(move |_, window, cx| on_return_latest(window, cx)),
             )
             .into_any_element(),
@@ -96,7 +91,7 @@ fn render_helm_drawer_loading_or_error(
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .child(Spinner::new().small())
+                .child(Spinner::new().id("helm-drawer-loading-spinner").size(SpinnerSize::Sm))
                 .child(
                     apply_text_step(div(), theme.typography.size_xs)
                         .text_color(theme.text.secondary)
@@ -109,35 +104,28 @@ fn render_helm_drawer_loading_or_error(
                 .w_full()
                 .p_4()
                 .child(
-                    Empty::new()
-                        .header(
-                            EmptyHeader::new()
-                                .media(
-                                    EmptyMedia::new()
-                                        .with_variant(EmptyMediaVariant::Icon)
-                                        .child(render_icon(
-                                            Icon::ShieldAlert,
-                                            px(18.0),
-                                            theme.semantic.warning.solid,
-                                        )),
+                    EmptyState::new("Helm Release Access Restricted")
+                        .icon(render_icon(
+                            Icon::ShieldAlert,
+                            px(18.0),
+                            theme.semantic.warning.solid,
+                        ))
+                        .description(
+                            error
+                                .unwrap_or(
+                                    "Your RBAC role does not allow reading Helm release Secrets in this namespace.",
                                 )
-                                .title(EmptyTitle::new().child("Helm Release Access Restricted"))
-                                .description(EmptyDescription::new().child(
-                                    error
-                                        .unwrap_or(
-                                            "Your RBAC role does not allow reading Helm release Secrets in this namespace.",
-                                        )
-                                        .to_string(),
-                                )),
+                                .to_string(),
                         )
-                        .content(EmptyContent::new().child(render_action_button(
+                        .action(render_action_button(
                             "helm-detail-forbidden-retry",
                             Icon::RotateCcw,
                             "Retry",
                             false,
                             theme,
                             on_retry,
-                        ))),
+                        ))
+                        .compact(true),
                 )
                 .into_any_element(),
         ),
@@ -228,8 +216,11 @@ pub fn render_helm_drawer_overview(
                     .child("RELEASE NOTES"),
             )
             .when(!trimmed_notes.is_empty(), |el| {
-                let mut cb =
-                    Clipboard::new("helm-notes-copy").value(SharedString::from(detail.notes.clone()));
+                let mut cb = CopyButton::new("helm-notes-copy")
+                    .value(SharedString::from(detail.notes.clone()))
+                    .icon(render_icon(Icon::Copy, px(12.0), theme.text.secondary))
+                    .tooltip("Copy release notes")
+                    .size(ButtonSize::Xs);
                 if let Some(handler) = on_copied {
                     cb = cb.on_copied(move |value, window, cx| handler(value, window, cx));
                 }
@@ -343,21 +334,19 @@ pub fn render_helm_drawer_values(
             .min_h(px(0.0))
             .p_6()
             .child(
-                Empty::new().header(
-                    EmptyHeader::new()
-                        .title(EmptyTitle::new().child(match values_mode {
-                            HelmValuesMode::UserSupplied => "No User-Supplied Values",
-                            HelmValuesMode::Computed => "No Computed Values",
-                        }))
-                        .description(EmptyDescription::new().child(match values_mode {
-                            HelmValuesMode::UserSupplied => {
-                                "This release was installed with chart defaults only (no custom overrides)."
-                            }
-                            HelmValuesMode::Computed => {
-                                "This chart revision has no default or user-supplied values."
-                            }
-                        })),
-                ),
+                EmptyState::new(match values_mode {
+                    HelmValuesMode::UserSupplied => "No User-Supplied Values",
+                    HelmValuesMode::Computed => "No Computed Values",
+                })
+                .description(match values_mode {
+                    HelmValuesMode::UserSupplied => {
+                        "This release was installed with chart defaults only (no custom overrides)."
+                    }
+                    HelmValuesMode::Computed => {
+                        "This chart revision has no default or user-supplied values."
+                    }
+                })
+                .compact(true),
             )
             .into_any_element()
     } else {
@@ -420,14 +409,9 @@ pub fn render_helm_drawer_manifests(
             .min_h(px(0.0))
             .p_6()
             .child(
-                Empty::new().header(
-                    EmptyHeader::new()
-                        .title(EmptyTitle::new().child("No Rendered Manifests"))
-                        .description(
-                            EmptyDescription::new()
-                                .child("This release revision does not contain rendered YAML manifests."),
-                        ),
-                ),
+                EmptyState::new("No Rendered Manifests")
+                    .description("This release revision does not contain rendered YAML manifests.")
+                    .compact(true),
             )
             .into_any_element()
     } else {
@@ -575,10 +559,18 @@ fn render_revision_card(
                                 .child(format!("Rev #{rev_num}")),
                         )
                         .when(rev.is_latest, |el| {
-                            el.child(Tag::primary().small().child("Current"))
+                            el.child(
+                                Badge::new("Current")
+                                    .tone(StatusTone::Info)
+                                    .size(BadgeSize::Sm),
+                            )
                         })
                         .when(is_viewing && !rev.is_latest, |el| {
-                            el.child(Tag::secondary().small().child("Viewing"))
+                            el.child(
+                                Badge::new("Viewing")
+                                    .tone(StatusTone::Neutral)
+                                    .size(BadgeSize::Sm),
+                            )
                         })
                         .child(render_status_badge_from_str(
                             &rev.status,
@@ -628,12 +620,14 @@ fn render_revision_card(
                         }),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("helm-inspect-rev-{rev_num}")))
-                        .outline()
-                        .xsmall()
-                        .disabled(is_viewing)
-                        .label(if is_viewing { "Viewing" } else { "Inspect" })
-                        .on_click(move |_, window, cx| on_select_revision(rev_num, window, cx)),
+                    Button::new(
+                        SharedString::from(format!("helm-inspect-rev-{rev_num}")),
+                        if is_viewing { "Viewing" } else { "Inspect" },
+                    )
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Xs)
+                    .disabled(is_viewing)
+                    .on_click(move |_, window, cx| on_select_revision(rev_num, window, cx)),
                 ),
         )
         .into_any_element()

@@ -26,7 +26,7 @@ use crate::state::{
 use crate::theme::{OrbitTheme, ThemeMode, ThemePreset, sync_native_titlebar_appearance};
 
 pub(crate) struct NamespaceSearchInputEntry {
-    pub(crate) input: gpui::Entity<gpui::component::input::InputState>,
+    pub(crate) input: gpui::Entity<orbit_ui::InputState>,
     pub(crate) _subscription: gpui::Subscription,
 }
 
@@ -62,22 +62,22 @@ pub struct OrbitShell {
     pub(crate) pending_stop_all_port_forwards: Option<ConfirmDialogState>,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) namespace_search_inputs: HashMap<String, NamespaceSearchInputEntry>,
-    pub(crate) picker_command_state: gpui::Entity<gpui::component::command::CommandState>,
+    pub(crate) picker_command_state: gpui::Entity<orbit_ui::CommandState>,
     pub(crate) inline_edit: InlineEditState,
-    pub(crate) inline_edit_input: gpui::Entity<gpui::component::input::InputState>,
+    pub(crate) inline_edit_input: gpui::Entity<orbit_ui::InputState>,
     pub(crate) suppress_inline_edit_blur: std::rc::Rc<std::cell::Cell<bool>>,
     pub(crate) suppress_input_sync: std::rc::Rc<std::cell::Cell<bool>>,
-    pub(crate) confirm_dialog_input: gpui::Entity<gpui::component::input::InputState>,
-    pub(crate) scale_modal_input: gpui::Entity<gpui::component::input::InputState>,
-    pub(crate) drain_grace_input: gpui::Entity<gpui::component::input::InputState>,
-    pub(crate) drain_timeout_input: gpui::Entity<gpui::component::input::InputState>,
-    pub(crate) table_search_input: gpui::Entity<gpui::component::input::InputState>,
-    pub(crate) log_search_input: gpui::Entity<gpui::component::input::InputState>,
-    pub(crate) port_forward_search_input: gpui::Entity<gpui::component::input::InputState>,
-    pub(crate) crd_sidebar_filter_input: gpui::Entity<gpui::component::input::InputState>,
+    pub(crate) confirm_dialog_input: gpui::Entity<orbit_ui::InputState>,
+    pub(crate) scale_modal_input: gpui::Entity<orbit_ui::InputState>,
+    pub(crate) drain_grace_input: gpui::Entity<orbit_ui::InputState>,
+    pub(crate) drain_timeout_input: gpui::Entity<orbit_ui::InputState>,
+    pub(crate) table_search_input: gpui::Entity<orbit_ui::InputState>,
+    pub(crate) log_search_input: gpui::Entity<orbit_ui::InputState>,
+    pub(crate) port_forward_search_input: gpui::Entity<orbit_ui::InputState>,
+    pub(crate) crd_sidebar_filter_input: gpui::Entity<orbit_ui::InputState>,
     pub(crate) _search_input_subscriptions: Vec<gpui::Subscription>,
     pub(crate) command_palette: CommandPaletteState,
-    pub(crate) command_palette_input: gpui::Entity<gpui::component::input::InputState>,
+    pub(crate) command_palette_input: gpui::Entity<orbit_ui::InputState>,
     pub(crate) command_tx: mpsc::UnboundedSender<ClusterBridgeCommand>,
     pub(crate) bridge_thread: std::sync::Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
     pub(crate) settings: OrbitSettingsState,
@@ -88,6 +88,9 @@ pub struct OrbitShell {
     pub(crate) settings_error: Option<String>,
     pub(crate) optimistic_settings: OptimisticSettingsState,
     pub(crate) pending_theme_rollback: Option<ThemePreset>,
+    pub(crate) pending_glass_rollback: Option<orbit_core::config::GlassPreferences>,
+    pub(crate) overlay_state: gpui::Entity<orbit_ui::OverlayState>,
+    pub(crate) _overlay_obs: gpui::Subscription,
     pub(crate) context_menu: ContextMenuState,
     pub(crate) add_cluster: AddClusterModalState,
     pub(crate) add_cluster_inputs: Option<AddClusterInputs>,
@@ -958,11 +961,10 @@ impl OrbitShell {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
 
-        let picker_command_state =
-            cx.new(|cx| gpui::component::command::CommandState::new(window, cx));
+        let picker_command_state = cx.new(|cx| orbit_ui::CommandState::new(window, cx));
         let inline_edit_input = create_text_input_state("", window, cx);
         let inline_edit_sub = {
-            use gpui::component::input::InputEvent;
+            use orbit_ui::InputEvent;
             cx.subscribe_in(
                 &inline_edit_input,
                 window,
@@ -987,7 +989,7 @@ impl OrbitShell {
         let suppress_input_sync = std::rc::Rc::new(std::cell::Cell::new(false));
         let confirm_dialog_input = create_text_input_state("", window, cx);
         let confirm_dialog_sub = {
-            use gpui::component::input::InputEvent;
+            use orbit_ui::InputEvent;
             let suppress = suppress_input_sync.clone();
             cx.subscribe_in(
                 &confirm_dialog_input,
@@ -1036,7 +1038,7 @@ impl OrbitShell {
 
         let scale_modal_input = create_text_input_state("0", window, cx);
         let scale_modal_sub = {
-            use gpui::component::input::InputEvent;
+            use orbit_ui::InputEvent;
             let suppress = suppress_input_sync.clone();
             cx.subscribe_in(
                 &scale_modal_input,
@@ -1067,7 +1069,7 @@ impl OrbitShell {
             )
         };
         let scale_modal_number_sub = {
-            use gpui::component::input::{NumberInputEvent, StepAction};
+            use orbit_ui::{NumberInputEvent, StepAction};
             cx.subscribe_in(
                 &scale_modal_input,
                 window,
@@ -1105,7 +1107,7 @@ impl OrbitShell {
 
         let drain_grace_input = create_text_input_state("", window, cx);
         let drain_grace_sub = {
-            use gpui::component::input::InputEvent;
+            use orbit_ui::InputEvent;
             let suppress = suppress_input_sync.clone();
             cx.subscribe_in(
                 &drain_grace_input,
@@ -1125,7 +1127,7 @@ impl OrbitShell {
             )
         };
         let drain_grace_number_sub = {
-            use gpui::component::input::{NumberInputEvent, StepAction};
+            use orbit_ui::{NumberInputEvent, StepAction};
             cx.subscribe_in(
                 &drain_grace_input,
                 window,
@@ -1162,7 +1164,7 @@ impl OrbitShell {
             cx,
         );
         let drain_timeout_sub = {
-            use gpui::component::input::InputEvent;
+            use orbit_ui::InputEvent;
             let suppress = suppress_input_sync.clone();
             cx.subscribe_in(
                 &drain_timeout_input,
@@ -1182,7 +1184,7 @@ impl OrbitShell {
             )
         };
         let drain_timeout_number_sub = {
-            use gpui::component::input::{NumberInputEvent, StepAction};
+            use orbit_ui::{NumberInputEvent, StepAction};
             cx.subscribe_in(
                 &drain_timeout_input,
                 window,
@@ -1215,7 +1217,7 @@ impl OrbitShell {
 
         let table_search_input = create_text_input_state("Filter...", window, cx);
         let table_search_sub = {
-            use gpui::component::input::InputEvent;
+            use orbit_ui::InputEvent;
             let suppress = suppress_input_sync.clone();
             cx.subscribe_in(
                 &table_search_input,
@@ -1256,7 +1258,7 @@ impl OrbitShell {
 
         let log_search_input = create_text_input_state("Filter logs...", window, cx);
         let log_search_sub = {
-            use gpui::component::input::InputEvent;
+            use orbit_ui::InputEvent;
             let suppress = suppress_input_sync.clone();
             cx.subscribe_in(
                 &log_search_input,
@@ -1313,7 +1315,7 @@ impl OrbitShell {
         let port_forward_search_input = create_text_input_state("Filter tunnels...", window, cx);
         let crd_sidebar_filter_input = create_text_input_state("Filter CRDs...", window, cx);
         let crd_sidebar_filter_sub = {
-            use gpui::component::input::InputEvent;
+            use orbit_ui::InputEvent;
             let suppress = suppress_input_sync.clone();
             cx.subscribe_in(
                 &crd_sidebar_filter_input,
@@ -1330,7 +1332,7 @@ impl OrbitShell {
             )
         };
         let port_forward_search_sub = {
-            use gpui::component::input::InputEvent;
+            use orbit_ui::InputEvent;
             let suppress = suppress_input_sync.clone();
             cx.subscribe_in(
                 &port_forward_search_input,
@@ -1363,7 +1365,7 @@ impl OrbitShell {
             cx,
         );
         let command_palette_sub = {
-            use gpui::component::input::InputEvent;
+            use orbit_ui::InputEvent;
             cx.subscribe_in(
                 &command_palette_input,
                 window,
@@ -1396,6 +1398,8 @@ impl OrbitShell {
         let status_bar_view = cx.new(|cx| {
             crate::shell::status_bar::ShellStatusBarView::new(shell_weak, terminal.clone(), cx)
         });
+        let overlay_state = orbit_ui::OverlayState::attach(window, cx);
+        let overlay_obs = cx.observe(&overlay_state, |_, _, cx| cx.notify());
 
         let mut shell = Self {
             state: ClusterSwitcherState::new(),
@@ -1460,6 +1464,9 @@ impl OrbitShell {
             settings_error: None,
             optimistic_settings: OptimisticSettingsState::default(),
             pending_theme_rollback: None,
+            pending_glass_rollback: None,
+            overlay_state,
+            _overlay_obs: overlay_obs,
             context_menu: ContextMenuState::new(),
             add_cluster: AddClusterModalState::default(),
             add_cluster_inputs: None,
@@ -1664,6 +1671,18 @@ impl OrbitShell {
                                 &self.settings.keyboard_shortcuts,
                                 cx,
                             );
+                        }
+                    }
+                    SettingsSaveTarget::GlassPreferences => {
+                        if let Some(prev) = self.optimistic_settings.rollback_glass_preferences() {
+                            self.settings.glass_preferences = prev.clone();
+                            self.pending_glass_rollback = Some(prev);
+                        }
+                    }
+                    SettingsSaveTarget::MotionPreferences => {
+                        if let Some(prev) = self.optimistic_settings.rollback_motion_preferences() {
+                            self.settings.motion_preferences = prev.clone();
+                            Self::apply_motion_theme(&prev, cx);
                         }
                     }
                     SettingsSaveTarget::ClusterCustomization

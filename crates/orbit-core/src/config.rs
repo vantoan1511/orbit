@@ -63,6 +63,156 @@ pub struct ProxySettings {
     pub no_proxy: String,
 }
 
+fn default_glass_background() -> String {
+    "live".to_string()
+}
+
+fn default_glass_tint() -> f32 {
+    0.16
+}
+
+fn default_glass_shadows() -> f32 {
+    0.40
+}
+
+fn default_glass_round_corners() -> f32 {
+    0.50
+}
+
+fn default_glass_border() -> String {
+    "normal".to_string()
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GlassPreferences {
+    #[serde(default = "default_glass_background")]
+    pub background: String,
+    #[serde(default = "default_glass_tint")]
+    pub tint: f32,
+    #[serde(default = "default_glass_shadows")]
+    pub shadows: f32,
+    #[serde(default = "default_glass_round_corners")]
+    pub round_corners: f32,
+    #[serde(default = "default_glass_border")]
+    pub border: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_hex: Option<String>,
+}
+
+impl Default for GlassPreferences {
+    fn default() -> Self {
+        Self {
+            background: default_glass_background(),
+            tint: default_glass_tint(),
+            shadows: default_glass_shadows(),
+            round_corners: default_glass_round_corners(),
+            border: default_glass_border(),
+            accent_hex: None,
+        }
+    }
+}
+
+impl GlassPreferences {
+    pub fn sanitized(&self) -> Self {
+        let def = Self::default();
+        let clamp01 = |v: f32, fallback: f32| {
+            if v.is_finite() {
+                (v.clamp(0.0, 1.0) * 100.0).round() / 100.0
+            } else {
+                fallback
+            }
+        };
+        let background = match self.background.trim().to_ascii_lowercase().as_str() {
+            "live" => "live".to_string(),
+            "wallpaper" => "wallpaper".to_string(),
+            _ => "solid".to_string(),
+        };
+        let border = match self.border.trim().to_ascii_lowercase().as_str() {
+            "off" => "off".to_string(),
+            "clearer" => "clearer".to_string(),
+            _ => "normal".to_string(),
+        };
+        let accent_hex = self
+            .accent_hex
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| {
+                let raw = s.strip_prefix('#').unwrap_or(s);
+                raw.len() == 6 && raw.chars().all(|c| c.is_ascii_hexdigit())
+            })
+            .map(|s| {
+                let raw = s.strip_prefix('#').unwrap_or(s);
+                format!("#{}", raw.to_ascii_lowercase())
+            });
+        Self {
+            background,
+            tint: clamp01(self.tint, def.tint),
+            shadows: clamp01(self.shadows, def.shadows),
+            round_corners: clamp01(self.round_corners, def.round_corners),
+            border,
+            accent_hex,
+        }
+    }
+}
+
+fn default_motion_animations() -> String {
+    "system".to_string()
+}
+
+fn default_motion_character() -> String {
+    "springy".to_string()
+}
+
+fn default_motion_speed() -> String {
+    "normal".to_string()
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MotionPreferences {
+    #[serde(default = "default_motion_animations")]
+    pub animations: String,
+    #[serde(default = "default_motion_character")]
+    pub character: String,
+    #[serde(default = "default_motion_speed")]
+    pub speed: String,
+}
+
+impl Default for MotionPreferences {
+    fn default() -> Self {
+        Self {
+            animations: default_motion_animations(),
+            character: default_motion_character(),
+            speed: default_motion_speed(),
+        }
+    }
+}
+
+impl MotionPreferences {
+    pub fn sanitized(&self) -> Self {
+        let animations = match self.animations.trim().to_ascii_lowercase().as_str() {
+            "on" => "on".to_string(),
+            "off" => "off".to_string(),
+            _ => "system".to_string(),
+        };
+        let character = match self.character.trim().to_ascii_lowercase().as_str() {
+            "calm" => "calm".to_string(),
+            _ => "springy".to_string(),
+        };
+        let speed = match self.speed.trim().to_ascii_lowercase().as_str() {
+            "relaxed" => "relaxed".to_string(),
+            "snappy" => "snappy".to_string(),
+            _ => "normal".to_string(),
+        };
+        Self {
+            animations,
+            character,
+            speed,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Configuration {
@@ -701,6 +851,24 @@ impl OrbitConfig {
             .unwrap_or_default()
     }
 
+    /// Returns typed Smooth Glass optics preferences, sanitized to valid bounds.
+    pub fn glass_preferences_typed(&self) -> GlassPreferences {
+        self.values
+            .get("glassAppearance")
+            .and_then(|v| serde_json::from_value::<GlassPreferences>(v.clone()).ok())
+            .map(|prefs| prefs.sanitized())
+            .unwrap_or_default()
+    }
+
+    /// Returns typed spring motion preferences, sanitized to valid enum values.
+    pub fn motion_preferences_typed(&self) -> MotionPreferences {
+        self.values
+            .get("motionPreferences")
+            .and_then(|v| serde_json::from_value::<MotionPreferences>(v.clone()).ok())
+            .map(|prefs| prefs.sanitized())
+            .unwrap_or_default()
+    }
+
     /// Returns custom keyboard shortcuts keybindings map.
     pub fn keyboard_shortcuts(&self) -> HashMap<String, String> {
         self.values
@@ -936,6 +1104,26 @@ impl OrbitConfig {
             self.values.remove("proxySettings");
         } else if let Ok(v) = serde_json::to_value(normalized) {
             self.values.insert("proxySettings".to_string(), v);
+        }
+    }
+
+    /// Updates `glassAppearance`, sanitizing values and omitting the Smooth Glass default.
+    pub fn update_glass_preferences(&mut self, prefs: GlassPreferences) {
+        let normalized = prefs.sanitized();
+        if normalized == GlassPreferences::default() {
+            self.values.remove("glassAppearance");
+        } else if let Ok(v) = serde_json::to_value(normalized) {
+            self.values.insert("glassAppearance".to_string(), v);
+        }
+    }
+
+    /// Updates `motionPreferences`, sanitizing values and omitting the default spring profile.
+    pub fn update_motion_preferences(&mut self, prefs: MotionPreferences) {
+        let normalized = prefs.sanitized();
+        if normalized == MotionPreferences::default() {
+            self.values.remove("motionPreferences");
+        } else if let Ok(v) = serde_json::to_value(normalized) {
+            self.values.insert("motionPreferences".to_string(), v);
         }
     }
 

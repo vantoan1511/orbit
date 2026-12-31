@@ -1,13 +1,14 @@
-use gpui::component::{ActiveTheme as _, status_bar::StatusBar};
 use gpui::{
     Context, Entity, FontWeight, MouseButton, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
+use orbit_ui::{GlassSurface, GlassTier};
 
 use crate::OrbitShell;
 use crate::app::{FRAME_BUDGET_MS, FrameProfileSnapshot, format_cluster_status};
 use crate::icons::render_icon;
 use crate::state::{ClusterConnectionState, TerminalEvent, TerminalStore};
+use crate::theme::{OrbitTheme, apply_text_step};
 
 pub struct ShellStatusBarView {
     shell: WeakEntity<OrbitShell>,
@@ -54,8 +55,14 @@ impl ShellStatusBarView {
 
 impl Render for ShellStatusBarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = OrbitTheme::get(cx).clone();
         let Some(shell_entity) = self.shell.upgrade() else {
-            return StatusBar::new().flex_shrink_0().into_any_element();
+            return GlassSurface::with_tier(GlassTier::Subtle)
+                .h(px(24.0))
+                .w_full()
+                .radius(px(0.0))
+                .flex_shrink_0()
+                .into_any_element();
         };
 
         let (presentation, k8s_version) = {
@@ -73,18 +80,22 @@ impl Render for ShellStatusBarView {
             (term.sessions.len(), term.is_open)
         };
 
-        let kit_theme = cx.theme();
-        let dot_color = presentation.tone.kit_color(kit_theme);
-        let label_color = kit_theme.foreground;
-        let muted_color = kit_theme.muted_foreground;
-        let active_bg = kit_theme.secondary_active;
-        let hover_bg = kit_theme.secondary_hover;
-        let badge_bg = kit_theme.secondary;
-        let warning_color = kit_theme.warning;
-        let icon_color: gpui::Rgba = if terminal_open {
-            label_color.into()
+        let dot_color = match presentation.tone {
+            crate::app::StatusTone::Success => theme.semantic.success.solid,
+            crate::app::StatusTone::Warning => theme.semantic.warning.solid,
+            crate::app::StatusTone::Danger => theme.semantic.danger.solid,
+            crate::app::StatusTone::Muted => theme.text.muted,
+        };
+        let label_color = theme.text.primary;
+        let muted_color = theme.text.muted;
+        let active_bg = theme.accent.selection;
+        let hover_bg = theme.surface.bg_hover;
+        let badge_bg = theme.surface.control_bg;
+        let warning_color = theme.semantic.warning.solid;
+        let icon_color = if terminal_open {
+            label_color
         } else {
-            muted_color.into()
+            muted_color
         };
 
         let terminal_button = div()
@@ -122,34 +133,62 @@ impl Render for ShellStatusBarView {
                 )
             });
 
-        StatusBar::new()
-            .flex_shrink_0()
-            .left(terminal_button)
-            .when_some(self.frame_profile, |bar, snap| {
-                bar.right(
-                    div()
-                        .id("status-bar-frame-profile")
-                        .px(px(5.0))
-                        .py(px(1.0))
-                        .rounded(px(3.0))
-                        .bg(badge_bg)
-                        .text_color(if snap.p95_ms > FRAME_BUDGET_MS {
-                            warning_color
-                        } else {
-                            muted_color
-                        })
-                        .child(snap.format_badge()),
-                )
-            })
-            .right(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(dot_color))
-            .right(
+        let mut right_group = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0));
+
+        if let Some(snap) = self.frame_profile {
+            right_group = right_group.child(
+                div()
+                    .id("status-bar-frame-profile")
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded(px(3.0))
+                    .bg(badge_bg)
+                    .text_color(if snap.p95_ms > FRAME_BUDGET_MS {
+                        warning_color
+                    } else {
+                        muted_color
+                    })
+                    .child(snap.format_badge()),
+            );
+        }
+
+        right_group = right_group
+            .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(dot_color))
+            .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(label_color)
                     .child(presentation.pill_label),
             )
-            .right(presentation.status_label)
-            .when_some(k8s_version, |bar, ver| bar.right(format!("• {ver}")))
+            .child(presentation.status_label)
+            .when_some(k8s_version, |el, ver| el.child(format!("• {ver}")));
+
+        GlassSurface::with_tier(GlassTier::Subtle)
+            .h(px(24.0))
+            .w_full()
+            .radius(px(0.0))
+            .border_t_1()
+            .border_color(theme.border.subtle)
+            .px(px(8.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .flex_shrink_0()
+            .child(
+                apply_text_step(div(), theme.typography.size_3xs)
+                    .text_color(muted_color)
+                    .child(terminal_button),
+            )
+            .child(
+                apply_text_step(div(), theme.typography.size_3xs)
+                    .text_color(muted_color)
+                    .child(right_group),
+            )
             .into_any_element()
     }
 }

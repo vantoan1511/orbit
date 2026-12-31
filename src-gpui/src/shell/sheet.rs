@@ -1,5 +1,4 @@
-use gpui::component::WindowExt as _;
-use gpui::component::sheet::Sheet;
+use orbit_ui::{OverlayWindowExt as _, Sheet};
 use gpui::{AnyElement, Context, Entity, Subscription, Window, div, prelude::*, px};
 
 use crate::OrbitShell;
@@ -167,7 +166,7 @@ impl OrbitShell {
     }
 
     pub(crate) fn sync_window_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.root::<gpui::base::Root>().is_none() {
+        if !window.has_overlay_host(cx) {
             return;
         }
 

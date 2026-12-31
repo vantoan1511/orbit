@@ -1,16 +1,12 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::component::{
-    Disableable as _,
-    form::{field, v_form},
-    input::InputState,
-    switch::Switch,
-};
+use gpui::component::form::{field, v_form};
 use gpui::{AnyElement, Entity, div, prelude::*};
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, KeyValueEntry, NodeFormValues, NodeTaintEntry,
 };
+use orbit_ui::{InputState, Switch};
 
 use crate::theme::{OrbitTheme, apply_text_step};
 use crate::views::edit::{
@@ -150,10 +146,9 @@ fn render_node_general(
     let scheduling_form = v_form()
         .child(
             field().label("Unschedulable (Cordon)").child(
-                Switch::new("node-unschedulable-switch")
-                    .checked(node.unschedulable)
+                Switch::new("node-unschedulable-switch", node.unschedulable)
                     .disabled(disabled)
-                    .on_click({
+                    .on_toggle({
                         let mutate = Rc::clone(&callbacks.on_mutate_form);
                         move |checked, window, cx| {
                             let val = *checked;

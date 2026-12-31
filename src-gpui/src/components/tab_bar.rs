@@ -4,17 +4,14 @@ use gpui::{
     Anchor, AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Window,
-    assets::IconName,
-    component::{
-        IndexPath, Sizable as _,
-        button::{Button, ButtonVariants as _},
-        command::{Command, CommandGroup, CommandItem, CommandState},
-        popover::Popover,
-        tab::{Tab, TabBar},
-    },
+    component::tab::{Tab, TabBar},
     div, prelude::*, px,
 };
 use lucide_icons::Icon;
+use orbit_ui::{
+    Button, ButtonSize, ButtonVariant, CommandGroup, CommandIndexPath, CommandItem, CommandList,
+    CommandState, Popover, Tooltip,
+};
 
 use crate::components::context_menu::{ContextMenuEntry, ContextMenuItem};
 use crate::icons::render_icon;
@@ -51,7 +48,7 @@ pub fn build_picker_category_groups(views: &[WorkspaceView]) -> Vec<PickerCatego
 
 pub fn resolve_picker_index_path(
     groups: &[PickerCategoryGroup],
-    path: IndexPath,
+    path: CommandIndexPath,
 ) -> Option<WorkspaceView> {
     groups.get(path.section)?.views.get(path.row).copied()
 }
@@ -423,11 +420,13 @@ pub fn render_pane_tab_bar(
 
     let new_tab_btn_id = SharedString::from(format!("{id_prefix}-new-tab-btn"));
     let new_tab_trigger = if let Some(picker) = picker_popover {
-        let trigger_btn = Button::new(new_tab_btn_id)
-            .ghost()
-            .xsmall()
-            .icon(IconName::Plus)
-            .tooltip("Open Tab");
+        let trigger_btn = Button::icon(
+            new_tab_btn_id,
+            render_icon(Icon::Plus, px(13.0), theme.text.secondary),
+        )
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .tooltip(Tooltip::new("Open Tab"));
         let cmd_state = picker.command_state.clone();
         let views = picker.views;
         let theme_for_popover = theme.clone();
@@ -457,15 +456,17 @@ pub fn render_pane_tab_bar(
             .into_any_element()
     } else {
         let on_toggle_picker = callbacks.on_toggle_picker.clone();
-        Button::new(new_tab_btn_id)
-            .ghost()
-            .xsmall()
-            .icon(IconName::Plus)
-            .tooltip("Open Tab")
-            .on_click(move |_, window, cx| {
-                on_toggle_picker(window, cx);
-            })
-            .into_any_element()
+        Button::icon(
+            new_tab_btn_id,
+            render_icon(Icon::Plus, px(13.0), theme.text.secondary),
+        )
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .tooltip(Tooltip::new("Open Tab"))
+        .on_click(move |_, window, cx| {
+            on_toggle_picker(window, cx);
+        })
+        .into_any_element()
     };
 
     let mut suffix = div()
@@ -479,24 +480,28 @@ pub fn render_pane_tab_bar(
     if let Some((on_split_right, on_split_down)) = opts.split_actions {
         suffix = suffix
             .child(
-                Button::new(SharedString::from(format!("{id_prefix}-split-right")))
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::PanelRight)
-                    .tooltip("Split Right (Ctrl+\\)")
-                    .on_click(move |_, window, cx| {
-                        on_split_right(window, cx);
-                    }),
+                Button::icon(
+                    SharedString::from(format!("{id_prefix}-split-right")),
+                    render_icon(Icon::PanelRight, px(13.0), theme.text.secondary),
+                )
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .tooltip(Tooltip::new("Split Right (Ctrl+\\)"))
+                .on_click(move |_, window, cx| {
+                    on_split_right(window, cx);
+                }),
             )
             .child(
-                Button::new(SharedString::from(format!("{id_prefix}-split-down")))
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::PanelBottom)
-                    .tooltip("Split Down (Ctrl+Shift+\\)")
-                    .on_click(move |_, window, cx| {
-                        on_split_down(window, cx);
-                    }),
+                Button::icon(
+                    SharedString::from(format!("{id_prefix}-split-down")),
+                    render_icon(Icon::PanelBottom, px(13.0), theme.text.secondary),
+                )
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .tooltip(Tooltip::new("Split Down (Ctrl+Shift+\\)"))
+                .on_click(move |_, window, cx| {
+                    on_split_down(window, cx);
+                }),
             );
     }
 
@@ -579,14 +584,22 @@ fn render_tab_item(
             cx.stop_propagation();
         })
         .child(
-            Button::new(SharedString::from(format!(
-                "{id_prefix}-tab-close-btn-{id_slug}"
-            )))
-            .ghost()
-            .xsmall()
-            .icon(IconName::Close)
-            .w(px(16.0))
-            .h(px(16.0)),
+            div()
+                .id(SharedString::from(format!(
+                    "{id_prefix}-tab-close-btn-{id_slug}"
+                )))
+                .w(px(16.0))
+                .h(px(16.0))
+                .rounded(theme.style.radius_control)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover({
+                    let hover_bg = theme.surface.bg_hover;
+                    move |s| s.bg(hover_bg)
+                })
+                .child(render_icon(Icon::X, px(11.0), theme.text.muted)),
         );
 
     let tab_for_middle = tab.clone();
@@ -679,7 +692,7 @@ pub fn render_tab_picker_command(
 ) -> AnyElement {
     let groups = build_picker_category_groups(views);
     let groups_for_confirm = groups.clone();
-    let mut command = Command::new(command_state)
+    let mut command = CommandList::new(command_state)
         .w(px(340.0))
         .bordered(false)
         .placeholder("Filter workspace views...")
@@ -737,6 +750,7 @@ pub fn render_tab_picker_command(
                                     .flex_shrink_0()
                                     .child(group_label),
                             )
+                            .into_any_element()
                     }),
             );
         }
@@ -921,23 +935,23 @@ mod tests {
         ];
         let groups = build_picker_category_groups(&views);
         assert_eq!(
-            resolve_picker_index_path(&groups, gpui::component::IndexPath::new(0).section(0)),
+            resolve_picker_index_path(&groups, CommandIndexPath::new(0, 0)),
             Some(WorkspaceView::Pods)
         );
         assert_eq!(
-            resolve_picker_index_path(&groups, gpui::component::IndexPath::new(1).section(0)),
+            resolve_picker_index_path(&groups, CommandIndexPath::new(0, 1)),
             Some(WorkspaceView::Deployments)
         );
         assert_eq!(
-            resolve_picker_index_path(&groups, gpui::component::IndexPath::new(1).section(1)),
+            resolve_picker_index_path(&groups, CommandIndexPath::new(1, 1)),
             Some(WorkspaceView::Ingresses)
         );
         assert_eq!(
-            resolve_picker_index_path(&groups, gpui::component::IndexPath::new(2).section(0)),
+            resolve_picker_index_path(&groups, CommandIndexPath::new(0, 2)),
             None
         );
         assert_eq!(
-            resolve_picker_index_path(&groups, gpui::component::IndexPath::new(0).section(5)),
+            resolve_picker_index_path(&groups, CommandIndexPath::new(5, 0)),
             None
         );
     }

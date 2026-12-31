@@ -1,10 +1,10 @@
 use std::collections::VecDeque;
 
 use gpui::ElementId;
-use gpui::component::notification::{Notification, NotificationType};
 use orbit_core::config::NotificationPreferences;
+use orbit_ui::{Toast, ToastVariant};
 
-/// Marker type used to namespace Orbit action toast notifications in `gpui-kit`'s `NotificationList`.
+/// Marker type used to namespace Orbit action toast notifications in `orbit_ui::OverlayRoot`.
 pub struct OrbitActionToast;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,12 +16,12 @@ pub enum ActionToastKind {
 }
 
 impl ActionToastKind {
-    pub fn to_notification_type(self) -> NotificationType {
+    pub const fn to_toast_variant(self) -> ToastVariant {
         match self {
-            Self::Success => NotificationType::Success,
-            Self::Error => NotificationType::Error,
-            Self::Warning => NotificationType::Warning,
-            Self::Info => NotificationType::Info,
+            Self::Success => ToastVariant::Success,
+            Self::Error => ToastVariant::Danger,
+            Self::Warning => ToastVariant::Warning,
+            Self::Info => ToastVariant::Info,
         }
     }
 }
@@ -35,14 +35,14 @@ pub struct ActionToast {
 }
 
 impl ActionToast {
-    pub fn to_notification(&self) -> Notification {
-        Notification::new()
-            .id1::<OrbitActionToast>(ElementId::NamedInteger(
+    pub fn to_toast(&self) -> Toast {
+        Toast::new(self.title.clone())
+            .id(ElementId::NamedInteger(
                 "orbit-action-toast".into(),
                 self.id,
             ))
-            .with_type(self.kind.to_notification_type())
-            .title(self.title.clone())
+            .namespace::<OrbitActionToast>()
+            .variant(self.kind.to_toast_variant())
             .message(self.message.clone())
             .autohide(true)
     }
@@ -137,14 +137,14 @@ impl ActionToastState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::component::notification::NotificationType;
+    use orbit_ui::ToastVariant;
 
     #[test]
     fn test_action_toast_enqueues_all_severities_and_drains_fifo() {
         let mut state = ActionToastState::default();
         assert!(state.current().is_none());
 
-        let id1 = state.show_success("Scaled", "Scaled web to 3 replicas.");
+        let id1 = state.show_success("Scaled", "Scaled to 3 replicas.");
         let id2 = state.show_error("Failed", "Permission denied.");
         let id3 = state.show_warning("Degraded", "Pod restarted.");
         let id4 = state.show_info("Copied", "Copied URL to clipboard.");
@@ -155,25 +155,13 @@ mod tests {
         let drained: Vec<ActionToast> = state.drain_pending().collect();
         assert_eq!(drained.len(), 4);
         assert_eq!(drained[0].id, id1);
-        assert!(matches!(
-            drained[0].kind.to_notification_type(),
-            NotificationType::Success
-        ));
+        assert_eq!(drained[0].kind.to_toast_variant(), ToastVariant::Success);
         assert_eq!(drained[1].id, id2);
-        assert!(matches!(
-            drained[1].kind.to_notification_type(),
-            NotificationType::Error
-        ));
+        assert_eq!(drained[1].kind.to_toast_variant(), ToastVariant::Danger);
         assert_eq!(drained[2].id, id3);
-        assert!(matches!(
-            drained[2].kind.to_notification_type(),
-            NotificationType::Warning
-        ));
+        assert_eq!(drained[2].kind.to_toast_variant(), ToastVariant::Warning);
         assert_eq!(drained[3].id, id4);
-        assert!(matches!(
-            drained[3].kind.to_notification_type(),
-            NotificationType::Info
-        ));
+        assert_eq!(drained[3].kind.to_toast_variant(), ToastVariant::Info);
 
         assert_eq!(state.drain_pending().count(), 0);
         assert_eq!(state.current().map(|t| t.id), Some(id4));
@@ -193,7 +181,7 @@ mod tests {
     }
 
     #[test]
-    fn test_action_toast_to_notification_builds_autohide_notification() {
+    fn test_action_toast_to_toast_builds_autohide_toast() {
         let kinds = [
             ActionToastKind::Success,
             ActionToastKind::Error,
@@ -207,7 +195,7 @@ mod tests {
                 title: format!("Title {idx}"),
                 message: format!("Message {idx}"),
             };
-            let _notification = toast.to_notification();
+            let _built = toast.to_toast();
         }
     }
 

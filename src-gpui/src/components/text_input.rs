@@ -1,15 +1,12 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::component::{
-    Sizable as _,
-    input::{Input, InputState},
-};
 use gpui::{
     AnyElement, App, ElementId, Entity, FocusHandle, Focusable as _, IntoElement, SharedString,
     Window, prelude::*, px,
 };
 use lucide_icons::Icon;
+use orbit_ui::{Input, InputSize, InputState};
 
 use crate::icons::render_icon;
 use crate::theme::OrbitTheme;
@@ -111,7 +108,7 @@ pub fn set_text_input_value(
     cx: &mut App,
 ) {
     let value: SharedString = value.into();
-    if state.read(cx).value() == value {
+    if *state.read(cx).value() == value {
         return;
     }
     if let Some(flag) = suppress {
@@ -150,21 +147,20 @@ pub fn text_input_focus_handle(state: &Entity<InputState>, cx: &App) -> FocusHan
     state.read(cx).focus_handle(cx)
 }
 
-/// Renders a stock `gpui::component::input::Input` configured from `TextInputProps`.
+/// Renders an `orbit_ui::Input` configured from `TextInputProps`.
 pub fn render_text_input(props: TextInputProps<'_>, theme: &OrbitTheme) -> AnyElement {
-    let mut input = Input::new(props.state)
-        .id(props.id)
-        .cleanable(props.cleanable)
+    let mut input = Input::new(props.id, props.state)
+        .size(if props.small {
+            InputSize::Sm
+        } else {
+            InputSize::Md
+        })
+        .clearable(props.cleanable)
+        .mask_toggle(props.mask_toggle)
         .appearance(props.appearance)
         .bordered(props.bordered)
         .disabled(props.disabled);
 
-    if props.small {
-        input = input.small();
-    }
-    if props.mask_toggle {
-        input = input.mask_toggle();
-    }
     if let Some(icon) = props.prefix_icon {
         input = input.prefix(render_icon(icon, px(13.0), theme.text.muted));
     }

@@ -13,12 +13,12 @@ use crate::theme::OrbitTheme;
 
 impl OrbitShell {
     pub(crate) fn subscribe_port_forward_input(
-        input: &gpui::Entity<gpui::component::input::InputState>,
+        input: &gpui::Entity<orbit_ui::InputState>,
         field: PortForwardModalField,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Subscription {
-        use gpui::component::input::InputEvent;
+        use orbit_ui::InputEvent;
 
         cx.subscribe_in(
             input,
@@ -56,7 +56,7 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use gpui::component::select::{SearchableVec, SelectEvent};
+        use orbit_ui::SelectEvent;
 
         let inputs = PortForwardInputs::new(modal, window, cx);
         let name_sub = Self::subscribe_port_forward_input(
@@ -80,7 +80,7 @@ impl OrbitShell {
         let ns_sub = cx.subscribe_in(
             &inputs.namespace_select,
             window,
-            |shell, _select, event: &SelectEvent<SearchableVec<gpui::SharedString>>, window, cx| {
+            |shell, _select, event: &SelectEvent, window, cx| {
                 if let SelectEvent::Confirm(Some(ns)) = event
                     && let Some(m) = shell.port_forward_modal.as_mut()
                 {
@@ -93,7 +93,7 @@ impl OrbitShell {
         let res_sub = cx.subscribe_in(
             &inputs.resource_select,
             window,
-            |shell, _select, event: &SelectEvent<SearchableVec<gpui::SharedString>>, window, cx| {
+            |shell, _select, event: &SelectEvent, window, cx| {
                 if let SelectEvent::Confirm(Some(name)) = event
                     && let Some(m) = shell.port_forward_modal.as_mut()
                 {

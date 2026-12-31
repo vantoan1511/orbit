@@ -1,13 +1,16 @@
-use gpui::assets::IconName;
-use gpui::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui::{Entity, StyleRefinement};
+use gpui::{Entity, StyleRefinement, px};
+use lucide_icons::Icon as LucideIcon;
+use orbit_ui::{SettingsField, SettingsGroup, SettingsItem, SettingsPage};
 
 use crate::OrbitShell;
+use crate::icons::render_icon;
+use crate::theme::OrbitTheme;
 
 pub(super) fn build_notifications_page(
     shell_entity: Entity<OrbitShell>,
     page_header_style: &StyleRefinement,
-) -> SettingPage {
+    theme: &OrbitTheme,
+) -> SettingsPage {
     let shell_toasts_get = shell_entity.clone();
     let shell_toasts_set = shell_entity.clone();
 
@@ -20,17 +23,17 @@ pub(super) fn build_notifications_page(
     let shell_updates_get = shell_entity.clone();
     let shell_updates_set = shell_entity;
 
-    SettingPage::new("Notifications")
-        .icon(IconName::Bell)
+    SettingsPage::new("Notifications")
+        .icon(render_icon(LucideIcon::Bell, px(15.0), theme.text.secondary))
         .resettable(true)
         .header_style(page_header_style)
         .group(
-            SettingGroup::new()
+            SettingsGroup::new()
                 .title("Toast Notifications")
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Enable Toast Popups",
-                        SettingField::switch(
+                        SettingsField::switch(
                             move |cx| {
                                 shell_toasts_get
                                     .read(cx)
@@ -51,9 +54,9 @@ pub(super) fn build_notifications_page(
                     .description("Master toggle for in-app operational toast notifications."),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Notify on Success",
-                        SettingField::switch(
+                        SettingsField::switch(
                             move |cx| {
                                 shell_success_get
                                     .read(cx)
@@ -74,9 +77,9 @@ pub(super) fn build_notifications_page(
                     .description("Show toast confirmations when workload actions succeed."),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Notify on Error",
-                        SettingField::switch(
+                        SettingsField::switch(
                             move |cx| {
                                 shell_error_get
                                     .read(cx)
@@ -97,9 +100,9 @@ pub(super) fn build_notifications_page(
                     .description("Show toast alerts when cluster or workload operations fail."),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Notify on Updates",
-                        SettingField::switch(
+                        SettingsField::switch(
                             move |cx| {
                                 shell_updates_get
                                     .read(cx)

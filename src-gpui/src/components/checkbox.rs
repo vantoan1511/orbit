@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
-use gpui::component::{Disableable as _, Sizable as _, checkbox::Checkbox};
 use gpui::{AnyElement, App, ElementId, IntoElement, SharedString, Window};
+use orbit_ui::{Checkbox, CheckboxSize, Tooltip};
 
 pub type CheckboxChangeCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// Configuration for rendering a stock gpui-kit `Checkbox` with Orbit defaults.
+/// Configuration for rendering an `orbit_ui::Checkbox` with Orbit defaults.
 pub struct CheckboxProps {
     pub id: ElementId,
     pub checked: bool,
@@ -74,24 +74,23 @@ impl CheckboxProps {
     }
 }
 
-/// Renders a stock `gpui::component::checkbox::Checkbox` configured from `CheckboxProps`.
+/// Renders an `orbit_ui::Checkbox` configured from `CheckboxProps`.
 pub fn render_checkbox(props: CheckboxProps) -> AnyElement {
     let mut cb = Checkbox::new(props.id)
         .checked(props.checked)
         .indeterminate(props.indeterminate)
-        .disabled(props.disabled);
+        .disabled(props.disabled)
+        .size(if props.small {
+            CheckboxSize::Sm
+        } else {
+            CheckboxSize::Md
+        });
 
-    if props.small {
-        cb = cb.small();
-    }
     if let Some(label) = props.label {
         cb = cb.label(label);
     }
-    if let Some(accessibility_label) = props.accessibility_label {
-        cb = cb.accessibility_label(accessibility_label);
-    }
     if let Some(tooltip) = props.tooltip {
-        cb = cb.tooltip(tooltip);
+        cb = cb.tooltip(Tooltip::new(tooltip));
     }
     if let Some(on_change) = props.on_change {
         cb = cb.on_change(move |checked, window, cx| (on_change)(*checked, window, cx));

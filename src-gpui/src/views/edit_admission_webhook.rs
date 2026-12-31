@@ -1,18 +1,14 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::component::{
-    Disableable as _, Sizable as _,
-    button::Button,
-    form::{field, v_form},
-    input::InputState,
-};
+use gpui::component::form::{field, v_form};
 use gpui::{AnyElement, Entity, FontWeight, SharedString, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, KeyValueEntry, WebhookClientConfigMode, WebhookConfigFormValues, WebhookEntry,
     WebhookRuleEntry,
 };
+use orbit_ui::{Button, ButtonSize, ButtonVariant, InputState};
 
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -431,9 +427,10 @@ fn render_webhook_rules(
         )
         .child(rules_el)
         .child(
-            Button::new(SharedString::from(format!("wh-{idx}-rule-add")))
-                .outline()
-                .small()
+            Button::new(SharedString::from(format!("wh-{idx}-rule-add")), "Add Rule")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .leading(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
                 .disabled(disabled)
                 .on_click(move |_, window, cx| {
                     add_rule(
@@ -448,15 +445,7 @@ fn render_webhook_rules(
                         window,
                         cx,
                     );
-                })
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
-                        .child("Add Rule"),
-                ),
+                }),
         )
         .into_any_element()
 }

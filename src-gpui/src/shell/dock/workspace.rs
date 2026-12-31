@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::component::command::CommandState;
 use gpui::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, MouseButton,
     ParentElement as _, ScrollHandle, SharedString, Styled as _, WeakEntity, Window, div,
     prelude::*, px,
 };
+use orbit_ui::CommandState;
 
 use crate::OrbitShell;
 use crate::components::{

@@ -1,12 +1,9 @@
 use std::rc::Rc;
 
-use gpui::component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
-};
 use gpui::{AnyElement, App, FontWeight, SharedString, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::rollouts::{RolloutHistorySnapshot, RolloutRevisionInfo};
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::components::resource_drawer::RolloutHistoryLoadStatus;
 use crate::components::status_badge::{
@@ -87,9 +84,8 @@ pub fn render_rollout_history_tab(
                 )
                 .child(
                     div().child(
-                        Button::new("rollout-history-retry-btn")
-                            .label("Retry")
-                            .small()
+                        Button::new("rollout-history-retry-btn", "Retry")
+                            .size(ButtonSize::Sm)
                             .on_click(move |_, window, cx| {
                                 on_retry(window, cx);
                             }),
@@ -126,9 +122,8 @@ fn render_empty_state(theme: &OrbitTheme, on_refresh: RolloutVoidCallback) -> An
         .text_color(theme.text.muted)
         .child("No rollout revisions found for this workload.")
         .child(
-            Button::new("rollout-history-empty-refresh")
-                .label("Refresh")
-                .small()
+            Button::new("rollout-history-empty-refresh", "Refresh")
+                .size(ButtonSize::Sm)
                 .on_click(move |_, window, cx| {
                     on_refresh(window, cx);
                 }),
@@ -160,9 +155,8 @@ fn render_loaded_snapshot(
         } else {
             "Pause Rollout"
         };
-        let btn = Button::new("rollout-pause-resume-btn")
-            .label(label)
-            .xsmall()
+        let btn = Button::new("rollout-pause-resume-btn", label)
+            .size(ButtonSize::Xs)
             .on_click(move |_, window, cx| {
                 on_toggle_pause(window, cx);
             });
@@ -171,10 +165,9 @@ fn render_loaded_snapshot(
 
     let on_refresh = callbacks.on_refresh.clone();
     controls = controls.child(
-        Button::new("rollout-history-refresh-btn")
-            .label("Refresh")
-            .xsmall()
-            .ghost()
+        Button::new("rollout-history-refresh-btn", "Refresh")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Xs)
             .on_click(move |_, window, cx| {
                 on_refresh(window, cx);
             }),
@@ -306,12 +299,14 @@ fn render_loaded_snapshot(
 
             if can_rollback_revision(rev) {
                 footer_row = footer_row.child(
-                    Button::new(SharedString::from(format!("rollback-rev-{}", rev.revision)))
-                        .label("Rollback...")
-                        .xsmall()
-                        .on_click(move |_, window, cx| {
-                            on_rollback(&rev_clone, window, cx);
-                        }),
+                    Button::new(
+                        SharedString::from(format!("rollback-rev-{}", rev.revision)),
+                        "Rollback...",
+                    )
+                    .size(ButtonSize::Xs)
+                    .on_click(move |_, window, cx| {
+                        on_rollback(&rev_clone, window, cx);
+                    }),
                 );
             }
 

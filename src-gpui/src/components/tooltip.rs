@@ -1,10 +1,8 @@
-use gpui::component::{ActiveTheme as _, tooltip::Tooltip};
 use gpui::{
-    AnyView, App, Context, FontWeight, IntoElement, Render, SharedString, Styled, Window, div,
-    prelude::*, px,
+    AnyView, App, Context, FontWeight, IntoElement, Render, SharedString, Window, div, prelude::*,
+    px,
 };
-
-use crate::theme::{OrbitTheme, apply_text_step};
+use orbit_ui::{GlassSurface, GlassTier, OrbitTheme as UiTheme, Tooltip, apply_text_step, tooltip_view};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextTooltip {
@@ -26,46 +24,34 @@ impl TextTooltip {
     }
 
     pub fn build(self, window: &mut Window, cx: &mut App) -> AnyView {
-        if !self.monospace && !self.text.contains('\n') {
-            return Tooltip::new(self.text).build(window, cx);
+        let mut tooltip = Tooltip::new(self.text).monospace(self.monospace);
+        if self.monospace || tooltip.text.contains('\n') {
+            tooltip = tooltip.max_width(px(480.0));
         }
-
-        let text = self.text;
-        let monospace = self.monospace;
-        Tooltip::element(move |_window, cx| {
-            let theme = OrbitTheme::get(cx);
-            apply_text_step(div(), theme.typography.size_2xs)
-                .max_w(px(480.0))
-                .text_color(cx.theme().tokens.popover_foreground)
-                .when(monospace, |el| {
-                    el.font(theme.typography.mono_font(FontWeight::NORMAL))
-                })
-                .child(text.clone())
-        })
-        .build(window, cx)
+        tooltip_view(tooltip)(window, cx)
     }
 }
 
 impl Render for TextTooltip {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = OrbitTheme::get(cx);
-        let content = apply_text_step(div(), theme.typography.size_2xs)
-            .text_color(cx.theme().tokens.popover_foreground)
-            .when(self.monospace, |el| {
-                el.font(theme.typography.mono_font(FontWeight::NORMAL))
-            })
-            .child(self.text.clone());
+        let theme = UiTheme::get(cx);
+        let body_font = if self.monospace {
+            theme.typography.mono_font(FontWeight::NORMAL)
+        } else {
+            theme.typography.ui_font(FontWeight::NORMAL)
+        };
 
-        div()
-            .bg(cx.theme().tokens.popover)
-            .border_1()
-            .border_color(cx.theme().border)
-            .rounded(theme.style.radius_control)
-            .shadow_md()
-            .px_2()
-            .py_1()
+        GlassSurface::with_tier(GlassTier::Elevated)
+            .px(theme.spacing.sm)
+            .py(theme.spacing.xs)
             .max_w(px(480.0))
-            .child(content)
+            .child(
+                apply_text_step(div(), theme.typography.size_2xs)
+                    .font(body_font)
+                    .text_color(theme.text.primary)
+                    .min_w_0()
+                    .child(self.text.clone()),
+            )
     }
 }
 
@@ -86,7 +72,8 @@ mod tests {
     }
 
     #[gpui::test]
-    fn test_text_tooltip_builds_stock_gpui_kit_tooltip(cx: &mut gpui::TestAppContext) {
+    fn test_text_tooltip_builds_orbit_ui_tooltip(cx: &mut gpui::TestAppContext) {
+        cx.update(orbit_ui::init);
         let window = cx.add_empty_window();
         window.update(|window, cx| {
             let _plain = TextTooltip::new("View YAML").build(window, cx);

@@ -391,14 +391,14 @@ impl OrbitShell {
         tab_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> gpui::Entity<gpui::component::input::InputState> {
+    ) -> gpui::Entity<orbit_ui::InputState> {
         if let Some(entry) = self.namespace_search_inputs.get(tab_id) {
             return entry.input.clone();
         }
         let input = create_text_input_state("Filter namespaces...", window, cx);
         let tab_id_owned = tab_id.to_string();
         let subscription = {
-            use gpui::component::input::InputEvent;
+            use orbit_ui::InputEvent;
             cx.subscribe_in(
                 &input,
                 window,

@@ -1,10 +1,6 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use gpui::component::{
-    Sizable as _,
-    empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
-};
 use gpui::{
     AnyElement, App, ElementId, FontWeight, SharedString, Window, div, prelude::*, px,
 };
@@ -12,6 +8,7 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::crds::{
     CrdInfo, CrdPrinterColumn, CrdScope, DynamicResourceItem, DynamicResourceSpec,
 };
+use orbit_ui::{DescriptionItem, DescriptionList, EmptyState};
 
 use crate::components::data_table::{
     DataTableCallbacks, SortState, TableColumn, render_data_table, sort_rows_stable,
@@ -313,27 +310,14 @@ pub fn render_dynamic_resources_view(
             .w_full()
             .p_4()
             .child(
-                Empty::new().header(
-                    EmptyHeader::new()
-                        .media(
-                            EmptyMedia::new()
-                                .with_variant(EmptyMediaVariant::Icon)
-                                .child(render_icon(
-                                    Icon::ShieldAlert,
-                                    px(18.0),
-                                    theme.text.muted,
-                                )),
+                EmptyState::new(format!("{} Access Restricted", spec.kind))
+                    .icon(render_icon(Icon::ShieldAlert, px(18.0), theme.text.muted))
+                    .description(state.error_message.clone().unwrap_or_else(|| {
+                        format!(
+                            "Your Kubernetes RBAC role does not allow listing {}.",
+                            spec.plural
                         )
-                        .title(EmptyTitle::new().child(format!("{} Access Restricted", spec.kind)))
-                        .description(EmptyDescription::new().child(
-                            state.error_message.clone().unwrap_or_else(|| {
-                                format!(
-                                    "Your Kubernetes RBAC role does not allow listing {}.",
-                                    spec.plural
-                                )
-                            }),
-                        )),
-                ),
+                    })),
             )
             .into_any_element(),
         DynamicResourcesPresentationMode::ErrorCard => render_resource_error_state(
@@ -470,20 +454,14 @@ pub fn render_custom_resource_drawer_overview(
     let mut container = div().w_full().flex().flex_col().gap_4().child(metadata_section);
 
     if !printer_columns.is_empty() {
-        let mut list = gpui::component::description_list::DescriptionList::horizontal()
-            .columns(1)
-            .bordered(true)
-            .small();
+        let mut list = DescriptionList::new().columns(1).bordered(true).compact(true);
         for (idx, col) in printer_columns.iter().enumerate() {
             let val = item
                 .column_values
                 .get(idx)
                 .cloned()
                 .unwrap_or_else(|| "-".to_string());
-            list = list.child(
-                gpui::component::description_list::DescriptionItem::new(col.name.clone())
-                    .value(val),
-            );
+            list = list.item(DescriptionItem::new(col.name.clone()).value_text(val));
         }
         container = container.child(render_drawer_section(
             "FIELDS",

@@ -1,16 +1,13 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use gpui::component::{
-    Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup},
-};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseDownEvent, SharedString, Window, div,
     prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{EventInfo, ServiceInfo};
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::components::data_table::{
     DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
@@ -458,17 +455,20 @@ pub fn render_services_view(
             format!("{visible_count} of {total_count} services")
         };
 
-    let type_chips = ButtonGroup::new("svc-type-filter-group")
-        .xsmall()
-        .outline()
+    let type_chips = div()
+        .id("svc-type-filter-group")
+        .flex()
+        .items_center()
+        .gap_1()
         .children(ServiceTypeFilter::all().iter().copied().map(|filter| {
             let active = state.type_filter == filter;
             let on_filter = on_type_filter_rc.clone();
-            Button::new(SharedString::from(format!(
-                "svc-type-filter-{}",
-                filter.label()
-            )))
-            .label(filter.label())
+            Button::new(
+                SharedString::from(format!("svc-type-filter-{}", filter.label())),
+                filter.label(),
+            )
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Xs)
             .selected(active)
             .on_click(move |_, window, cx| on_filter(filter, window, cx))
         }));

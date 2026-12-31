@@ -1,8 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::component::WindowExt as _;
-use gpui::component::dialog::{AlertDialog, Dialog};
+use orbit_ui::{AlertDialog, Dialog, OverlayWindowExt as _};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Window, div,
     prelude::*, px,
@@ -794,7 +793,7 @@ impl OrbitShell {
                 inputs.sync_from_details(&self.edit_cluster, window, cx);
             }
         }
-        if window.root::<gpui::base::Root>().is_none() {
+        if !window.has_overlay_host(cx) {
             return;
         }
 

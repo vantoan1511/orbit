@@ -1,19 +1,14 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::component::{
-    Disableable as _, Sizable as _,
-    button::Button,
-    form::{field, v_form},
-    input::InputState,
-    switch::Switch,
-};
+use gpui::component::form::{field, v_form};
 use gpui::{AnyElement, Entity, FontWeight, SharedString, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, KeyValueEntry, NetworkPolicyFormValues, NetworkPolicyPeerEntry,
     NetworkPolicyPortEntry, NetworkPolicyRuleEntry,
 };
+use orbit_ui::{Button, ButtonSize, ButtonVariant, InputState, Switch};
 
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -342,10 +337,9 @@ fn render_policy_type_toggle(
                 ),
         )
         .child(
-            Switch::new(id)
-                .checked(checked)
+            Switch::new(id, checked)
                 .disabled(disabled)
-                .on_click(move |val, window, cx| {
+                .on_toggle(move |val, window, cx| {
                     let next = *val;
                     mutate(
                         Box::new(move |m| {
@@ -632,32 +626,28 @@ fn render_np_rules_section(
                 )
                 .child(peers_el)
                 .child(
-                    Button::new(SharedString::from(format!("np-{dir}-r-{r_idx}-peer-add")))
-                        .outline()
-                        .small()
-                        .disabled(disabled)
-                        .on_click(move |_, window, cx| {
-                            add_peer(
-                                Box::new(move |m| {
-                                    if let EditFormModel::NetworkPolicy(np) = m
-                                        && let Some(r) = np_rules_mut(np, is_egress).get_mut(r_idx)
-                                    {
-                                        r.peers.push(NetworkPolicyPeerEntry::default());
-                                    }
-                                }),
-                                true,
-                                window,
-                                cx,
-                            );
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
-                                .child("Add Peer"),
-                        ),
+                    Button::new(
+                        SharedString::from(format!("np-{dir}-r-{r_idx}-peer-add")),
+                        "Add Peer",
+                    )
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .leading(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
+                    .disabled(disabled)
+                    .on_click(move |_, window, cx| {
+                        add_peer(
+                            Box::new(move |m| {
+                                if let EditFormModel::NetworkPolicy(np) = m
+                                    && let Some(r) = np_rules_mut(np, is_egress).get_mut(r_idx)
+                                {
+                                    r.peers.push(NetworkPolicyPeerEntry::default());
+                                }
+                            }),
+                            true,
+                            window,
+                            cx,
+                        );
+                    }),
                 )
                 .child(
                     apply_text_step(div(), theme.typography.size_xs)
@@ -667,32 +657,28 @@ fn render_np_rules_section(
                 )
                 .child(ports_el)
                 .child(
-                    Button::new(SharedString::from(format!("np-{dir}-r-{r_idx}-port-add")))
-                        .outline()
-                        .small()
-                        .disabled(disabled)
-                        .on_click(move |_, window, cx| {
-                            add_port(
-                                Box::new(move |m| {
-                                    if let EditFormModel::NetworkPolicy(np) = m
-                                        && let Some(r) = np_rules_mut(np, is_egress).get_mut(r_idx)
-                                    {
-                                        r.ports.push(NetworkPolicyPortEntry::default());
-                                    }
-                                }),
-                                true,
-                                window,
-                                cx,
-                            );
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
-                                .child("Add Port"),
-                        ),
+                    Button::new(
+                        SharedString::from(format!("np-{dir}-r-{r_idx}-port-add")),
+                        "Add Port",
+                    )
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .leading(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
+                    .disabled(disabled)
+                    .on_click(move |_, window, cx| {
+                        add_port(
+                            Box::new(move |m| {
+                                if let EditFormModel::NetworkPolicy(np) = m
+                                    && let Some(r) = np_rules_mut(np, is_egress).get_mut(r_idx)
+                                {
+                                    r.ports.push(NetworkPolicyPortEntry::default());
+                                }
+                            }),
+                            true,
+                            window,
+                            cx,
+                        );
+                    }),
                 )
                 .into_any_element();
 

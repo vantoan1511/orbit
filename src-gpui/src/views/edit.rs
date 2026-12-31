@@ -3,22 +3,19 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, IndexPath, Selectable as _, Sizable as _,
-    alert::Alert,
-    button::{Button, ButtonGroup, ButtonVariants as _},
+    Sizable as _,
     form::{field, v_form},
     input::{
-        AutoClosingPair, BracketPair, Editor, EditorState, IndentationRules, Input, InputState,
-        SyntaxContext, TabSize, language_config::LanguageConfig, set_language_config,
+        AutoClosingPair, BracketPair, Editor, EditorState, IndentationRules, SyntaxContext,
+        TabSize, language_config::LanguageConfig, set_language_config,
     },
-    select::{SearchableVec, Select, SelectState},
-    switch::Switch,
     tab::{Tab, TabBar},
 };
 use gpui::{
     AnyElement, App, Entity, Focusable as _, FontWeight, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
+use orbit_ui::{Button, ButtonSize, ButtonVariant, Input, InputState, Select, SelectState, Switch};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, EditMode, KeyValueEntry, apply_edit_form, extract_edit_form,
@@ -718,7 +715,7 @@ impl EditSessionState {
 pub struct EditTabEntities {
     pub yaml_editor: Entity<EditorState>,
     pub form_inputs: HashMap<String, Entity<InputState>>,
-    pub create_namespace_select: Option<Entity<SelectState<SearchableVec<SharedString>>>>,
+    pub create_namespace_select: Option<Entity<SelectState>>,
     /// Kept separate from `subscriptions` so `truncate(1)` on form structure changes
     /// never drops the namespace dropdown listener.
     pub namespace_select_subscription: Option<Subscription>,
@@ -861,12 +858,9 @@ pub fn resolve_create_namespace_options(
 pub fn find_namespace_option_index(
     items: &[SharedString],
     target: Option<&str>,
-) -> Option<IndexPath> {
+) -> Option<usize> {
     let trimmed = target.map(str::trim).filter(|ns| !ns.is_empty())?;
-    items
-        .iter()
-        .position(|item| item.as_ref() == trimmed)
-        .map(IndexPath::new)
+    items.iter().position(|item| item.as_ref() == trimmed)
 }
 
 pub fn collect_session_form_input_specs(
@@ -1241,10 +1235,9 @@ pub fn render_edit_view(
                                 .child("Form"),
                         )
                         .child(
-                            Switch::new("edit-mode-yaml-switch")
-                                .checked(is_yaml)
+                            Switch::new("edit-mode-yaml-switch", is_yaml)
                                 .disabled(session.status != EditTabStatus::Ready)
-                                .on_click({
+                                .on_toggle({
                                     let cb = Rc::clone(&callbacks.on_toggle_yaml_mode);
                                     move |checked, window, cx| cb(*checked, window, cx)
                                 }),
@@ -1265,53 +1258,48 @@ pub fn render_edit_view(
                         ),
                 )
                 .child(
-                    Button::new("edit-cancel-btn")
-                        .outline()
-                        .small()
+                    Button::new("edit-cancel-btn", "Cancel")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
                         .disabled(is_saving)
                         .on_click({
                             let cb = Rc::clone(&callbacks.on_cancel);
                             move |_, window, cx| cb(window, cx)
-                        })
-                        .child("Cancel"),
+                        }),
                 )
                 .child(
-                    Button::new("edit-save-btn")
-                        .primary()
-                        .small()
-                        .disabled(!can_save)
-                        .on_click({
-                            let cb = Rc::clone(&callbacks.on_save);
-                            move |_, window, cx| cb(window, cx)
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .child(render_icon(
-                                    if is_saving {
-                                        Icon::LoaderCircle
-                                    } else if session.is_create() {
-                                        Icon::Plus
-                                    } else {
-                                        Icon::Save
-                                    },
-                                    px(13.0),
-                                    theme.text.primary,
-                                ))
-                                .child(if is_saving {
-                                    if session.is_create() {
-                                        "Creating..."
-                                    } else {
-                                        "Saving..."
-                                    }
-                                } else if session.is_create() {
-                                    "Create"
-                                } else {
-                                    "Save Changes"
-                                }),
-                        ),
+                    Button::new(
+                        "edit-save-btn",
+                        if is_saving {
+                            if session.is_create() {
+                                "Creating..."
+                            } else {
+                                "Saving..."
+                            }
+                        } else if session.is_create() {
+                            "Create"
+                        } else {
+                            "Save Changes"
+                        },
+                    )
+                    .variant(ButtonVariant::Primary)
+                    .size(ButtonSize::Sm)
+                    .leading(render_icon(
+                        if is_saving {
+                            Icon::LoaderCircle
+                        } else if session.is_create() {
+                            Icon::Plus
+                        } else {
+                            Icon::Save
+                        },
+                        px(13.0),
+                        crate::theme::rgb_hex(0xffffff),
+                    ))
+                    .disabled(!can_save)
+                    .on_click({
+                        let cb = Rc::clone(&callbacks.on_save);
+                        move |_, window, cx| cb(window, cx)
+                    }),
                 ),
         );
 
@@ -1321,7 +1309,10 @@ pub fn render_edit_view(
             .px_4()
             .pt_3()
             .flex_shrink_0()
-            .child(Alert::error("edit-tab-error-alert", message.to_string()).xsmall())
+            .child(
+                orbit_ui::Alert::danger("edit-tab-error-alert", message.to_string())
+                    .size(orbit_ui::AlertSize::Sm),
+            )
     });
 
     let body = match &session.status {
@@ -1359,14 +1350,13 @@ pub fn render_edit_view(
                     .child(message.clone()),
             )
             .child(
-                Button::new("edit-retry-load-btn")
-                    .outline()
-                    .small()
+                Button::new("edit-retry-load-btn", "Retry")
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
                     .on_click({
                         let cb = Rc::clone(&callbacks.on_retry_load);
                         move |_, window, cx| cb(window, cx)
-                    })
-                    .child("Retry"),
+                    }),
             )
             .into_any_element(),
         EditTabStatus::Ready | EditTabStatus::Saving => match (session.mode, entities) {
@@ -1418,7 +1408,7 @@ fn render_form_mode_body(
     session: &EditSessionState,
     form_model: &EditFormModel,
     inputs: &HashMap<String, Entity<InputState>>,
-    create_namespace_select: Option<&Entity<SelectState<SearchableVec<SharedString>>>>,
+    create_namespace_select: Option<&Entity<SelectState>>,
     disabled: bool,
     theme: &OrbitTheme,
     callbacks: &EditViewCallbacks,
@@ -1505,10 +1495,16 @@ fn render_form_mode_body(
                                 let preset_str = (*preset).to_string();
                                 let selected = secret.secret_type == *preset;
                                 let mutate = Rc::clone(&callbacks.on_mutate_form);
-                                let mut btn = Button::new(SharedString::from(format!(
-                                    "secret-type-preset-{preset}"
-                                )))
-                                .small()
+                                Button::new(
+                                    SharedString::from(format!("secret-type-preset-{preset}")),
+                                    *preset,
+                                )
+                                .variant(if selected {
+                                    ButtonVariant::Primary
+                                } else {
+                                    ButtonVariant::Outline
+                                })
+                                .size(ButtonSize::Sm)
                                 .disabled(disabled)
                                 .on_click(move |_, window, cx| {
                                     let next = preset_str.clone();
@@ -1523,13 +1519,6 @@ fn render_form_mode_body(
                                         cx,
                                     );
                                 })
-                                .child(*preset);
-                                if selected {
-                                    btn = btn.primary();
-                                } else {
-                                    btn = btn.outline();
-                                }
-                                btn
                             }),
                         ))
                         .into_any_element();
@@ -1614,30 +1603,27 @@ fn render_form_mode_body(
                         let policy_str = (*policy).to_string();
                         let selected = pv.reclaim_policy == *policy;
                         let mutate = Rc::clone(&callbacks.on_mutate_form);
-                        let mut btn =
-                            Button::new(SharedString::from(format!("pv-reclaim-{policy}")))
-                                .small()
-                                .disabled(disabled)
-                                .on_click(move |_, window, cx| {
-                                    let next = policy_str.clone();
-                                    mutate(
-                                        Box::new(move |model| {
-                                            if let EditFormModel::PersistentVolume(v) = model {
-                                                v.reclaim_policy = next;
-                                            }
-                                        }),
-                                        false,
-                                        window,
-                                        cx,
-                                    );
-                                })
-                                .child(*policy);
-                        if selected {
-                            btn = btn.primary();
-                        } else {
-                            btn = btn.outline();
-                        }
-                        btn
+                        Button::new(SharedString::from(format!("pv-reclaim-{policy}")), *policy)
+                            .variant(if selected {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Outline
+                            })
+                            .size(ButtonSize::Sm)
+                            .disabled(disabled)
+                            .on_click(move |_, window, cx| {
+                                let next = policy_str.clone();
+                                mutate(
+                                    Box::new(move |model| {
+                                        if let EditFormModel::PersistentVolume(v) = model {
+                                            v.reclaim_policy = next;
+                                        }
+                                    }),
+                                    false,
+                                    window,
+                                    cx,
+                                );
+                            })
                     }));
 
             let access_mode_buttons =
@@ -1649,8 +1635,13 @@ fn render_form_mode_body(
                         let mode_str = (*mode).to_string();
                         let selected = pv.access_modes.iter().any(|m| m == mode);
                         let mutate = Rc::clone(&callbacks.on_mutate_form);
-                        let mut btn = Button::new(SharedString::from(format!("pv-access-{mode}")))
-                            .small()
+                        Button::new(SharedString::from(format!("pv-access-{mode}")), *mode)
+                            .variant(if selected {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Outline
+                            })
+                            .size(ButtonSize::Sm)
                             .disabled(disabled)
                             .on_click(move |_, window, cx| {
                                 let target = mode_str.clone();
@@ -1671,13 +1662,6 @@ fn render_form_mode_body(
                                     cx,
                                 );
                             })
-                            .child(*mode);
-                        if selected {
-                            btn = btn.primary();
-                        } else {
-                            btn = btn.outline();
-                        }
-                        btn
                     }));
 
             let spec_form = div()
@@ -1845,10 +1829,9 @@ fn render_form_mode_body(
                                     "Sets the storageclass.kubernetes.io/is-default-class annotation.",
                                 )
                                 .child(
-                                    Switch::new("sc-is-default-switch")
-                                        .checked(sc.is_default_class)
+                                    Switch::new("sc-is-default-switch", sc.is_default_class)
                                         .disabled(disabled)
-                                        .on_click({
+                                        .on_toggle({
                                             let mutate = Rc::clone(&callbacks.on_mutate_form);
                                             move |checked, window, cx| {
                                                 let val = *checked;
@@ -1875,10 +1858,12 @@ fn render_form_mode_body(
                                     "Allows PersistentVolumeClaims using this class to expand.",
                                 )
                                 .child(
-                                    Switch::new("sc-allow-expansion-switch")
-                                        .checked(sc.allow_volume_expansion)
-                                        .disabled(disabled)
-                                        .on_click({
+                                    Switch::new(
+                                        "sc-allow-expansion-switch",
+                                        sc.allow_volume_expansion,
+                                    )
+                                    .disabled(disabled)
+                                    .on_toggle({
                                             let mutate = Rc::clone(&callbacks.on_mutate_form);
                                             move |checked, window, cx| {
                                                 let val = *checked;
@@ -2144,16 +2129,19 @@ where
     F: Fn(&'static str, &mut EditFormModel) + 'static,
 {
     let updater = Rc::new(make_updater);
-    ButtonGroup::new(SharedString::from(format!("{id_prefix}-group")))
-        .xsmall()
-        .outline()
-        .disabled(disabled)
+    div()
+        .id(SharedString::from(format!("{id_prefix}-group")))
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap_1()
         .children(options.iter().enumerate().map(|(idx, &opt)| {
             let is_active = current == opt;
             let cb = Rc::clone(on_mutate);
             let upd = Rc::clone(&updater);
-            Button::new(SharedString::from(format!("{id_prefix}-{idx}")))
-                .label(opt)
+            Button::new(SharedString::from(format!("{id_prefix}-{idx}")), opt)
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Xs)
                 .selected(is_active)
                 .disabled(disabled)
                 .on_click(move |_, window, cx| {
@@ -2200,22 +2188,15 @@ where
                         .child(title),
                 )
                 .child(
-                    Button::new(add_btn_id)
-                        .outline()
-                        .small()
+                    Button::new(add_btn_id, add_label)
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .leading(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
                         .disabled(add_disabled)
                         .on_click(move |_, window, cx| {
                             let on_add = Rc::clone(&on_add);
                             add_mutate(Box::new(move |m| on_add(m)), true, window, cx);
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
-                                .child(add_label),
-                        ),
+                        }),
                 ),
         )
         .child(body)
@@ -2262,15 +2243,17 @@ where
                         .child(title),
                 )
                 .child(
-                    Button::new(SharedString::from(remove_btn_id))
-                        .ghost()
-                        .small()
-                        .disabled(disabled)
-                        .on_click(move |_, window, cx| {
-                            let on_remove = Rc::clone(&on_remove);
-                            remove_mutate(Box::new(move |m| on_remove(m)), true, window, cx);
-                        })
-                        .child(render_icon(Icon::Trash2, px(13.0), theme.text.muted)),
+                    Button::icon(
+                        SharedString::from(remove_btn_id),
+                        render_icon(Icon::Trash2, px(13.0), theme.text.muted),
+                    )
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .disabled(disabled)
+                    .on_click(move |_, window, cx| {
+                        let on_remove = Rc::clone(&on_remove);
+                        remove_mutate(Box::new(move |m| on_remove(m)), true, window, cx);
+                    }),
                 ),
         )
         .child(body)
@@ -2340,7 +2323,7 @@ pub(crate) fn render_input_or_placeholder(
     theme: &OrbitTheme,
 ) -> AnyElement {
     if let Some(state) = inputs.get(field_id) {
-        Input::new(state)
+        Input::new(SharedString::from(format!("edit-form-{field_id}")), state)
             .small()
             .disabled(disabled)
             .into_any_element()
@@ -2439,22 +2422,24 @@ pub(crate) fn render_kv_editor_section(
                             )),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("kv-remove-{group}-{idx}")))
-                            .ghost()
-                            .small()
-                            .disabled(disabled)
-                            .on_click(move |_, window, cx| {
-                                let g = group_for_remove.clone();
-                                mutate(
-                                    Box::new(move |model| {
-                                        remove_kv_entry(model, &g, idx);
-                                    }),
-                                    true,
-                                    window,
-                                    cx,
-                                );
-                            })
-                            .child(render_icon(Icon::Trash2, px(13.0), theme.text.muted)),
+                        Button::icon(
+                            SharedString::from(format!("kv-remove-{group}-{idx}")),
+                            render_icon(Icon::Trash2, px(13.0), theme.text.muted),
+                        )
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .disabled(disabled)
+                        .on_click(move |_, window, cx| {
+                            let g = group_for_remove.clone();
+                            mutate(
+                                Box::new(move |model| {
+                                    remove_kv_entry(model, &g, idx);
+                                }),
+                                true,
+                                window,
+                                cx,
+                            );
+                        }),
                     ),
             );
         }
@@ -2482,9 +2467,10 @@ pub(crate) fn render_kv_editor_section(
                         .child(title),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("kv-add-{group}")))
-                        .outline()
-                        .small()
+                    Button::new(SharedString::from(format!("kv-add-{group}")), add_label)
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .leading(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
                         .disabled(disabled)
                         .on_click(move |_, window, cx| {
                             let g = group_for_add.clone();
@@ -2496,15 +2482,7 @@ pub(crate) fn render_kv_editor_section(
                                 window,
                                 cx,
                             );
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
-                                .child(add_label),
-                        ),
+                        }),
                 ),
         )
         .child(rows)
@@ -2549,22 +2527,24 @@ pub(crate) fn render_string_list_section(
                             )),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("list-remove-{group}-{idx}")))
-                            .ghost()
-                            .small()
-                            .disabled(disabled)
-                            .on_click(move |_, window, cx| {
-                                let g = group_for_remove.clone();
-                                mutate(
-                                    Box::new(move |model| {
-                                        remove_list_entry(model, &g, idx);
-                                    }),
-                                    true,
-                                    window,
-                                    cx,
-                                );
-                            })
-                            .child(render_icon(Icon::Trash2, px(13.0), theme.text.muted)),
+                        Button::icon(
+                            SharedString::from(format!("list-remove-{group}-{idx}")),
+                            render_icon(Icon::Trash2, px(13.0), theme.text.muted),
+                        )
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .disabled(disabled)
+                        .on_click(move |_, window, cx| {
+                            let g = group_for_remove.clone();
+                            mutate(
+                                Box::new(move |model| {
+                                    remove_list_entry(model, &g, idx);
+                                }),
+                                true,
+                                window,
+                                cx,
+                            );
+                        }),
                     ),
             );
         }
@@ -2592,9 +2572,10 @@ pub(crate) fn render_string_list_section(
                         .child(title),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("list-add-{group}")))
-                        .outline()
-                        .small()
+                    Button::new(SharedString::from(format!("list-add-{group}")), add_label)
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .leading(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
                         .disabled(disabled)
                         .on_click(move |_, window, cx| {
                             let g = group_for_add.clone();
@@ -2606,15 +2587,7 @@ pub(crate) fn render_string_list_section(
                                 window,
                                 cx,
                             );
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
-                                .child(add_label),
-                        ),
+                        }),
                 ),
         )
         .child(rows)
@@ -3469,11 +3442,11 @@ mod tests {
         let items: Vec<SharedString> = vec!["default".into(), "prod".into(), "staging".into()];
         assert_eq!(
             find_namespace_option_index(&items, Some("prod")),
-            Some(IndexPath::new(1))
+            Some(1)
         );
         assert_eq!(
             find_namespace_option_index(&items, Some("  prod  ")),
-            Some(IndexPath::new(1))
+            Some(1)
         );
         assert_eq!(find_namespace_option_index(&items, Some("missing")), None);
         assert_eq!(find_namespace_option_index(&items, None), None);

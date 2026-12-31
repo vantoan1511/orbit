@@ -1,16 +1,13 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use gpui::component::{
-    Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup},
-};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseDownEvent, SharedString, Window, div,
     prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::EventInfo;
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::components::data_table::{
     DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
@@ -402,14 +399,17 @@ fn render_type_filter_pills(
         ("events-filter-warning", "Warning", EventTypeFilter::Warning),
     ];
 
-    ButtonGroup::new("events-type-filter-group")
-        .xsmall()
-        .outline()
+    div()
+        .id("events-type-filter-group")
+        .flex()
+        .items_center()
+        .gap_1()
         .children(options.into_iter().map(|(id, label, filter)| {
             let is_active = active == filter;
             let on_filter = on_type_filter.clone();
-            Button::new(id)
-                .label(label)
+            Button::new(id, label)
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Xs)
                 .selected(is_active)
                 .on_click(move |_, window, cx| on_filter(filter, window, cx))
         }))

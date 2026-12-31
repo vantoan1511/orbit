@@ -44,17 +44,19 @@ impl gpui::Render for AppearancePageHarness {
                 shell.mono_font_scroll_handle.clone(),
             )
         };
-        let settings = Settings::new("orbit-settings-appearance-test")
-            .sidebar_width(px(220.0))
-            .with_group_variant(GroupBoxVariant::Outline)
-            .pages([appearance::build_appearance_page(
-                self.shell.clone(),
-                &installed_font_names,
-                &current_mono_override,
-                &mono_font_scroll_handle,
-                window,
-                &StyleRefinement::default(),
-            )]);
+        let settings = attach_settings_test_support(
+            SettingsLayout::new("orbit-settings-appearance-test")
+                .sidebar_width(px(220.0))
+                .pages([appearance::build_appearance_page(
+                    self.shell.clone(),
+                    &installed_font_names,
+                    &current_mono_override,
+                    &mono_font_scroll_handle,
+                    window,
+                    &StyleRefinement::default(),
+                    OrbitTheme::get(cx),
+                )]),
+        );
 
         div().w(px(1280.0)).h(px(820.0)).child(settings)
     }
@@ -1056,15 +1058,17 @@ impl gpui::Render for ShortcutsPageHarness {
     fn render(
         &mut self,
         _window: &mut Window,
-        _cx: &mut gpui::Context<Self>,
+        cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
-        let settings = Settings::new("orbit-settings-shortcuts-test")
-            .sidebar_width(px(220.0))
-            .with_group_variant(GroupBoxVariant::Outline)
-            .pages([shortcuts::build_shortcuts_page(
-                self.shell.clone(),
-                &StyleRefinement::default(),
-            )]);
+        let settings = attach_settings_test_support(
+            SettingsLayout::new("orbit-settings-shortcuts-test")
+                .sidebar_width(px(220.0))
+                .pages([shortcuts::build_shortcuts_page(
+                    self.shell.clone(),
+                    &StyleRefinement::default(),
+                    OrbitTheme::get(cx),
+                )]),
+        );
 
         div().w(px(1280.0)).h(px(820.0)).child(settings)
     }
@@ -1079,12 +1083,13 @@ fn test_settings_dialog_shortcut_capture_escape_cancels_recording_without_closin
     let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
     let opened = cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
         cx.set_global(theme.clone());
         gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
             let config = OrbitConfig::default();
             let shell = cx.new(|cx| crate::OrbitShell::new_for_test(&config, window, cx));
-            cx.new(|cx| gpui::base::Root::new(shell, window, cx))
+            cx.new(|cx| orbit_ui::OverlayRoot::new(shell, window, cx))
         })
     });
     let Ok((window, root)) = opened else {
@@ -1270,12 +1275,141 @@ fn test_store_managed_install_suppresses_update_checks_and_renders_store_setting
                 shell_entity.clone(),
                 true,
                 &StyleRefinement::default(),
+                OrbitTheme::get(cx),
             );
             let _about = about::build_about_page(
                 shell,
                 shell_entity.clone(),
                 &StyleRefinement::default(),
+                OrbitTheme::get(cx),
             );
         });
     });
+}
+
+#[gpui::test]
+fn test_appearance_glass_and_motion_preferences_live_apply_persist_and_rollback(
+    cx: &mut gpui::TestAppContext,
+) {
+    use orbit_core::config::{GlassPreferences, MotionPreferences};
+    use orbit_ui::{
+        GlassBackgroundMode, GlassBorderStyle, MotionPreference, MotionSpeed, SpringCharacter,
+    };
+
+    let mut cfg = OrbitConfig::default();
+    let custom_glass = GlassPreferences {
+        background: "wallpaper".to_string(),
+        tint: 0.28,
+        shadows: 0.65,
+        round_corners: 0.70,
+        border: "clearer".to_string(),
+        accent_hex: Some("#a88bff".to_string()),
+    };
+    let custom_motion = MotionPreferences {
+        animations: "on".to_string(),
+        character: "calm".to_string(),
+        speed: "snappy".to_string(),
+    };
+    cfg.update_glass_preferences(custom_glass.clone());
+    cfg.update_motion_preferences(custom_motion.clone());
+    assert_eq!(cfg.glass_preferences_typed(), custom_glass);
+    assert_eq!(cfg.motion_preferences_typed(), custom_motion);
+
+    let hydrated = OrbitTheme::from_config(&cfg, WindowAppearance::Dark);
+    assert_eq!(hydrated.glass_background, GlassBackgroundMode::Wallpaper);
+    assert_eq!(hydrated.glass_config.border, GlassBorderStyle::Clearer);
+    assert_eq!(hydrated.glass_accent_hex.as_deref(), Some("#a88bff"));
+    assert_eq!(hydrated.motion.animations, MotionPreference::On);
+    assert_eq!(hydrated.motion.character, SpringCharacter::Calm);
+    assert_eq!(hydrated.motion.speed, MotionSpeed::Snappy);
+
+    let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
+    let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let opened = cx.update(|cx| {
+        gpui::init(cx);
+        orbit_ui::init(cx);
+        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        cx.set_global(theme.clone());
+        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let config = OrbitConfig::default();
+            let shell =
+                cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
+            cx.new(|_| AppearancePageHarness { shell })
+        })
+    });
+    let Ok((window, view)) = opened else {
+        panic!("failed to open test window");
+    };
+
+    cx.update(|cx| {
+        let shell_entity = view.read(cx).shell.clone();
+        let _ = window.update(cx, |_, window, cx| {
+            shell_entity.update(cx, |shell, cx| {
+                shell.set_glass_preferences(custom_glass.clone(), window, cx);
+                shell.set_motion_preferences(custom_motion.clone(), cx);
+            });
+            assert_eq!(
+                OrbitTheme::get(cx).glass_background,
+                GlassBackgroundMode::Wallpaper
+            );
+            assert_eq!(
+                orbit_ui::OrbitTheme::get(cx).glass_config.border,
+                GlassBorderStyle::Clearer
+            );
+            assert_eq!(
+                orbit_ui::OrbitTheme::get(cx).motion.speed,
+                MotionSpeed::Snappy
+            );
+
+            // Simulate disk failure rollback for both Glass & Motion
+            shell_entity.update(cx, |shell, cx| {
+                shell.apply_settings_bridge_event(
+                    &crate::state::ClusterBridgeEvent::SettingsSaveFailed {
+                        target: crate::state::SettingsSaveTarget::GlassPreferences,
+                        message: "disk full".to_string(),
+                    },
+                    cx,
+                );
+                shell.apply_settings_bridge_event(
+                    &crate::state::ClusterBridgeEvent::SettingsSaveFailed {
+                        target: crate::state::SettingsSaveTarget::MotionPreferences,
+                        message: "disk full".to_string(),
+                    },
+                    cx,
+                );
+            });
+            assert_eq!(
+                shell_entity.read(cx).settings.glass_preferences,
+                GlassPreferences::default()
+            );
+            assert_eq!(
+                shell_entity.read(cx).settings.motion_preferences,
+                MotionPreferences::default()
+            );
+            assert_eq!(
+                orbit_ui::OrbitTheme::get(cx).motion.speed,
+                MotionSpeed::Normal
+            );
+        });
+    });
+
+    let mut saw_glass_cmd = false;
+    let mut saw_motion_cmd = false;
+    while let Ok(cmd) = command_rx.try_recv() {
+        match cmd {
+            crate::state::ClusterBridgeCommand::SaveGlassPreferences { preferences }
+                if preferences == custom_glass =>
+            {
+                saw_glass_cmd = true;
+            }
+            crate::state::ClusterBridgeCommand::SaveMotionPreferences { preferences }
+                if preferences == custom_motion =>
+            {
+                saw_motion_cmd = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_glass_cmd && saw_motion_cmd);
 }

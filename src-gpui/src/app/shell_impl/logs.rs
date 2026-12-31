@@ -206,7 +206,7 @@ impl OrbitShell {
     pub(crate) fn render_logs_tab_content(
         &mut self,
         target: &LogsTabTarget,
-        panel_search_input: Option<gpui::Entity<gpui::component::input::InputState>>,
+        panel_search_input: Option<gpui::Entity<orbit_ui::InputState>>,
         theme: &OrbitTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {

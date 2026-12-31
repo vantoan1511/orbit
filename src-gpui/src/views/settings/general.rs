@@ -1,20 +1,21 @@
-use gpui::assets::IconName;
-use gpui::component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
-    setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage},
-};
-use gpui::{Axis, Entity, SharedString, StyleRefinement, div, prelude::*};
+use gpui::{Axis, Entity, SharedString, StyleRefinement, div, prelude::*, px};
+use lucide_icons::Icon as LucideIcon;
 use orbit_core::config::{MAX_MAX_LOG_FILES, MIN_MAX_LOG_FILES, default_max_log_files};
+use orbit_ui::{
+    Button, ButtonSize, ButtonVariant, NumberFieldOptions, SettingsField, SettingsGroup,
+    SettingsItem, SettingsPage,
+};
 
 use crate::OrbitShell;
+use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
 
 pub(super) fn build_general_page(
     shell_entity: Entity<OrbitShell>,
     is_store_managed: bool,
     page_header_style: &StyleRefinement,
-) -> SettingPage {
+    theme: &OrbitTheme,
+) -> SettingsPage {
     let shell_log_get = shell_entity.clone();
     let shell_log_set = shell_entity.clone();
 
@@ -34,16 +35,20 @@ pub(super) fn build_general_page(
     let shell_tray_get = shell_entity.clone();
     let shell_tray_set = shell_entity;
 
-    SettingPage::new("General")
-        .icon(IconName::Settings)
+    SettingsPage::new("General")
+        .icon(render_icon(
+            LucideIcon::Settings,
+            px(15.0),
+            theme.text.secondary,
+        ))
         .default_open(true)
         .resettable(true)
         .header_style(page_header_style)
         .group(
-            SettingGroup::new().title("Logging").item(
-                SettingItem::new(
+            SettingsGroup::new().title("Logging").item(
+                SettingsItem::new(
                     "Log Retention Limit",
-                    SettingField::number_input(
+                    SettingsField::number_input(
                         NumberFieldOptions {
                             min: MIN_MAX_LOG_FILES as f64,
                             max: MAX_MAX_LOG_FILES as f64,
@@ -65,13 +70,17 @@ pub(super) fn build_general_page(
             ),
         )
         .group(
-            SettingGroup::new().title("Terminal").item(
-                SettingItem::new(
+            SettingsGroup::new().title("Terminal").item(
+                SettingsItem::new(
                     "Default Terminal Shell",
-                    SettingField::input(
+                    SettingsField::input(
                         move |cx| {
                             SharedString::from(
-                                shell_term_get.read(cx).settings.default_terminal_shell.clone(),
+                                shell_term_get
+                                    .read(cx)
+                                    .settings
+                                    .default_terminal_shell
+                                    .clone(),
                             )
                         },
                         move |val: SharedString, cx| {
@@ -89,12 +98,12 @@ pub(super) fn build_general_page(
             ),
         )
         .group(
-            SettingGroup::new()
+            SettingsGroup::new()
                 .title("Kubernetes")
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Add Kubeconfig Path",
-                        SettingField::input(
+                        SettingsField::input(
                             move |cx| {
                                 SharedString::from(
                                     shell_kube_draft_get
@@ -118,9 +127,9 @@ pub(super) fn build_general_page(
                     .description("Enter a kubeconfig file path, then click Add Path below."),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Custom Kubeconfig Paths",
-                        SettingField::render(move |_, _, cx| {
+                        SettingsField::render(move |_, _, cx| {
                             let theme = OrbitTheme::get(cx);
                             let paths =
                                 shell_kube.read(cx).settings.custom_kubeconfig_paths.clone();
@@ -139,10 +148,9 @@ pub(super) fn build_general_page(
                                         .items_center()
                                         .gap_2()
                                         .child(
-                                            Button::new("add-kubeconfig-path-btn")
-                                                .label("Add Path")
-                                                .ghost()
-                                                .xsmall()
+                                            Button::new("add-kubeconfig-path-btn", "Add Path")
+                                                .variant(ButtonVariant::Ghost)
+                                                .size(ButtonSize::Xs)
                                                 .on_click(move |_, _, cx| {
                                                     let candidate = draft.clone();
                                                     shell_for_add.update(cx, |shell, cx| {
@@ -164,18 +172,20 @@ pub(super) fn build_general_page(
                                         )
                                         .when(!paths.is_empty(), |el| {
                                             el.child(
-                                                Button::new("clear-kubeconfig-paths-btn")
-                                                    .label("Clear All")
-                                                    .ghost()
-                                                    .xsmall()
-                                                    .on_click(move |_, _, cx| {
-                                                        shell_for_clear.update(cx, |shell, cx| {
-                                                            shell.set_custom_kubeconfig_paths(
-                                                                Vec::new(),
-                                                                cx,
-                                                            );
-                                                        });
-                                                    }),
+                                                Button::new(
+                                                    "clear-kubeconfig-paths-btn",
+                                                    "Clear All",
+                                                )
+                                                .variant(ButtonVariant::Ghost)
+                                                .size(ButtonSize::Xs)
+                                                .on_click(move |_, _, cx| {
+                                                    shell_for_clear.update(cx, |shell, cx| {
+                                                        shell.set_custom_kubeconfig_paths(
+                                                            Vec::new(),
+                                                            cx,
+                                                        );
+                                                    });
+                                                }),
                                             )
                                         }),
                                 )
@@ -196,10 +206,9 @@ pub(super) fn build_general_page(
                                         .gap_2()
                                         .child(super::render_mono_value(theme, path.clone()))
                                         .child(
-                                            Button::new(("remove-kubeconfig-path", idx))
-                                                .label("Remove")
-                                                .ghost()
-                                                .xsmall()
+                                            Button::new(("remove-kubeconfig-path", idx), "Remove")
+                                                .variant(ButtonVariant::Ghost)
+                                                .size(ButtonSize::Xs)
                                                 .on_click(move |_, _, cx| {
                                                     let target = path_for_remove.clone();
                                                     shell_for_remove.update(cx, |shell, cx| {
@@ -226,12 +235,12 @@ pub(super) fn build_general_page(
                 ),
         )
         .group(
-            SettingGroup::new()
+            SettingsGroup::new()
                 .title("Updates & Startup")
                 .item(if is_store_managed {
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Automatically Check for Updates",
-                        SettingField::render(move |_, _, cx| {
+                        SettingsField::render(move |_, _, cx| {
                             super::render_mono_value(
                                 OrbitTheme::get(cx),
                                 "Managed by Store".to_string(),
@@ -240,9 +249,9 @@ pub(super) fn build_general_page(
                     )
                     .description("Automatic updates are managed by the Microsoft Store.")
                 } else {
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Automatically Check for Updates",
-                        SettingField::switch(
+                        SettingsField::switch(
                             move |cx| shell_updates_get.read(cx).settings.auto_check_updates,
                             move |enabled, cx| {
                                 shell_updates_set.update(cx, |shell, cx| {
@@ -255,9 +264,9 @@ pub(super) fn build_general_page(
                     .description("Periodically check for new Orbit releases in the background.")
                 })
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Launch on Startup",
-                        SettingField::switch(
+                        SettingsField::switch(
                             move |cx| shell_startup_get.read(cx).settings.launch_on_startup,
                             move |enabled, cx| {
                                 shell_startup_set.update(cx, |shell, cx| {
@@ -270,9 +279,9 @@ pub(super) fn build_general_page(
                     .description("Automatically launch Orbit when signing into your desktop."),
                 )
                 .item(
-                    SettingItem::new(
+                    SettingsItem::new(
                         "Close to System Tray",
-                        SettingField::switch(
+                        SettingsField::switch(
                             move |cx| shell_tray_get.read(cx).settings.close_to_tray,
                             move |enabled, cx| {
                                 shell_tray_set.update(cx, |shell, cx| {

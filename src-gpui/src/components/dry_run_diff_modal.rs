@@ -1,13 +1,10 @@
-use gpui::component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
-    dialog::DialogFooter,
-};
 use gpui::{AnyElement, FontWeight, Rgba, div, prelude::*, px};
 use lucide_icons::Icon;
+use orbit_ui::DialogFooter;
 use orbit_core::kubernetes::yaml_diff::{
     DiffLine, DiffLineKind, YamlDiff, build_side_by_side_rows,
 };
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 use serde_json::Value;
 
 use crate::components::confirm_dialog::{
@@ -306,19 +303,23 @@ pub(crate) fn render_mode_toggle(
     on_unified: ConfirmDialogCallback,
     on_side_by_side: ConfirmDialogCallback,
 ) -> AnyElement {
-    let unified_btn = Button::new("dry-run-diff-mode-unified")
-        .label("Unified")
-        .xsmall()
-        .when(mode == DryRunDiffViewMode::Unified, |b| b.primary())
-        .when(mode != DryRunDiffViewMode::Unified, |b| b.ghost())
+    let unified_btn = Button::new("dry-run-diff-mode-unified", "Unified")
+        .variant(if mode == DryRunDiffViewMode::Unified {
+            ButtonVariant::Primary
+        } else {
+            ButtonVariant::Ghost
+        })
+        .size(ButtonSize::Xs)
         .on_click(move |_, window, cx| {
             on_unified(window, cx);
         });
-    let sbs_btn = Button::new("dry-run-diff-mode-side-by-side")
-        .label("Side-by-Side")
-        .xsmall()
-        .when(mode == DryRunDiffViewMode::SideBySide, |b| b.primary())
-        .when(mode != DryRunDiffViewMode::SideBySide, |b| b.ghost())
+    let sbs_btn = Button::new("dry-run-diff-mode-side-by-side", "Side-by-Side")
+        .variant(if mode == DryRunDiffViewMode::SideBySide {
+            ButtonVariant::Primary
+        } else {
+            ButtonVariant::Ghost
+        })
+        .size(ButtonSize::Xs)
         .on_click(move |_, window, cx| {
             on_side_by_side(window, cx);
         });
@@ -338,16 +339,14 @@ fn render_error_footer(
     on_back: ConfirmDialogCallback,
     on_retry: ConfirmDialogCallback,
 ) -> AnyElement {
-    let back_btn = Button::new("dry-run-back-to-editor-btn")
-        .label("Back to Editor")
-        .small()
+    let back_btn = Button::new("dry-run-back-to-editor-btn", "Back to Editor")
+        .size(ButtonSize::Sm)
         .on_click(move |_, window, cx| {
             on_back(window, cx);
         });
-    let retry_btn = Button::new("dry-run-retry-btn")
-        .label("Retry")
-        .small()
-        .primary()
+    let retry_btn = Button::new("dry-run-retry-btn", "Retry")
+        .variant(ButtonVariant::Primary)
+        .size(ButtonSize::Sm)
         .on_click(move |_, window, cx| {
             on_retry(window, cx);
         });

@@ -392,11 +392,11 @@ fn test_format_logs_copy_label_and_empty_copy_payload() {
 }
 
 #[test]
-fn test_logs_status_banner_uses_gpui_kit_alert() {
+fn test_logs_status_banner_uses_orbit_ui_alert() {
     let src = include_str!("../logs.rs");
-    assert!(src.contains("Alert::error(\"logs-status-banner\""));
-    assert!(src.contains("Alert::info(\"logs-status-banner\""));
-    assert!(src.contains(".banner().xsmall()"));
+    assert!(src.contains("UiAlert::danger(\"logs-status-banner\""));
+    assert!(src.contains("UiAlert::info(\"logs-status-banner\""));
+    assert!(src.contains(".banner(true).size(UiAlertSize::Sm)"));
 }
 
 #[test]
