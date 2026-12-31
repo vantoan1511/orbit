@@ -6,13 +6,7 @@ mod notifications;
 mod proxy;
 mod shortcuts;
 
-use gpui::component::{
-    Sizable as _, Size,
-    alert::Alert,
-    group_box::GroupBoxVariant,
-    setting::Settings,
-    spinner::Spinner,
-};
+use gpui::component::{group_box::GroupBoxVariant, setting::Settings};
 use gpui::{
     AnyElement, App, Entity, FontWeight, StyleRefinement, Window, div, prelude::*, px,
 };
@@ -102,11 +96,11 @@ pub fn render_settings_dialog_content(
 }
 
 fn render_save_error_banner(message: &str) -> AnyElement {
-    Alert::error(
+    orbit_ui::Alert::danger(
         "settings-save-error-alert",
         format!("Failed to save settings: {message}"),
     )
-    .xsmall()
+    .size(orbit_ui::AlertSize::Sm)
     .into_any_element()
 }
 
@@ -122,9 +116,10 @@ fn render_saving_indicator(cx: &App) -> AnyElement {
     )
     .text_color(theme.text.secondary)
     .child(
-        Spinner::new()
-            .with_size(Size::XSmall)
-            .color(theme.accent.accent.into()),
+        orbit_ui::Spinner::new()
+            .id("settings-saving-spinner")
+            .size(orbit_ui::SpinnerSize::Xs)
+            .color(theme.accent.accent),
     )
     .child("Saving settings...");
 

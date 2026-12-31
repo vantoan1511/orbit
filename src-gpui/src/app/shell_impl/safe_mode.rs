@@ -1,13 +1,10 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
-};
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::ClusterCustomization;
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 
 use super::super::*;
 use crate::components::ConfirmDialogCallback;
@@ -238,19 +235,21 @@ impl OrbitShell {
         let preset_buttons = SafeModeUnlockPreset::ALL.into_iter().map(|preset| {
             let is_selected = preset == selected_preset;
             let entity = cx.entity().clone();
-            let btn = Button::new(("safe-mode-preset-btn", preset.duration().as_secs() as usize))
-                .label(preset.label())
-                .small()
-                .on_click(move |_, _window, cx| {
-                    entity.update(cx, |shell, cx| {
-                        shell.select_safe_mode_unlock_preset(preset, cx);
-                    });
-                });
-            if is_selected {
-                btn.primary()
+            Button::new(
+                ("safe-mode-preset-btn", preset.duration().as_secs() as usize),
+                preset.label(),
+            )
+            .variant(if is_selected {
+                ButtonVariant::Primary
             } else {
-                btn
-            }
+                ButtonVariant::Secondary
+            })
+            .size(ButtonSize::Sm)
+            .on_click(move |_, _window, cx| {
+                entity.update(cx, |shell, cx| {
+                    shell.select_safe_mode_unlock_preset(preset, cx);
+                });
+            })
         });
 
         Some(

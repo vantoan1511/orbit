@@ -2,8 +2,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, Sizable as _,
-    button::Button,
     form::{field, v_form},
     input::InputState,
 };
@@ -12,6 +10,7 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, IngressFormValues, IngressPathEntry, IngressRuleGroupEntry, IngressTlsEntry,
 };
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -363,9 +362,10 @@ fn render_ingress_rules(
                 )
                 .child(paths_el)
                 .child(
-                    Button::new(SharedString::from(format!("ingpath-add-{g_idx}")))
-                        .outline()
-                        .small()
+                    Button::new(SharedString::from(format!("ingpath-add-{g_idx}")), "Add Path")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .leading(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
                         .disabled(disabled)
                         .on_click(move |_, window, cx| {
                             add_path(
@@ -380,15 +380,7 @@ fn render_ingress_rules(
                                 window,
                                 cx,
                             );
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
-                                .child("Add Path"),
-                        ),
+                        }),
                 )
                 .into_any_element();
 

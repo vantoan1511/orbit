@@ -2,10 +2,8 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, IconName, Selectable as _, Sizable as _, Size,
-    alert::Alert,
-    button::{Button, ButtonVariants as _},
-    clipboard::Clipboard,
+    Selectable as _, Sizable as _,
+    button::Button,
     input::InputState,
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::Scrollbar,
@@ -18,6 +16,10 @@ use gpui::{
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::logs::{LogExportRow, WorkloadPodTarget, parse_k8s_log_line};
+use orbit_ui::{
+    Alert as UiAlert, AlertSize as UiAlertSize, Button as UiButton, ButtonSize as UiButtonSize,
+    ButtonVariant as UiButtonVariant, CopyButton,
+};
 
 use crate::components::CopiedCallback;
 use crate::components::text_input::{TextInputProps, render_text_input};
@@ -1637,21 +1639,21 @@ pub fn render_logs_view(
                             if visible_len > 0 {
                                 let copy_value_fn = callbacks.copy_value_fn.clone();
                                 let on_copied = callbacks.on_copied.clone();
-                                Clipboard::new("logs-copy-btn")
+                                CopyButton::new("logs-copy-btn")
+                                    .icon(render_icon(Icon::Copy, px(12.0), theme.text.secondary))
                                     .label(copy_label)
                                     .tooltip("Copy log lines")
-                                    .with_size(Size::Small)
+                                    .size(UiButtonSize::Sm)
                                     .value_fn(move |window, cx| copy_value_fn(window, cx))
                                     .on_copied(move |copied, window, cx| {
                                         on_copied(copied, window, cx)
                                     })
                                     .into_any_element()
                             } else {
-                                Button::new("logs-copy-btn")
-                                    .icon(IconName::Copy)
-                                    .label(copy_label)
-                                    .ghost()
-                                    .with_size(Size::Small)
+                                UiButton::new("logs-copy-btn", copy_label)
+                                    .leading(render_icon(Icon::Copy, px(12.0), theme.text.disabled))
+                                    .variant(UiButtonVariant::Ghost)
+                                    .size(UiButtonSize::Sm)
                                     .disabled(true)
                                     .into_any_element()
                             }
@@ -1754,11 +1756,11 @@ pub fn render_logs_view(
     )
     .map(|(msg, is_error)| {
         let alert = if is_error {
-            Alert::error("logs-status-banner", msg)
+            UiAlert::danger("logs-status-banner", msg)
         } else {
-            Alert::info("logs-status-banner", msg)
+            UiAlert::info("logs-status-banner", msg)
         };
-        alert.banner().xsmall()
+        alert.banner(true).size(UiAlertSize::Sm)
     });
 
     let scroll_handle = state.scroll_handle.clone();

@@ -1,15 +1,12 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::component::{
-    Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    input::InputState,
-};
+use gpui::component::input::InputState;
 use gpui::{AnyElement, Entity, SharedString, div, prelude::*};
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, RESOURCE_QUOTA_SCOPES, ResourceQuotaFormValues,
 };
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::theme::OrbitTheme;
 use crate::views::edit::{
@@ -104,8 +101,13 @@ fn render_rq_general(
             let scope_str = (*scope).to_string();
             let selected = rq.scopes.iter().any(|s| s == scope);
             let mutate = Rc::clone(&callbacks.on_mutate_form);
-            let mut btn = Button::new(SharedString::from(format!("rq-scope-{scope}")))
-                .small()
+            Button::new(SharedString::from(format!("rq-scope-{scope}")), *scope)
+                .variant(if selected {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Outline
+                })
+                .size(ButtonSize::Sm)
                 .disabled(disabled)
                 .on_click(move |_, window, cx| {
                     let target_scope = scope_str.clone();
@@ -125,13 +127,6 @@ fn render_rq_general(
                         cx,
                     );
                 })
-                .child(*scope);
-            if selected {
-                btn = btn.primary();
-            } else {
-                btn = btn.outline();
-            }
-            btn
         }))
         .into_any_element();
 

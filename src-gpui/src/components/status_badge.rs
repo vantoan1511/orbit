@@ -1,7 +1,7 @@
-use gpui::component::{Sizable as _, tag::Tag};
-use gpui::{AnyElement, FontWeight, Rgba, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, IntoElement, Rgba, SharedString};
+use orbit_ui::{Badge, BadgeSize, BadgeVariant, StatusTone};
 
-use crate::theme::{OrbitTheme, apply_text_step};
+use crate::theme::OrbitTheme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SemanticStatus {
@@ -111,44 +111,32 @@ pub fn status_badge_style(
     }
 }
 
+pub const fn status_tone_for_semantic(status: SemanticStatus) -> StatusTone {
+    match status {
+        SemanticStatus::Success => StatusTone::Success,
+        SemanticStatus::Warning => StatusTone::Warning,
+        SemanticStatus::Danger => StatusTone::Danger,
+        SemanticStatus::Info => StatusTone::Info,
+        SemanticStatus::Neutral => StatusTone::Neutral,
+    }
+}
+
 pub fn render_status_badge(
     label: impl Into<SharedString>,
     status: SemanticStatus,
     variant: StatusBadgeVariant,
-    theme: &OrbitTheme,
+    _theme: &OrbitTheme,
 ) -> AnyElement {
-    let style = status_badge_style(status, variant, theme);
-    let label_str = label.into();
-    let dot = div()
-        .w(px(6.0))
-        .h(px(6.0))
-        .rounded_full()
-        .flex_shrink_0()
-        .bg(style.dot_color);
+    let badge_variant = match variant {
+        StatusBadgeVariant::Inline => BadgeVariant::Inline,
+        StatusBadgeVariant::Pill => BadgeVariant::Soft,
+    };
 
-    if let Some(bg) = style.bg_color {
-        return Tag::custom(bg.into(), style.text_color.into(), bg.into())
-            .small()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(dot)
-                    .child(label_str),
-            )
-            .into_any_element();
-    }
-
-    apply_text_step(div(), theme.typography.size_xs)
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(style.text_color)
-        .child(dot)
-        .child(label_str)
+    Badge::new(label)
+        .tone(status_tone_for_semantic(status))
+        .variant(badge_variant)
+        .size(BadgeSize::Sm)
+        .with_dot(true)
         .into_any_element()
 }
 
@@ -366,10 +354,11 @@ mod tests {
     }
 
     #[test]
-    fn test_render_status_badge_composes_gpui_kit_tag_for_pill_and_preserves_theme_tokens() {
+    fn test_render_status_badge_composes_orbit_ui_badge_and_preserves_theme_tokens() {
         let src = include_str!("status_badge.rs");
         let prod_src = src.split("#[cfg(test)]").next().unwrap_or(src);
-        assert!(prod_src.contains("Tag::custom("));
+        assert!(prod_src.contains("Badge::new("));
+        assert!(!prod_src.contains("Tag::custom("));
 
         let dark_colorblind = OrbitTheme::resolve(
             ThemeMode::Dark,

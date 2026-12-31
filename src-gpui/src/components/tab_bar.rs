@@ -7,7 +7,7 @@ use gpui::{
     assets::IconName,
     component::{
         IndexPath, Sizable as _,
-        button::{Button, ButtonVariants as _},
+        button::{Button as KitButton, ButtonVariants as _},
         command::{Command, CommandGroup, CommandItem, CommandState},
         popover::Popover,
         tab::{Tab, TabBar},
@@ -15,6 +15,7 @@ use gpui::{
     div, prelude::*, px,
 };
 use lucide_icons::Icon;
+use orbit_ui::{Button, ButtonSize, ButtonVariant, Tooltip};
 
 use crate::components::context_menu::{ContextMenuEntry, ContextMenuItem};
 use crate::icons::render_icon;
@@ -423,7 +424,7 @@ pub fn render_pane_tab_bar(
 
     let new_tab_btn_id = SharedString::from(format!("{id_prefix}-new-tab-btn"));
     let new_tab_trigger = if let Some(picker) = picker_popover {
-        let trigger_btn = Button::new(new_tab_btn_id)
+        let trigger_btn = KitButton::new(new_tab_btn_id)
             .ghost()
             .xsmall()
             .icon(IconName::Plus)
@@ -457,15 +458,17 @@ pub fn render_pane_tab_bar(
             .into_any_element()
     } else {
         let on_toggle_picker = callbacks.on_toggle_picker.clone();
-        Button::new(new_tab_btn_id)
-            .ghost()
-            .xsmall()
-            .icon(IconName::Plus)
-            .tooltip("Open Tab")
-            .on_click(move |_, window, cx| {
-                on_toggle_picker(window, cx);
-            })
-            .into_any_element()
+        Button::icon(
+            new_tab_btn_id,
+            render_icon(Icon::Plus, px(13.0), theme.text.secondary),
+        )
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .tooltip(Tooltip::new("Open Tab"))
+        .on_click(move |_, window, cx| {
+            on_toggle_picker(window, cx);
+        })
+        .into_any_element()
     };
 
     let mut suffix = div()
@@ -479,24 +482,28 @@ pub fn render_pane_tab_bar(
     if let Some((on_split_right, on_split_down)) = opts.split_actions {
         suffix = suffix
             .child(
-                Button::new(SharedString::from(format!("{id_prefix}-split-right")))
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::PanelRight)
-                    .tooltip("Split Right (Ctrl+\\)")
-                    .on_click(move |_, window, cx| {
-                        on_split_right(window, cx);
-                    }),
+                Button::icon(
+                    SharedString::from(format!("{id_prefix}-split-right")),
+                    render_icon(Icon::PanelRight, px(13.0), theme.text.secondary),
+                )
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .tooltip(Tooltip::new("Split Right (Ctrl+\\)"))
+                .on_click(move |_, window, cx| {
+                    on_split_right(window, cx);
+                }),
             )
             .child(
-                Button::new(SharedString::from(format!("{id_prefix}-split-down")))
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::PanelBottom)
-                    .tooltip("Split Down (Ctrl+Shift+\\)")
-                    .on_click(move |_, window, cx| {
-                        on_split_down(window, cx);
-                    }),
+                Button::icon(
+                    SharedString::from(format!("{id_prefix}-split-down")),
+                    render_icon(Icon::PanelBottom, px(13.0), theme.text.secondary),
+                )
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .tooltip(Tooltip::new("Split Down (Ctrl+Shift+\\)"))
+                .on_click(move |_, window, cx| {
+                    on_split_down(window, cx);
+                }),
             );
     }
 
@@ -579,14 +586,22 @@ fn render_tab_item(
             cx.stop_propagation();
         })
         .child(
-            Button::new(SharedString::from(format!(
-                "{id_prefix}-tab-close-btn-{id_slug}"
-            )))
-            .ghost()
-            .xsmall()
-            .icon(IconName::Close)
-            .w(px(16.0))
-            .h(px(16.0)),
+            div()
+                .id(SharedString::from(format!(
+                    "{id_prefix}-tab-close-btn-{id_slug}"
+                )))
+                .w(px(16.0))
+                .h(px(16.0))
+                .rounded(theme.style.radius_control)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover({
+                    let hover_bg = theme.surface.bg_hover;
+                    move |s| s.bg(hover_bg)
+                })
+                .child(render_icon(Icon::X, px(11.0), theme.text.muted)),
         );
 
     let tab_for_middle = tab.clone();

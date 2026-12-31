@@ -1,21 +1,21 @@
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, IconName, Sizable as _,
-    alert::Alert,
-    button::{Button, ButtonVariants as _},
+    Sizable as _,
     dialog::{DialogFooter, DialogHeader, DialogTitle},
     input::{InputState, Textarea, TextareaState},
     radio::{Radio, RadioGroup},
     switch::Switch,
     tab::{Tab, TabBar},
-    tag::Tag,
 };
 use gpui::{
     AnyElement, App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::kubeconfig_import::ManualAuthType;
+use orbit_ui::{
+    Alert, AlertSize, Badge, BadgeSize, Button, ButtonSize, ButtonVariant, StatusTone,
+};
 
 use crate::add_cluster_state::CLUSTER_COLOR_PRESETS;
 use crate::components::add_cluster_modal::{
@@ -259,15 +259,17 @@ pub fn render_edit_cluster_modal(
                                 ),
                         )
                         .child(
-                            Button::new("edit-cluster-close-btn")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Close)
-                                .disabled(state.is_submitting)
-                                .on_click(move |_, window, cx| {
-                                    cx.stop_propagation();
-                                    on_close_btn(window, cx);
-                                }),
+                            Button::icon(
+                                "edit-cluster-close-btn",
+                                render_icon(Icon::X, px(13.0), theme.text.secondary),
+                            )
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .disabled(state.is_submitting)
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                on_close_btn(window, cx);
+                            }),
                         ),
                 ),
         )
@@ -362,11 +364,17 @@ fn render_general_tab(
     callbacks: &EditClusterModalCallbacks,
 ) -> AnyElement {
     let source_tag = if state.is_loading_details {
-        Tag::secondary().xsmall().child("Loading source...")
+        Badge::new("Loading source...")
+            .tone(StatusTone::Neutral)
+            .size(BadgeSize::Xs)
     } else if state.is_orbit_managed() {
-        Tag::info().xsmall().child("Orbit-managed")
+        Badge::new("Orbit-managed")
+            .tone(StatusTone::Info)
+            .size(BadgeSize::Xs)
     } else {
-        Tag::secondary().xsmall().child("External")
+        Badge::new("External")
+            .tone(StatusTone::Neutral)
+            .size(BadgeSize::Xs)
     };
 
     let on_add_tag = callbacks.on_add_tag.clone();
@@ -479,10 +487,9 @@ fn render_general_tab(
                         ))
                         .when(state.color.is_some(), |el| {
                             el.child(
-                                Button::new("edit-cluster-clear-color-btn")
-                                    .ghost()
-                                    .xsmall()
-                                    .label("Clear")
+                                Button::new("edit-cluster-clear-color-btn", "Clear")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ButtonSize::Xs)
                                     .on_click(move |_, window, cx| {
                                         on_clear_color(None, window, cx);
                                     }),
@@ -510,10 +517,9 @@ fn render_general_tab(
                             )),
                         )
                         .child(
-                            Button::new("edit-cluster-add-tag-btn")
-                                .outline()
-                                .small()
-                                .label("Add")
+                            Button::new("edit-cluster-add-tag-btn", "Add")
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
                                 .on_click(move |_, window, cx| {
                                     on_add_tag(window, cx);
                                 }),
@@ -534,15 +540,21 @@ fn render_general_tab(
                                     .flex()
                                     .items_center()
                                     .gap_1()
-                                    .child(Tag::secondary().small().child(tag.clone()))
                                     .child(
-                                        Button::new(("edit-cluster-remove-tag", idx))
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::Close)
-                                            .on_click(move |_, window, cx| {
-                                                on_remove(tag_owned.clone(), window, cx);
-                                            }),
+                                        Badge::new(tag.clone())
+                                            .tone(StatusTone::Neutral)
+                                            .size(BadgeSize::Sm),
+                                    )
+                                    .child(
+                                        Button::icon(
+                                            ("edit-cluster-remove-tag", idx),
+                                            render_icon(Icon::X, px(11.0), theme.text.muted),
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Xs)
+                                        .on_click(move |_, window, cx| {
+                                            on_remove(tag_owned.clone(), window, cx);
+                                        }),
                                     )
                             })),
                     )
@@ -607,7 +619,9 @@ fn render_connection_tab(
     }
 
     if let Some(ref err) = state.details_error {
-        return Alert::error("edit-cluster-details-error", err.clone()).into_any_element();
+        return Alert::danger("edit-cluster-details-error", err.clone())
+            .size(AlertSize::Sm)
+            .into_any_element();
     }
 
     if !state.is_orbit_managed() {
@@ -663,7 +677,11 @@ fn render_connection_tab(
                         .items_center()
                         .justify_between()
                         .child(render_field_label("Authentication", theme))
-                        .child(Tag::secondary().xsmall().child(state.auth_type_label.clone())),
+                        .child(
+                            Badge::new(state.auth_type_label.clone())
+                                .tone(StatusTone::Neutral)
+                                .size(BadgeSize::Xs),
+                        ),
                 )
                 .child(
                     RadioGroup::horizontal("edit-cluster-auth-group")
@@ -785,17 +803,19 @@ fn render_connection_tab(
                             ))
                             .when(state.has_ca_cert, |row| {
                                 row.child(
-                                    Button::new("edit-cluster-clear-ca-btn")
-                                        .ghost()
-                                        .xsmall()
-                                        .label(if state.clear_ca_cert {
+                                    Button::new(
+                                        "edit-cluster-clear-ca-btn",
+                                        if state.clear_ca_cert {
                                             "Undo Clear CA"
                                         } else {
                                             "Clear CA"
-                                        })
-                                        .on_click(move |_, window, cx| {
-                                            on_toggle_clear_ca(window, cx);
-                                        }),
+                                        },
+                                    )
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ButtonSize::Xs)
+                                    .on_click(move |_, window, cx| {
+                                        on_toggle_clear_ca(window, cx);
+                                    }),
                                 )
                             }),
                     )
@@ -877,7 +897,7 @@ fn render_modal_footer(
                 div()
                     .px_5()
                     .pb_2()
-                    .child(Alert::error("edit-cluster-submit-error", err)),
+                    .child(Alert::danger("edit-cluster-submit-error", err).size(AlertSize::Sm)),
             )
         })
         .child(
@@ -891,20 +911,18 @@ fn render_modal_footer(
                 .justify_end()
                 .gap_2()
                 .child(
-                    Button::new("edit-cluster-cancel-btn")
-                        .outline()
-                        .small()
-                        .label("Cancel")
+                    Button::new("edit-cluster-cancel-btn", "Cancel")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
                         .disabled(state.is_submitting)
                         .on_click(move |_, window, cx| {
                             on_cancel(window, cx);
                         }),
                 )
                 .child(
-                    Button::new("edit-cluster-save-btn")
-                        .primary()
-                        .small()
-                        .label(state.submit_label())
+                    Button::new("edit-cluster-save-btn", state.submit_label())
+                        .variant(ButtonVariant::Primary)
+                        .size(ButtonSize::Sm)
                         .disabled(!state.can_submit())
                         .on_click(move |_, window, cx| {
                             on_submit(window, cx);

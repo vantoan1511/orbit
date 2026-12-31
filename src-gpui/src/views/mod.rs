@@ -48,24 +48,16 @@ pub mod workloads_overview;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use gpui::component::{
-    Disableable as _, IconName, Sizable as _,
-    alert::Alert,
-    button::{Button, ButtonVariants as _},
-    description_list::{DescriptionItem, DescriptionList},
-    empty::{
-        Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant,
-        EmptyTitle,
-    },
-    spinner::Spinner,
-    tag::Tag,
-};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, Rgba, SharedString, Window, div,
     prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{ContainerImageInfo, EventInfo};
+use orbit_ui::{
+    Alert, AlertSize, Badge, BadgeSize, Button, ButtonSize, ButtonVariant, DescriptionItem,
+    DescriptionList, EmptyState, Spinner, SpinnerSize, StatusTone,
+};
 
 use crate::components::context_menu::{ContextMenuEntry, ContextMenuItem};
 use crate::components::status_badge::{StatusBadgeVariant, render_status_badge_from_str};
@@ -309,11 +301,11 @@ pub fn render_resource_error_banner(
                 .gap_2()
                 .child(
                     div().flex_1().min_w(px(0.0)).child(
-                        Alert::error(
+                        Alert::danger(
                             SharedString::from(format!("{retry_btn_id}-alert")),
                             message.into(),
                         )
-                        .xsmall(),
+                        .size(AlertSize::Sm),
                     ),
                 )
                 .child(render_action_button(
@@ -406,29 +398,21 @@ pub fn render_resource_error_state(
         .w_full()
         .p_4()
         .child(
-            Empty::new()
-                .header(
-                    EmptyHeader::new()
-                        .media(
-                            EmptyMedia::new()
-                                .with_variant(EmptyMediaVariant::Icon)
-                                .child(render_icon(
-                                    Icon::AlertTriangle,
-                                    px(18.0),
-                                    theme.semantic.danger.solid,
-                                )),
-                        )
-                        .title(EmptyTitle::new().child(title.into()))
-                        .description(EmptyDescription::new().child(message.into())),
-                )
-                .content(EmptyContent::new().child(render_action_button(
+            EmptyState::new(title.into())
+                .icon(render_icon(
+                    Icon::AlertTriangle,
+                    px(18.0),
+                    theme.semantic.danger.solid,
+                ))
+                .description(message.into())
+                .action(render_action_button(
                     retry_btn_id,
                     Icon::RotateCcw,
                     "Retry",
                     is_loading,
                     theme,
                     on_retry,
-                ))),
+                )),
         )
         .into_any_element()
 }
@@ -504,11 +488,10 @@ pub fn render_add_resource_button(
     disabled: bool,
     on_click: ActionCallback,
 ) -> AnyElement {
-    Button::new(id)
-        .primary()
-        .small()
-        .icon(IconName::Plus)
-        .label("Add")
+    Button::new(id, "Add")
+        .variant(ButtonVariant::Primary)
+        .size(ButtonSize::Sm)
+        .leading(render_icon(Icon::Plus, px(13.0), crate::theme::rgb_hex(0xffffff)))
         .disabled(disabled)
         .on_click(move |_, window, cx| on_click(window, cx))
         .into_any_element()
@@ -519,11 +502,10 @@ pub fn render_add_resource_menu_button(
     disabled: bool,
     on_click: AddMenuCallback,
 ) -> AnyElement {
-    Button::new(id)
-        .primary()
-        .small()
-        .icon(IconName::Plus)
-        .label("Add")
+    Button::new(id, "Add")
+        .variant(ButtonVariant::Primary)
+        .size(ButtonSize::Sm)
+        .leading(render_icon(Icon::Plus, px(13.0), crate::theme::rgb_hex(0xffffff)))
         .disabled(disabled)
         .on_click(move |event, window, cx| on_click(event, window, cx))
         .into_any_element()
@@ -537,19 +519,12 @@ pub fn render_action_button(
     theme: &OrbitTheme,
     on_click: ActionCallback,
 ) -> AnyElement {
-    Button::new(id)
-        .outline()
-        .small()
+    Button::new(id, label)
+        .variant(ButtonVariant::Outline)
+        .size(ButtonSize::Sm)
+        .leading(render_icon(icon, px(13.0), theme.text.secondary))
         .disabled(disabled)
         .on_click(move |_, window, cx| on_click(window, cx))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .child(render_icon(icon, px(13.0), theme.text.secondary))
-                .child(label),
-        )
         .into_any_element()
 }
 
@@ -607,24 +582,20 @@ pub fn render_drawer_key_values(
     rows: Vec<(&'static str, String, bool)>,
     theme: &OrbitTheme,
 ) -> AnyElement {
-    let mut list = DescriptionList::horizontal()
-        .columns(1)
-        .bordered(true)
-        .small();
+    let mut list = DescriptionList::new().columns(1).bordered(true).compact(true);
     for (label, value, mono) in rows {
         let item = if mono {
-            DescriptionItem::new(label).value(
+            DescriptionItem::new(label).value_element(
                 apply_text_step(div(), theme.typography.size_xs)
                     .font(theme.typography.mono_font(FontWeight::NORMAL))
                     .text_color(theme.text.primary)
                     .truncate()
-                    .child(value)
-                    .into_any_element(),
+                    .child(value),
             )
         } else {
-            DescriptionItem::new(label).value(value)
+            DescriptionItem::new(label).value_text(value)
         };
-        list = list.child(item);
+        list = list.item(item);
     }
     list.into_any_element()
 }
@@ -646,10 +617,11 @@ pub fn render_drawer_kv_badges(
             .flex()
             .flex_wrap()
             .gap_1p5()
-            .children(
-                map.iter()
-                    .map(|(k, v)| Tag::secondary().small().child(format!("{k}={v}"))),
-            )
+            .children(map.iter().map(|(k, v)| {
+                Badge::new(format!("{k}={v}"))
+                    .tone(StatusTone::Neutral)
+                    .size(BadgeSize::Sm)
+            }))
             .into_any_element()
     };
 
@@ -662,24 +634,17 @@ pub fn render_drawer_containers_section(
     theme: &OrbitTheme,
 ) -> AnyElement {
     let content = if containers.is_empty() && images.is_empty() {
-        Empty::new()
-            .header(
-                EmptyHeader::new()
-                    .description(EmptyDescription::new().child("No containers reported.")),
-            )
+        EmptyState::new("No containers reported.")
+            .compact(true)
             .into_any_element()
     } else if !containers.is_empty() {
-        let mut list = DescriptionList::horizontal()
-            .columns(1)
-            .bordered(true)
-            .small();
+        let mut list = DescriptionList::new().columns(1).bordered(true).compact(true);
         for c in containers {
-            list = list.child(
-                DescriptionItem::new(c.name.clone()).value(
-                    Tag::secondary()
-                        .small()
-                        .child(c.image.clone())
-                        .into_any_element(),
+            list = list.item(
+                DescriptionItem::new(c.name.clone()).value_element(
+                    Badge::new(c.image.clone())
+                        .tone(StatusTone::Neutral)
+                        .size(BadgeSize::Sm),
                 ),
             );
         }
@@ -690,11 +655,11 @@ pub fn render_drawer_containers_section(
             .flex()
             .flex_wrap()
             .gap_1p5()
-            .children(
-                images
-                    .iter()
-                    .map(|img| Tag::secondary().small().child(img.clone())),
-            )
+            .children(images.iter().map(|img| {
+                Badge::new(img.clone())
+                    .tone(StatusTone::Neutral)
+                    .size(BadgeSize::Sm)
+            }))
             .into_any_element()
     };
 
@@ -726,7 +691,7 @@ pub fn render_drawer_events_list(
             .items_center()
             .justify_center()
             .gap_2()
-            .child(Spinner::new().small())
+            .child(Spinner::new().id("drawer-events-loading-spinner").size(SpinnerSize::Sm))
             .child(
                 apply_text_step(div(), theme.typography.size_xs)
                     .text_color(theme.text.secondary)
@@ -752,9 +717,8 @@ pub fn render_drawer_events_list(
         if let Some(cb) = on_refresh {
             container = container.child(
                 div().child(
-                    Button::new("drawer-events-retry-btn")
-                        .label("Retry")
-                        .small()
+                    Button::new("drawer-events-retry-btn", "Retry")
+                        .size(ButtonSize::Sm)
                         .on_click(move |_, window, cx| {
                             cb(window, cx);
                         }),
@@ -781,18 +745,20 @@ pub fn render_drawer_events_list(
             );
         if let Some(cb) = on_refresh {
             header = header.child(
-                Button::new("drawer-events-refresh-btn")
-                    .label(if is_loading {
+                Button::new(
+                    "drawer-events-refresh-btn",
+                    if is_loading {
                         "Refreshing..."
                     } else {
                         "Refresh"
-                    })
-                    .small()
-                    .ghost()
-                    .disabled(is_loading)
-                    .on_click(move |_, window, cx| {
-                        cb(window, cx);
-                    }),
+                    },
+                )
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .disabled(is_loading)
+                .on_click(move |_, window, cx| {
+                    cb(window, cx);
+                }),
             );
         }
 
@@ -803,9 +769,7 @@ pub fn render_drawer_events_list(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Empty::new().header(
-                    EmptyHeader::new().description(EmptyDescription::new().child(empty_message)),
-                ))
+                .child(EmptyState::new(empty_message).compact(true))
                 .into_any_element()
         } else {
             div()
@@ -1494,10 +1458,7 @@ mod tests {
     }
 
     #[test]
-    fn test_render_add_resource_button_uses_gpui_kit_button_variant_and_icon() {
-        use gpui::AssetSource as _;
-        use gpui::component::IconNamed as _;
-
+    fn test_render_add_resource_button_uses_orbit_ui_button_variant_and_lucide_icon() {
         let mod_src = include_str!("mod.rs");
         let Some(fn_start) = mod_src.find("pub fn render_add_resource_button(") else {
             unreachable!("render_add_resource_button must exist");
@@ -1507,23 +1468,15 @@ mod tests {
         };
         let snippet = &mod_src[fn_start..fn_start + fn_end];
 
-        assert!(snippet.contains("Button::new(id)"));
-        assert!(snippet.contains(".primary()"));
-        assert!(snippet.contains(".small()"));
-        assert!(snippet.contains(".icon(IconName::Plus)"));
-        assert!(snippet.contains(".label(\"Add\")"));
+        assert!(snippet.contains("Button::new(id, \"Add\")"));
+        assert!(snippet.contains(".variant(ButtonVariant::Primary)"));
+        assert!(snippet.contains(".size(ButtonSize::Sm)"));
+        assert!(snippet.contains("Icon::Plus"));
         assert!(snippet.contains(".disabled(disabled)"));
-
-        let assets = gpui::assets::Assets;
-        let path = IconName::Plus.path();
-        let Ok(Some(bytes)) = assets.load(path.as_ref()) else {
-            unreachable!("IconName::Plus SVG asset must exist in gpui::assets::Assets");
-        };
-        assert!(!bytes.is_empty());
     }
 
     #[test]
-    fn test_render_add_resource_menu_button_uses_gpui_kit_button_variant_and_icon() {
+    fn test_render_add_resource_menu_button_uses_orbit_ui_button_variant_and_lucide_icon() {
         let mod_src = include_str!("mod.rs");
         let prod_src = mod_src.split("#[cfg(test)]").next().unwrap_or(mod_src);
         let Some(fn_start) = prod_src.find("pub fn render_add_resource_menu_button(") else {
@@ -1534,16 +1487,15 @@ mod tests {
         };
         let snippet = &prod_src[fn_start..fn_start + fn_end];
 
-        assert!(snippet.contains("Button::new(id)"));
-        assert!(snippet.contains(".primary()"));
-        assert!(snippet.contains(".small()"));
-        assert!(snippet.contains(".icon(IconName::Plus)"));
-        assert!(snippet.contains(".label(\"Add\")"));
+        assert!(snippet.contains("Button::new(id, \"Add\")"));
+        assert!(snippet.contains(".variant(ButtonVariant::Primary)"));
+        assert!(snippet.contains(".size(ButtonSize::Sm)"));
+        assert!(snippet.contains("Icon::Plus"));
         assert!(snippet.contains(".disabled(disabled)"));
     }
 
     #[test]
-    fn test_render_action_button_uses_gpui_kit_button() {
+    fn test_render_action_button_uses_orbit_ui_button() {
         let mod_src = include_str!("mod.rs");
         let prod_src = mod_src.split("#[cfg(test)]").next().unwrap_or(mod_src);
         let Some(fn_start) = prod_src.find("pub fn render_action_button(") else {
@@ -1554,9 +1506,9 @@ mod tests {
         };
         let snippet = &prod_src[fn_start..fn_start + fn_end];
 
-        assert!(snippet.contains("Button::new(id)"));
-        assert!(snippet.contains(".outline()"));
-        assert!(snippet.contains(".small()"));
+        assert!(snippet.contains("Button::new(id, label)"));
+        assert!(snippet.contains(".variant(ButtonVariant::Outline)"));
+        assert!(snippet.contains(".size(ButtonSize::Sm)"));
         assert!(snippet.contains(".disabled(disabled)"));
 
         let theme = OrbitTheme::from_config(
@@ -1582,7 +1534,7 @@ mod tests {
     }
 
     #[test]
-    fn test_render_resource_error_state_uses_gpui_kit_empty() {
+    fn test_render_resource_error_state_uses_orbit_ui_empty_state() {
         let mod_src = include_str!("mod.rs");
         let prod_src = mod_src.split("#[cfg(test)]").next().unwrap_or(mod_src);
         let Some(fn_start) = prod_src.find("pub fn render_resource_error_state(") else {
@@ -1593,9 +1545,9 @@ mod tests {
         };
         let snippet = &prod_src[fn_start..fn_start + fn_end];
 
-        assert!(snippet.contains("Empty::new()"));
-        assert!(snippet.contains("EmptyHeader::new()"));
-        assert!(snippet.contains("EmptyContent::new()"));
+        assert!(snippet.contains("EmptyState::new(title.into())"));
+        assert!(snippet.contains(".description(message.into())"));
+        assert!(snippet.contains(".action(render_action_button("));
 
         let theme = OrbitTheme::from_config(
             &orbit_core::config::OrbitConfig::default(),
@@ -1777,7 +1729,7 @@ mod tests {
             unreachable!("render_resource_table_layout must follow render_resource_error_banner");
         };
         let body = &mod_src[start..start + end];
-        assert!(body.contains("Alert::error("));
+        assert!(body.contains("Alert::danger("));
         assert!(!body.contains("theme.semantic.danger.soft"));
     }
 
@@ -1879,6 +1831,7 @@ mod tests {
             );
             cx.set_global(theme.clone());
             crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
             gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| DrawerHelpersHarness)
             })

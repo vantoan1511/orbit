@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::assets::IconName;
 use gpui::component::{
-    Disableable as _, Icon, Sizable as _, Size, VirtualListScrollHandle,
+    Disableable as _, Sizable as _, VirtualListScrollHandle,
     button::Button,
     group_box::GroupBoxVariant,
     popover::Popover,
@@ -14,8 +14,10 @@ use gpui::{
     Anchor, AnyElement, App, Axis, CursorStyle, Entity, FontWeight, MouseButton, ScrollStrategy,
     SharedString, StyleRefinement, Window, div, prelude::*, px, size,
 };
+use lucide_icons::Icon as LucideIcon;
 
 use crate::OrbitShell;
+use crate::icons::render_icon;
 use crate::theme::{
     DEFAULT_MONO_FONT_FAMILY, OrbitTheme, ThemePreset, ThemePresetPalette, apply_text_step,
     build_mono_font_dropdown_options, resolve_preset_palette,
@@ -300,11 +302,7 @@ fn render_mono_font_row(
             .child(label),
         )
         .when(is_selected, |el| {
-            el.child(
-                Icon::new(IconName::Check)
-                    .with_size(Size::XSmall)
-                    .text_color(theme.accent.accent),
-            )
+            el.child(render_icon(LucideIcon::Check, px(12.0), theme.accent.accent))
         });
 
     #[cfg(test)]
@@ -558,11 +556,11 @@ fn render_card_footer(
                 .child(preset.label()),
         )
         .when(is_selected, |el| {
-            el.child(
-                Icon::new(IconName::Check)
-                    .with_size(Size::XSmall)
-                    .text_color(current_theme.accent.accent),
-            )
+            el.child(render_icon(
+                LucideIcon::Check,
+                px(12.0),
+                current_theme.accent.accent,
+            ))
         })
         .into_any_element()
 }

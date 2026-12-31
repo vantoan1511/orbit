@@ -2,8 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup, ButtonVariants as _},
+    Disableable as _,
     form::{field, v_form},
     input::InputState,
     switch::Switch,
@@ -15,6 +14,7 @@ use orbit_core::kubernetes::edit_forms::{
     DaemonSetFormValues, DeploymentFormValues, EditFormModel, EnvSourceType, JobFormValues,
     KeyValueEntry, PodSpecFormValues, ReplicaSetFormValues, StatefulSetFormValues,
 };
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -1749,9 +1749,12 @@ fn render_containers_panel(
     let c_idx = active_container_index.min(containers.len().saturating_sub(1));
     let container = &containers[c_idx];
 
-    let selector = ButtonGroup::new("workload-container-selector")
-        .small()
-        .outline()
+    let selector = div()
+        .id("workload-container-selector")
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap_1()
         .children(containers.iter().enumerate().map(|(idx, c)| {
             let is_active = idx == c_idx;
             let cb = Rc::clone(&callbacks.on_select_container);
@@ -1760,8 +1763,9 @@ fn render_containers_panel(
             } else {
                 c.name.clone()
             };
-            Button::new(SharedString::from(format!("container-select-{idx}")))
-                .label(label)
+            Button::new(SharedString::from(format!("container-select-{idx}")), label)
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
                 .selected(is_active)
                 .on_click(move |_, window, cx| cb(idx, window, cx))
         }));
@@ -1947,31 +1951,32 @@ pub fn render_container_env_editor(
                 let is_active = env.source_type == *src_type;
                 let next_src = *src_type;
                 let cb = Rc::clone(on_mutate_form);
-                let mut btn =
-                    Button::new(SharedString::from(format!("env-src-{c_idx}-{e_idx}-{src_idx}")))
-                        .xsmall()
-                        .disabled(disabled)
-                        .on_click(move |_, window, cx| {
-                            cb(
-                                Box::new(move |m| {
-                                    if let Some(ps) = pod_spec_mut(m)
-                                        && let Some(c) = ps.containers.get_mut(c_idx)
-                                        && let Some(entry) = c.environments.get_mut(e_idx)
-                                    {
-                                        entry.source_type = next_src;
-                                    }
-                                }),
-                                true,
-                                window,
-                                cx,
-                            );
-                        })
-                        .child(*src_label);
-                if is_active {
-                    btn = btn.primary();
+                let btn = Button::new(
+                    SharedString::from(format!("env-src-{c_idx}-{e_idx}-{src_idx}")),
+                    *src_label,
+                )
+                .variant(if is_active {
+                    ButtonVariant::Primary
                 } else {
-                    btn = btn.ghost();
-                }
+                    ButtonVariant::Ghost
+                })
+                .size(ButtonSize::Xs)
+                .disabled(disabled)
+                .on_click(move |_, window, cx| {
+                    cb(
+                        Box::new(move |m| {
+                            if let Some(ps) = pod_spec_mut(m)
+                                && let Some(c) = ps.containers.get_mut(c_idx)
+                                && let Some(entry) = c.environments.get_mut(e_idx)
+                            {
+                                entry.source_type = next_src;
+                            }
+                        }),
+                        true,
+                        window,
+                        cx,
+                    );
+                });
                 source_pills = source_pills.child(btn);
             }
 
@@ -1983,26 +1988,28 @@ pub fn render_container_env_editor(
                 .gap_2()
                 .child(source_pills)
                 .child(
-                    Button::new(SharedString::from(format!("env-remove-{c_idx}-{e_idx}")))
-                        .ghost()
-                        .small()
-                        .disabled(disabled)
-                        .on_click(move |_, window, cx| {
-                            remove_cb(
-                                Box::new(move |m| {
-                                    if let Some(ps) = pod_spec_mut(m)
-                                        && let Some(c) = ps.containers.get_mut(c_idx)
-                                        && e_idx < c.environments.len()
-                                    {
-                                        c.environments.remove(e_idx);
-                                    }
-                                }),
-                                true,
-                                window,
-                                cx,
-                            );
-                        })
-                        .child(render_icon(Icon::Trash2, px(13.0), theme.text.muted)),
+                    Button::icon(
+                        SharedString::from(format!("env-remove-{c_idx}-{e_idx}")),
+                        render_icon(Icon::Trash2, px(13.0), theme.text.muted),
+                    )
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .disabled(disabled)
+                    .on_click(move |_, window, cx| {
+                        remove_cb(
+                            Box::new(move |m| {
+                                if let Some(ps) = pod_spec_mut(m)
+                                    && let Some(c) = ps.containers.get_mut(c_idx)
+                                    && e_idx < c.environments.len()
+                                {
+                                    c.environments.remove(e_idx);
+                                }
+                            }),
+                            true,
+                            window,
+                            cx,
+                        );
+                    }),
                 );
 
             let fields_row = match env.source_type {
@@ -2114,9 +2121,10 @@ pub fn render_container_env_editor(
                         .child("Environment Variables"),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("env-add-{c_idx}")))
-                        .outline()
-                        .small()
+                    Button::new(SharedString::from(format!("env-add-{c_idx}")), "Add Env")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .leading(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
                         .disabled(disabled)
                         .on_click(move |_, window, cx| {
                             add_cb(
@@ -2131,15 +2139,7 @@ pub fn render_container_env_editor(
                                 window,
                                 cx,
                             );
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
-                                .child("Add Env"),
-                        ),
+                        }),
                 ),
         )
         .child(rows)
@@ -2174,10 +2174,16 @@ pub fn render_container_ports_editor(
             for (proto_idx, &proto) in PORT_PROTOCOLS.iter().enumerate() {
                 let is_active = port.protocol == proto;
                 let cb = Rc::clone(on_mutate_form);
-                let mut btn = Button::new(SharedString::from(format!(
-                    "port-proto-{c_idx}-{p_idx}-{proto_idx}"
-                )))
-                .xsmall()
+                let btn = Button::new(
+                    SharedString::from(format!("port-proto-{c_idx}-{p_idx}-{proto_idx}")),
+                    proto,
+                )
+                .variant(if is_active {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Outline
+                })
+                .size(ButtonSize::Xs)
                 .disabled(disabled)
                 .on_click(move |_, window, cx| {
                     cb(
@@ -2193,13 +2199,7 @@ pub fn render_container_ports_editor(
                         window,
                         cx,
                     );
-                })
-                .child(proto);
-                if is_active {
-                    btn = btn.primary();
-                } else {
-                    btn = btn.outline();
-                }
+                });
                 proto_pills = proto_pills.child(btn);
             }
 
@@ -2224,26 +2224,28 @@ pub fn render_container_ports_editor(
                     )))
                     .child(proto_pills)
                     .child(
-                        Button::new(SharedString::from(format!("port-remove-{c_idx}-{p_idx}")))
-                            .ghost()
-                            .small()
-                            .disabled(disabled)
-                            .on_click(move |_, window, cx| {
-                                remove_cb(
-                                    Box::new(move |m| {
-                                        if let Some(ps) = pod_spec_mut(m)
-                                            && let Some(c) = ps.containers.get_mut(c_idx)
-                                            && p_idx < c.ports.len()
-                                        {
-                                            c.ports.remove(p_idx);
-                                        }
-                                    }),
-                                    true,
-                                    window,
-                                    cx,
-                                );
-                            })
-                            .child(render_icon(Icon::Trash2, px(13.0), theme.text.muted)),
+                        Button::icon(
+                            SharedString::from(format!("port-remove-{c_idx}-{p_idx}")),
+                            render_icon(Icon::Trash2, px(13.0), theme.text.muted),
+                        )
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .disabled(disabled)
+                        .on_click(move |_, window, cx| {
+                            remove_cb(
+                                Box::new(move |m| {
+                                    if let Some(ps) = pod_spec_mut(m)
+                                        && let Some(c) = ps.containers.get_mut(c_idx)
+                                        && p_idx < c.ports.len()
+                                    {
+                                        c.ports.remove(p_idx);
+                                    }
+                                }),
+                                true,
+                                window,
+                                cx,
+                            );
+                        }),
                     ),
             );
         }
@@ -2270,9 +2272,10 @@ pub fn render_container_ports_editor(
                         .child("Container Ports"),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("port-add-{c_idx}")))
-                        .outline()
-                        .small()
+                    Button::new(SharedString::from(format!("port-add-{c_idx}")), "Add Port")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .leading(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
                         .disabled(disabled)
                         .on_click(move |_, window, cx| {
                             add_cb(
@@ -2287,15 +2290,7 @@ pub fn render_container_ports_editor(
                                 window,
                                 cx,
                             );
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(render_icon(Icon::Plus, px(12.0), theme.text.secondary))
-                                .child("Add Port"),
-                        ),
+                        }),
                 ),
         )
         .child(rows)

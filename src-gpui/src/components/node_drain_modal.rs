@@ -1,15 +1,13 @@
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, Sizable as _,
-    alert::Alert,
-    button::{Button, ButtonVariants as _},
+    Sizable as _,
     input::{InputState, NumberInput},
-    progress::Progress,
     switch::Switch,
 };
 use gpui::{AnyElement, App, Entity, FontWeight, Window, div, prelude::*, px};
 use lucide_icons::Icon;
+use orbit_ui::{Alert, AlertSize, Button, ButtonSize, ButtonVariant, ProgressBar, ProgressSize};
 use orbit_core::kubernetes::nodes::{
     DEFAULT_DRAIN_TIMEOUT_SECS, DrainPhase, DrainProgressUpdate, DrainReport,
     MAX_DRAIN_TIMEOUT_SECS, MAX_GRACE_PERIOD_SECS, MIN_DRAIN_TIMEOUT_SECS, NodeDrainOptions,
@@ -431,7 +429,7 @@ fn render_configuring_body(
                 "node-drain-warning",
                 "Evicting pods causes workload rescheduling and may temporarily disrupt single-replica apps.",
             )
-            .xsmall(),
+            .size(AlertSize::Sm),
         );
 
     let inline_err = state.error.clone().or_else(|| state.build_options().err());
@@ -530,7 +528,11 @@ fn render_running_body(
                 .child(format!("Step 2: Evicting pods ({evicted} / {total})"))
                 .child(format!("{pct:.0}%")),
         )
-        .child(Progress::new("node-drain-progress-bar").value(pct).w_full())
+        .child(
+            ProgressBar::new("node-drain-progress-bar")
+                .size(ProgressSize::Sm)
+                .value(pct),
+        )
         .child(render_counters_row(evicted, skipped, retrying, failed, theme))
         .child(render_pod_status_list(pods, theme))
         .child(
@@ -540,11 +542,10 @@ fn render_running_body(
                 .flex()
                 .justify_end()
                 .child(
-                    Button::new("node-drain-cancel-btn")
-                        .outline()
-                        .small()
+                    Button::new("node-drain-cancel-btn", cancel_label)
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
                         .disabled(state.cancelling)
-                        .label(cancel_label)
                         .on_click(move |_, window, cx| {
                             on_cancel(window, cx);
                         }),
@@ -567,7 +568,7 @@ fn render_finished_body(
                 report.evicted, report.skipped, report.failed, state.node_name
             ),
         )
-        .xsmall()
+        .size(AlertSize::Sm)
     } else if report.failed > 0 || report.error.is_some() {
         Alert::warning(
             "node-drain-summary",
@@ -578,7 +579,7 @@ fn render_finished_body(
                 )
             }),
         )
-        .xsmall()
+        .size(AlertSize::Sm)
     } else {
         Alert::success(
             "node-drain-summary",
@@ -587,7 +588,7 @@ fn render_finished_body(
                 state.node_name, report.evicted, report.skipped
             ),
         )
-        .xsmall()
+        .size(AlertSize::Sm)
     };
 
     let on_close = callbacks.on_close.clone();
@@ -597,7 +598,11 @@ fn render_finished_body(
         .flex()
         .flex_col()
         .gap(px(10.0))
-        .child(Progress::new("node-drain-progress-bar").value(state.progress_pct()).w_full())
+        .child(
+            ProgressBar::new("node-drain-progress-bar")
+                .size(ProgressSize::Sm)
+                .value(state.progress_pct()),
+        )
         .child(summary_alert)
         .child(render_counters_row(
             report.evicted,
@@ -614,10 +619,9 @@ fn render_finished_body(
                 .flex()
                 .justify_end()
                 .child(
-                    Button::new("node-drain-close-btn")
-                        .primary()
-                        .small()
-                        .label("Close")
+                    Button::new("node-drain-close-btn", "Close")
+                        .variant(ButtonVariant::Primary)
+                        .size(ButtonSize::Sm)
                         .on_click(move |_, window, cx| {
                             on_close(window, cx);
                         }),

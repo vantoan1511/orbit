@@ -1,12 +1,10 @@
 use gpui::assets::IconName;
 use gpui::component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
     setting::{SettingField, SettingGroup, SettingItem, SettingPage},
     switch::Switch,
-    tag::Tag,
 };
 use gpui::{Axis, Entity, StyleRefinement, div, prelude::*, px};
+use orbit_ui::{Badge, BadgeSize, Button, ButtonSize, ButtonVariant, StatusTone};
 
 use crate::OrbitShell;
 use crate::components::parse_hex_color;
@@ -31,10 +29,9 @@ pub(super) fn build_clusters_page(
                         "Add Kubeconfig",
                         SettingField::render(move |_, _, _cx| {
                             let shell_btn = shell_add.clone();
-                            Button::new("settings-add-kubeconfig-btn")
-                                .label("Add Kubeconfig")
-                                .primary()
-                                .xsmall()
+                            Button::new("settings-add-kubeconfig-btn", "Add Kubeconfig")
+                                .variant(ButtonVariant::Primary)
+                                .size(ButtonSize::Xs)
                                 .on_click(move |_, window, cx| {
                                     shell_btn.update(cx, |shell, cx| {
                                         shell.close_settings_dialog(window, cx);
@@ -107,13 +104,23 @@ pub(super) fn build_clusters_page(
                                             })
                                             .child(super::render_mono_value(theme, display_name))
                                             .when(is_active, |el| {
-                                                el.child(Tag::success().xsmall().child("Active"))
+                                                el.child(
+                                                    Badge::new("Active")
+                                                        .tone(StatusTone::Success)
+                                                        .size(BadgeSize::Xs),
+                                                )
                                             })
                                             .when(safe_mode, |el| {
-                                                el.child(Tag::warning().xsmall().child("Safe Mode"))
+                                                el.child(
+                                                    Badge::new("Safe Mode")
+                                                        .tone(StatusTone::Warning)
+                                                        .size(BadgeSize::Xs),
+                                                )
                                             })
                                             .children(tags.into_iter().take(3).map(|tag| {
-                                                Tag::secondary().xsmall().child(tag)
+                                                Badge::new(tag)
+                                                    .tone(StatusTone::Neutral)
+                                                    .size(BadgeSize::Xs)
                                             })),
                                     )
                                     .child(
@@ -152,19 +159,21 @@ pub(super) fn build_clusters_page(
                                                     ),
                                             )
                                             .child(
-                                                Button::new(("settings-edit-cluster-btn", idx))
-                                                    .outline()
-                                                    .xsmall()
-                                                    .label("Edit")
-                                                    .on_click(move |_, window, cx| {
-                                                        let target_id = edit_cluster_id.clone();
-                                                        shell_edit.update(cx, |shell, cx| {
-                                                            shell.close_settings_dialog(window, cx);
-                                                            shell.open_edit_cluster_modal(
-                                                                &target_id, window, cx,
-                                                            );
-                                                        });
-                                                    }),
+                                                Button::new(
+                                                    ("settings-edit-cluster-btn", idx),
+                                                    "Edit",
+                                                )
+                                                .variant(ButtonVariant::Outline)
+                                                .size(ButtonSize::Xs)
+                                                .on_click(move |_, window, cx| {
+                                                    let target_id = edit_cluster_id.clone();
+                                                    shell_edit.update(cx, |shell, cx| {
+                                                        shell.close_settings_dialog(window, cx);
+                                                        shell.open_edit_cluster_modal(
+                                                            &target_id, window, cx,
+                                                        );
+                                                    });
+                                                }),
                                             ),
                                     )
                             }))

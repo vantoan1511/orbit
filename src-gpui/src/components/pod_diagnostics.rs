@@ -1,16 +1,11 @@
 use std::rc::Rc;
 
-use gpui::component::{
-    Sizable as _,
-    alert::Alert,
-    button::{Button, ButtonVariants as _},
-    spinner::Spinner,
-};
 use gpui::{AnyElement, App, FontWeight, SharedString, Window, div, prelude::*, px};
 use orbit_core::kubernetes::diagnostics::{
     ContainerDiagnostic, DiagnosticSeverity, PodDiagnostics, RelatedResourceRef,
     RelationshipGroup, ResourceContextSnapshot,
 };
+use orbit_ui::{Alert, AlertSize, Button, ButtonSize, ButtonVariant, Spinner, SpinnerSize};
 
 use crate::components::resource_drawer::{
     DrawerContextLoadStatus, ResourceDrawerTarget, resource_drawer_target_for_related_ref,
@@ -298,31 +293,31 @@ pub fn render_pod_diagnostics_card(
                         let label = format!("Previous Logs ({container})");
                         let container_for_cb = container.clone();
                         el.child(
-                            Button::new("diag-prev-logs")
-                                .outline()
-                                .xsmall()
-                                .label(label)
+                            Button::new("diag-prev-logs", label)
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Xs)
                                 .on_click(move |_, window, cx| {
                                     on_prev(container_for_cb.clone(), window, cx);
                                 }),
                         )
                     })
                     .child(
-                        Button::new("diag-all-events")
-                            .ghost()
-                            .xsmall()
-                            .label(if total_warnings > 0 {
+                        Button::new(
+                            "diag-all-events",
+                            if total_warnings > 0 {
                                 format!("All Events ({total_warnings} warnings)")
                             } else {
                                 "All Events".to_string()
-                            })
-                            .on_click(move |_, window, cx| on_events(window, cx)),
+                            },
+                        )
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .on_click(move |_, window, cx| on_events(window, cx)),
                     )
                     .child(
-                        Button::new("diag-refresh")
-                            .ghost()
-                            .xsmall()
-                            .label("Refresh")
+                        Button::new("diag-refresh", "Refresh")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
                             .on_click(move |_, window, cx| on_refresh(window, cx)),
                     ),
             )
@@ -345,7 +340,7 @@ pub fn render_relationships_section(
             .items_center()
             .gap_2()
             .py_1()
-            .child(Spinner::new().xsmall())
+            .child(Spinner::new().id("relationships-loading-spinner").size(SpinnerSize::Xs))
             .child(
                 apply_text_step(div(), theme.typography.size_xs)
                     .text_color(theme.text.muted)
@@ -359,13 +354,12 @@ pub fn render_relationships_section(
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(Alert::error("relationships-error", msg.to_string()).xsmall())
+                .child(Alert::danger("relationships-error", msg.to_string()).size(AlertSize::Sm))
                 .child(
                     div().flex().items_center().child(
-                        Button::new("relationships-retry")
-                            .outline()
-                            .xsmall()
-                            .label("Retry")
+                        Button::new("relationships-retry", "Retry")
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Xs)
                             .on_click(move |_, window, cx| on_retry(window, cx)),
                     ),
                 )
@@ -413,17 +407,10 @@ pub fn render_relationships_section(
                                 idx
                             ));
                             let on_nav = on_navigate.clone();
-                            let chip = Button::new(chip_id)
-                                .ghost()
-                                .xsmall()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .child(render_icon(meta.icon, px(12.0), meta.color))
-                                        .child(label),
-                                )
+                            let chip = Button::new(chip_id, label)
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Xs)
+                                .leading(render_icon(meta.icon, px(12.0), meta.color))
                                 .when_some(target, |btn, t| {
                                     btn.on_click(move |_, window, cx| {
                                         on_nav(t.clone(), window, cx);

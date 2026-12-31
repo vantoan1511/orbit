@@ -1,11 +1,8 @@
 use gpui::assets::IconName;
-use gpui::component::{
-    Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    setting::{SettingField, SettingGroup, SettingItem, SettingPage},
-};
+use gpui::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 use gpui::{Entity, StyleRefinement, div, prelude::*};
 use orbit_core::config::OrbitConfig;
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::OrbitShell;
 use crate::state::AppUpdateCheckStatus;
@@ -57,10 +54,9 @@ pub(super) fn build_about_page(
                                     version.clone(),
                                 ))
                                 .child(
-                                    Button::new("settings-whats-new-btn")
-                                        .label("What's New")
-                                        .ghost()
-                                        .xsmall()
+                                    Button::new("settings-whats-new-btn", "What's New")
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Xs)
                                         .on_click(move |_, window, cx| {
                                             shell_open.update(cx, |shell, cx| {
                                                 shell.close_settings_dialog(window, cx);
@@ -97,15 +93,17 @@ pub(super) fn build_about_page(
                                         "Managed by Microsoft Store".to_string(),
                                     ))
                                     .child(
-                                        Button::new("settings-open-ms-store-btn")
-                                            .label("Open Microsoft Store")
-                                            .ghost()
-                                            .xsmall()
-                                            .on_click(move |_, _, cx| {
-                                                shell_store.update(cx, |shell, cx| {
-                                                    shell.open_microsoft_store(cx);
-                                                });
-                                            }),
+                                        Button::new(
+                                            "settings-open-ms-store-btn",
+                                            "Open Microsoft Store",
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Xs)
+                                        .on_click(move |_, _, cx| {
+                                            shell_store.update(cx, |shell, cx| {
+                                                shell.open_microsoft_store(cx);
+                                            });
+                                        }),
                                     );
                             }
 
@@ -140,21 +138,23 @@ pub(super) fn build_about_page(
                                 .gap_2()
                                 .child(super::render_mono_value(theme, status_label))
                                 .child(
-                                    Button::new("settings-check-updates-btn")
-                                        .label(if is_checking {
+                                    Button::new(
+                                        "settings-check-updates-btn",
+                                        if is_checking {
                                             "Checking..."
                                         } else {
                                             "Check for Updates"
-                                        })
-                                        .ghost()
-                                        .xsmall()
-                                        .loading(is_checking)
-                                        .disabled(is_busy)
-                                        .on_click(move |_, _, cx| {
-                                            shell_check.update(cx, |shell, cx| {
-                                                shell.trigger_app_update_check(cx);
-                                            });
-                                        }),
+                                        },
+                                    )
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ButtonSize::Xs)
+                                    .loading(is_checking)
+                                    .disabled(is_busy)
+                                    .on_click(move |_, _, cx| {
+                                        shell_check.update(cx, |shell, cx| {
+                                            shell.trigger_app_update_check(cx);
+                                        });
+                                    }),
                                 )
                         }),
                     )

@@ -1,11 +1,7 @@
-use gpui::component::{
-    Sizable as _,
-    alert::Alert,
-    button::{Button, ButtonVariants as _},
-};
 use gpui::{AnyElement, App, FontWeight, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::migration::MigrationMarker;
+use orbit_ui::{Alert, AlertSize, Button, ButtonSize, ButtonVariant};
 
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -92,12 +88,12 @@ pub fn render_migration_welcome_view(
         };
         Alert::warning("migration-welcome-warning-alert", warning_body)
             .title("Migration Completed with Warnings")
-            .small()
+            .size(AlertSize::Sm)
             .into_any_element()
     } else {
         Alert::success("migration-welcome-success-alert", summary.status_summary)
             .title("Migration Complete")
-            .small()
+            .size(AlertSize::Sm)
             .into_any_element()
     };
 
@@ -189,17 +185,15 @@ pub fn render_migration_welcome_view(
                         .items_center()
                         .gap_2p5()
                         .child(
-                            Button::new("migration-welcome-get-started")
-                                .primary()
-                                .small()
-                                .label("Get Started")
+                            Button::new("migration-welcome-get-started", "Get Started")
+                                .variant(ButtonVariant::Primary)
+                                .size(ButtonSize::Sm)
                                 .on_click(move |_, window, cx| on_get_started(window, cx)),
                         )
                         .child(
-                            Button::new("migration-welcome-open-settings")
-                                .outline()
-                                .small()
-                                .label("Open Settings")
+                            Button::new("migration-welcome-open-settings", "Open Settings")
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
                                 .on_click(move |_, window, cx| on_open_settings(window, cx)),
                         ),
                 ),

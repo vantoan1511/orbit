@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use gpui::component::Sizable as _;
 use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*};
 
 use crate::components::{
@@ -2701,7 +2700,11 @@ impl OrbitShell {
                     .items_center()
                     .gap_2()
                     .py_4()
-                    .child(gpui::component::spinner::Spinner::new().xsmall())
+                    .child(
+                        orbit_ui::Spinner::new()
+                            .id("drawer-fallback-loading-spinner")
+                            .size(orbit_ui::SpinnerSize::Xs),
+                    )
                     .child(
                         crate::theme::apply_text_step(div(), theme.typography.size_xs)
                             .text_color(theme.text.muted)
@@ -2713,8 +2716,8 @@ impl OrbitShell {
                     Some(ns) => format!("Resource not found in namespace '{ns}'"),
                     None => format!("Resource '{kind_str}/{name}' not found"),
                 };
-                gpui::component::alert::Alert::warning("drawer-resource-not-found", not_found_msg)
-                    .xsmall()
+                orbit_ui::Alert::warning("drawer-resource-not-found", not_found_msg)
+                    .size(orbit_ui::AlertSize::Sm)
                     .into_any_element()
             };
             Some((
@@ -2794,27 +2797,28 @@ impl OrbitShell {
 
                 let cordon_entity = cx.entity().clone();
                 let cordon_name = name.clone();
-                let cordon_btn = gpui::component::button::Button::new("node-drawer-cordon-btn")
-                    .outline()
-                    .xsmall()
-                    .label(if is_cordoned { "Uncordon" } else { "Cordon" })
-                    .on_click(move |_, window, cx| {
-                        let n = cordon_name.clone();
-                        cordon_entity.update(cx, |shell, cx| {
-                            if is_cordoned {
-                                shell.open_uncordon_confirm_modal(n, window, cx);
-                            } else {
-                                shell.open_cordon_confirm_modal(n, window, cx);
-                            }
-                        });
+                let cordon_btn = orbit_ui::Button::new(
+                    "node-drawer-cordon-btn",
+                    if is_cordoned { "Uncordon" } else { "Cordon" },
+                )
+                .variant(orbit_ui::ButtonVariant::Outline)
+                .size(orbit_ui::ButtonSize::Xs)
+                .on_click(move |_, window, cx| {
+                    let n = cordon_name.clone();
+                    cordon_entity.update(cx, |shell, cx| {
+                        if is_cordoned {
+                            shell.open_uncordon_confirm_modal(n, window, cx);
+                        } else {
+                            shell.open_cordon_confirm_modal(n, window, cx);
+                        }
                     });
+                });
 
                 let drain_entity = cx.entity().clone();
                 let drain_name = name.clone();
-                let drain_btn = gpui::component::button::Button::new("node-drawer-drain-btn")
-                    .outline()
-                    .xsmall()
-                    .label("Drain")
+                let drain_btn = orbit_ui::Button::new("node-drawer-drain-btn", "Drain")
+                    .variant(orbit_ui::ButtonVariant::Outline)
+                    .size(orbit_ui::ButtonSize::Xs)
                     .on_click(move |_, window, cx| {
                         let n = drain_name.clone();
                         let s = node_status.clone();
@@ -2844,10 +2848,9 @@ impl OrbitShell {
                 let pod_name = name.clone();
                 let pod_ns = namespace.clone();
                 Some(
-                    gpui::component::button::Button::new("pod-drawer-exec-shell-btn")
-                        .outline()
-                        .xsmall()
-                        .label("Exec / Shell")
+                    orbit_ui::Button::new("pod-drawer-exec-shell-btn", "Exec / Shell")
+                        .variant(orbit_ui::ButtonVariant::Outline)
+                        .size(orbit_ui::ButtonSize::Xs)
                         .on_click(move |_, window, cx| {
                             let ns = pod_ns.clone();
                             let pod = pod_name.clone();

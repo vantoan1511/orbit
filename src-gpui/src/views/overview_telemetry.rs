@@ -1,8 +1,7 @@
 use std::rc::Rc;
 
-use gpui::component::progress::{Progress, ProgressCircle};
-use gpui::component::{Sizable as _, Size};
 use gpui::{AnyElement, App, FontWeight, Rgba, SharedString, Window, div, prelude::*, px};
+use orbit_ui::{ProgressBar, ProgressRing, ProgressSize};
 use orbit_core::kubernetes::models::EventInfo;
 use orbit_core::kubernetes::overview::{
     ClusterTelemetry, ConsumerEntry, ResourceUtilization, TelemetrySource,
@@ -144,8 +143,9 @@ fn render_utilization_card(
                 .items_center()
                 .justify_center()
                 .child(
-                    ProgressCircle::new(SharedString::from(format!("{id}-circle")))
-                        .with_size(Size::Size(px(64.0)))
+                    ProgressRing::new(SharedString::from(format!("{id}-circle")))
+                        .diameter(px(64.0))
+                        .stroke_width(px(5.0))
                         .color(color)
                         .loading(loading)
                         .value(percent as f32),
@@ -192,8 +192,8 @@ fn render_utilization_card(
                         ),
                 )
                 .child(
-                    Progress::new(SharedString::from(format!("{id}-bar")))
-                        .with_size(Size::Small)
+                    ProgressBar::new(SharedString::from(format!("{id}-bar")))
+                        .size(ProgressSize::Sm)
                         .color(color)
                         .loading(loading)
                         .value(percent as f32),
@@ -448,8 +448,8 @@ fn render_top_consumers_card(
                     ),
             )
             .child(
-                Progress::new(SharedString::from(format!("overview-consumer-bar-{idx}")))
-                    .with_size(Size::XSmall)
+                ProgressBar::new(SharedString::from(format!("overview-consumer-bar-{idx}")))
+                    .size(ProgressSize::Xs)
                     .color(bar_color)
                     .value(bar_pct),
             );

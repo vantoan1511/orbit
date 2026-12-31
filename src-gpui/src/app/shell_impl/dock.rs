@@ -1,9 +1,8 @@
 use std::rc::Rc;
 
-use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
 use gpui::component::input::InputState;
 use gpui::{AnyElement, Context, Entity, Pixels, Point, Window, div, prelude::*, px};
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 
 use super::super::*;
 use crate::navigation::{WorkspaceTab, WorkspaceView};
@@ -358,26 +357,23 @@ impl OrbitShell {
                                     .items_center()
                                     .gap_2()
                                     .child(
-                                        gpui::component::button::Button::new(
+                                        Button::new(
                                             "disconnected-tab-select-cluster",
+                                            "Select Cluster",
                                         )
-                                        .primary()
-                                        .small()
-                                        .label("Select Cluster")
+                                        .variant(ButtonVariant::Primary)
+                                        .size(ButtonSize::Sm)
                                         .on_click(move |_, window, cx| {
                                             on_select_cluster(window, cx)
                                         }),
                                     )
                                     .child(
-                                        gpui::component::button::Button::new(
-                                            "disconnected-tab-add-cluster",
-                                        )
-                                        .ghost()
-                                        .small()
-                                        .label("Add Cluster")
-                                        .on_click(move |_, window, cx| {
-                                            on_add_cluster(window, cx)
-                                        }),
+                                        Button::new("disconnected-tab-add-cluster", "Add Cluster")
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ButtonSize::Sm)
+                                            .on_click(move |_, window, cx| {
+                                                on_add_cluster(window, cx)
+                                            }),
                                     ),
                             ),
                     )

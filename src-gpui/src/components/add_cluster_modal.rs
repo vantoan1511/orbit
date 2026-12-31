@@ -1,15 +1,12 @@
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, IconName, Sizable as _,
-    alert::Alert,
-    button::{Button, ButtonVariants as _},
+    Sizable as _,
     collapsible::Collapsible,
     dialog::{DialogFooter, DialogHeader, DialogTitle},
     input::{InputState, Textarea, TextareaState},
     radio::{Radio, RadioGroup},
     tab::{Tab, TabBar},
-    tag::Tag,
 };
 use gpui::{
     AnyElement, App, Entity, Focusable as _, FontWeight, MouseButton, Rgba, SharedString, Window,
@@ -17,6 +14,9 @@ use gpui::{
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::kubeconfig_import::ManualAuthType;
+use orbit_ui::{
+    Alert, AlertSize, Badge, BadgeSize, Button, ButtonSize, ButtonVariant, StatusTone,
+};
 
 use crate::add_cluster_state::{
     AddClusterFieldId, AddClusterModalState, AddClusterTab, CLUSTER_COLOR_PRESETS,
@@ -201,14 +201,16 @@ pub fn render_add_cluster_modal(
                                 .child(DialogTitle::new().text_sm().child("Add Cluster")),
                         )
                         .child(
-                            Button::new("add-cluster-close-btn")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Close)
-                                .on_click(move |_, window, cx| {
-                                    cx.stop_propagation();
-                                    on_close_btn(window, cx);
-                                }),
+                            Button::icon(
+                                "add-cluster-close-btn",
+                                render_icon(Icon::X, px(13.0), theme.text.secondary),
+                            )
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                on_close_btn(window, cx);
+                            }),
                         ),
                 ),
         )
@@ -656,20 +658,18 @@ fn render_discovered_contexts(
                     .items_center()
                     .gap_2()
                     .child(
-                        Button::new("add-cluster-select-all-btn")
-                            .ghost()
-                            .xsmall()
-                            .label("Select All")
+                        Button::new("add-cluster-select-all-btn", "Select All")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
                             .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
                                 on_select_all(window, cx);
                             }),
                     )
                     .child(
-                        Button::new("add-cluster-deselect-all-btn")
-                            .ghost()
-                            .xsmall()
-                            .label("Deselect All")
+                        Button::new("add-cluster-deselect-all-btn", "Deselect All")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
                             .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
                                 on_deselect_all(window, cx);
@@ -877,23 +877,27 @@ fn render_customization_section(
         let tag_val = tag.clone();
         let on_rm = callbacks.on_remove_tag.clone();
         tag_chips = tag_chips.child(
-            Tag::secondary().small().child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(tag.clone())
-                    .child(
-                        Button::new(SharedString::from(format!("add-cluster-rm-tag-{tag}")))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Close)
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                on_rm(tag_val.clone(), window, cx);
-                            }),
-                    ),
-            ),
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    Badge::new(tag.clone())
+                        .tone(StatusTone::Neutral)
+                        .size(BadgeSize::Sm),
+                )
+                .child(
+                    Button::icon(
+                        SharedString::from(format!("add-cluster-rm-tag-{tag}")),
+                        render_icon(Icon::X, px(11.0), theme.text.muted),
+                    )
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        on_rm(tag_val.clone(), window, cx);
+                    }),
+                ),
         );
     }
 
@@ -943,10 +947,9 @@ fn render_customization_section(
                             theme,
                         )))
                         .child(
-                            Button::new("add-cluster-add-tag-btn")
-                                .outline()
-                                .small()
-                                .label("Add")
+                            Button::new("add-cluster-add-tag-btn", "Add")
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
                                 .disabled(disabled)
                                 .on_click(move |_, window, cx| {
                                     cx.stop_propagation();
@@ -1008,10 +1011,9 @@ fn render_modal_footer(
                         .items_center()
                         .gap_2()
                         .child(
-                            Button::new("add-cluster-cancel-btn")
-                                .outline()
-                                .small()
-                                .label("Cancel")
+                            Button::new("add-cluster-cancel-btn", "Cancel")
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
                                 .disabled(state.is_submitting)
                                 .on_click(move |_, window, cx| {
                                     cx.stop_propagation();
@@ -1019,10 +1021,9 @@ fn render_modal_footer(
                                 }),
                         )
                         .child(
-                            Button::new("add-cluster-submit-btn")
-                                .primary()
-                                .small()
-                                .label(state.submit_label())
+                            Button::new("add-cluster-submit-btn", state.submit_label())
+                                .variant(ButtonVariant::Primary)
+                                .size(ButtonSize::Sm)
                                 .disabled(!can_submit)
                                 .on_click(move |_, window, cx| {
                                     cx.stop_propagation();
@@ -1104,8 +1105,8 @@ fn render_mini_badge(label: &str, text_color: Rgba, bg_color: Rgba) -> AnyElemen
 }
 
 fn render_inline_error(id: &'static str, message: &str) -> AnyElement {
-    Alert::error(id, message.to_string())
-        .xsmall()
+    Alert::danger(id, message.to_string())
+        .size(AlertSize::Sm)
         .into_any_element()
 }
 
@@ -1243,10 +1244,10 @@ users:
     }
 
     #[test]
-    fn test_add_cluster_modal_inline_error_uses_gpui_kit_alert() {
+    fn test_add_cluster_modal_inline_error_uses_orbit_ui_alert() {
         let _el = render_inline_error("add-cluster-test-error-alert", "Invalid kubeconfig");
         let src = include_str!("add_cluster_modal.rs");
-        assert!(src.contains("Alert::error(id, message.to_string())"));
+        assert!(src.contains("Alert::danger(id, message.to_string())"));
     }
 
     #[gpui::test]

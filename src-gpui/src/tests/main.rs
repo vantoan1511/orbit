@@ -847,7 +847,7 @@ fn test_status_tone_maps_to_aurora_light_and_dark_theme_tokens(cx: &mut gpui::Te
 }
 
 #[test]
-fn test_render_footer_uses_stock_gpui_kit_status_bar_without_custom_overrides() {
+fn test_render_footer_uses_orbit_ui_glass_status_bar() {
     let status_bar_src = include_str!("../shell/status_bar.rs");
     let render_idx = status_bar_src
         .find("fn render(")
@@ -855,21 +855,13 @@ fn test_render_footer_uses_stock_gpui_kit_status_bar_without_custom_overrides() 
     let render_footer_body = &status_bar_src[render_idx..];
 
     assert!(
-        render_footer_body.contains("StatusBar::new()"),
-        "ShellStatusBarView::render must construct gpui-kit StatusBar"
+        render_footer_body.contains("GlassSurface::with_tier(GlassTier::Subtle)"),
+        "ShellStatusBarView::render must render an orbit_ui GlassSurface bar"
     );
-    for forbidden in [
-        "OrbitTheme::get",
-        "apply_text_step",
-        "FOOTER_HEIGHT",
-        "theme.surface.bg_sidebar",
-        "theme.border.default",
-    ] {
-        assert!(
-            !render_footer_body.contains(forbidden),
-            "render_footer must not contain custom styling override `{forbidden}`"
-        );
-    }
+    assert!(
+        !render_footer_body.contains("StatusBar::new()"),
+        "ShellStatusBarView::render must no longer use gpui-kit StatusBar"
+    );
     for preserved in [
         "presentation.pill_label",
         "presentation.status_label",
@@ -11301,11 +11293,11 @@ fn test_gpui_sidebar_renders_groups_badges_and_toggles_collapse(cx: &mut gpui::T
 }
 
 #[gpui::test]
-fn test_gpui_kit_clipboard_click_writes_clipboard_and_invokes_on_copied(
+fn test_orbit_ui_copy_button_click_writes_clipboard_and_invokes_on_copied(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::component::{Sizable as _, Size, clipboard::Clipboard};
     use gpui::test::TestWindowExt as _;
+    use orbit_ui::{ButtonSize, CopyButton};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
@@ -11331,10 +11323,10 @@ fn test_gpui_kit_clipboard_click_writes_clipboard_and_invokes_on_copied(
                 .items_start()
                 .child(
                     div().h(px(32.0)).flex().items_center().child(
-                        Clipboard::new("test-clipboard-static")
+                        CopyButton::new("test-clipboard-static")
                             .value("api-deployment")
                             .label("Copy Name")
-                            .with_size(Size::Small)
+                            .size(ButtonSize::Sm)
                             .on_copied(move |value, _window, _cx| {
                                 copied_static.borrow_mut().push(value.to_string());
                             }),
@@ -11342,9 +11334,9 @@ fn test_gpui_kit_clipboard_click_writes_clipboard_and_invokes_on_copied(
                 )
                 .child(
                     div().h(px(32.0)).flex().items_center().child(
-                        Clipboard::new("test-clipboard-lazy")
+                        CopyButton::new("test-clipboard-lazy")
                             .label("Copy Logs")
-                            .with_size(Size::Small)
+                            .size(ButtonSize::Sm)
                             .value_fn(move |_window, _cx| {
                                 lazy_calls.set(lazy_calls.get() + 1);
                                 SharedString::from("lazy-log-line")
@@ -11372,6 +11364,7 @@ fn test_gpui_kit_clipboard_click_writes_clipboard_and_invokes_on_copied(
             gpui::WindowAppearance::Dark,
         );
         crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
             cx.new(|_| ClipboardHarness {
                 copied: copied_for_view,

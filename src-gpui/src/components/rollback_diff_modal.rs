@@ -1,11 +1,8 @@
-use gpui::component::{
-    Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    dialog::DialogFooter,
-};
+use gpui::component::dialog::DialogFooter;
 use gpui::{AnyElement, FontWeight, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::yaml_diff::YamlDiff;
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 use serde_json::Value;
 
 use crate::components::confirm_dialog::{
@@ -175,17 +172,16 @@ pub fn render_rollback_diff_modal(
 
     let on_close = callbacks.on_close.clone();
     let on_confirm = callbacks.on_confirm.clone();
-    let cancel_btn = Button::new("rollback-diff-cancel-btn")
-        .label("Cancel")
-        .small()
+    let cancel_btn = Button::new("rollback-diff-cancel-btn", "Cancel")
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Sm)
         .disabled(state.submitting)
         .on_click(move |_, window, cx| {
             on_close(window, cx);
         });
-    let confirm_btn = Button::new("rollback-diff-confirm-btn")
-        .label(state.confirm_label())
-        .small()
-        .primary()
+    let confirm_btn = Button::new("rollback-diff-confirm-btn", state.confirm_label())
+        .variant(ButtonVariant::Primary)
+        .size(ButtonSize::Sm)
         .disabled(state.submitting)
         .on_click(move |_, window, cx| {
             on_confirm(window, cx);

@@ -2,10 +2,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, IconName, IndexPath, Selectable as _, Sizable as _,
-    alert::Alert,
-    button::{Button, ButtonGroup, ButtonVariants as _},
-    description_list::{DescriptionItem, DescriptionList},
+    IndexPath, Sizable as _,
     dialog::{DialogFooter, DialogHeader, DialogTitle},
     input::{Input, InputState},
     select::{SearchableVec, Select, SelectState},
@@ -16,6 +13,9 @@ use gpui::{
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{
     DeploymentInfo, PodInfo, ReplicaSetInfo, ServiceInfo, StatefulSetInfo,
+};
+use orbit_ui::{
+    Alert, AlertSize, Button, ButtonSize, ButtonVariant, DescriptionItem, DescriptionList,
 };
 
 use crate::icons::render_icon;
@@ -653,11 +653,11 @@ pub fn render_port_forward_modal(
                         state.local_port_input.trim()
                     ),
                 )
-                .xsmall(),
+                .size(AlertSize::Sm),
             )
         })
         .when_some(state.error.as_ref(), |el, err| {
-            el.child(Alert::error("pf-modal-error-alert", err.clone()).xsmall())
+            el.child(Alert::danger("pf-modal-error-alert", err.clone()).size(AlertSize::Sm))
         });
 
     div()
@@ -686,14 +686,16 @@ pub fn render_port_forward_modal(
                                 .child(DialogTitle::new().text_sm().child("Port Forward")),
                         )
                         .child(
-                            Button::new("port-forward-modal-close")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Close)
-                                .on_click(move |_, window, cx| {
-                                    cx.stop_propagation();
-                                    on_close_btn(window, cx);
-                                }),
+                            Button::icon(
+                                "port-forward-modal-close",
+                                render_icon(Icon::X, px(13.0), theme.text.secondary),
+                            )
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                on_close_btn(window, cx);
+                            }),
                         ),
                 ),
         )
@@ -706,10 +708,9 @@ pub fn render_port_forward_modal(
                 .border_color(theme.border.default)
                 .bg(theme.surface.bg_panel)
                 .child(
-                    Button::new("port-forward-modal-cancel")
-                        .outline()
-                        .small()
-                        .label("Cancel")
+                    Button::new("port-forward-modal-cancel", "Cancel")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
                         .disabled(state.submitting)
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();
@@ -717,19 +718,21 @@ pub fn render_port_forward_modal(
                         }),
                 )
                 .child(
-                    Button::new("port-forward-modal-submit")
-                        .primary()
-                        .small()
-                        .label(if state.submitting {
+                    Button::new(
+                        "port-forward-modal-submit",
+                        if state.submitting {
                             "Starting..."
                         } else {
                             "Start Forward"
-                        })
-                        .disabled(!can_submit)
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            on_submit_btn(window, cx);
-                        }),
+                        },
+                    )
+                    .variant(ButtonVariant::Primary)
+                    .size(ButtonSize::Sm)
+                    .disabled(!can_submit)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        on_submit_btn(window, cx);
+                    }),
                 ),
         )
         .into_any_element()
@@ -741,13 +744,13 @@ fn render_target_summary(
     namespace: &str,
     name: &str,
 ) -> AnyElement {
-    DescriptionList::horizontal()
+    DescriptionList::new()
         .columns(1)
         .bordered(true)
-        .small()
-        .child(DescriptionItem::new("Target").value(format!("{kind}/{name}")))
-        .child(DescriptionItem::new("Namespace").value(namespace.to_string()))
-        .child(DescriptionItem::new("Cluster").value(cluster_name.to_string()))
+        .compact(true)
+        .item(DescriptionItem::new("Target").value_text(format!("{kind}/{name}")))
+        .item(DescriptionItem::new("Namespace").value_text(namespace.to_string()))
+        .item(DescriptionItem::new("Cluster").value_text(cluster_name.to_string()))
         .into_any_element()
 }
 
@@ -768,15 +771,18 @@ fn render_kind_selector(
                 .child("Resource Kind"),
         )
         .child(
-            ButtonGroup::new("pf-kind-selector-group")
-                .xsmall()
-                .outline()
+            div()
+                .id("pf-kind-selector-group")
+                .flex()
+                .items_center()
+                .gap_1()
                 .children(PORT_FORWARD_KINDS.iter().map(|&kind| {
                     let is_active = active_kind.eq_ignore_ascii_case(kind);
                     let cb = on_select_kind.clone();
                     let kind_owned = kind.to_string();
-                    Button::new(SharedString::from(format!("pf-kind-{kind}")))
-                        .label(kind)
+                    Button::new(SharedString::from(format!("pf-kind-{kind}")), kind)
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Xs)
                         .selected(is_active)
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();
@@ -869,19 +875,26 @@ fn render_detected_ports_chips(
                 .child("Detected Ports"),
         )
         .child(
-            ButtonGroup::new("pf-detected-ports-group")
-                .xsmall()
-                .outline()
+            div()
+                .id("pf-detected-ports-group")
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap_1()
                 .children(ports.iter().map(|&port| {
                     let is_active = active_remote == Some(port);
                     let cb = on_select_port.clone();
-                    Button::new(SharedString::from(format!("pf-detected-port-{port}")))
-                        .label(format!(":{port}"))
-                        .selected(is_active)
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            cb(port, window, cx);
-                        })
+                    Button::new(
+                        SharedString::from(format!("pf-detected-port-{port}")),
+                        format!(":{port}"),
+                    )
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Xs)
+                    .selected(is_active)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        cb(port, window, cx);
+                    })
                 })),
         )
         .into_any_element()
@@ -1265,11 +1278,11 @@ mod tests {
     }
 
     #[test]
-    fn test_port_forward_modal_alerts_use_gpui_kit_alert() {
+    fn test_port_forward_modal_alerts_use_orbit_ui_alert() {
         let src = include_str!("port_forward_modal.rs");
         assert!(src.contains("Alert::warning("));
         assert!(src.contains("\"pf-local-port-collision-alert\""));
-        assert!(src.contains("Alert::error(\"pf-modal-error-alert\""));
+        assert!(src.contains("Alert::danger(\"pf-modal-error-alert\""));
     }
 
     #[test]

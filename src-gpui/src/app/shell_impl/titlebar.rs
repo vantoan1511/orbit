@@ -1,9 +1,10 @@
-use gpui::component::{Selectable as _, Sizable as _, alert::Alert, button::Button, popover::Popover};
+use gpui::component::{Selectable as _, Sizable as _, button::Button as KitButton, popover::Popover};
 use gpui::{
     Anchor, AnyElement, App, ClickEvent, Context, FontWeight, MouseButton, SharedString, Window,
     div, prelude::*, px,
 };
 use lucide_icons::Icon;
+use orbit_ui::{Alert, AlertSize, Button, ButtonSize, ButtonVariant};
 
 use super::super::*;
 use super::namespace_menu::{namespace_popover_id, namespace_selector_btn_id};
@@ -32,7 +33,7 @@ impl OrbitShell {
         };
         let accessibility_label = format!("Namespace filter: {}", ns_pres.label);
 
-        let trigger = Button::new(SharedString::from(namespace_selector_btn_id(tab_id)))
+        let trigger = KitButton::new(SharedString::from(namespace_selector_btn_id(tab_id)))
             .outline()
             .small()
             .selected(ns_pres.is_filtered)
@@ -101,13 +102,23 @@ impl OrbitShell {
     }
 
     pub(crate) fn render_titlebar_sidebar_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
-        let toggle_btn = gpui::component::sidebar::SidebarToggleButton::new()
-            .collapsed(self.sidebar.is_collapsed)
-            .accessibility_label("Toggle sidebar")
-            .on_click(cx.listener(|this, _event, _window, cx| {
-                this.sidebar.toggle_collapse();
-                cx.notify();
-            }));
+        let theme = OrbitTheme::get(cx);
+        let icon = if self.sidebar.is_collapsed {
+            Icon::PanelLeftOpen
+        } else {
+            Icon::PanelLeftClose
+        };
+        let toggle_btn = Button::icon(
+            "titlebar-sidebar-toggle-inner",
+            render_icon(icon, px(14.0), theme.text.secondary),
+        )
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .tooltip(orbit_ui::Tooltip::new("Toggle sidebar"))
+        .on_click(cx.listener(|this, _event, _window, cx| {
+            this.sidebar.toggle_collapse();
+            cx.notify();
+        }));
 
         let wrapper = div()
             .id("titlebar-sidebar-toggle-btn")
@@ -392,9 +403,9 @@ impl OrbitShell {
             SharedString::from(format!("workspace-banner-{}", banner.id)),
             banner.message.clone(),
         )
-        .with_variant(banner.variant.to_alert_variant())
-        .banner()
-        .small();
+        .variant(banner.variant.to_alert_variant())
+        .banner(true)
+        .size(AlertSize::Sm);
 
         if banner.closable
             && let Some(handler) = on_close

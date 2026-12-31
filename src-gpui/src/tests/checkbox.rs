@@ -91,6 +91,7 @@ fn test_render_checkbox_handles_all_states(cx: &mut gpui::TestAppContext) {
             gpui::WindowAppearance::Dark,
         );
         crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
             cx.new(|_| CheckboxHarness)
         })

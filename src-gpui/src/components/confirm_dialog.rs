@@ -1,9 +1,6 @@
 use std::rc::Rc;
 
 use gpui::component::{
-    Disableable as _, IconName, Sizable as _,
-    alert::Alert,
-    button::{Button, ButtonVariants as _},
     dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle},
     input::InputState,
     text::{SelectionFormat, TextView},
@@ -12,6 +9,7 @@ use gpui::{
     AnyElement, App, Entity, FontWeight, Rgba, SharedString, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
+use orbit_ui::{Alert, AlertSize, Button, ButtonSize, ButtonVariant};
 
 use crate::components::text_input::{TextInputProps, render_text_input};
 use crate::icons::render_icon;
@@ -326,14 +324,16 @@ pub(crate) fn render_dialog_header(
                 )
                 .when_some(on_close, |el, on_close| {
                     el.child(
-                        Button::new("workload-action-modal-close-btn")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Close)
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                on_close(window, cx);
-                            }),
+                        Button::icon(
+                            "workload-action-modal-close-btn",
+                            render_icon(Icon::X, px(13.0), theme.text.secondary),
+                        )
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            on_close(window, cx);
+                        }),
                     )
                 }),
         )
@@ -432,8 +432,8 @@ pub(crate) fn render_dialog_target_summary(
 }
 
 pub(crate) fn render_dialog_error_box(message: &str) -> AnyElement {
-    Alert::error("confirm-dialog-error", message.to_string())
-        .xsmall()
+    Alert::danger("confirm-dialog-error", message.to_string())
+        .size(AlertSize::Sm)
         .into_any_element()
 }
 
@@ -446,27 +446,26 @@ pub(crate) fn render_dialog_footer(
     on_cancel: ConfirmDialogCallback,
     on_submit: ConfirmDialogCallback,
 ) -> AnyElement {
-    let cancel_btn = Button::new("workload-action-cancel-btn")
-        .label("Cancel")
-        .small()
+    let cancel_btn = Button::new("workload-action-cancel-btn", "Cancel")
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Sm)
         .disabled(submitting)
         .on_click(move |_, window, cx| {
             on_cancel(window, cx);
         });
 
-    let submit_btn = Button::new("workload-action-submit-btn")
-        .label(submit_label.to_string())
-        .small()
+    let submit_btn = Button::new("workload-action-submit-btn", submit_label.to_string())
+        .variant(if destructive {
+            ButtonVariant::Danger
+        } else {
+            ButtonVariant::Primary
+        })
+        .size(ButtonSize::Sm)
         .disabled(!can_submit)
         .loading(submitting)
         .on_click(move |_, window, cx| {
             on_submit(window, cx);
         });
-    let submit_btn = if destructive {
-        submit_btn.danger()
-    } else {
-        submit_btn.primary()
-    };
 
     DialogFooter::new()
         .px_5()

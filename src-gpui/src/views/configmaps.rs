@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use gpui::component::{Sizable as _, Size, clipboard::Clipboard};
+use orbit_ui::{ButtonSize, CopyButton};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseDownEvent, SharedString, Window, div,
     prelude::*, px,
@@ -18,6 +18,7 @@ use crate::components::{
     ContextMenuEntry, ContextMenuItem, SemanticStatus, StatusBadgeVariant, render_status_badge,
     render_status_badge_from_str,
 };
+use crate::icons::render_icon;
 use crate::state::{ConfigMapsLoadStatus, ConfigMapsState, NamespaceFilterState};
 use crate::theme::{OrbitTheme, apply_text_step};
 pub use crate::views::{
@@ -590,10 +591,15 @@ pub fn render_configmap_drawer_data(
                                     )
                                     .child(
                                         div().flex_shrink_0().child(
-                                            Clipboard::new(("configmap-copy-key", idx))
+                                            CopyButton::new(("configmap-copy-key", idx))
                                                 .value(key.clone())
+                                                .icon(render_icon(
+                                                    Icon::Copy,
+                                                    px(12.0),
+                                                    theme.text.secondary,
+                                                ))
                                                 .tooltip("Copy key")
-                                                .with_size(Size::XSmall)
+                                                .size(ButtonSize::Xs)
                                                 .on_copied(move |copied, window, cx| {
                                                     copy_key_cb("key", copied, window, cx);
                                                 }),
@@ -613,11 +619,16 @@ pub fn render_configmap_drawer_data(
                                             .child(format_size(value.len())),
                                     )
                                     .child(
-                                        Clipboard::new(("configmap-copy-value", idx))
+                                        CopyButton::new(("configmap-copy-value", idx))
                                             .value(value.clone())
+                                            .icon(render_icon(
+                                                Icon::Copy,
+                                                px(12.0),
+                                                theme.text.secondary,
+                                            ))
                                             .label("Copy")
                                             .tooltip("Copy value")
-                                            .with_size(Size::XSmall)
+                                            .size(ButtonSize::Xs)
                                             .on_copied(move |copied, window, cx| {
                                                 copy_val_cb("value", copied, window, cx);
                                             }),

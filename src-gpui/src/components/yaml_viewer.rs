@@ -1,16 +1,14 @@
 use std::rc::Rc;
 
-use gpui::component::{
-    Disableable as _, Sizable as _, Size,
-    alert::Alert,
-    button::{Button, ButtonVariants as _},
-    clipboard::Clipboard,
-    empty::{Empty, EmptyDescription, EmptyHeader},
-    input::{Editor, EditorState, TabSize},
-    spinner::Spinner,
-};
+use gpui::component::input::{Editor, EditorState, TabSize};
 use gpui::{AnyElement, App, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
+use lucide_icons::Icon;
+use orbit_ui::{
+    Alert, AlertSize, Button, ButtonSize, ButtonVariant, CopyButton, EmptyState, Spinner,
+    SpinnerSize,
+};
 
+use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
 
 pub type YamlViewerVoidCallback = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -70,19 +68,19 @@ pub fn render_yaml_viewer(props: YamlViewerProps<'_>, theme: &OrbitTheme) -> Any
     let copy_text = resolve_yaml_copy_text(props.status, props.yaml_content);
 
     let copy_control: AnyElement = if let Some(text) = copy_text {
-        Clipboard::new("yaml-viewer-copy-btn")
+        let mut cb = CopyButton::new("yaml-viewer-copy-btn")
             .value(text)
+            .icon(render_icon(Icon::Copy, px(12.0), theme.text.secondary))
             .tooltip("Copy YAML")
-            .with_size(Size::XSmall)
-            .when_some(props.on_copied, |el, cb| {
-                el.on_copied(move |copied, window, cx| cb(copied, window, cx))
-            })
-            .into_any_element()
+            .size(ButtonSize::Xs);
+        if let Some(on_copied) = props.on_copied {
+            cb = cb.on_copied(move |copied, window, cx| on_copied(copied, window, cx));
+        }
+        cb.into_any_element()
     } else {
-        Button::new("yaml-viewer-copy-disabled")
-            .ghost()
-            .xsmall()
-            .label("Copy")
+        Button::new("yaml-viewer-copy-disabled", "Copy")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Xs)
             .disabled(true)
             .into_any_element()
     };
@@ -118,7 +116,7 @@ pub fn render_yaml_viewer(props: YamlViewerProps<'_>, theme: &OrbitTheme) -> Any
             .justify_center()
             .gap_2()
             .p_6()
-            .child(Spinner::new().small())
+            .child(Spinner::new().id("yaml-viewer-loading-spinner").size(SpinnerSize::Sm))
             .child(
                 apply_text_step(div(), theme.typography.size_xs)
                     .text_color(theme.text.secondary)
@@ -140,14 +138,13 @@ pub fn render_yaml_viewer(props: YamlViewerProps<'_>, theme: &OrbitTheme) -> Any
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(Alert::error("yaml-viewer-error", message).small())
+                .child(Alert::danger("yaml-viewer-error", message).size(AlertSize::Sm))
                 .when_some(props.on_retry, |el, on_retry| {
                     el.child(
                         div().child(
-                            Button::new("yaml-viewer-retry-btn")
-                                .outline()
-                                .small()
-                                .label("Retry")
+                            Button::new("yaml-viewer-retry-btn", "Retry")
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
                                 .on_click(move |_, window, cx| {
                                     on_retry(window, cx);
                                 }),
@@ -165,12 +162,7 @@ pub fn render_yaml_viewer(props: YamlViewerProps<'_>, theme: &OrbitTheme) -> Any
             .items_center()
             .justify_center()
             .p_6()
-            .child(
-                Empty::new().header(
-                    EmptyHeader::new()
-                        .description(EmptyDescription::new().child("No YAML manifest loaded.")),
-                ),
-            )
+            .child(EmptyState::new("No YAML manifest loaded.").compact(true))
             .into_any_element(),
         YamlLoadStatus::Loaded => match props.editor_state {
             Some(editor_state) => div()
@@ -189,12 +181,7 @@ pub fn render_yaml_viewer(props: YamlViewerProps<'_>, theme: &OrbitTheme) -> Any
                 .items_center()
                 .justify_center()
                 .p_6()
-                .child(
-                    Empty::new().header(
-                        EmptyHeader::new()
-                            .description(EmptyDescription::new().child("No YAML manifest loaded.")),
-                    ),
-                )
+                .child(EmptyState::new("No YAML manifest loaded.").compact(true))
                 .into_any_element(),
         },
     };
@@ -257,6 +244,7 @@ mod tests {
         let yaml_for_window = manifest.clone();
         let opened = cx.update(|cx| {
             gpui::component::init(cx);
+            orbit_ui::init(cx);
             let dark_theme = OrbitTheme::from_config(
                 &orbit_core::config::OrbitConfig::default(),
                 gpui::WindowAppearance::Dark,
@@ -356,6 +344,7 @@ mod tests {
 
         let opened = cx.update(|cx| {
             gpui::component::init(cx);
+            orbit_ui::init(cx);
             let theme = OrbitTheme::from_config(
                 &orbit_core::config::OrbitConfig::default(),
                 gpui::WindowAppearance::Dark,

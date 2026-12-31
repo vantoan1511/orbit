@@ -10,9 +10,7 @@ use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use gpui::component::empty::{
-    Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
-};
+use orbit_ui::EmptyState;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseDownEvent, SharedString, Window, div,
     prelude::*, px,
@@ -365,31 +363,23 @@ pub fn render_helm_releases_view(
             .w_full()
             .p_6()
             .child(
-                Empty::new()
-                    .header(
-                        EmptyHeader::new()
-                            .media(
-                                EmptyMedia::new()
-                                    .with_variant(EmptyMediaVariant::Icon)
-                                    .child(render_icon(
-                                        Icon::ShieldAlert,
-                                        px(20.0),
-                                        theme.semantic.warning.solid,
-                                    )),
-                            )
-                            .title(EmptyTitle::new().child("Helm Release Access Restricted"))
-                            .description(EmptyDescription::new().child(
-                                "Your RBAC role does not allow listing Secrets in this scope. Select a specific namespace above or request secret-read access (`secrets` list/get).",
-                            )),
+                EmptyState::new("Helm Release Access Restricted")
+                    .icon(render_icon(
+                        Icon::ShieldAlert,
+                        px(20.0),
+                        theme.semantic.warning.solid,
+                    ))
+                    .description(
+                        "Your RBAC role does not allow listing Secrets in this scope. Select a specific namespace above or request secret-read access (`secrets` list/get).",
                     )
-                    .content(EmptyContent::new().child(render_action_button(
+                    .action(render_action_button(
                         "helm-releases-forbidden-retry",
                         Icon::RotateCcw,
                         "Retry",
                         is_loading,
                         theme,
                         callbacks.on_refresh.clone(),
-                    ))),
+                    )),
             )
             .into_any_element(),
         HelmReleasesPresentationMode::ErrorCard => render_resource_error_state(

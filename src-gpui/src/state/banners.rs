@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
-use gpui::component::alert::AlertVariant;
 use orbit_core::config::OrbitConfig;
 use orbit_core::migration::MigrationMarker;
 use orbit_core::updater::StagedUpdate;
+use orbit_ui::AlertVariant;
 
 pub const KUBECONFIG_ERROR_BANNER_ID: &str = "kubeconfig-error";
 pub const ACTIVE_CONTEXT_REMOVED_BANNER_ID: &str = "active-context-removed";
@@ -226,7 +226,7 @@ impl WorkspaceBannerVariant {
             Self::Info => AlertVariant::Info,
             Self::Success => AlertVariant::Success,
             Self::Warning => AlertVariant::Warning,
-            Self::Error => AlertVariant::Error,
+            Self::Error => AlertVariant::Danger,
         }
     }
 }

@@ -2,12 +2,11 @@ use std::collections::HashMap;
 
 use gpui::assets::IconName;
 use gpui::component::{
-    Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
     kbd::Kbd,
     setting::{SettingField, SettingGroup, SettingItem, SettingPage},
 };
 use gpui::{Entity, Keystroke, SharedString, StyleRefinement, div, prelude::*, px};
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::OrbitShell;
 use crate::state::{ORBIT_SHORTCUT_DEFINITIONS, ShortcutCategory, resolve_shortcut_binding};
@@ -71,20 +70,32 @@ pub(super) fn build_shortcuts_page(
                                     .items_center()
                                     .gap_2()
                                     .when(!is_editing, |el| {
-                                        el.child(kbd_el).child(
-                                            Button::new(SharedString::from(format!(
-                                                "edit-shortcut-{id}"
-                                            )))
-                                            .label("Edit")
-                                            .ghost()
-                                            .xsmall()
-                                            .on_click(move |_, window, cx| {
-                                                shell_edit.update(cx, |shell, cx| {
-                                                    shell.begin_shortcut_recording(id, cx);
-                                                    shell.dialog_focus_handle.focus(window, cx);
-                                                });
-                                            }),
-                                        )
+                                        let edit_btn = div()
+                                            .id(SharedString::from(format!("edit-shortcut-{id}")))
+                                            .child(
+                                                Button::new(
+                                                    SharedString::from(format!(
+                                                        "edit-shortcut-inner-{id}"
+                                                    )),
+                                                    "Edit",
+                                                )
+                                                .variant(ButtonVariant::Ghost)
+                                                .size(ButtonSize::Xs)
+                                                .on_click(move |_, window, cx| {
+                                                    shell_edit.update(cx, |shell, cx| {
+                                                        shell.begin_shortcut_recording(id, cx);
+                                                        shell
+                                                            .dialog_focus_handle
+                                                            .focus(window, cx);
+                                                    });
+                                                }),
+                                            );
+                                        #[cfg(test)]
+                                        let edit_btn = {
+                                            use gpui::test::TestSupportExt as _;
+                                            edit_btn.test_support()
+                                        };
+                                        el.child(kbd_el).child(edit_btn)
                                     })
                                     .when(is_editing, |el| {
                                         let recorder = apply_text_step(
@@ -112,29 +123,38 @@ pub(super) fn build_shortcuts_page(
                                             use gpui::test::TestSupportExt as _;
                                             recorder.test_support()
                                         };
-                                        el.child(recorder)
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "cancel-shortcut-{id}"
-                                            )))
-                                            .label("Cancel")
-                                            .ghost()
-                                            .xsmall()
-                                            .on_click(move |_, _, cx| {
-                                                shell_cancel.update(cx, |shell, cx| {
-                                                    shell.cancel_shortcut_recording(cx);
-                                                });
-                                            }),
-                                        )
+                                        let cancel_btn = div()
+                                            .id(SharedString::from(format!("cancel-shortcut-{id}")))
+                                            .child(
+                                                Button::new(
+                                                    SharedString::from(format!(
+                                                        "cancel-shortcut-inner-{id}"
+                                                    )),
+                                                    "Cancel",
+                                                )
+                                                .variant(ButtonVariant::Ghost)
+                                                .size(ButtonSize::Xs)
+                                                .on_click(move |_, _, cx| {
+                                                    shell_cancel.update(cx, |shell, cx| {
+                                                        shell.cancel_shortcut_recording(cx);
+                                                    });
+                                                }),
+                                            );
+                                        #[cfg(test)]
+                                        let cancel_btn = {
+                                            use gpui::test::TestSupportExt as _;
+                                            cancel_btn.test_support()
+                                        };
+                                        el.child(recorder).child(cancel_btn)
                                     })
                                     .when(is_custom, |el| {
                                         el.child(
-                                            Button::new(SharedString::from(format!(
-                                                "reset-shortcut-{id}"
-                                            )))
-                                            .label("Reset")
-                                            .ghost()
-                                            .xsmall()
+                                            Button::new(
+                                                SharedString::from(format!("reset-shortcut-{id}")),
+                                                "Reset",
+                                            )
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ButtonSize::Xs)
                                             .on_click(move |_, _, cx| {
                                                 shell_reset.update(cx, |shell, cx| {
                                                     shell.reset_shortcut_binding(id, cx);
@@ -170,10 +190,9 @@ pub(super) fn build_shortcuts_page(
                     .is_empty();
                 let shell_btn = shell_reset_all.clone();
 
-                Button::new("reset-all-shortcuts-btn")
-                    .label("Reset to Defaults")
-                    .ghost()
-                    .xsmall()
+                Button::new("reset-all-shortcuts-btn", "Reset to Defaults")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
                     .disabled(!has_overrides)
                     .on_click(move |_, _, cx| {
                         shell_btn.update(cx, |shell, cx| {

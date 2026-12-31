@@ -1,18 +1,13 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use gpui::component::{
-    Sizable as _,
-    description_list::{DescriptionItem, DescriptionList},
-    empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
-    tag::Tag,
-};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, MouseDownEvent, SharedString, Window, div,
     prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::crds::CrdInfo;
+use orbit_ui::{Badge, BadgeSize, DescriptionItem, DescriptionList, EmptyState, StatusTone};
 
 use crate::components::data_table::{
     DataTableCallbacks, DataTableEnhancementCallbacks, SortState, TableColumn,
@@ -228,25 +223,12 @@ pub fn render_crds_view(
             .w_full()
             .p_4()
             .child(
-                Empty::new().header(
-                    EmptyHeader::new()
-                        .media(
-                            EmptyMedia::new()
-                                .with_variant(EmptyMediaVariant::Icon)
-                                .child(render_icon(
-                                    Icon::ShieldAlert,
-                                    px(18.0),
-                                    theme.text.muted,
-                                )),
-                        )
-                        .title(EmptyTitle::new().child("CRD Access Restricted"))
-                        .description(EmptyDescription::new().child(
-                            state.error_message.clone().unwrap_or_else(|| {
-                                "Your Kubernetes RBAC role does not allow listing CustomResourceDefinitions."
-                                    .to_string()
-                            }),
-                        )),
-                ),
+                EmptyState::new("CRD Access Restricted")
+                    .icon(render_icon(Icon::ShieldAlert, px(18.0), theme.text.muted))
+                    .description(state.error_message.clone().unwrap_or_else(|| {
+                        "Your Kubernetes RBAC role does not allow listing CustomResourceDefinitions."
+                            .to_string()
+                    })),
             )
             .into_any_element(),
         CrdsPresentationMode::ErrorCard => render_resource_error_state(
@@ -317,9 +299,9 @@ pub fn render_crds_view(
                             .text_color(col_theme.text.secondary)
                             .child(crd.preferred_version.clone())
                             .into_any_element(),
-                        "scope" => Tag::secondary()
-                            .small()
-                            .child(crd.scope.as_str())
+                        "scope" => Badge::new(crd.scope.as_str())
+                            .tone(StatusTone::Neutral)
+                            .size(BadgeSize::Sm)
                             .into_any_element(),
                         _ => apply_text_step(div(), col_theme.typography.size_xs)
                             .font(table_numeric_font(col_theme))
@@ -379,10 +361,7 @@ pub fn render_crd_drawer_overview(crd: &CrdInfo, theme: &OrbitTheme) -> AnyEleme
         theme,
     );
 
-    let mut versions_list = DescriptionList::horizontal()
-        .columns(1)
-        .bordered(true)
-        .small();
+    let mut versions_list = DescriptionList::new().columns(1).bordered(true).compact(true);
     for version in &crd.versions {
         let mut flags = Vec::new();
         if version.storage {
@@ -399,9 +378,8 @@ pub fn render_crd_drawer_overview(crd: &CrdInfo, theme: &OrbitTheme) -> AnyEleme
         } else {
             flags.join(", ")
         };
-        versions_list = versions_list.child(
-            DescriptionItem::new(version.name.clone()).value(summary),
-        );
+        versions_list =
+            versions_list.item(DescriptionItem::new(version.name.clone()).value_text(summary));
     }
     let versions_section = render_drawer_section("VERSIONS", versions_list.into_any_element(), theme);
 
@@ -417,14 +395,11 @@ pub fn render_crd_drawer_overview(crd: &CrdInfo, theme: &OrbitTheme) -> AnyEleme
                 theme,
             )
         } else {
-            let mut list = DescriptionList::horizontal()
-                .columns(1)
-                .bordered(true)
-                .small();
+            let mut list = DescriptionList::new().columns(1).bordered(true).compact(true);
             for col in &ver.printer_columns {
-                list = list.child(
+                list = list.item(
                     DescriptionItem::new(col.name.clone())
-                        .value(format!("{} ({})", col.json_path, col.column_type)),
+                        .value_text(format!("{} ({})", col.json_path, col.column_type)),
                 );
             }
             render_drawer_section("PRINTER COLUMNS", list.into_any_element(), theme)
@@ -444,10 +419,7 @@ pub fn render_crd_drawer_overview(crd: &CrdInfo, theme: &OrbitTheme) -> AnyEleme
                 theme,
             )
         } else {
-            let mut list = DescriptionList::horizontal()
-                .columns(1)
-                .bordered(true)
-                .small();
+            let mut list = DescriptionList::new().columns(1).bordered(true).compact(true);
             for prop in &ver.schema_properties {
                 let req = if prop.required { " (required)" } else { "" };
                 let desc = prop
@@ -455,9 +427,9 @@ pub fn render_crd_drawer_overview(crd: &CrdInfo, theme: &OrbitTheme) -> AnyEleme
                     .as_deref()
                     .map(|d| format!(" — {d}"))
                     .unwrap_or_default();
-                list = list.child(
+                list = list.item(
                     DescriptionItem::new(prop.name.clone())
-                        .value(format!("{}{req}{desc}", prop.property_type)),
+                        .value_text(format!("{}{req}{desc}", prop.property_type)),
                 );
             }
             render_drawer_section("OPENAPI V3 SCHEMA", list.into_any_element(), theme)

@@ -1,13 +1,10 @@
-use gpui::component::{
-    Sizable as _,
-    alert::Alert,
-    button::{Button, ButtonVariants as _},
-    spinner::Spinner,
-    tag::Tag,
-    text::TextView,
-};
+use gpui::component::text::TextView;
 use gpui::{AnyElement, App, FontWeight, Window, div, prelude::*, px};
 use lucide_icons::Icon;
+use orbit_ui::{
+    Alert, AlertSize, Badge, BadgeSize, Button, ButtonSize, ButtonVariant, Spinner, SpinnerSize,
+    StatusTone,
+};
 
 use crate::icons::render_icon;
 use crate::state::{WhatsNewLoadStatus, WhatsNewState};
@@ -60,7 +57,7 @@ pub fn render_whats_new_view(
             .flex()
             .items_center()
             .gap_3()
-            .child(Spinner::new().small())
+            .child(Spinner::new().id("whats-new-loading-spinner").size(SpinnerSize::Sm))
             .child(
                 apply_text_step(div(), theme.typography.size_sm)
                     .text_color(theme.text.secondary)
@@ -80,7 +77,7 @@ pub fn render_whats_new_view(
             ),
         )
         .title("Release Notes Unavailable")
-        .small()
+        .size(AlertSize::Sm)
         .into_any_element(),
     };
 
@@ -89,28 +86,25 @@ pub fn render_whats_new_view(
         .items_center()
         .gap_2p5()
         .child(
-            Button::new("whats-new-got-it")
-                .primary()
-                .small()
-                .label("Got it")
+            Button::new("whats-new-got-it", "Got it")
+                .variant(ButtonVariant::Primary)
+                .size(ButtonSize::Sm)
                 .on_click(move |_, window, cx| on_dismiss(window, cx)),
         );
 
     if is_unavailable {
         action_bar = action_bar.child(
-            Button::new("whats-new-retry")
-                .outline()
-                .small()
-                .label("Retry")
+            Button::new("whats-new-retry", "Retry")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
                 .on_click(move |_, window, cx| on_retry(window, cx)),
         );
     }
 
     action_bar = action_bar.child(
-        Button::new("whats-new-view-github")
-            .outline()
-            .small()
-            .label("View on GitHub ↗")
+        Button::new("whats-new-view-github", "View on GitHub ↗")
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm)
             .on_click(move |_, _, cx| {
                 cx.open_url(&github_url);
             }),
@@ -163,7 +157,11 @@ pub fn render_whats_new_view(
                                                 .child(heading),
                                         ),
                                 )
-                                .child(Tag::secondary().small().child(version_badge)),
+                                .child(
+                                    Badge::new(version_badge)
+                                        .tone(StatusTone::Neutral)
+                                        .size(BadgeSize::Sm),
+                                ),
                         )
                         .child(
                             apply_text_step(div(), theme.typography.size_sm)

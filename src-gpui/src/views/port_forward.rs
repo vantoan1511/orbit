@@ -2,18 +2,14 @@ use std::cmp::Ordering;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use gpui::component::{
-    Selectable as _, Sizable as _, Size,
-    button::{Button, ButtonGroup},
-    clipboard::Clipboard,
-    input::InputState,
-};
+use gpui::component::input::InputState;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent,
     SharedString, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_core::kubernetes::port_forward::PersistedPortForward;
+use orbit_ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::components::data_table::{
     ColumnConfigCallbacks, DataTableCallbacks, DataTableEnhancementCallbacks, SortState,
@@ -377,17 +373,20 @@ fn render_port_forward_toolbar(
     let on_stop_all = callbacks.on_stop_all.clone();
     let visible_ids_owned = visible_ids.to_vec();
 
-    let kind_chips = ButtonGroup::new("pf-kind-filter-group")
-        .xsmall()
-        .outline()
+    let kind_chips = div()
+        .id("pf-kind-filter-group")
+        .flex()
+        .items_center()
+        .gap_1()
         .children(PortForwardKindFilter::all().iter().copied().map(|filter| {
             let active = state.kind_filter == filter;
             let cb = on_kind_filter.clone();
-            Button::new(SharedString::from(format!(
-                "pf-kind-filter-{}",
-                filter.label()
-            )))
-            .label(filter.label())
+            Button::new(
+                SharedString::from(format!("pf-kind-filter-{}", filter.label())),
+                filter.label(),
+            )
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Xs)
             .selected(active)
             .on_click(move |_, window, cx| cb(filter, window, cx))
         }));
@@ -642,10 +641,11 @@ fn render_port_forward_cell(
                     move |window, cx| open_cb(local_port, window, cx),
                 ))
                 .child(
-                    Clipboard::new(("pf-copy", row_idx))
+                    orbit_ui::CopyButton::new(("pf-copy", row_idx))
                         .value(format_port_forward_url(local_port))
+                        .icon(render_icon(Icon::Copy, px(12.0), theme.text.secondary))
                         .tooltip("Copy Local URL")
-                        .with_size(Size::XSmall)
+                        .size(orbit_ui::ButtonSize::Xs)
                         .on_copied(move |url, window, cx| copy_cb(url, window, cx)),
                 )
                 .child(render_inline_icon_action(
