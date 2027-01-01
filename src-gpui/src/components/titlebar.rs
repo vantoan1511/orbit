@@ -1,7 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::base::InteractiveElementExt as _;
 use gpui::{
     AnyElement, App, Decorations, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, Rgba, StatefulInteractiveElement, Styled, Window, WindowControlArea, div,
@@ -199,7 +198,7 @@ fn render_window_control_button(
 
     #[cfg(test)]
     let button = {
-        use gpui::test::TestSupportExt as _;
+        use crate::test_harness::TestSupportExt as _;
         button.test_support()
     };
 
@@ -245,7 +244,7 @@ pub fn render_custom_titlebar(
 
         #[cfg(test)]
         let slot = {
-            use gpui::test::TestSupportExt as _;
+            use crate::test_harness::TestSupportExt as _;
             slot.test_support()
         };
 
@@ -265,7 +264,7 @@ pub fn render_custom_titlebar(
 
         #[cfg(test)]
         let slot = {
-            use gpui::test::TestSupportExt as _;
+            use crate::test_harness::TestSupportExt as _;
             slot.test_support()
         };
 
@@ -293,7 +292,7 @@ pub fn render_custom_titlebar(
 
         #[cfg(test)]
         let (drag_region_left, center_slot, drag_region) = {
-            use gpui::test::TestSupportExt as _;
+            use crate::test_harness::TestSupportExt as _;
             (
                 drag_region_left.test_support(),
                 center_slot.test_support(),
@@ -347,7 +346,7 @@ pub fn render_custom_titlebar(
 
         #[cfg(test)]
         let drag_region = {
-            use gpui::test::TestSupportExt as _;
+            use crate::test_harness::TestSupportExt as _;
             drag_region.test_support()
         };
 
@@ -381,13 +380,13 @@ pub fn render_custom_titlebar(
             let should_move_up = should_move;
 
             drag_surface = drag_surface
-                .on_double_click(|_event, window, _cx| {
-                    if !window.default_prevented() {
+                .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, _cx| {
+                    if event.click_count == 2 && !window.default_prevented() {
+                        should_move_down.set(false);
                         window.zoom_window();
+                    } else {
+                        should_move_down.set(!window.default_prevented());
                     }
-                })
-                .on_mouse_down(MouseButton::Left, move |_event, window, _cx| {
-                    should_move_down.set(!window.default_prevented());
                 })
                 .on_mouse_move(move |event: &MouseMoveEvent, window, _cx| {
                     if event.pressed_button == Some(MouseButton::Left) && should_move_move.get() {
@@ -418,7 +417,7 @@ pub fn render_custom_titlebar(
 
     #[cfg(test)]
     let drag_surface = {
-        use gpui::test::TestSupportExt as _;
+        use crate::test_harness::TestSupportExt as _;
         drag_surface.test_support()
     };
 
@@ -495,7 +494,7 @@ pub fn render_custom_titlebar(
 
     #[cfg(test)]
     let bar = {
-        use gpui::test::TestSupportExt as _;
+        use crate::test_harness::TestSupportExt as _;
         bar.test_support()
     };
 
@@ -608,7 +607,7 @@ mod tests {
     fn test_windows_titlebar_controls_and_empty_space_propagate_for_native_hit_testing(
         cx: &mut gpui::TestAppContext,
     ) {
-        use gpui::test::TestWindowExt as _;
+        use crate::test_harness::TestWindowExt as _;
         use std::cell::Cell;
         use std::rc::Rc;
 
@@ -628,7 +627,7 @@ mod tests {
                 let left_clicks = Rc::clone(&self.left_clicks);
                 let right_clicks = Rc::clone(&self.right_clicks);
                 let left_pill = {
-                    use gpui::test::TestSupportExt as _;
+                    use crate::test_harness::TestSupportExt as _;
                     div()
                         .id("test-left-pill")
                         .occlude()
@@ -642,7 +641,7 @@ mod tests {
                         .test_support()
                 };
                 let right_pill = {
-                    use gpui::test::TestSupportExt as _;
+                    use crate::test_harness::TestSupportExt as _;
                     div()
                         .id("test-right-pill")
                         .occlude()
@@ -798,7 +797,7 @@ mod tests {
 
     #[gpui::test]
     fn test_centered_titlebar_slot_and_flush_close_button_bounds(cx: &mut gpui::TestAppContext) {
-        use gpui::test::TestWindowExt as _;
+        use crate::test_harness::TestWindowExt as _;
         use std::cell::Cell;
         use std::rc::Rc;
 
@@ -815,7 +814,7 @@ mod tests {
             ) -> impl IntoElement {
                 let center_clicks = Rc::clone(&self.center_clicks);
                 let center_pill = {
-                    use gpui::test::TestSupportExt as _;
+                    use crate::test_harness::TestSupportExt as _;
                     div()
                         .id("test-center-pill")
                         .occlude()

@@ -58,7 +58,7 @@ fn test_text_input_props_defaults_and_builder_options(cx: &mut gpui::TestAppCont
 
 #[gpui::test]
 fn test_text_input_typing_backspace_cursor_clear_and_focus(cx: &mut gpui::TestAppContext) {
-    use gpui::test::{TestEventExt as _, TestWindowExt as _};
+    use crate::test_harness::TestWindowExt as _;
 
     struct InputHarness {
         state: Entity<InputState>,
@@ -126,7 +126,7 @@ fn test_text_input_typing_backspace_cursor_clear_and_focus(cx: &mut gpui::TestAp
 fn test_focus_and_select_all_text_input_sets_value_focuses_and_selects_all(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     struct InputHarness {
         state: Entity<InputState>,

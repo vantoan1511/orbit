@@ -64,7 +64,7 @@ impl OrbitShell {
         let trigger = div().id(trigger_id).child(trigger_inner);
         #[cfg(test)]
         let trigger = {
-            use gpui::test::TestSupportExt as _;
+            use crate::test_harness::TestSupportExt as _;
             trigger.test_support()
         };
 
@@ -140,7 +140,7 @@ impl OrbitShell {
 
         #[cfg(test)]
         let wrapper = {
-            use gpui::test::TestSupportExt as _;
+            use crate::test_harness::TestSupportExt as _;
             wrapper.test_support()
         };
 
@@ -204,7 +204,7 @@ impl OrbitShell {
 
         #[cfg(test)]
         let command_palette_btn = {
-            use gpui::test::TestSupportExt as _;
+            use crate::test_harness::TestSupportExt as _;
             command_palette_btn.test_support()
         };
 

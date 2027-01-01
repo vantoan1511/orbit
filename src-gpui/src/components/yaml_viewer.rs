@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
-use gpui::component::input::{Editor, EditorState, TabSize};
 use gpui::{AnyElement, App, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_ui::{
-    Alert, AlertSize, Button, ButtonSize, ButtonVariant, CopyButton, EmptyState, Spinner,
-    SpinnerSize,
+    Alert, AlertSize, Button, ButtonSize, ButtonVariant, CodeEditor, CodeEditorState, CopyButton,
+    EmptyState, Spinner, SpinnerSize, TabSize,
 };
 
+use crate::components::yaml_highlighter::YamlSyntaxHighlighter;
 use crate::icons::render_icon;
 use crate::theme::{OrbitTheme, apply_text_step};
 
@@ -26,7 +26,7 @@ pub enum YamlLoadStatus {
 pub struct YamlViewerProps<'a> {
     pub status: YamlLoadStatus,
     pub yaml_content: Option<&'a str>,
-    pub editor_state: Option<&'a Entity<EditorState>>,
+    pub editor_state: Option<&'a Entity<CodeEditorState>>,
     pub error_message: Option<&'a str>,
     pub subtitle: SharedString,
     pub on_copied: Option<YamlViewerCopiedCallback>,
@@ -48,18 +48,17 @@ pub fn new_yaml_viewer_editor(
     initial_yaml: &str,
     window: &mut Window,
     cx: &mut App,
-) -> Entity<EditorState> {
-    crate::views::edit::ensure_yaml_language_config_registered(cx);
+) -> Entity<CodeEditorState> {
     cx.new(|cx| {
-        EditorState::new(window, cx)
-            .language("yaml")
+        CodeEditorState::new(window, cx)
+            .highlighter(YamlSyntaxHighlighter)
             .tab_size(TabSize {
                 tab_size: 2,
                 hard_tabs: false,
             })
-            .line_number(true)
-            .folding(true)
+            .line_numbers(true)
             .searchable(true)
+            .readonly(true)
             .default_value(initial_yaml)
     })
 }
@@ -170,7 +169,7 @@ pub fn render_yaml_viewer(props: YamlViewerProps<'_>, theme: &OrbitTheme) -> Any
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Editor::new(editor_state).readonly(true).bordered(false).size_full())
+                .child(CodeEditor::new(editor_state).readonly(true).bordered(false).size_full())
                 .into_any_element(),
             None => div()
                 .id("yaml-viewer-empty-loaded")
@@ -201,7 +200,7 @@ pub fn render_yaml_viewer(props: YamlViewerProps<'_>, theme: &OrbitTheme) -> Any
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     #[gpui::test]
     fn test_yaml_viewer_renders_large_manifest_5000_lines_and_switches_aurora_theme(
@@ -215,7 +214,7 @@ mod tests {
         assert!(line_count > 5000);
 
         struct LargeYamlHarness {
-            editor: Entity<EditorState>,
+            editor: Entity<CodeEditorState>,
             yaml: String,
         }
 
@@ -243,14 +242,13 @@ mod tests {
 
         let yaml_for_window = manifest.clone();
         let opened = cx.update(|cx| {
-            gpui::component::init(cx);
             orbit_ui::init(cx);
             let dark_theme = OrbitTheme::from_config(
                 &orbit_core::config::OrbitConfig::default(),
                 gpui::WindowAppearance::Dark,
             );
             cx.set_global(dark_theme.clone());
-            crate::theme::kit_bridge::sync_kit_theme(&dark_theme, cx);
+            crate::theme::ui_bridge::sync_ui_theme(&dark_theme, cx);
             gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
                 let editor = new_yaml_viewer_editor(&yaml_for_window, window, cx);
                 cx.new(|_| LargeYamlHarness {
@@ -272,7 +270,7 @@ mod tests {
                         gpui::WindowAppearance::Light,
                     );
                     cx.set_global(light_theme.clone());
-                    crate::theme::kit_bridge::sync_kit_theme(&light_theme, cx);
+                    crate::theme::ui_bridge::sync_ui_theme(&light_theme, cx);
                     window.render_frame(cx);
                 });
                 assert!(res.is_ok(), "render large yaml across dark/light themes");
@@ -343,14 +341,13 @@ mod tests {
         }
 
         let opened = cx.update(|cx| {
-            gpui::component::init(cx);
             orbit_ui::init(cx);
             let theme = OrbitTheme::from_config(
                 &orbit_core::config::OrbitConfig::default(),
                 gpui::WindowAppearance::Dark,
             );
             cx.set_global(theme.clone());
-            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
             gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| StatesHarness)
             })

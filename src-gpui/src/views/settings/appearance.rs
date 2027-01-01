@@ -710,7 +710,7 @@ fn render_mono_font_picker(
 
     #[cfg(test)]
     let trigger = {
-        use gpui::test::TestSupportExt as _;
+        use crate::test_harness::TestSupportExt as _;
         trigger.test_support()
     };
 
@@ -834,7 +834,7 @@ fn render_mono_font_row(
 
     #[cfg(test)]
     let row = {
-        use gpui::test::TestSupportExt as _;
+        use crate::test_harness::TestSupportExt as _;
         row.test_support()
     };
 
@@ -939,7 +939,7 @@ fn render_theme_preset_card(
 
     #[cfg(test)]
     let card = {
-        use gpui::test::TestSupportExt as _;
+        use crate::test_harness::TestSupportExt as _;
         card.test_support()
     };
 

@@ -20,10 +20,8 @@ pub(crate) fn settings_dialog_height_px(viewport_height: f32) -> f32 {
 #[cfg(test)]
 pub(super) fn attach_settings_test_support(layout: SettingsLayout) -> SettingsLayout {
     layout.decorate_element(|el, label| {
-        use gpui::test::TestSupportExt as _;
-        el.aria_label(label.to_string())
-            .test_support()
-            .into_any_element()
+        use crate::test_harness::TestSupportExt as _;
+        el.test_label(label.to_string()).into_any_element()
     })
 }
 
@@ -101,7 +99,7 @@ pub fn render_settings_dialog_content(
 
     #[cfg(test)]
     let container = {
-        use gpui::test::TestSupportExt as _;
+        use crate::test_harness::TestSupportExt as _;
         container.test_support()
     };
 
@@ -138,7 +136,7 @@ fn render_saving_indicator(cx: &App) -> AnyElement {
 
     #[cfg(test)]
     let indicator = {
-        use gpui::test::TestSupportExt as _;
+        use crate::test_harness::TestSupportExt as _;
         indicator.test_support()
     };
 

@@ -6617,7 +6617,7 @@ fn burst_stress_10000_pod_updates_stays_fast_and_bounded() {
 fn test_shell_titlebar_interactive_controls_do_not_block_empty_drag_or_lose_clicks(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let config = OrbitConfig::default();
     let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
@@ -7036,23 +7036,13 @@ fn test_table_event_select_row_selects_without_opening_drawer_and_double_click_o
 }
 
 #[test]
-fn test_gpui_kit_assets_provides_table_sort_icons() {
-    use gpui::AssetSource as _;
-    use gpui::component::{IconName, IconNamed as _};
+fn test_orbit_ui_table_column_sort_cycles_without_gpui_kit_assets() {
+    use orbit_ui::{Column, ColumnSort};
 
-    let assets = gpui::assets::Assets;
-    for icon in [
-        IconName::ChevronsUpDown,
-        IconName::SortAscending,
-        IconName::SortDescending,
-    ] {
-        let path = icon.path();
-        let bytes = assets
-            .load(path.as_ref())
-            .expect("asset load should not error")
-            .expect("table sort icon SVG should exist in gpui::assets::Assets");
-        assert!(!bytes.is_empty());
-    }
+    let col = Column::new("name", "Name").sort(ColumnSort::Default);
+    assert_eq!(col.sort, Some(ColumnSort::Default));
+    assert_ne!(ColumnSort::Default, ColumnSort::Ascending);
+    assert_ne!(ColumnSort::Ascending, ColumnSort::Descending);
 }
 
 #[gpui::test]
@@ -8074,7 +8064,7 @@ fn test_kit_table_hydration_clamps_persisted_widths_in_narrow_window(
 fn test_tab_picker_auto_focuses_text_input_filters_on_type_and_closes_on_escape(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let config = OrbitConfig::default();
     let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
@@ -8166,7 +8156,7 @@ fn test_namespace_dropdown_auto_focuses_text_input_filters_and_closes_on_escape(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::components::text_input_focus_handle;
-    use gpui::test::{TestEventExt as _, TestWindowExt as _};
+    use crate::test_harness::TestWindowExt as _;
 
     let config = OrbitConfig::default();
     let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
@@ -8309,7 +8299,7 @@ fn test_namespace_dropdown_auto_focuses_text_input_filters_and_closes_on_escape(
 #[gpui::test]
 fn test_set_namespace_dropdown_open_is_idempotent_and_syncs_focus(cx: &mut gpui::TestAppContext) {
     use crate::components::text_input_focus_handle;
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let config = OrbitConfig::default();
     let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
@@ -8437,7 +8427,7 @@ fn test_set_namespace_dropdown_open_is_idempotent_and_syncs_focus(cx: &mut gpui:
 fn test_namespace_popover_multi_select_stays_open_and_outside_click_closes(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let config = OrbitConfig::default();
     let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
@@ -8609,7 +8599,7 @@ fn test_namespace_popover_multi_select_stays_open_and_outside_click_closes(
 fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_on_tab_or_cluster_switch(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let config = OrbitConfig::default();
     let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
@@ -8863,7 +8853,7 @@ fn test_in_view_namespace_trigger_renders_only_for_namespaced_views_and_closes_o
 fn test_split_view_namespace_triggers_show_independent_labels_and_open_independently(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::{TestEventExt as _, TestWindowExt as _};
+    use crate::test_harness::TestWindowExt as _;
 
     let config = OrbitConfig::default();
     let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);
@@ -10921,7 +10911,8 @@ fn test_create_tab_namespace_select_initializes_and_syncs_with_cluster_namespace
     };
 
     cx.update(|cx| {
-        gpui::component::init(cx);
+        gpui::init(cx);
+        orbit_ui::init(cx);
     });
     let config = OrbitConfig::default();
     let config_for_window = config.clone();
@@ -11177,27 +11168,14 @@ fn test_initialize_startup_config_fast_path_when_already_migrated() {
     let _ = std::fs::remove_dir_all(&temp_root);
 }
 
-#[gpui::test]
-fn test_yaml_language_config_registers_lazily_once_per_app_and_preserves_highlighting(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(|cx| {
-        gpui::init(cx);
-        assert!(
-            views::edit::ensure_yaml_language_config_registered(cx),
-            "first registration must register YAML language config"
-        );
-        assert!(
-            !views::edit::ensure_yaml_language_config_registered(cx),
-            "subsequent registration in the same App must be a no-op"
-        );
-        assert!(
-            gpui::component::highlighter::LanguageRegistry::singleton()
-                .language("yaml")
-                .is_some_and(|cfg| cfg.language.is_some()),
-            "YAML syntax highlighting must remain registered"
-        );
-    });
+#[test]
+fn test_yaml_highlighter_works_without_global_language_registration() {
+    use orbit_ui::{HighlightKind, SyntaxHighlighter as _};
+
+    let hl = crate::components::YamlSyntaxHighlighter;
+    let spans = hl.highlight_line("apiVersion: v1");
+    assert!(spans.iter().any(|s| s.kind == HighlightKind::Key));
+    assert!(spans.iter().any(|s| s.kind == HighlightKind::String));
 }
 
 #[test]
@@ -11311,7 +11289,7 @@ fn test_gpui_sidebar_renders_groups_badges_and_toggles_collapse(cx: &mut gpui::T
 fn test_orbit_ui_copy_button_click_writes_clipboard_and_invokes_on_copied(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
     use orbit_ui::{ButtonSize, CopyButton};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
@@ -11955,8 +11933,7 @@ fn test_confirm_dialog_typed_confirmation_allows_selecting_and_copying_name(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::components::confirm_dialog::{ConfirmDialogCallbacks, render_confirm_dialog};
-    use gpui::base::TextSelection;
-    use gpui::component::Root;
+    use orbit_ui::TextView;
     use std::rc::Rc;
 
     struct ConfirmDialogHarness {
@@ -12000,10 +11977,12 @@ fn test_confirm_dialog_typed_confirmation_allows_selecting_and_copying_name(
 
     cx.update(|cx| {
         gpui::init(cx);
+        orbit_ui::init(cx);
         crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
     });
 
-    let (root, visual_cx) = cx.add_window_view(move |window, cx| {
+    let (harness, visual_cx) = cx.add_window_view(move |window, cx| {
         let typed_input = cx.new(|cx| orbit_ui::InputState::new(window, cx));
         let state = ConfirmDialogState::new(crate::components::ConfirmDialogSpec {
             cluster_name: "rancher-desktop".to_string(),
@@ -12018,27 +11997,13 @@ fn test_confirm_dialog_typed_confirmation_allows_selecting_and_copying_name(
             destructive: true,
             requires_typed_confirmation: true,
         });
-        let content = cx.new(|_| ConfirmDialogHarness {
+        ConfirmDialogHarness {
             state,
             typed_input,
             theme: theme.clone(),
-        });
-        Root::new(content, window, cx)
-    });
-    let harness = root.read_with(visual_cx, |root, _| {
-        root.view()
-            .clone()
-            .downcast::<ConfirmDialogHarness>()
-            .expect("ConfirmDialogHarness")
+        }
     });
 
-    // Draw once to initialize keyed TextViewState entities, let async markdown
-    // parse settle, then draw again so parsed runs register with TextSelection.
-    visual_cx.run_until_parked();
-    visual_cx.update(|window, cx| {
-        let _ = window.draw(cx);
-    });
-    visual_cx.run_until_parked();
     visual_cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
@@ -12050,13 +12015,13 @@ fn test_confirm_dialog_typed_confirmation_allows_selecting_and_copying_name(
         .expect("confirm-dialog-harness bounds");
 
     let drag_across = |cx: &mut gpui::VisualTestContext, b: Bounds<gpui::Pixels>| -> String {
-        let from = gpui::point(b.left() + px(2.0), b.center().y);
-        let to = gpui::point(b.right() - px(2.0), b.center().y);
+        let from = gpui::point(b.left() + px(1.0), b.center().y);
+        let to = gpui::point(b.right() - px(1.0), b.center().y);
         cx.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::default());
         cx.simulate_mouse_move(to, Some(MouseButton::Left), gpui::Modifiers::default());
         cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::default());
         cx.update(|window, cx| {
-            let text = TextSelection::selected_text(window, cx);
+            let text = TextView::selected_text(cx);
             if !text.is_empty() {
                 window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-c").expect("ctrl-c"), cx);
             }
@@ -12536,7 +12501,7 @@ fn test_orbit_shell_syncs_orbit_ui_theme_and_switches_glass_backdrop_modes(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::theme::ThemePreset;
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let config = OrbitConfig::default();
     let initial_theme = OrbitTheme::from_config(&config, WindowAppearance::Dark);

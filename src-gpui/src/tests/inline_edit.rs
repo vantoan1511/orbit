@@ -373,7 +373,7 @@ fn open_inline_cell_harness(
 fn test_single_click_replicas_cell_value_triggers_edit_and_stops_row_click(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let (window, row_clicks, replica_calls, _) =
         open_inline_cell_harness(cx, InlineCellHarnessMode::EditableReplicas);
@@ -405,7 +405,7 @@ fn test_single_click_replicas_cell_value_triggers_edit_and_stops_row_click(
 fn test_single_click_images_cell_text_triggers_edit_and_stops_row_click(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let (window, row_clicks, _, image_calls) =
         open_inline_cell_harness(cx, InlineCellHarnessMode::EditableImages);
@@ -434,7 +434,7 @@ fn test_single_click_images_cell_text_triggers_edit_and_stops_row_click(
 
 #[gpui::test]
 fn test_non_editable_cells_propagate_click_to_parent_row(cx: &mut gpui::TestAppContext) {
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let (rep_window, rep_row_clicks, replica_calls, _) =
         open_inline_cell_harness(cx, InlineCellHarnessMode::NonEditableReplicas);

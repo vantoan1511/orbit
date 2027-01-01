@@ -1,13 +1,12 @@
 use std::rc::Rc;
 
-use gpui::component::text::{SelectionFormat, TextView};
 use gpui::{
     AnyElement, App, Entity, FontWeight, Rgba, SharedString, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_ui::{
     Alert, AlertSize, Button, ButtonSize, ButtonVariant, DialogFooter, DialogHeader, DialogTitle,
-    InputState,
+    InputState, TextView,
 };
 
 use crate::components::text_input::{TextInputProps, render_text_input};
@@ -231,8 +230,7 @@ pub fn render_confirm_dialog(
                                                 escape_markdown_plain_text(&state.spec.name)
                                             ),
                                         )
-                                        .selectable(true)
-                                        .selection_format(SelectionFormat::Plain),
+                                        .selectable(true),
                                     );
                                 #[cfg(test)]
                                 let prompt =
@@ -420,8 +418,7 @@ pub(crate) fn render_dialog_target_summary(
                                 "confirm-dialog-target-name",
                                 escape_markdown_plain_text(&target_text),
                             )
-                            .selectable(true)
-                            .selection_format(SelectionFormat::Plain),
+                            .selectable(true),
                         )
                     } else {
                         value_cell.child(target_text)

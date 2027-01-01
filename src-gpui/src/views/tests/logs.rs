@@ -755,7 +755,7 @@ fn init_test_theme(cx: &mut App) -> OrbitTheme {
 
 #[gpui::test]
 fn test_logs_view_renders_toolbar_and_dropdown_pickers(cx: &mut gpui::TestAppContext) {
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let opened = cx.update(|cx| {
         let theme = init_test_theme(cx);
@@ -893,7 +893,7 @@ fn test_toggle_wrap_and_restart_reset_horizontal_scroll_preserving_vertical() {
 fn test_no_wrap_mode_enables_horizontal_scroll_for_overflowing_lines(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let opened = cx.update(|cx| {
         let theme = init_test_theme(cx);

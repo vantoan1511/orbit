@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::component::form::{field, v_form};
+use orbit_ui::{field, v_form};
 use gpui::{AnyElement, Entity, div, prelude::*};
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, KeyValueEntry, NodeFormValues, NodeTaintEntry,

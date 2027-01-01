@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::component::form::{field, v_form};
+use orbit_ui::{field, v_form};
 use gpui::{AnyElement, Entity, SharedString, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::edit_forms::{

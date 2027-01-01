@@ -1,8 +1,7 @@
-use gpui::component::{
-    chart::{BarChart, PieChart},
-    plot::shape::BarAlignment,
+use gpui::{
+    AnyElement, FontWeight, PathBuilder, Rgba, SharedString, canvas, div, point, prelude::*, px,
+    relative,
 };
-use gpui::{AnyElement, Corners, FontWeight, Hsla, Rgba, SharedString, div, prelude::*, px};
 
 use crate::theme::{OrbitTheme, apply_text_step};
 
@@ -200,24 +199,63 @@ pub fn render_donut_chart_card(
     let body: AnyElement = if positive_slices.is_empty() {
         render_chart_empty_state(empty_message, 150.0, theme)
     } else {
-        let pie = PieChart::new(positive_slices)
-            .id(chart_id)
-            .inner_radius_ratio(0.6)
-            .pad_angle(0.03)
-            .value(|d: &ChartSliceDatum| d.value)
-            .color(|d: &ChartSliceDatum| Hsla::from(d.color))
-            .tooltip_name(|d: &ChartSliceDatum| d.label.clone())
-            .tooltip_value(|d: &ChartSliceDatum, _, pct| {
-                SharedString::from(format!("{} ({pct:.1}%)", d.display_value))
-            })
-            .appear(false);
+        let total: f32 = positive_slices.iter().map(|s| s.value).sum();
+        let ring_slices = positive_slices;
+        let donut = canvas(
+            |_bounds, _window, _cx| {},
+            move |bounds, _, window, _cx| {
+                let cx_pt = f32::from(bounds.center().x);
+                let cy_pt = f32::from(bounds.center().y);
+                let outer_r = (f32::from(bounds.size.width).min(f32::from(bounds.size.height)) * 0.5)
+                    .max(1.0);
+                let inner_r = outer_r * 0.6;
+                let pad = if ring_slices.len() > 1 { 0.03 } else { 0.0 };
+                let mut angle = -std::f32::consts::FRAC_PI_2;
+
+                for slice in &ring_slices {
+                    let sweep = (slice.value / total) * std::f32::consts::TAU;
+                    let start = angle + pad * 0.5;
+                    let end = (angle + sweep - pad * 0.5).max(start + 0.01);
+                    let steps = ((sweep / 0.08).ceil() as usize).clamp(8, 64);
+
+                    let mut builder = PathBuilder::fill();
+                    for i in 0..=steps {
+                        let t = i as f32 / steps as f32;
+                        let a = start + (end - start) * t;
+                        let p = point(px(cx_pt + outer_r * a.cos()), px(cy_pt + outer_r * a.sin()));
+                        if i == 0 {
+                            builder.move_to(p);
+                        } else {
+                            builder.line_to(p);
+                        }
+                    }
+                    for i in (0..=steps).rev() {
+                        let t = i as f32 / steps as f32;
+                        let a = start + (end - start) * t;
+                        builder.line_to(point(
+                            px(cx_pt + inner_r * a.cos()),
+                            px(cy_pt + inner_r * a.sin()),
+                        ));
+                    }
+                    builder.close();
+
+                    if let Ok(path) = builder.build() {
+                        window.paint_path(path, slice.color);
+                    }
+                    angle += sweep;
+                }
+            },
+        )
+        .w(px(150.0))
+        .h(px(150.0));
 
         div()
+            .id(chart_id)
             .flex()
             .items_center()
             .gap(px(16.0))
             .w_full()
-            .child(div().w(px(150.0)).h(px(150.0)).flex_shrink_0().child(pie))
+            .child(div().w(px(150.0)).h(px(150.0)).flex_shrink_0().child(donut))
             .child(render_donut_legend(slices, theme))
             .into_any_element()
     };
@@ -250,22 +288,108 @@ pub fn render_bar_chart_card(
     let body: AnyElement = if !has_plottable_bar_values(&sanitized) {
         render_chart_empty_state(empty_message, 180.0, theme)
     } else {
-        let mut chart = BarChart::new(sanitized)
-            .id(chart_id)
-            .band(|d: &ChartBarDatum| d.label.clone())
-            .value(|d: &ChartBarDatum| d.value)
-            .fill(|d: &ChartBarDatum, _, _, _| Hsla::from(d.color))
-            .tooltip_value(|d: &ChartBarDatum, _| d.display_value.clone())
-            .value_axis(true)
-            .grid(true)
-            .corner_radii(Corners::all(px(3.0)))
-            .appear(false);
+        let max_val = sanitized
+            .iter()
+            .map(|b| b.value)
+            .fold(0.0_f64, f64::max)
+            .max(1e-9);
 
         if horizontal {
-            chart = chart.alignment(BarAlignment::Left);
+            let mut list = div()
+                .id(chart_id)
+                .w_full()
+                .min_h(px(180.0))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(10.0));
+            for bar in &sanitized {
+                let pct = ((bar.value / max_val) as f32).clamp(0.0, 1.0);
+                list = list.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(
+                                    apply_text_step(div(), theme.typography.size_xs)
+                                        .text_color(theme.text.secondary)
+                                        .truncate()
+                                        .child(bar.label.clone()),
+                                )
+                                .child(
+                                    apply_text_step(div(), theme.typography.size_xs)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.text.primary)
+                                        .flex_shrink_0()
+                                        .child(bar.display_value.clone()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(8.0))
+                                .rounded(px(3.0))
+                                .bg(theme.surface.control_bg)
+                                .overflow_hidden()
+                                .child(div().h_full().w(relative(pct)).rounded(px(3.0)).bg(bar.color)),
+                        ),
+                );
+            }
+            list.into_any_element()
+        } else {
+            let mut columns = div()
+                .id(chart_id)
+                .w_full()
+                .h(px(180.0))
+                .pt(px(8.0))
+                .flex()
+                .flex_row()
+                .items_end()
+                .gap(px(12.0));
+            for bar in &sanitized {
+                let pct = ((bar.value / max_val) as f32).clamp(0.0, 1.0);
+                let bar_px = (pct * 124.0).max(if bar.value > 0.0 { 4.0 } else { 0.0 });
+                columns = columns.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(4.0))
+                        .child(
+                            apply_text_step(div(), theme.typography.size_2xs)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text.secondary)
+                                .child(bar.display_value.clone()),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .max_w(px(36.0))
+                                .h(px(bar_px))
+                                .rounded_t(px(3.0))
+                                .bg(bar.color),
+                        )
+                        .child(
+                            apply_text_step(div(), theme.typography.size_2xs)
+                                .text_color(theme.text.muted)
+                                .truncate()
+                                .child(bar.label.clone()),
+                        ),
+                );
+            }
+            columns.into_any_element()
         }
-
-        div().w_full().h(px(180.0)).child(chart).into_any_element()
     };
 
     render_chart_card_shell(title, subtitle, theme)

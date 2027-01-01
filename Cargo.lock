@@ -5960,7 +5960,7 @@ dependencies = [
 [[package]]
 name = "orbit-ui"
 version = "0.1.0"
-source = "git+https://github.com/vantoan1511/orbit-ui?branch=main#f4dac53af8395930c78d45e31bcf855015e02621"
+source = "git+https://github.com/vantoan1511/orbit-ui?branch=main#79d2ae627f4dde69f234e9b8a5f41c52af0f63bd"
 dependencies = [
  "gpui-pre",
 ]

@@ -780,7 +780,7 @@ fn test_gpui_settings_rollback_on_save_failed_restores_mode_experience_and_shows
     cx: &mut gpui::TestAppContext,
 ) {
     use gpui::{AppContext as _, WindowAppearance};
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
     use orbit_core::config::OrbitConfig;
 
     use crate::theme::{AccentColor, OrbitTheme, SemanticColorsPreference, UiStyle};

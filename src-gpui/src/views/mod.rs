@@ -1737,7 +1737,7 @@ mod tests {
     fn test_drawer_helpers_render_description_list_tags_accordion_spinner_and_empty(
         cx: &mut gpui::TestAppContext,
     ) {
-        use gpui::test::TestWindowExt as _;
+        use crate::test_harness::TestWindowExt as _;
 
         struct DrawerHelpersHarness;
 
@@ -1824,13 +1824,12 @@ mod tests {
         }
 
         let opened = cx.update(|cx| {
-            gpui::component::init(cx);
+            orbit_ui::init(cx);
             let theme = OrbitTheme::from_config(
                 &orbit_core::config::OrbitConfig::default(),
                 gpui::WindowAppearance::Dark,
             );
             cx.set_global(theme.clone());
-            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
             crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
             gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| DrawerHelpersHarness)

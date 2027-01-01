@@ -2,21 +2,15 @@ use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use gpui::component::{
-    Sizable as _,
-    form::{field, v_form},
-    input::{
-        AutoClosingPair, BracketPair, Editor, EditorState, IndentationRules, SyntaxContext,
-        TabSize, language_config::LanguageConfig, set_language_config,
-    },
-    tab::{Tab, TabBar},
-};
 use gpui::{
     AnyElement, App, Entity, Focusable as _, FontWeight, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
-use orbit_ui::{Button, ButtonSize, ButtonVariant, Input, InputState, Select, SelectState, Switch};
 use lucide_icons::Icon;
+use orbit_ui::{
+    Button, ButtonSize, ButtonVariant, CodeEditor, CodeEditorState, Input, InputState, Select,
+    SelectState, Switch, TabItem, TabSize, TabVariant, Tabs, field, v_form,
+};
 use orbit_core::kubernetes::edit_forms::{
     EditFormModel, EditMode, KeyValueEntry, apply_edit_form, extract_edit_form,
     format_editable_resource_yaml, is_valid_k8s_label, is_valid_k8s_name,
@@ -28,6 +22,7 @@ use orbit_core::kubernetes::raw::{
 };
 use serde_json::Value;
 
+use crate::components::yaml_highlighter::YamlSyntaxHighlighter;
 use crate::icons::render_icon;
 use crate::navigation::{EditTabTarget, WorkspaceTab};
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -47,46 +42,6 @@ const PV_ACCESS_MODES: &[&str] = &[
     "ReadWriteMany",
     "ReadWriteOncePod",
 ];
-
-pub fn yaml_language_config() -> LanguageConfig {
-    let mut config = LanguageConfig::default()
-        .brackets([BracketPair::new("{", "}"), BracketPair::new("[", "]")])
-        .auto_closing_pairs(
-            [
-                AutoClosingPair::new("{", "}"),
-                AutoClosingPair::new("[", "]"),
-                AutoClosingPair::new("\"", "\""),
-                AutoClosingPair::new("'", "'"),
-            ]
-            .into_iter()
-            .map(|pair| pair.not_in([SyntaxContext::String, SyntaxContext::Comment])),
-        );
-
-    if let (Ok(increase), Ok(decrease)) = (
-        regex::Regex::new(r"(?::|\|[+-]?|>[+-]?|[\{\[])\s*$"),
-        regex::Regex::new(r"^\s*[\}\]]"),
-    ) {
-        config = config.indentation_rules(IndentationRules::new(increase, decrease));
-    }
-
-    config
-}
-
-struct YamlLanguageConfigRegistered;
-impl gpui::Global for YamlLanguageConfigRegistered {}
-
-pub fn ensure_yaml_language_config_registered(cx: &mut App) -> bool {
-    if cx.try_global::<YamlLanguageConfigRegistered>().is_some() {
-        return false;
-    }
-    set_language_config("yaml", yaml_language_config(), cx);
-    cx.set_global(YamlLanguageConfigRegistered);
-    true
-}
-
-pub fn register_yaml_language_config(cx: &mut App) {
-    let _ = ensure_yaml_language_config_registered(cx);
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditTabStatus {
@@ -713,7 +668,7 @@ impl EditSessionState {
 }
 
 pub struct EditTabEntities {
-    pub yaml_editor: Entity<EditorState>,
+    pub yaml_editor: Entity<CodeEditorState>,
     pub form_inputs: HashMap<String, Entity<InputState>>,
     pub create_namespace_select: Option<Entity<SelectState>>,
     /// Kept separate from `subscriptions` so `truncate(1)` on form structure changes
@@ -729,16 +684,15 @@ pub struct EditTabEntities {
 
 impl EditTabEntities {
     pub fn new(initial_yaml: &str, window: &mut Window, cx: &mut App) -> Self {
-        ensure_yaml_language_config_registered(cx);
         let yaml_editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language("yaml")
+            CodeEditorState::new(window, cx)
+                .highlighter(YamlSyntaxHighlighter)
                 .tab_size(TabSize {
                     tab_size: 2,
                     hard_tabs: false,
                 })
-                .line_number(true)
-                .folding(true)
+                .line_numbers(true)
+                .auto_indent(true)
                 .searchable(true)
                 .default_value(initial_yaml)
         });
@@ -1366,7 +1320,7 @@ pub fn render_edit_view(
                 .w_full()
                 .p_3()
                 .child(
-                    Editor::new(&ent.yaml_editor)
+                    CodeEditor::new(&ent.yaml_editor)
                         .readonly(is_saving)
                         .size_full(),
                 )
@@ -2097,16 +2051,21 @@ pub(crate) fn render_multi_sub_tab_bar(
     let tab_values: Vec<EditFormSubTab> = tabs.iter().map(|(tab, _)| *tab).collect();
     let cb = Rc::clone(on_select);
 
-    let bar = TabBar::new(id_prefix)
-        .underline()
-        .small()
-        .selected_index(selected_idx)
-        .on_click(move |ix, window, cx| {
-            if let Some(&tab) = tab_values.get(*ix) {
+    let bar = Tabs::new(id_prefix)
+        .variant(TabVariant::Underline)
+        .active_id(SharedString::from(selected_idx.to_string()))
+        .on_select(move |id, window, cx| {
+            if let Ok(ix) = id.parse::<usize>()
+                && let Some(&tab) = tab_values.get(ix)
+            {
                 cb(tab, window, cx);
             }
         })
-        .children(tabs.iter().map(|&(_, label)| Tab::new().label(label)));
+        .items(
+            tabs.iter()
+                .enumerate()
+                .map(|(ix, &(_, label))| TabItem::new(SharedString::from(ix.to_string()), label)),
+        );
 
     div()
         .w_full()
@@ -2727,29 +2686,17 @@ mod tests {
     }
 
     #[test]
-    fn test_yaml_language_config_and_tree_sitter_yaml_highlighter_are_configured() {
-        let config = yaml_language_config();
-        assert_eq!(config.brackets.len(), 2);
-        assert_eq!(config.auto_closing_pairs.as_ref().map(Vec::len), Some(4));
-        let rules = config
-            .indentation_rules
-            .as_ref()
-            .expect("YAML indentation rules should be configured");
-        let inc = rules
-            .increase_indent_pattern
-            .as_ref()
-            .expect("increase indent pattern");
-        assert!(inc.is_match("metadata:"));
-        assert!(inc.is_match("  script: |"));
-        assert!(inc.is_match("  items: ["));
-        assert!(!inc.is_match("  name: app"));
+    fn test_yaml_highlighter_highlights_manifest_keys_values_and_comments() {
+        use orbit_ui::{HighlightKind, SyntaxHighlighter as _};
 
-        assert!(
-            gpui::component::highlighter::LanguageRegistry::singleton()
-                .language("yaml")
-                .is_some_and(|cfg| cfg.language.is_some()),
-            "tree-sitter-yaml grammar must be registered for YAML syntax highlighting"
-        );
+        let hl = YamlSyntaxHighlighter;
+        let spans = hl.highlight_line("  replicas: 3 # scale");
+        assert!(spans.iter().any(|s| s.kind == HighlightKind::Key));
+        assert!(spans.iter().any(|s| s.kind == HighlightKind::Number));
+        assert!(spans.iter().any(|s| s.kind == HighlightKind::Comment));
+
+        let block_spans = hl.highlight_line("  script: |");
+        assert!(block_spans.iter().any(|s| s.kind == HighlightKind::Keyword));
     }
 
     fn sample_target(kind: &str, ns: Option<&str>, name: &str) -> EditTabTarget {

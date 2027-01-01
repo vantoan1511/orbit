@@ -124,7 +124,7 @@ impl OrbitShell {
 
         #[cfg(test)]
         let option = {
-            use gpui::test::TestSupportExt as _;
+            use crate::test_harness::TestSupportExt as _;
             option.test_support()
         };
 
@@ -238,7 +238,7 @@ impl OrbitShell {
 
         #[cfg(test)]
         let row = {
-            use gpui::test::TestSupportExt as _;
+            use crate::test_harness::TestSupportExt as _;
             row.test_support()
         };
 
@@ -386,7 +386,7 @@ impl OrbitShell {
 
         #[cfg(test)]
         let menu = {
-            use gpui::test::TestSupportExt as _;
+            use crate::test_harness::TestSupportExt as _;
             menu.test_support()
         };
 
