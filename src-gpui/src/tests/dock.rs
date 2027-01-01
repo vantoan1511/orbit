@@ -392,7 +392,7 @@ fn test_cluster_dock_workspace_split_and_per_cluster_isolation(cx: &mut gpui::Te
     use orbit_core::config::OrbitConfig;
 
     let window = cx.add_window(|window, cx| {
-        gpui::init(cx);
+        orbit_ui::init(cx);
         let config = OrbitConfig::default();
         let theme = OrbitTheme::from_config(&config, gpui::WindowAppearance::Dark);
         apply_theme(theme, window, cx);
@@ -480,7 +480,7 @@ fn test_split_dock_pane_for_single_tab_preserves_pending_split_and_crd_namespace
     use orbit_core::kubernetes::crds::{CrdScope, DynamicResourceSpec};
 
     let window = cx.add_window(|window, cx| {
-        gpui::init(cx);
+        orbit_ui::init(cx);
         let config = OrbitConfig::default();
         let theme = OrbitTheme::from_config(&config, gpui::WindowAppearance::Dark);
         apply_theme(theme, window, cx);
@@ -573,8 +573,8 @@ fn test_split_dock_pane_render_collapse_and_reorder(cx: &mut gpui::TestAppContex
     );
     let config_for_window = config.clone();
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        gpui::open_window(options, cx, move |window, cx| {
+        orbit_ui::init(cx);
+        crate::test_harness::open_test_window(options, cx, move |window, cx| {
             let resolved_theme = OrbitTheme::from_config(&config_for_window, window.appearance());
             apply_theme(resolved_theme, window, cx);
             cx.new(|cx| OrbitShell::new_for_test(&config_for_window, window, cx))

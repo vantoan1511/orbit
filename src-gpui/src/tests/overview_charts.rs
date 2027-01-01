@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::kit_bridge::sync_kit_theme;
+use crate::theme::ui_bridge::sync_ui_theme;
 use crate::theme::{AccentColor, OrbitTheme, SemanticColorsPreference, ThemeMode, UiStyle};
 use gpui::{TestAppContext, WindowAppearance, rgb};
 
@@ -72,10 +72,10 @@ fn test_overview_chart_cards_render_light_and_dark_without_panics(cx: &mut TestA
     let dark = resolve_test_theme(ThemeMode::Dark);
 
     cx.update(|cx| {
-        gpui::init(cx);
+        orbit_ui::init(cx);
 
         for theme in [&light, &dark] {
-            sync_kit_theme(theme, cx);
+            sync_ui_theme(theme, cx);
 
             let slices = vec![
                 ChartSliceDatum::new("Ready", 4.0, "4", theme.semantic.success.solid),

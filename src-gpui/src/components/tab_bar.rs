@@ -1,9 +1,10 @@
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    Anchor, AnyElement, App, Bounds, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, PathBuilder, Pixels, Point, Render, Rgba, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, point, prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_ui::{
@@ -15,9 +16,223 @@ use crate::components::context_menu::{ContextMenuEntry, ContextMenuItem};
 use crate::icons::render_icon;
 use crate::navigation::{WorkspaceTab, WorkspaceView};
 use crate::state::{TabDropPosition, WorkspaceTabsState};
-use crate::theme::{OrbitTheme, apply_text_step};
+use crate::theme::{OrbitTheme, apply_text_step, rgba_u8};
 
-pub const TAB_BAR_HEIGHT: f32 = 32.0;
+pub const TAB_BAR_HEIGHT: f32 = 36.0;
+const FOLDER_TAB_TOP_INSET: f32 = 5.0;
+const FOLDER_TAB_LEADING_GUTTER: f32 = 6.0;
+const FOLDER_ARC_SEGMENTS: usize = 12;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FolderTabMetrics {
+    pub top_inset: f32,
+    pub top_radius: f32,
+    pub foot_radius: f32,
+}
+
+pub fn resolve_folder_tab_metrics(theme: &OrbitTheme) -> FolderTabMetrics {
+    let roundness = theme.glass_config.sanitized().round_corners;
+    let radius = orbit_ui::lerp(4.0, 12.0, roundness);
+    FolderTabMetrics {
+        top_inset: FOLDER_TAB_TOP_INSET,
+        top_radius: radius,
+        foot_radius: radius,
+    }
+}
+
+pub fn should_show_tab_separator(
+    index: usize,
+    active_idx: Option<usize>,
+    total_tabs: usize,
+) -> bool {
+    let next = index + 1;
+    if next >= total_tabs {
+        return false;
+    }
+    active_idx != Some(index) && active_idx != Some(next)
+}
+
+fn push_arc_points(
+    out: &mut Vec<Point<Pixels>>,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    start_angle: f32,
+    end_angle: f32,
+) {
+    for i in 0..=FOLDER_ARC_SEGMENTS {
+        let t = i as f32 / FOLDER_ARC_SEGMENTS as f32;
+        let angle = start_angle + (end_angle - start_angle) * t;
+        let next = point(
+            px(cx + radius * angle.cos()),
+            px(cy + radius * angle.sin()),
+        );
+        if let Some(&prev) = out.last()
+            && (f32::from(prev.x) - f32::from(next.x)).abs() < 0.01
+            && (f32::from(prev.y) - f32::from(next.y)).abs() < 0.01
+        {
+            continue;
+        }
+        out.push(next);
+    }
+}
+
+/// Builds the continuous left-to-right folder silhouette contour for an active tab:
+/// concave bottom-left flare -> convex top-left corner -> convex top-right corner
+/// -> concave bottom-right flare.
+pub fn build_folder_tab_contour_points(
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    metrics: FolderTabMetrics,
+) -> Vec<Point<Pixels>> {
+    let width = (right - left).max(0.0);
+    let height = (bottom - top).max(0.0);
+    if width < 2.0 || height < 2.0 {
+        return Vec::new();
+    }
+
+    let top_inset = metrics.top_inset.clamp(0.0, (height - 2.0).max(0.0));
+    let top_y = top + top_inset;
+    let body_h = (bottom - top_y).max(1.0);
+
+    // Clamp radii so the concave feet and convex crown never overlap even on narrow tabs.
+    let foot_r = metrics
+        .foot_radius
+        .clamp(0.0, (width * 0.25).min(body_h * 0.48));
+    let body_l = left + foot_r;
+    let body_r = right - foot_r;
+    let body_w = (body_r - body_l).max(0.0);
+    let top_r = metrics
+        .top_radius
+        .clamp(0.0, (body_w * 0.45).min((body_h - foot_r).max(0.0)));
+
+    let mut pts = Vec::with_capacity((FOLDER_ARC_SEGMENTS + 1) * 4);
+    // 1. Bottom-left concave flare: (left, bottom) -> (body_l, bottom - foot_r)
+    if foot_r > 0.25 {
+        push_arc_points(&mut pts, left, bottom - foot_r, foot_r, FRAC_PI_2, 0.0);
+    } else {
+        pts.push(point(px(left), px(bottom)));
+    }
+
+    // 2. Top-left convex corner: (body_l, top_y + top_r) -> (body_l + top_r, top_y)
+    if top_r > 0.25 {
+        push_arc_points(
+            &mut pts,
+            body_l + top_r,
+            top_y + top_r,
+            top_r,
+            PI,
+            PI + FRAC_PI_2,
+        );
+    } else {
+        pts.push(point(px(body_l), px(top_y)));
+    }
+
+    // 3. Top-right convex corner: (body_r - top_r, top_y) -> (body_r, top_y + top_r)
+    if top_r > 0.25 {
+        push_arc_points(
+            &mut pts,
+            body_r - top_r,
+            top_y + top_r,
+            top_r,
+            PI + FRAC_PI_2,
+            TAU,
+        );
+    } else {
+        pts.push(point(px(body_r), px(top_y)));
+    }
+
+    // 4. Bottom-right concave flare: (body_r, bottom - foot_r) -> (right, bottom)
+    if foot_r > 0.25 {
+        push_arc_points(&mut pts, right, bottom - foot_r, foot_r, PI, FRAC_PI_2);
+    } else {
+        pts.push(point(px(right), px(bottom)));
+    }
+
+    pts
+}
+
+fn paint_folder_tab_chrome(
+    bounds: Bounds<Pixels>,
+    metrics: FolderTabMetrics,
+    tray_bg: Rgba,
+    active_surface: Rgba,
+    border_color: Rgba,
+    window: &mut Window,
+) {
+    let left = f32::from(bounds.left());
+    let top = f32::from(bounds.top());
+    let right = f32::from(bounds.right());
+    let bottom = f32::from(bounds.bottom());
+
+    let contour = build_folder_tab_contour_points(left, top, right, bottom, metrics);
+    if contour.len() < 2 {
+        return;
+    }
+
+    // In opaque solid mode, painting the tray rect behind the opaque folder body avoids
+    // any subpixel anti-aliasing seam along the shared curve. In translucent glass mode,
+    // painting strictly disjoint regions prevents double-alpha darkening under the tab.
+    if active_surface.a >= 0.999 {
+        if tray_bg.a > 0.001 {
+            let mut tray = PathBuilder::fill();
+            tray.move_to(point(px(left), px(top)));
+            tray.line_to(point(px(right), px(top)));
+            tray.line_to(point(px(right), px(bottom)));
+            tray.line_to(point(px(left), px(bottom)));
+            tray.close();
+            if let Ok(path) = tray.build() {
+                window.paint_path(path, tray_bg);
+            }
+        }
+    } else if tray_bg.a > 0.001 {
+        let mut complement = PathBuilder::fill();
+        complement.move_to(point(px(left), px(top)));
+        complement.line_to(point(px(right), px(top)));
+        for &pt in contour.iter().rev() {
+            complement.line_to(pt);
+        }
+        complement.close();
+        if let Ok(path) = complement.build() {
+            window.paint_path(path, tray_bg);
+        }
+    }
+
+    if active_surface.a > 0.001 {
+        let mut folder = PathBuilder::fill();
+        for (idx, &pt) in contour.iter().enumerate() {
+            if idx == 0 {
+                folder.move_to(pt);
+            } else {
+                folder.line_to(pt);
+            }
+        }
+        folder.close();
+        if let Ok(path) = folder.build() {
+            window.paint_path(path, active_surface);
+        }
+    }
+
+    if border_color.a > 0.001 {
+        let stroke_contour =
+            build_folder_tab_contour_points(left, top, right, bottom - 0.5, metrics);
+        if stroke_contour.len() >= 2 {
+            let mut rim = PathBuilder::stroke(px(1.0));
+            for (idx, &pt) in stroke_contour.iter().enumerate() {
+                if idx == 0 {
+                    rim.move_to(pt);
+                } else {
+                    rim.line_to(pt);
+                }
+            }
+            if let Ok(path) = rim.build() {
+                window.paint_path(path, border_color);
+            }
+        }
+    }
+}
 
 /// Deterministic category-grouped catalog of picker entries so `Command`
 /// `IndexPath { section, row }` resolves back to the exact `WorkspaceView`
@@ -357,6 +572,17 @@ pub fn render_pane_tab_bar(
 
     let scroll_handle = opts.scroll_handle.clone();
     let on_strip_drag_leave = callbacks.on_drag_leave.clone();
+    let tray_bg = theme.surface.bg_sidebar;
+    let tray_border = theme.border.default;
+    let metrics = resolve_folder_tab_metrics(theme);
+
+    let leading_gutter = div()
+        .w(px(FOLDER_TAB_LEADING_GUTTER))
+        .h(px(TAB_BAR_HEIGHT))
+        .flex_shrink_0()
+        .bg(tray_bg)
+        .border_b_1()
+        .border_color(tray_border);
 
     let mut strip = div()
         .id(SharedString::from(format!("{id_prefix}-tab-bar")))
@@ -367,29 +593,39 @@ pub fn render_pane_tab_bar(
         .flex_row()
         .items_center()
         .overflow_x_scroll()
-        .track_scroll(&scroll_handle);
+        .track_scroll(&scroll_handle)
+        .child(leading_gutter);
 
     for (index, tab) in opts.open_tabs.iter().cloned().enumerate() {
         let is_active = active_idx == Some(index);
         let is_dirty = opts.dirty_tabs.contains(&tab);
+        let show_separator = should_show_tab_separator(index, active_idx, open_tabs_len);
         strip = strip.child(render_tab_item(
             id_prefix,
             target_pane_id,
             tab,
             index,
             is_active,
+            show_separator,
             is_dirty,
             opts.is_focused_pane,
             opts.dim_when_unfocused,
             opts.dragging_index == Some(index),
             opts.drop_target
                 .and_then(|(idx, pos)| (idx == index).then_some(pos)),
+            metrics,
             theme,
             &callbacks,
         ));
     }
 
-    let mut trailing_spacer = div().flex_1().min_w(px(8.0)).h(px(TAB_BAR_HEIGHT));
+    let mut trailing_spacer = div()
+        .flex_1()
+        .min_w(px(8.0))
+        .h(px(TAB_BAR_HEIGHT))
+        .bg(tray_bg)
+        .border_b_1()
+        .border_color(tray_border);
     if let Some(last_idx) = open_tabs_len.checked_sub(1) {
         let on_spacer_drag_move = callbacks.on_drag_move.clone();
         let on_spacer_drop = callbacks.on_drop.clone();
@@ -464,11 +700,16 @@ pub fn render_pane_tab_bar(
     };
 
     let mut suffix = div()
+        .h(px(TAB_BAR_HEIGHT))
         .flex()
         .items_center()
         .flex_shrink_0()
         .gap_0p5()
         .px_1()
+        .pt(px(FOLDER_TAB_TOP_INSET * 0.5))
+        .bg(tray_bg)
+        .border_b_1()
+        .border_color(tray_border)
         .child(new_tab_trigger);
 
     if let Some((on_split_right, on_split_down)) = opts.split_actions {
@@ -499,15 +740,14 @@ pub fn render_pane_tab_bar(
             );
     }
 
+    // Do not paint a bar-level background or bottom border so the active folder tab
+    // blends seamlessly with the content canvas beneath without double-alpha tinting.
     let bar = div()
         .w_full()
         .h(px(TAB_BAR_HEIGHT))
         .flex()
         .flex_row()
         .items_center()
-        .bg(theme.surface.bg_sidebar)
-        .border_b_1()
-        .border_color(theme.border.default)
         .child(strip)
         .child(suffix);
 
@@ -534,11 +774,13 @@ fn render_tab_item(
     tab: WorkspaceTab,
     index: usize,
     is_active: bool,
+    show_separator: bool,
     is_dirty: bool,
     is_focused_pane: bool,
     dim_when_unfocused: bool,
     is_being_dragged: bool,
     drop_pos: Option<TabDropPosition>,
+    metrics: FolderTabMetrics,
     theme: &OrbitTheme,
     callbacks: &TabBarCallbacks,
 ) -> AnyElement {
@@ -573,6 +815,16 @@ fn render_tab_item(
         theme: theme.clone(),
     };
 
+    let close_hover_bg = if theme.style.is_translucent {
+        if theme.is_dark {
+            rgba_u8(255, 255, 255, 0.14)
+        } else {
+            rgba_u8(15, 23, 42, 0.10)
+        }
+    } else {
+        theme.surface.bg_hover
+    };
+
     let tab_for_close = tab.clone();
     let close_btn = div()
         .id(close_id)
@@ -596,40 +848,21 @@ fn render_tab_item(
                 )))
                 .w(px(16.0))
                 .h(px(16.0))
-                .rounded(theme.style.radius_control)
+                .rounded_full()
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover({
-                    let hover_bg = theme.surface.bg_hover;
-                    move |s| s.bg(hover_bg)
-                })
+                .hover(move |s| s.bg(close_hover_bg))
                 .child(render_icon(Icon::X, px(11.0), theme.text.muted)),
         );
 
-    let tab_for_select = tab.clone();
-    let tab_for_middle = tab.clone();
-    let hover_bg = theme.surface.bg_hover;
-    let mut tab_el = div()
-        .id(tab_elem_id)
-        .group(group_name)
+    let tab_content = div()
         .relative()
-        .h(px(TAB_BAR_HEIGHT))
-        .px_2p5()
         .flex()
         .flex_row()
         .items_center()
         .gap_1p5()
-        .flex_shrink_0()
-        .cursor_pointer()
-        .bg(pres.surface)
-        .border_r_1()
-        .border_color(theme.border.subtle)
-        .when(!is_active, |el| el.hover(move |s| s.bg(hover_bg)))
-        .when(is_active, |el| {
-            el.border_t_2().border_color(theme.accent.accent)
-        })
         .child(render_icon(pres.icon, px(13.0), pres.icon_color))
         .child(
             apply_text_step(div(), theme.typography.size_xs)
@@ -653,7 +886,94 @@ fn render_tab_item(
                     )
                 }),
         )
-        .child(close_btn)
+        .child(close_btn);
+
+    let tab_for_select = tab.clone();
+    let tab_for_middle = tab.clone();
+    let mut tab_el = div()
+        .id(tab_elem_id)
+        .group(group_name)
+        .relative()
+        .h(px(TAB_BAR_HEIGHT))
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_shrink_0()
+        .cursor_pointer();
+
+    if is_active {
+        let tray_bg = theme.surface.bg_sidebar;
+        let active_surface = pres.surface;
+        let border_color = theme.border.default;
+        let folder_chrome = canvas(
+            |_bounds, _window, _cx| {},
+            move |bounds, _, window, _cx| {
+                paint_folder_tab_chrome(
+                    bounds,
+                    metrics,
+                    tray_bg,
+                    active_surface,
+                    border_color,
+                    window,
+                );
+            },
+        )
+        .absolute()
+        .inset_0();
+
+        tab_el = tab_el
+            .pl(px(metrics.foot_radius + 10.0))
+            .pr(px(metrics.foot_radius + 6.0))
+            .pt(px(metrics.top_inset))
+            .child(folder_chrome)
+            .child(tab_content);
+    } else {
+        let hover_pill_bg = if theme.style.is_translucent {
+            if theme.is_dark {
+                rgba_u8(255, 255, 255, 0.08)
+            } else {
+                rgba_u8(15, 23, 42, 0.06)
+            }
+        } else {
+            theme.surface.bg_hover
+        };
+        let separator_color = if theme.is_dark {
+            rgba_u8(255, 255, 255, 0.12)
+        } else {
+            rgba_u8(15, 23, 42, 0.12)
+        };
+        let hover_pill = div()
+            .h(px(TAB_BAR_HEIGHT - metrics.top_inset - 3.0))
+            .px_2p5()
+            .rounded(px(metrics.top_radius.min(7.0)))
+            .flex()
+            .flex_row()
+            .items_center()
+            .hover(move |s| s.bg(hover_pill_bg))
+            .child(tab_content);
+
+        tab_el = tab_el
+            .bg(pres.surface)
+            .border_b_1()
+            .border_color(theme.border.default)
+            .px_1()
+            .pt(px(metrics.top_inset))
+            .pb(px(3.0))
+            .child(hover_pill)
+            .when(show_separator, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top(px(metrics.top_inset + 6.0))
+                        .w(px(1.0))
+                        .h(px(14.0))
+                        .bg(separator_color),
+                )
+            });
+    }
+
+    tab_el = tab_el
         .when(is_being_dragged, |el| el.opacity(0.45))
         .on_click(move |_event, window, cx| {
             on_select(tab_for_select.clone(), window, cx);
@@ -1023,5 +1343,71 @@ mod tests {
         assert!(!should_accept_tab_drag(Some(1), Some(2)));
         assert!(!should_accept_tab_drag(Some(1), None));
         assert!(!should_accept_tab_drag(None, Some(1)));
+    }
+
+    #[test]
+    fn test_folder_tab_metrics_scale_with_round_corners() {
+        let mut theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
+        theme.glass_config.round_corners = 0.0;
+        let sharp = resolve_folder_tab_metrics(&theme);
+        assert!((sharp.top_radius - 4.0).abs() < 0.01);
+        assert!((sharp.foot_radius - 4.0).abs() < 0.01);
+
+        theme.glass_config.round_corners = 0.5;
+        let medium = resolve_folder_tab_metrics(&theme);
+        assert!((medium.top_radius - 8.0).abs() < 0.01);
+        assert!((medium.foot_radius - 8.0).abs() < 0.01);
+
+        theme.glass_config.round_corners = 1.0;
+        let lush = resolve_folder_tab_metrics(&theme);
+        assert!((lush.top_radius - 12.0).abs() < 0.01);
+        assert!((lush.foot_radius - 12.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_folder_tab_contour_flares_out_at_bottom_and_rounds_in_at_top() {
+        let metrics = FolderTabMetrics {
+            top_inset: 5.0,
+            top_radius: 8.0,
+            foot_radius: 8.0,
+        };
+        let pts = build_folder_tab_contour_points(10.0, 0.0, 150.0, 36.0, metrics);
+        assert!(!pts.is_empty());
+
+        let first = pts[0];
+        let last = pts[pts.len() - 1];
+        assert!((f32::from(first.x) - 10.0).abs() < 0.01);
+        assert!((f32::from(first.y) - 36.0).abs() < 0.01);
+        assert!((f32::from(last.x) - 150.0).abs() < 0.01);
+        assert!((f32::from(last.y) - 36.0).abs() < 0.01);
+
+        let min_y = pts.iter().map(|p| f32::from(p.y)).fold(f32::INFINITY, f32::min);
+        assert!((min_y - 5.0).abs() < 0.01);
+        // Every point must remain strictly inside the bounding box.
+        for pt in &pts {
+            let x = f32::from(pt.x);
+            let y = f32::from(pt.y);
+            assert!((9.99..=150.01).contains(&x));
+            assert!((4.99..=36.01).contains(&y));
+        }
+
+        // Degenerate tiny/zero bounds return empty without panicking.
+        assert!(build_folder_tab_contour_points(10.0, 0.0, 10.5, 36.0, metrics).is_empty());
+        assert!(build_folder_tab_contour_points(10.0, 0.0, 150.0, 1.0, metrics).is_empty());
+        // Narrow tab clamps radii cleanly without inverted x coordinates.
+        let narrow = build_folder_tab_contour_points(0.0, 0.0, 20.0, 36.0, metrics);
+        assert!(!narrow.is_empty());
+        assert!(narrow.windows(2).all(|w| f32::from(w[0].x) <= f32::from(w[1].x) + 0.05));
+    }
+
+    #[test]
+    fn test_should_show_tab_separator_only_between_adjacent_inactive_tabs() {
+        // 4 tabs, index 2 active: [0] | [1]   (2 active)   [3]
+        assert!(should_show_tab_separator(0, Some(2), 4));
+        assert!(!should_show_tab_separator(1, Some(2), 4));
+        assert!(!should_show_tab_separator(2, Some(2), 4));
+        assert!(!should_show_tab_separator(3, Some(2), 4));
+        // Single tab never shows a separator.
+        assert!(!should_show_tab_separator(0, Some(0), 1));
     }
 }

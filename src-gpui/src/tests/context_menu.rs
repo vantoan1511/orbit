@@ -133,10 +133,10 @@ fn open_harness_window(
     };
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        gpui::open_window(options, cx, move |window, cx| {
+        orbit_ui::init(cx);
+        crate::test_harness::open_test_window(options, cx, move |window, cx| {
             crate::apply_theme(theme.clone(), window, cx);
-            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
             cx.new(ContextMenuHarness::new)
         })
     });

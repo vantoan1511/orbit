@@ -795,10 +795,10 @@ fn test_gpui_settings_rollback_on_save_failed_restores_mode_experience_and_shows
     let (command_tx, _command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
         })
@@ -880,10 +880,10 @@ fn test_gpui_submit_workload_action_modal_and_trigger_cronjob_apply_optimistical
     let (command_tx, _command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
         })

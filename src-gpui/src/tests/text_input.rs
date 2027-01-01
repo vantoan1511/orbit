@@ -17,8 +17,8 @@ fn test_text_input_props_defaults_and_builder_options(cx: &mut gpui::TestAppCont
     }
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+        orbit_ui::init(cx);
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |window, cx| {
             let state = create_text_input_state("Search...", window, cx);
             cx.new(|_| DummyView { state })
         })
@@ -81,7 +81,7 @@ fn test_text_input_typing_backspace_cursor_clear_and_focus(cx: &mut gpui::TestAp
     }
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
+        orbit_ui::init(cx);
         let theme = OrbitTheme::resolve(
             crate::theme::ThemeMode::Dark,
             crate::theme::UiStyle::Flat,
@@ -89,8 +89,8 @@ fn test_text_input_typing_backspace_cursor_clear_and_focus(cx: &mut gpui::TestAp
             crate::theme::SemanticColorsPreference::default(),
             gpui::WindowAppearance::Dark,
         );
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
-        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |window, cx| {
             let state = create_text_input_state("Search...", window, cx);
             cx.new(|_| InputHarness { state, theme })
         })
@@ -147,7 +147,7 @@ fn test_focus_and_select_all_text_input_sets_value_focuses_and_selects_all(
     }
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
+        orbit_ui::init(cx);
         let theme = OrbitTheme::resolve(
             crate::theme::ThemeMode::Dark,
             crate::theme::UiStyle::Flat,
@@ -155,8 +155,8 @@ fn test_focus_and_select_all_text_input_sets_value_focuses_and_selects_all(
             crate::theme::SemanticColorsPreference::default(),
             gpui::WindowAppearance::Dark,
         );
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
-        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |window, cx| {
             let state = create_text_input_state("", window, cx);
             cx.new(|_| InputHarness { state, theme })
         })

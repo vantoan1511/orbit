@@ -687,9 +687,9 @@ mod tests {
         let right_clicks_for_view = Rc::clone(&right_clicks);
 
         let opened = cx.update(|cx| {
-            gpui::init(cx);
-            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
-            gpui::open_window(gpui::WindowOptions::default(), cx, move |_, cx| {
+            orbit_ui::init(cx);
+            crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
+            crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |_, cx| {
                 cx.new(|_| TitlebarHarness {
                     theme: theme.clone(),
                     is_maximized: false,
@@ -858,9 +858,9 @@ mod tests {
         let center_clicks_for_view = Rc::clone(&center_clicks);
 
         let opened = cx.update(|cx| {
-            gpui::init(cx);
-            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
-            gpui::open_window(gpui::WindowOptions::default(), cx, move |_, cx| {
+            orbit_ui::init(cx);
+            crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
+            crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |_, cx| {
                 cx.new(|_| CenteredTitlebarHarness {
                     theme: theme.clone(),
                     center_clicks: center_clicks_for_view,

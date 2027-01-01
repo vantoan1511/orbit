@@ -1,9 +1,21 @@
 use std::cell::RefCell;
 
 use gpui::{
-    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, Keystroke, LayoutId,
-    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Window,
+    AnyWindowHandle, App, Bounds, Element, ElementId, Entity, GlobalElementId, InspectorElementId,
+    Keystroke, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
+    PlatformInput, Render, Window, WindowOptions,
 };
+
+/// Opens a GPUI test window and returns both its [`AnyWindowHandle`] and root [`Entity`].
+pub fn open_test_window<V: Render + 'static>(
+    options: WindowOptions,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+) -> gpui::Result<(AnyWindowHandle, Entity<V>)> {
+    let handle = cx.open_window(options, build)?;
+    let entity = handle.entity(cx)?;
+    Ok((*handle, entity))
+}
 
 #[derive(Clone, Debug)]
 struct RecordedTestNode {

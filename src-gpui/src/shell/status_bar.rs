@@ -80,12 +80,7 @@ impl Render for ShellStatusBarView {
             (term.sessions.len(), term.is_open)
         };
 
-        let dot_color = match presentation.tone {
-            crate::app::StatusTone::Success => theme.semantic.success.solid,
-            crate::app::StatusTone::Warning => theme.semantic.warning.solid,
-            crate::app::StatusTone::Danger => theme.semantic.danger.solid,
-            crate::app::StatusTone::Muted => theme.text.muted,
-        };
+        let dot_color = presentation.tone.color(&theme);
         let label_color = theme.text.primary;
         let muted_color = theme.text.muted;
         let active_bg = theme.accent.selection;

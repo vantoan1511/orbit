@@ -741,7 +741,7 @@ impl gpui::Render for LogsHarness {
 }
 
 fn init_test_theme(cx: &mut App) -> OrbitTheme {
-    gpui::init(cx);
+    orbit_ui::init(cx);
     let theme = OrbitTheme::resolve(
         crate::theme::ThemeMode::Dark,
         crate::theme::UiStyle::Flat,
@@ -749,7 +749,7 @@ fn init_test_theme(cx: &mut App) -> OrbitTheme {
         crate::theme::SemanticColorsPreference::default(),
         gpui::WindowAppearance::Dark,
     );
-    crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+    crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
     theme
 }
 
@@ -759,7 +759,7 @@ fn test_logs_view_renders_toolbar_and_dropdown_pickers(cx: &mut gpui::TestAppCon
 
     let opened = cx.update(|cx| {
         let theme = init_test_theme(cx);
-        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |window, cx| {
             let mut state = LogViewerState::new(sample_target(), 1);
             state.pods = vec![
                 WorkloadPodTarget {
@@ -904,7 +904,7 @@ fn test_no_wrap_mode_enables_horizontal_scroll_for_overflowing_lines(
             ))),
             ..Default::default()
         };
-        gpui::open_window(opts, cx, |window, cx| {
+        crate::test_harness::open_test_window(opts, cx, |window, cx| {
             let mut state = LogViewerState::new(sample_target(), 1);
             state.toggle_wrap(); // No Wrap
             state.push_lines("pod-1", "app", vec!["short".to_string(), "x".repeat(300)]);

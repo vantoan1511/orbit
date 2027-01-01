@@ -1157,7 +1157,7 @@ mod tests {
         }
 
         let opened = cx.update(|cx| {
-            gpui::init(cx);
+            orbit_ui::init(cx);
             let theme = OrbitTheme::resolve(
                 crate::theme::ThemeMode::Dark,
                 crate::theme::UiStyle::Flat,
@@ -1165,8 +1165,8 @@ mod tests {
                 crate::theme::SemanticColorsPreference::default(),
                 gpui::WindowAppearance::Dark,
             );
-            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
-            gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+            crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
+            crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| ModalHarness::new(window, cx))
             })
         });
@@ -1369,7 +1369,7 @@ mod tests {
             .collect();
 
         let opened = cx.update(|cx| {
-            gpui::init(cx);
+            orbit_ui::init(cx);
             let theme = OrbitTheme::resolve(
                 crate::theme::ThemeMode::Dark,
                 crate::theme::UiStyle::Flat,
@@ -1377,8 +1377,8 @@ mod tests {
                 crate::theme::SemanticColorsPreference::default(),
                 gpui::WindowAppearance::Dark,
             );
-            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
-            gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+            crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
+            crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |window, cx| {
                 let state = PortForwardModalState::new_create(
                     "ctx-a",
                     "dev",

@@ -1831,7 +1831,7 @@ mod tests {
             );
             cx.set_global(theme.clone());
             crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
-            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+            crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| DrawerHelpersHarness)
             })
         });

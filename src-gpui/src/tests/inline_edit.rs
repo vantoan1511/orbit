@@ -337,10 +337,10 @@ fn open_inline_cell_harness(
     let row_clicks_view = row_clicks.clone();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
+        orbit_ui::init(cx);
         let theme = test_theme();
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
-        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |window, cx| {
             let input = crate::components::create_text_input_state("", window, cx);
             let props = InlineEditViewProps {
                 state: InlineEditState::default(),

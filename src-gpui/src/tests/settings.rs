@@ -70,10 +70,10 @@ fn test_appearance_page_renders_all_eight_theme_preset_cards_and_no_theme_mode_d
 
     let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |window, cx| {
             let config = OrbitConfig::default();
             let shell = cx.new(|cx| crate::OrbitShell::new_for_test(&config, window, cx));
             cx.new(|_| AppearancePageHarness { shell })
@@ -108,17 +108,16 @@ fn test_appearance_theme_card_click_applies_preset_and_dispatches_save(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::theme::ThemePreset;
-    use gpui::component::theme::Theme as KitTheme;
     use crate::test_harness::TestWindowExt as _;
 
     let theme = OrbitTheme::from_preset(ThemePreset::Midnight);
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             let shell =
                 cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
@@ -140,8 +139,8 @@ fn test_appearance_theme_card_click_applies_preset_and_dispatches_save(
     cx.update(|cx| {
         let active = OrbitTheme::get(cx);
         assert_eq!(active.preset, ThemePreset::Dracula);
-        let kit = KitTheme::global(cx);
-        assert_eq!(kit.background, gpui::Hsla::from(active.surface.bg_app));
+        let ui = orbit_ui::OrbitTheme::get(cx);
+        assert_eq!(ui.surface.bg_app, active.surface.bg_app);
     });
 
     let mut dispatched = Vec::new();
@@ -166,10 +165,10 @@ fn test_appearance_reset_restores_midnight_default(cx: &mut gpui::TestAppContext
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             let shell =
                 cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
@@ -224,10 +223,10 @@ fn test_settings_dialog_renders_all_seven_pages_and_excludes_ui_style_controls(
     );
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |window, cx| {
             let config = OrbitConfig::default();
             let shell = cx.new(|cx| crate::OrbitShell::new_for_test(&config, window, cx));
             cx.new(|_| SettingsDialogHarness { shell })
@@ -263,10 +262,10 @@ fn test_settings_general_controls_bind_and_dispatch_saves(cx: &mut gpui::TestApp
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             let shell =
                 cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
@@ -344,10 +343,10 @@ fn test_settings_notifications_and_proxy_controls_dispatch_saves(cx: &mut gpui::
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             let shell =
                 cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
@@ -414,10 +413,10 @@ fn test_settings_shortcuts_and_clusters_pages_render_and_persist(cx: &mut gpui::
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             let shell =
                 cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
@@ -486,10 +485,10 @@ fn test_settings_about_page_shows_version_and_dispatches_update_check(
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             let shell =
                 cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
@@ -536,10 +535,10 @@ async fn test_set_close_to_tray_syncs_atomic_flag_and_rolls_back_on_failure(
     let (command_tx, _command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             let shell =
                 cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
@@ -601,10 +600,10 @@ async fn test_settings_kubeconfig_add_and_shortcut_edit_flows(cx: &mut gpui::Tes
     let (command_tx, _command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             let shell =
                 cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
@@ -661,10 +660,10 @@ fn test_settings_mono_font_family_live_apply_rollback_and_reset(cx: &mut gpui::T
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             let shell =
                 cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
@@ -685,8 +684,9 @@ fn test_settings_mono_font_family_live_apply_rollback_and_reset(cx: &mut gpui::T
                 "JetBrains Mono"
             );
             assert_eq!(
-                gpui::component::theme::Theme::global(cx)
-                    .mono_font_family
+                orbit_ui::OrbitTheme::get(cx)
+                    .typography
+                    .mono_family
                     .as_ref(),
                 "JetBrains Mono"
             );
@@ -734,8 +734,9 @@ fn test_settings_mono_font_family_live_apply_rollback_and_reset(cx: &mut gpui::T
                 "JetBrains Mono"
             );
             assert_eq!(
-                gpui::component::theme::Theme::global(cx)
-                    .mono_font_family
+                orbit_ui::OrbitTheme::get(cx)
+                    .typography
+                    .mono_family
                     .as_ref(),
                 "JetBrains Mono"
             );
@@ -752,8 +753,9 @@ fn test_settings_mono_font_family_live_apply_rollback_and_reset(cx: &mut gpui::T
                 crate::theme::DEFAULT_MONO_FONT_FAMILY
             );
             assert_eq!(
-                gpui::component::theme::Theme::global(cx)
-                    .mono_font_family
+                orbit_ui::OrbitTheme::get(cx)
+                    .typography
+                    .mono_family
                     .as_ref(),
                 crate::theme::DEFAULT_MONO_FONT_FAMILY
             );
@@ -765,8 +767,9 @@ fn test_settings_mono_font_family_live_apply_rollback_and_reset(cx: &mut gpui::T
                 crate::theme::DEFAULT_MONO_FONT_FAMILY
             );
             assert_eq!(
-                gpui::component::theme::Theme::global(cx)
-                    .mono_font_family
+                orbit_ui::OrbitTheme::get(cx)
+                    .typography
+                    .mono_family
                     .as_ref(),
                 crate::theme::DEFAULT_MONO_FONT_FAMILY
             );
@@ -778,17 +781,16 @@ fn test_settings_mono_font_family_live_apply_rollback_and_reset(cx: &mut gpui::T
 fn test_appearance_mono_font_virtual_list_picker_opens_and_selects_font(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::component::theme::Theme as KitTheme;
     use crate::test_harness::TestWindowExt as _;
 
     let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             let shell = cx.new(|cx| {
                 let mut shell =
@@ -841,7 +843,10 @@ fn test_appearance_mono_font_virtual_list_picker_opens_and_selects_font(
             "JetBrains Mono"
         );
         assert_eq!(
-            KitTheme::global(cx).mono_font_family.as_ref(),
+            orbit_ui::OrbitTheme::get(cx)
+                .typography
+                .mono_family
+                .as_ref(),
             "JetBrains Mono"
         );
     });
@@ -876,10 +881,10 @@ fn test_shortcut_recording_auto_saves_valid_combo_and_stays_listening_on_conflic
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             let shell =
                 cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
@@ -1001,10 +1006,10 @@ fn test_shortcut_recording_re_capturing_default_removes_override_and_exits_edit(
     let (command_tx, _command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             let shell =
                 cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));
@@ -1082,11 +1087,10 @@ fn test_settings_dialog_shortcut_capture_escape_cancels_recording_without_closin
 
     let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
     let opened = cx.update(|cx| {
-        gpui::init(cx);
         orbit_ui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |window, cx| {
             let config = OrbitConfig::default();
             let shell = cx.new(|cx| crate::OrbitShell::new_for_test(&config, window, cx));
             cx.new(|cx| orbit_ui::OverlayRoot::new(shell, window, cx))
@@ -1144,10 +1148,10 @@ fn test_shortcuts_page_inline_capture_ui_replaces_free_text_editor(
 
     let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |window, cx| {
             let config = OrbitConfig::default();
             let shell = cx.new(|cx| crate::OrbitShell::new_for_test(&config, window, cx));
             cx.new(|cx| ShortcutsPageHarness::new(shell, cx))
@@ -1225,10 +1229,10 @@ fn test_store_managed_install_suppresses_update_checks_and_renders_store_setting
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             let shell = cx.new(|cx| {
                 let mut s = crate::OrbitShell::new_inner(&config, command_tx, None, window, cx);
@@ -1327,11 +1331,10 @@ fn test_appearance_glass_and_motion_preferences_live_apply_persist_and_rollback(
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
         orbit_ui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             let shell =
                 cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx));

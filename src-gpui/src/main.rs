@@ -70,10 +70,8 @@ fn main() -> std::process::ExitCode {
     let open_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let open_failed_for_run = std::sync::Arc::clone(&open_failed);
 
-    gpui::application()
-        .with_assets(gpui::assets::AllAssets)
-        .run(move |cx: &mut App| {
-            gpui::init(cx);
+    gpui_platform::application().run(move |cx: &mut App| {
+            orbit_ui::init(cx);
             startup_timer.mark(StartupPhase::GpuiInit);
 
             if let Err(err) = crate::icons::register_lucide_font(cx) {
@@ -85,7 +83,6 @@ fn main() -> std::process::ExitCode {
                 tracing::warn!(error = %err, "Failed to register bundled Inter and Geist Mono fonts");
             }
             startup_timer.mark(StartupPhase::RegisterBundledFonts);
-            orbit_ui::init(cx);
 
             crate::state::apply_orbit_keybindings(&config.keyboard_shortcuts(), cx);
 
@@ -130,7 +127,7 @@ fn main() -> std::process::ExitCode {
             let force_quit_for_window = std::sync::Arc::clone(&force_quit_flag);
             let autostart_for_window = initial_autostart_status.clone();
 
-            match gpui::open_window(options, cx, move |window, cx| {
+            match cx.open_window(options, move |window, cx| {
                 startup_timer.mark(StartupPhase::OpenWindow);
                 let resolved_theme =
                     OrbitTheme::from_config(&config_for_window, window.appearance());
@@ -172,7 +169,7 @@ fn main() -> std::process::ExitCode {
                     shell
                 })
             }) {
-                Ok((window_handle, _shell_entity)) => {
+                Ok(window_handle) => {
                     if let Some(mut activation_rx) = single_instance_rx {
                         cx.spawn(async move |cx| {
                             while activation_rx.recv().await.is_some() {

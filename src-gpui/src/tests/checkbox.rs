@@ -82,7 +82,7 @@ fn test_render_checkbox_handles_all_states(cx: &mut gpui::TestAppContext) {
     }
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
+        orbit_ui::init(cx);
         let theme = crate::theme::OrbitTheme::resolve(
             crate::theme::ThemeMode::Dark,
             crate::theme::UiStyle::Flat,
@@ -90,9 +90,9 @@ fn test_render_checkbox_handles_all_states(cx: &mut gpui::TestAppContext) {
             crate::theme::SemanticColorsPreference::default(),
             gpui::WindowAppearance::Dark,
         );
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
         crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
-        gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |_window, cx| {
             cx.new(|_| CheckboxHarness)
         })
     });

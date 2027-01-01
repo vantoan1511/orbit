@@ -965,7 +965,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         cx.update(|cx| {
-            gpui::init(cx);
+            orbit_ui::init(cx);
             let theme = OrbitTheme::resolve(
                 crate::theme::ThemeMode::Dark,
                 crate::theme::UiStyle::Flat,
@@ -973,7 +973,7 @@ mod tests {
                 crate::theme::SemanticColorsPreference::default(),
                 gpui::WindowAppearance::Dark,
             );
-            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
             cx.set_global(theme);
         });
 

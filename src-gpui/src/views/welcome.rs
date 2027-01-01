@@ -488,11 +488,11 @@ pub fn render_empty_tabs_workspace(
                             cx.stop_propagation();
                             on_open_picker(window, cx);
                         })
-                        .child(render_icon(Icon::Plus, px(14.0), theme.surface.bg_app))
+                        .child(render_icon(Icon::Plus, px(14.0), theme.text.on_accent))
                         .child(
                             apply_text_step(div(), theme.typography.size_xs)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.surface.bg_app)
+                                .text_color(theme.text.on_accent)
                                 .child("Open New Tab"),
                         ),
                 ),

@@ -249,7 +249,7 @@ mod tests {
             );
             cx.set_global(dark_theme.clone());
             crate::theme::ui_bridge::sync_ui_theme(&dark_theme, cx);
-            gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+            crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |window, cx| {
                 let editor = new_yaml_viewer_editor(&yaml_for_window, window, cx);
                 cx.new(|_| LargeYamlHarness {
                     editor,
@@ -348,7 +348,7 @@ mod tests {
             );
             cx.set_global(theme.clone());
             crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
-            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+            crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| StatesHarness)
             })
         });

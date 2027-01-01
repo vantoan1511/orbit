@@ -11,8 +11,9 @@ name = "orbit"
 path = "src/main.rs"
 
 [dependencies]
-gpui = { package = "gpui-kit", version = "0.11.0", features = ["tree-sitter-yaml"] }
-orbit-ui = { git = "https://github.com/vantoan1511/orbit-ui", branch = "main" }
+gpui = { package = "gpui-pre", version = "0.3.14" }
+gpui_platform = { package = "gpui-pre-platform", version = "0.3.14" }
+orbit-ui = { git = "https://github.com/vantoan1511/orbit-ui", tag = "v0.1.2" }
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
 k8s-openapi.workspace = true
 kube.workspace = true
@@ -26,7 +27,7 @@ tray-icon = "0.21"
 vt100 = "0.15"
 
 [dev-dependencies]
-gpui = { package = "gpui-kit", version = "0.11.0", features = ["test-support", "tree-sitter-yaml"] }
+gpui = { package = "gpui-pre", version = "0.3.14", features = ["test-support"] }
 orbit-core = { workspace = true, features = ["test-utils"] }
 
 [target.'cfg(windows)'.dependencies]
