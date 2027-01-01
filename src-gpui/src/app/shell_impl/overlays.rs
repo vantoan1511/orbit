@@ -853,7 +853,9 @@ impl OrbitShell {
                 .flex_1()
                 .min_h(px(0.0))
                 .overflow_hidden()
-                .bg(theme.surface.bg_app)
+                .when(!theme.style.is_translucent, |el| {
+                    el.bg(theme.surface.bg_app)
+                })
                 .flex()
                 .flex_col()
                 .child(body)

@@ -108,6 +108,23 @@ fn apply_accent_hex_override(accent: &mut AccentTokens, raw: &str, is_dark: bool
     }
 }
 
+/// Scales overly bright RGB inks down proportionally so status text and selected accent pills
+/// stay legible against luminous Light Glass surfaces while preserving hue and leaving dark
+/// inks (such as colorblind teal/forest presets) untouched.
+fn clamp_light_glass_ink(color: Rgba, max_luma: f32) -> Rgba {
+    let luma = 0.299 * color.r + 0.587 * color.g + 0.114 * color.b;
+    if luma <= max_luma || luma <= f32::EPSILON {
+        return color;
+    }
+    let scale = (max_luma / luma).clamp(0.0, 1.0);
+    Rgba {
+        r: (color.r * scale).clamp(0.0, 1.0),
+        g: (color.g * scale).clamp(0.0, 1.0),
+        b: (color.b * scale).clamp(0.0, 1.0),
+        a: color.a,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct OrbitTheme {
     pub preset: ThemePreset,
@@ -220,6 +237,13 @@ impl OrbitTheme {
         let is_translucent = self.glass_background != GlassBackgroundMode::Solid;
 
         self.surface = palette.surface;
+        if !self.is_dark {
+            self.accent = palettes::resolve_accent_tokens(self.accent_id, false);
+            if let Some(hex) = &self.glass_accent_hex {
+                apply_accent_hex_override(&mut self.accent, hex, false);
+            }
+            self.semantic = palettes::resolve_semantic_tokens(&self.semantic_pref, false);
+        }
         self.surface.selection = self.accent.selection;
         self.border = palette.border;
         self.text = palette.text;
@@ -265,38 +289,55 @@ impl OrbitTheme {
             self.text.muted = mix_rgb(self.text.muted, rgb_hex(0xcbd5e1), 0.58 * clarity);
             self.text.disabled = mix_rgb(self.text.disabled, rgb_hex(0x94a3b8), 0.35 * clarity);
         } else {
-            self.surface.bg_app = with_a(self.surface.bg_app, 0.0);
-            self.surface.bg_sidebar = with_a(self.surface.bg_sidebar, orbit_ui::lerp(0.36, 0.72, t));
-            self.surface.bg_panel = with_a(self.surface.bg_panel, orbit_ui::lerp(0.46, 0.80, t));
-            self.surface.bg_card = with_a(self.surface.bg_card, orbit_ui::lerp(0.54, 0.86, t));
-            self.surface.bg_hover = with_a(self.surface.bg_hover, orbit_ui::lerp(0.60, 0.88, t));
-            self.surface.bg_active = with_a(self.surface.bg_active, orbit_ui::lerp(0.66, 0.92, t));
-            self.surface.control_bg = with_a(self.surface.control_bg, orbit_ui::lerp(0.58, 0.88, t));
-            self.surface.control_hover =
-                with_a(self.surface.control_hover, orbit_ui::lerp(0.66, 0.92, t));
-            self.surface.input_bg = with_a(self.surface.input_bg, orbit_ui::lerp(0.58, 0.88, t));
+            // In Light Glass, keep the tone step between recessed chrome (`bg_sidebar`) and
+            // active workspace (`bg_app`) gentle (~20-26 lum, matching Smooth's airy sidebar
+            // vs pane balance) so the sidebar never looks heavy or dark gray while active
+            // folder tabs still lift cleanly above inactive chrome over any wallpaper.
+            self.surface.bg_app = with_a(rgb_hex(0xffffff), orbit_ui::lerp(0.32, 0.56, t));
+            self.surface.bg_sidebar = rgba_u8(15, 23, 42, orbit_ui::lerp(0.035, 0.055, t));
+            self.surface.bg_panel = with_a(rgb_hex(0xffffff), orbit_ui::lerp(0.32, 0.56, t));
+            self.surface.bg_card = with_a(rgb_hex(0xffffff), orbit_ui::lerp(0.68, 0.90, t));
+            self.surface.bg_hover = rgba_u8(15, 23, 42, orbit_ui::lerp(0.05, 0.085, t));
+            self.surface.bg_active = with_a(rgb_hex(0xffffff), orbit_ui::lerp(0.76, 0.94, t));
+            self.surface.control_bg = with_a(rgb_hex(0xffffff), orbit_ui::lerp(0.64, 0.88, t));
+            self.surface.control_hover = with_a(rgb_hex(0xffffff), orbit_ui::lerp(0.80, 0.96, t));
+            self.surface.input_bg = with_a(rgb_hex(0xffffff), orbit_ui::lerp(0.68, 0.90, t));
             let overlay_a = orbit_ui::lerp(0.93, 0.99, t);
             self.surface.overlay_bg = with_a(self.surface.overlay_bg, overlay_a);
             self.surface.dialog_bg = with_a(self.surface.dialog_bg, overlay_a);
             self.surface.mask_bg = rgba_u8(15, 23, 42, 0.36);
 
-            self.text.primary = mix_rgb(self.text.primary, rgb_hex(0x090d16), 0.45 * clarity);
-            self.text.secondary = mix_rgb(self.text.secondary, rgb_hex(0x1e293b), 0.50 * clarity);
-            self.text.muted = mix_rgb(self.text.muted, rgb_hex(0x334155), 0.52 * clarity);
-            self.text.disabled = mix_rgb(self.text.disabled, rgb_hex(0x64748b), 0.30 * clarity);
+            self.text.primary = mix_rgb(self.text.primary, rgb_hex(0x090d16), 0.72);
+            self.text.secondary = mix_rgb(self.text.secondary, rgb_hex(0x1e293b), 0.68);
+            self.text.muted = mix_rgb(self.text.muted, rgb_hex(0x334155), 0.62);
+            self.text.disabled = mix_rgb(self.text.disabled, rgb_hex(0x64748b), 0.45);
+
+            self.semantic.success.solid = clamp_light_glass_ink(self.semantic.success.solid, 0.42);
+            self.semantic.warning.solid = clamp_light_glass_ink(self.semantic.warning.solid, 0.42);
+            self.semantic.danger.solid = clamp_light_glass_ink(self.semantic.danger.solid, 0.42);
+            self.semantic.info.solid = clamp_light_glass_ink(self.semantic.info.solid, 0.42);
+
+            let readable_accent = clamp_light_glass_ink(self.accent.accent, 0.44);
+            self.accent.accent = readable_accent;
+            self.accent.soft = with_a(readable_accent, 0.18);
         }
 
+        // `Border::Off` keeps glass cards rimless (`border.card == 0.0`) while preserving
+        // whisper-subtle structural hairlines for table rows, headers, inputs, and tab seams.
         let rim_rgb = if self.is_dark { 0xffffff } else { 0x0f172a };
-        let rim_scale: f32 = match cfg.border {
-            GlassBorderStyle::Off => 0.0,
-            GlassBorderStyle::Normal => 1.0,
-            GlassBorderStyle::Clearer => 1.9,
+        let (subtle_a, default_a, card_a, strong_a, input_a) = match (cfg.border, self.is_dark) {
+            (GlassBorderStyle::Off, true) => (0.045, 0.075, 0.0, 0.12, 0.08),
+            (GlassBorderStyle::Off, false) => (0.06, 0.10, 0.0, 0.14, 0.10),
+            (GlassBorderStyle::Normal, true) => (0.065, 0.10, 0.09, 0.16, 0.11),
+            (GlassBorderStyle::Normal, false) => (0.08, 0.13, 0.10, 0.18, 0.13),
+            (GlassBorderStyle::Clearer, true) => (0.11, 0.17, 0.17, 0.25, 0.18),
+            (GlassBorderStyle::Clearer, false) => (0.13, 0.21, 0.18, 0.28, 0.21),
         };
-        self.border.subtle = rgba_hex(rim_rgb, (0.05 * rim_scale).clamp(0.0, 0.38));
-        self.border.default = rgba_hex(rim_rgb, (0.08 * rim_scale).clamp(0.0, 0.48));
-        self.border.card = rgba_hex(rim_rgb, (0.09 * rim_scale).clamp(0.0, 0.52));
-        self.border.strong = rgba_hex(rim_rgb, (0.14 * rim_scale).clamp(0.0, 0.62));
-        self.border.input = rgba_hex(rim_rgb, (0.09 * rim_scale).clamp(0.0, 0.52));
+        self.border.subtle = rgba_hex(rim_rgb, subtle_a);
+        self.border.default = rgba_hex(rim_rgb, default_a);
+        self.border.card = rgba_hex(rim_rgb, card_a);
+        self.border.strong = rgba_hex(rim_rgb, strong_a);
+        self.border.input = rgba_hex(rim_rgb, input_a);
     }
 
     fn preserve_user_overrides(&self, mut updated: Self) -> Self {
@@ -339,6 +380,34 @@ impl OrbitTheme {
         theme = theme.with_glass_preferences(&glass_prefs);
         theme = theme.with_motion_preferences(&motion_prefs);
         theme
+    }
+
+    /// Resolves the window-level frosted backdrop veil for translucent glass modes.
+    ///
+    /// Light mode maintains a higher white frost floor than dark mode so dark ink text
+    /// and semantic status indicators stay legible over dark desktop wallpapers.
+    pub fn resolve_window_backdrop_tint(&self, ui_theme: &orbit_ui::OrbitTheme) -> Option<Rgba> {
+        if self.glass_background == GlassBackgroundMode::Solid {
+            return None;
+        }
+        if !self.is_dark {
+            let t = self.glass_config.sanitized().tint;
+            let base = rgb_hex(0xf2f5fb);
+            let accent_mix = 0.04 * t;
+            let alpha = match self.glass_background {
+                GlassBackgroundMode::Live => orbit_ui::lerp(0.76, 0.92, t),
+                GlassBackgroundMode::Wallpaper => orbit_ui::lerp(0.68, 0.88, t),
+                GlassBackgroundMode::Solid => 1.0,
+            };
+            return Some(Rgba {
+                r: orbit_ui::lerp(base.r, ui_theme.accent.accent.r, accent_mix).clamp(0.0, 1.0),
+                g: orbit_ui::lerp(base.g, ui_theme.accent.accent.g, accent_mix).clamp(0.0, 1.0),
+                b: orbit_ui::lerp(base.b, ui_theme.accent.accent.b, accent_mix).clamp(0.0, 1.0),
+                a: alpha,
+            });
+        }
+        let tint = orbit_ui::resolve_glass_window_tint(ui_theme, self.glass_background);
+        (tint.a > 0.001).then_some(tint)
     }
 
     pub fn with_glass_preferences(&self, prefs: &GlassPreferences) -> Self {
@@ -727,5 +796,58 @@ mod tests {
             reset_flat.style.window_background,
             WindowBackgroundAppearance::Opaque
         );
+    }
+
+    #[test]
+    fn test_light_glass_backdrop_and_recessed_chrome_preserve_contrast_and_tab_hierarchy() {
+        let light = OrbitTheme::from_preset(ThemePreset::Light);
+        let ui_light = ui_bridge::project_orbit_theme(&light);
+        let backdrop = light
+            .resolve_window_backdrop_tint(&ui_light)
+            .expect("light live glass must paint a frosted white backdrop veil");
+        // At default 50% tint, Light Live frost stays airy and bright like Smooth so
+        // sidebar and content sit within a gentle ~20-26 lum step rather than clashing.
+        assert!(backdrop.a >= 0.80 && backdrop.a <= 0.88);
+        assert!(backdrop.r > 0.90 && backdrop.g > 0.90 && backdrop.b > 0.90);
+
+        // Even at 0% tint, Light Live keeps a bright frosted window veil with a subtle
+        // `bg_sidebar` cool tint and a gentle `bg_app` white lift for active folder tabs.
+        let zero_tint = light.with_glass_config(GlassConfig {
+            tint: 0.0,
+            ..default_smooth_glass_config()
+        });
+        let zero_backdrop = zero_tint
+            .resolve_window_backdrop_tint(&ui_bridge::project_orbit_theme(&zero_tint))
+            .expect("zero-tint light live glass must still frost over dark desktop windows");
+        assert!(zero_backdrop.a >= 0.74 && zero_backdrop.a <= 0.80);
+        assert!(zero_tint.surface.bg_app.a >= 0.30 && zero_tint.surface.bg_app.a <= 0.40);
+        assert!(zero_tint.surface.bg_app.r > 0.95);
+        assert!(zero_tint.surface.bg_sidebar.a >= 0.03 && zero_tint.surface.bg_sidebar.a <= 0.06);
+        assert!(zero_tint.surface.bg_sidebar.r < 0.20);
+        assert!(zero_tint.text.muted.r < 0.35);
+
+        // Rimless `Border::Off` disables card rims while retaining subtle structural hairlines.
+        assert_eq!(light.border.card.a, 0.0);
+        assert!(light.border.subtle.a > 0.0 && light.border.default.a > light.border.subtle.a);
+
+        // Bright pastel accents (e.g. coral `#f66a70`) are clamped to readable ink luma on
+        // Light Glass so selected filter chips remain legible.
+        let coral_prefs = GlassPreferences {
+            background: "live".to_string(),
+            tint: 0.0,
+            shadows: 0.5,
+            round_corners: 0.5,
+            border: "off".to_string(),
+            accent_hex: Some("#f66a70".to_string()),
+        };
+        let coral_light = light.with_glass_preferences(&coral_prefs);
+        let accent_luma = 0.299 * coral_light.accent.accent.r
+            + 0.587 * coral_light.accent.accent.g
+            + 0.114 * coral_light.accent.accent.b;
+        assert!(accent_luma <= 0.45, "coral accent luma too bright: {accent_luma}");
+
+        let solid = light.with_glass_background(GlassBackgroundMode::Solid);
+        let ui_solid = ui_bridge::project_orbit_theme(&solid);
+        assert!(solid.resolve_window_backdrop_tint(&ui_solid).is_none());
     }
 }

@@ -82,15 +82,7 @@ impl Render for OrbitShell {
         } else {
             None
         };
-        let glass_window_tint = if is_solid_backdrop {
-            None
-        } else {
-            let tint = orbit_ui::resolve_glass_window_tint(
-                orbit_ui::OrbitTheme::get(cx),
-                theme.glass_background,
-            );
-            (tint.a > 0.001).then_some(tint)
-        };
+        let glass_window_tint = theme.resolve_window_backdrop_tint(orbit_ui::OrbitTheme::get(cx));
 
         let has_active_overlay =
             self.mounted_dialog.is_some() || self.mounted_sheet.is_some();

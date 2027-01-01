@@ -206,7 +206,7 @@ fn test_shell_overlay_top_offsets_account_for_titlebar() {
         OrbitShell::tab_picker_top_offset(),
         OrbitShell::TITLEBAR_HEIGHT + crate::components::TAB_BAR_HEIGHT + 4.0
     );
-    assert_eq!(OrbitShell::tab_picker_top_offset(), 74.0);
+    assert_eq!(OrbitShell::tab_picker_top_offset(), 78.0);
 }
 
 #[test]

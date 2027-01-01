@@ -357,7 +357,7 @@ where
     let table_el = div()
         .id(table_id_str)
         .relative()
-        .bg(surface.background)
+        .when(!theme.style.is_translucent, |el| el.bg(surface.background))
         .border_t_1()
         .border_color(surface.top_hairline)
         .flex()

@@ -1798,7 +1798,9 @@ pub fn render_logs_view(
         .p_2()
         .flex()
         .flex_col()
-        .bg(theme.surface.bg_app)
+        .when(!theme.style.is_translucent, |el| {
+            el.bg(theme.surface.bg_app)
+        })
         .font(theme.typography.mono_font(FontWeight::NORMAL))
         .on_scroll(move |event, window, cx| {
             let delta = event.delta.pixel_delta(px(16.0));
@@ -2014,7 +2016,9 @@ pub fn render_logs_view(
         .min_w_0()
         .flex()
         .flex_col()
-        .bg(theme.surface.bg_app)
+        .when(!theme.style.is_translucent, |el| {
+            el.bg(theme.surface.bg_app)
+        })
         .child(toolbar)
         .when_some(status_banner, |el, banner| el.child(banner))
         .child(viewport)

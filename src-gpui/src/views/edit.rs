@@ -1349,7 +1349,9 @@ pub fn render_edit_view(
         .flex_1()
         .min_h(px(0.0))
         .w_full()
-        .bg(theme.surface.bg_app)
+        .when(!theme.style.is_translucent, |el| {
+            el.bg(theme.surface.bg_app)
+        })
         .flex()
         .flex_col()
         .child(header)
