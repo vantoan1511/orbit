@@ -1,8 +1,8 @@
-use gpui::component::table::Column as KitColumn;
 use gpui::{
     AnyElement, ElementId, InteractiveElement, IntoElement, MouseButton,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
+use orbit_ui::Column as KitColumn;
 
 use super::*;
 use crate::components::checkbox::{CheckboxProps, render_checkbox};

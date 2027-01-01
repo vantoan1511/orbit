@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::component::table::{Column as KitColumn, ColumnSort, TableDelegate, TableState};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, Pixels, SharedString, Stateful, Styled, Window, div,
     prelude::*, px,
 };
+use orbit_ui::{Column as KitColumn, ColumnSort, TableDelegate, TableState};
 
 use super::*;
 use crate::components::checkbox::CheckboxProps;

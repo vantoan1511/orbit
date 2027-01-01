@@ -1,10 +1,9 @@
-use gpui::component::{Disableable as _, Sizable as _, pagination::Pagination};
 use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, SharedString, Styled, div,
     prelude::*, px,
 };
 use orbit_core::config::ALLOWED_TABLE_PAGE_SIZES;
-use orbit_ui::{Button, ButtonSize, ButtonVariant};
+use orbit_ui::{Button, ButtonSize, ButtonVariant, Pagination};
 
 use super::*;
 use crate::theme::{OrbitTheme, apply_text_step};
@@ -105,7 +104,7 @@ pub(super) fn render_paginator_nav_controls(
 ) -> AnyElement {
     let effective_size = page_size.max(1);
     let mut pagination = Pagination::new(SharedString::from(format!("{table_id}-pg-nav")))
-        .xsmall()
+        .size(ButtonSize::Xs)
         .current_page(slice.page + 1)
         .total_pages(slice.total_pages.max(1))
         .disabled(slice.total_records == 0);

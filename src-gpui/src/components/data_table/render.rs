@@ -1,10 +1,9 @@
-use gpui::component::skeleton::Skeleton;
 use gpui::{
     AnyElement, Div, ElementId, InteractiveElement, IntoElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use lucide_icons::Icon;
-use orbit_ui::{Button, ButtonSize, ButtonVariant, EmptyState, Spinner, SpinnerSize};
+use orbit_ui::{Button, ButtonSize, ButtonVariant, EmptyState, Skeleton, Spinner, SpinnerSize};
 
 use super::*;
 use crate::components::checkbox::CheckboxProps;

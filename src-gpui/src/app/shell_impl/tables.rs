@@ -951,7 +951,7 @@ impl OrbitShell {
             theme.clone(),
         );
         let entity = cx.new(|cx| {
-            gpui::component::table::TableState::new(delegate, window, cx)
+            orbit_ui::TableState::new(delegate, window, cx)
                 .col_movable(false)
                 .col_selectable(false)
         });
@@ -991,7 +991,7 @@ impl OrbitShell {
             &entity,
             window,
             move |shell, table_entity, event, window, cx| {
-                use gpui::component::table::TableEvent;
+                use orbit_ui::TableEvent;
                 match event {
                     TableEvent::ColumnWidthsChanged(widths) => {
                         let columns = table_entity.read(cx).delegate().columns.clone();

@@ -1,10 +1,6 @@
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use gpui::component::{
-    scroll::Scrollbar,
-    toolbar::{Toolbar, ToolbarGroup},
-};
 use gpui::{
     AnyElement, App, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
     ListHorizontalSizingBehavior, MouseButton, MouseDownEvent, SharedString, Styled,
@@ -14,7 +10,7 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::logs::{LogExportRow, WorkloadPodTarget, parse_k8s_log_line};
 use orbit_ui::{
     Alert as UiAlert, AlertSize as UiAlertSize, Button as UiButton, ButtonSize as UiButtonSize,
-    ButtonVariant as UiButtonVariant, CopyButton, DropdownMenu, InputState, MenuItem,
+    ButtonVariant as UiButtonVariant, CopyButton, DropdownMenu, InputState, MenuItem, Scrollbar,
 };
 
 use crate::components::CopiedCallback;
@@ -1419,17 +1415,22 @@ pub fn render_logs_view(
         .border_b_1()
         .border_color(theme.border.default)
         .child(
-            Toolbar::new("logs-toolbar-primary")
+            div()
+                .id("logs-toolbar-primary")
                 .w_full()
+                .flex()
                 .flex_wrap()
+                .items_center()
                 .justify_between()
                 .gap_2()
-                .content(
-                    ToolbarGroup::new("logs-toolbar-sources")
+                .child(
+                    div()
+                        .id("logs-toolbar-sources")
+                        .flex()
                         .flex_wrap()
                         .items_center()
                         .gap_1p5()
-                        .content(
+                        .child(
                             div()
                                 .h(px(26.0))
                                 .px_2()
@@ -1464,7 +1465,7 @@ pub fn render_logs_view(
                             let on_select_pod = callbacks.on_select_pod.clone();
                             let active_pod = selected_pod.clone();
                             let pods = pod_names.clone();
-                            el.content(DropdownMenu::new(
+                            el.child(DropdownMenu::new(
                                 "logs-pod-filter-menu",
                                 UiButton::new("logs-pod-filter", pod_label)
                                     .variant(UiButtonVariant::Outline)
@@ -1516,7 +1517,7 @@ pub fn render_logs_view(
                                 let on_select_container = callbacks.on_select_container.clone();
                                 let active_container = selected_container.clone();
                                 let containers = available_containers.clone();
-                                el.content(DropdownMenu::new(
+                                el.child(DropdownMenu::new(
                                     "logs-container-filter-menu",
                                     UiButton::new("logs-container-filter", container_label)
                                         .variant(UiButtonVariant::Outline)
@@ -1565,7 +1566,7 @@ pub fn render_logs_view(
                                 ))
                             },
                         )
-                        .content(toolbar_pill_button(
+                        .child(toolbar_pill_button(
                             "logs-include-unavailable",
                             Icon::Eye,
                             unavail_label,
@@ -1573,7 +1574,7 @@ pub fn render_logs_view(
                             theme,
                             callbacks.on_toggle_include_unavailable.clone(),
                         ))
-                        .content({
+                        .child({
                             let on_select_tail = callbacks.on_select_tail_lines.clone();
                             DropdownMenu::new(
                                 "logs-tail-lines-menu",
@@ -1609,12 +1610,14 @@ pub fn render_logs_view(
                             )
                         }),
                 )
-                .content(
-                    ToolbarGroup::new("logs-toolbar-actions")
+                .child(
+                    div()
+                        .id("logs-toolbar-actions")
+                        .flex()
                         .flex_wrap()
                         .items_center()
                         .gap_1p5()
-                        .content(toolbar_pill_button(
+                        .child(toolbar_pill_button(
                             "logs-pause-toggle",
                             pause_icon,
                             pause_label,
@@ -1622,7 +1625,7 @@ pub fn render_logs_view(
                             theme,
                             callbacks.on_toggle_pause.clone(),
                         ))
-                        .content(toolbar_pill_button(
+                        .child(toolbar_pill_button(
                             "logs-reconnect-btn",
                             Icon::RefreshCw,
                             SharedString::new_static("Reconnect"),
@@ -1630,7 +1633,7 @@ pub fn render_logs_view(
                             theme,
                             callbacks.on_reconnect.clone(),
                         ))
-                        .content(toolbar_pill_button(
+                        .child(toolbar_pill_button(
                             "logs-follow-toggle",
                             Icon::ArrowDownToLine,
                             SharedString::new_static("Follow"),
@@ -1638,7 +1641,7 @@ pub fn render_logs_view(
                             theme,
                             callbacks.on_toggle_follow.clone(),
                         ))
-                        .content(toolbar_pill_button(
+                        .child(toolbar_pill_button(
                             "logs-wrap-toggle",
                             Icon::WrapText,
                             wrap_label,
@@ -1646,7 +1649,7 @@ pub fn render_logs_view(
                             theme,
                             callbacks.on_toggle_wrap.clone(),
                         ))
-                        .content({
+                        .child({
                             if visible_len > 0 {
                                 let copy_value_fn = callbacks.copy_value_fn.clone();
                                 let on_copied = callbacks.on_copied.clone();
@@ -1669,7 +1672,7 @@ pub fn render_logs_view(
                                     .into_any_element()
                             }
                         })
-                        .content(toolbar_pill_button(
+                        .child(toolbar_pill_button(
                             "logs-export-json",
                             Icon::FileJson,
                             SharedString::new_static("JSON"),
@@ -1679,7 +1682,7 @@ pub fn render_logs_view(
                                 on_export_json(LogExportFormat::Json, window, cx)
                             }),
                         ))
-                        .content(toolbar_pill_button(
+                        .child(toolbar_pill_button(
                             "logs-export-csv",
                             Icon::FileSpreadsheet,
                             SharedString::new_static("CSV"),
@@ -1692,17 +1695,22 @@ pub fn render_logs_view(
                 ),
         )
         .child(
-            Toolbar::new("logs-toolbar-secondary")
+            div()
+                .id("logs-toolbar-secondary")
                 .w_full()
+                .flex()
                 .flex_wrap()
+                .items_center()
                 .justify_between()
                 .gap_2()
-                .content(
-                    ToolbarGroup::new("logs-toolbar-filters")
+                .child(
+                    div()
+                        .id("logs-toolbar-filters")
+                        .flex()
                         .flex_wrap()
                         .items_center()
                         .gap_1p5()
-                        .content(toolbar_pill_button(
+                        .child(toolbar_pill_button(
                             "logs-previous-toggle",
                             Icon::History,
                             SharedString::new_static("Previous"),
@@ -1710,7 +1718,7 @@ pub fn render_logs_view(
                             theme,
                             callbacks.on_toggle_previous.clone(),
                         ))
-                        .content({
+                        .child({
                             let on_select_since = callbacks.on_select_since_preset.clone();
                             let is_filtered = current_since_preset != LogSincePreset::All;
                             DropdownMenu::new(
@@ -1748,14 +1756,14 @@ pub fn render_logs_view(
                                 },
                             )
                         })
-                        .content(severity_chip(
+                        .child(severity_chip(
                             "logs-severity-error",
                             "ERROR",
                             state.filter_error,
                             true,
                             callbacks.on_toggle_filter_error.clone(),
                         ))
-                        .content(severity_chip(
+                        .child(severity_chip(
                             "logs-severity-warn",
                             "WARN",
                             state.filter_warn,
@@ -1763,7 +1771,7 @@ pub fn render_logs_view(
                             callbacks.on_toggle_filter_warn.clone(),
                         )),
                 )
-                .content(search_box),
+                .child(search_box),
         );
 
     let status_banner = status_banner_content(

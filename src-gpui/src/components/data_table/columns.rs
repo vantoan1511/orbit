@@ -1,5 +1,5 @@
-use gpui::component::table::{Column as KitColumn, ColumnSort};
 use gpui::{Pixels, SharedString, TextAlign, px};
+use orbit_ui::{Column as KitColumn, ColumnSort};
 
 use super::*;
 

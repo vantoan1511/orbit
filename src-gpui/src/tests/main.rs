@@ -6880,7 +6880,7 @@ fn test_table_event_column_widths_changed_updates_and_persists_config(
                     kit_cols,
                     initial_theme.clone(),
                 );
-                cx.emit(gpui::component::table::TableEvent::ColumnWidthsChanged(
+                cx.emit(orbit_ui::TableEvent::ColumnWidthsChanged(
                     vec![px(240.0), px(110.0)],
                 ));
             });
@@ -6999,7 +6999,7 @@ fn test_table_event_select_row_selects_without_opening_drawer_and_double_click_o
                 ));
             });
             table_entity.update(cx, |_, cx| {
-                cx.emit(gpui::component::table::TableEvent::SelectRow(0));
+                cx.emit(orbit_ui::TableEvent::SelectRow(0));
             });
         });
     });
@@ -7018,7 +7018,7 @@ fn test_table_event_select_row_selects_without_opening_drawer_and_double_click_o
     cx.update(|cx| {
         let _ = window.update(cx, |_, _, cx| {
             table_entity.update(cx, |_, cx| {
-                cx.emit(gpui::component::table::TableEvent::DoubleClickedRow(0));
+                cx.emit(orbit_ui::TableEvent::DoubleClickedRow(0));
             });
         });
     });
@@ -7444,7 +7444,7 @@ fn test_port_forward_view_renders_deployment_tunnel_with_nonzero_table_height(
         let cols = table.delegate().kit_columns.len();
         let key = table.delegate().row_key_at(0).map(|(_, k)| k.to_string());
         let height = table
-            .vertical_scroll_handle
+            .scroll_handle()
             .0
             .borrow()
             .base_handle
@@ -7861,7 +7861,7 @@ fn test_kit_table_column_resize_release_persists_once_and_allows_immediate_sort_
                     },
                 ));
                 // Simulate mouse-up release after resize
-                cx.emit(gpui::component::table::TableEvent::ColumnWidthsChanged(
+                cx.emit(orbit_ui::TableEvent::ColumnWidthsChanged(
                     vec![px(260.0), px(120.0)],
                 ));
             });
@@ -7887,17 +7887,17 @@ fn test_kit_table_column_resize_release_persists_once_and_allows_immediate_sort_
     cx.update(|cx| {
         let _ = window.update(cx, |_, window, cx| {
             table_entity.update(cx, |table, cx| {
-                cx.emit(gpui::component::table::TableEvent::ColumnWidthsChanged(
+                cx.emit(orbit_ui::TableEvent::ColumnWidthsChanged(
                     vec![px(260.0), px(120.0)],
                 ));
-                use gpui::component::table::TableDelegate;
+                use orbit_ui::TableDelegate;
                 table.delegate_mut().perform_sort(
                     1,
-                    gpui::component::table::ColumnSort::Ascending,
+                    orbit_ui::ColumnSort::Ascending,
                     window,
                     cx,
                 );
-                cx.emit(gpui::component::table::TableEvent::SelectRow(0));
+                cx.emit(orbit_ui::TableEvent::SelectRow(0));
             });
         });
     });
@@ -7923,7 +7923,7 @@ fn test_kit_table_column_resize_release_persists_once_and_allows_immediate_sort_
     cx.update(|cx| {
         let _ = window.update(cx, |_, _, cx| {
             table_entity.update(cx, |_, cx| {
-                cx.emit(gpui::component::table::TableEvent::DoubleClickedRow(0));
+                cx.emit(orbit_ui::TableEvent::DoubleClickedRow(0));
             });
         });
     });
@@ -8039,7 +8039,7 @@ fn test_kit_table_hydration_clamps_persisted_widths_in_narrow_window(
                     kit_cols,
                     initial_theme.clone(),
                 );
-                cx.emit(gpui::component::table::TableEvent::ColumnWidthsChanged(
+                cx.emit(orbit_ui::TableEvent::ColumnWidthsChanged(
                     vec![px(10.0), px(5000.0)],
                 ));
             });
@@ -12303,7 +12303,7 @@ fn test_kit_table_renders_empty_and_loading_states_via_delegate(cx: &mut gpui::T
                 theme_for_window.clone(),
             );
             let kit_table = cx.new(|cx| {
-                gpui::component::table::TableState::new(delegate, window, cx)
+                orbit_ui::TableState::new(delegate, window, cx)
                     .col_movable(false)
                     .col_selectable(false)
             });
@@ -12335,7 +12335,7 @@ fn test_kit_table_renders_empty_and_loading_states_via_delegate(cx: &mut gpui::T
                 let _ = window.draw(cx);
             })
             .expect("window draw");
-        use gpui::component::table::TableDelegate as _;
+        use orbit_ui::TableDelegate as _;
         let delegate = jobs_entity.read(cx).delegate();
         assert!(delegate.loading(cx));
         assert_eq!(delegate.empty_message.as_ref(), "No jobs found in this cluster.");
@@ -12352,7 +12352,7 @@ fn test_kit_table_renders_empty_and_loading_states_via_delegate(cx: &mut gpui::T
                 let _ = window.draw(cx);
             })
             .expect("window draw");
-        use gpui::component::table::TableDelegate as _;
+        use orbit_ui::TableDelegate as _;
         let delegate = jobs_entity.read(cx).delegate();
         assert!(!delegate.loading(cx));
         assert_eq!(delegate.row_count, 0);
