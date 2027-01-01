@@ -1,13 +1,12 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, MouseButton,
     ParentElement as _, ScrollHandle, SharedString, Styled as _, WeakEntity, Window, div,
     prelude::*, px,
 };
-use orbit_ui::CommandState;
+use orbit_ui::{CommandState, h_split, split_panel, v_split};
 
 use crate::OrbitShell;
 use crate::components::{
@@ -419,8 +418,8 @@ impl ClusterDockWorkspace {
             SplitNode::Split { id, axis, children } => {
                 let group_id = SharedString::from(format!("orbit-split-{}-{}", self.cluster_id, id.0));
                 let mut group = match axis {
-                    SplitAxis::Horizontal => h_resizable(group_id),
-                    SplitAxis::Vertical => v_resizable(group_id),
+                    SplitAxis::Horizontal => h_split(group_id),
+                    SplitAxis::Vertical => v_split(group_id),
                 };
                 for child in children {
                     let child_el = self.render_node(
@@ -433,7 +432,7 @@ impl ClusterDockWorkspace {
                         picker,
                         theme,
                     );
-                    group = group.child(resizable_panel().child(child_el));
+                    group = group.child(split_panel().child(child_el));
                 }
                 group.into_any_element()
             }

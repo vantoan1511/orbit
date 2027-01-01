@@ -1,9 +1,9 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use gpui::component::table::{ColumnSort, TableDelegate, TableState};
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 use lucide_icons::Icon;
+use orbit_ui::{ColumnSort, TableDelegate, TableState};
 
 use super::*;
 use crate::theme::OrbitTheme;
@@ -762,7 +762,7 @@ fn test_to_kit_column_maps_width_bounds_alignment_and_sort() {
     assert_eq!(kit_col.align, gpui::TextAlign::Right);
     assert_eq!(
         kit_col.sort,
-        Some(gpui::component::table::ColumnSort::Descending)
+        Some(ColumnSort::Descending)
     );
     assert!(kit_col.resizable);
     assert!(!kit_col.movable);
@@ -773,17 +773,14 @@ fn test_to_kit_column_maps_width_bounds_alignment_and_sort() {
         None
     );
     assert_eq!(
-        sort_direction_from_kit(gpui::component::table::ColumnSort::Ascending),
+        sort_direction_from_kit(ColumnSort::Ascending),
         Some(SortDirection::Asc)
     );
     assert_eq!(
-        sort_direction_from_kit(gpui::component::table::ColumnSort::Descending),
+        sort_direction_from_kit(ColumnSort::Descending),
         Some(SortDirection::Desc)
     );
-    assert_eq!(
-        sort_direction_from_kit(gpui::component::table::ColumnSort::Default),
-        None
-    );
+    assert_eq!(sort_direction_from_kit(ColumnSort::Default), None);
 }
 
 #[gpui::test]

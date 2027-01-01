@@ -1,16 +1,16 @@
 use std::rc::Rc;
 
-use gpui::component::{VirtualListScrollHandle, scroll::Scrollbar, v_virtual_list};
 use gpui::{
-    Anchor, AnyElement, App, Axis, CursorStyle, Entity, FontWeight, MouseButton, ScrollStrategy,
-    SharedString, StyleRefinement, Window, div, prelude::*, px, size,
+    Anchor, AnyElement, App, Axis, CursorStyle, ElementId, Entity, FontWeight, MouseButton,
+    ScrollStrategy, SharedString, StyleRefinement, UniformListScrollHandle, Window, div,
+    prelude::*, px, uniform_list,
 };
 use lucide_icons::Icon as LucideIcon;
 use orbit_core::config::{GlassPreferences, MotionPreferences};
 use orbit_ui::{
-    Button, ButtonSize, ButtonVariant, Popover, PopoverState, SegmentOption, SegmentedControl,
-    SettingsField, SettingsGroup, SettingsItem, SettingsPage, SettingsRenderOptions, Slider,
-    SliderVariant, rgb_hex, rgba_hex,
+    Button, ButtonSize, ButtonVariant, Popover, PopoverState, Scrollbar, SegmentOption,
+    SegmentedControl, SettingsField, SettingsGroup, SettingsItem, SettingsPage,
+    SettingsRenderOptions, Slider, SliderVariant, rgb_hex, rgba_hex,
 };
 
 use crate::OrbitShell;
@@ -99,7 +99,7 @@ pub(super) fn build_appearance_page(
     shell_entity: Entity<OrbitShell>,
     installed_font_names: &[String],
     current_mono_override: &str,
-    mono_font_scroll_handle: &VirtualListScrollHandle,
+    mono_font_scroll_handle: &UniformListScrollHandle,
     window: &Window,
     page_header_style: &StyleRefinement,
     theme: &OrbitTheme,
@@ -683,7 +683,7 @@ fn render_mono_font_picker(
     shell_entity: Entity<OrbitShell>,
     options: Rc<Vec<(SharedString, SharedString)>>,
     selected_value: SharedString,
-    scroll_handle: VirtualListScrollHandle,
+    scroll_handle: UniformListScrollHandle,
     theme: &OrbitTheme,
 ) -> AnyElement {
     let selected_label = options
@@ -735,13 +735,9 @@ fn render_mono_font_picker(
             let list_height = px(
                 (options.len() as f32 * MONO_FONT_ROW_HEIGHT).min(MONO_FONT_LIST_MAX_HEIGHT),
             );
-            let item_sizes = Rc::new(vec![
-                size(px(MONO_FONT_LIST_WIDTH), px(MONO_FONT_ROW_HEIGHT));
-                options.len()
-            ]);
             let popover_entity = popover_state.clone();
             let options_for_list = options.clone();
-            let shell_for_click = shell_entity.clone();
+            let shell_for_list = shell_entity.clone();
             let scroll_for_list = scroll_handle.clone();
 
             div()
@@ -749,15 +745,17 @@ fn render_mono_font_picker(
                 .relative()
                 .w(px(MONO_FONT_LIST_WIDTH))
                 .h(list_height)
+                .flex()
+                .flex_col()
                 .child(
-                    v_virtual_list(
-                        shell_entity.clone(),
-                        "mono-font-virtual-list",
-                        item_sizes,
-                        move |shell, visible_range, _window, cx| {
+                    uniform_list(
+                        ElementId::Name("mono-font-virtual-list".into()),
+                        options.len(),
+                        move |visible_range, _window, cx| {
                             let theme = OrbitTheme::get(cx);
-                            let active_value =
-                                normalized_mono_font_value(&shell.settings.mono_font_family);
+                            let active_value = normalized_mono_font_value(
+                                &shell_for_list.read(cx).settings.mono_font_family,
+                            );
                             visible_range
                                 .map(|ix| {
                                     let (value, label) = &options_for_list[ix];
@@ -766,7 +764,7 @@ fn render_mono_font_picker(
                                         value.clone(),
                                         label.clone(),
                                         *value == active_value,
-                                        shell_for_click.clone(),
+                                        shell_for_list.clone(),
                                         popover_entity.clone(),
                                         theme,
                                     )
@@ -774,7 +772,8 @@ fn render_mono_font_picker(
                                 .collect::<Vec<_>>()
                         },
                     )
-                    .track_scroll(&scroll_for_list),
+                    .track_scroll(&scroll_for_list)
+                    .size_full(),
                 )
                 .child(Scrollbar::vertical(&scroll_for_list))
                 .into_any_element()

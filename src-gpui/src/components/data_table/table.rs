@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::component::table::{Column as KitColumn, DataTable as KitDataTable, TableState};
 use gpui::{AnyElement, App, ClickEvent, Entity, IntoElement, RenderOnce, SharedString, Styled, Window, div, prelude::*, px};
+use orbit_ui::{Column as KitColumn, DataTable as KitDataTable, TableState};
 
 use super::*;
 use crate::theme::OrbitTheme;
