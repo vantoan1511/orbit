@@ -32,14 +32,14 @@ use orbit_ui::{
     MotionSpeed, SpringCharacter,
 };
 
-/// Canonical Smooth Glass optics defaults aligned with `orbit-ui` gallery (`Live`, 16% tint,
-/// 40% outer halo shadows, 50% round corners, normal glass rim).
+/// Canonical Smooth Glass optics defaults (`Live`, 50% tint, 50% directional layered shadows,
+/// 50% round corners, rimless `Off` border).
 pub const fn default_smooth_glass_config() -> GlassConfig {
     GlassConfig {
-        tint: 0.16,
-        shadows: 0.40,
+        tint: 0.50,
+        shadows: 0.50,
         round_corners: 0.50,
-        border: GlassBorderStyle::Normal,
+        border: GlassBorderStyle::Off,
     }
 }
 
@@ -222,6 +222,7 @@ impl OrbitTheme {
         self.surface = palette.surface;
         self.surface.selection = self.accent.selection;
         self.border = palette.border;
+        self.text = palette.text;
         self.style.is_translucent = is_translucent;
         self.style.window_background = self.glass_background.window_background_appearance();
         self.style.radius_card = gpui::px(orbit_ui::lerp(4.0, 20.0, cfg.round_corners));
@@ -233,47 +234,69 @@ impl OrbitTheme {
 
         let t = cfg.tint;
         let with_a = |c: Rgba, a: f32| Rgba { a, ..c };
+        let mix_rgb = |a: Rgba, b: Rgba, w: f32| Rgba {
+            r: orbit_ui::lerp(a.r, b.r, w).clamp(0.0, 1.0),
+            g: orbit_ui::lerp(a.g, b.g, w).clamp(0.0, 1.0),
+            b: orbit_ui::lerp(a.b, b.b, w).clamp(0.0, 1.0),
+            a: a.a,
+        };
+        // Boost text legibility over translucent glass, strongest when tint < 50% so bright
+        // desktop wallpapers behind the window never wash out labels or subtitles.
+        let clarity = 1.0 - (t * 0.6).clamp(0.0, 0.6);
+
         if self.is_dark {
             self.surface.bg_app = with_a(self.surface.bg_app, 0.0);
-            self.surface.bg_sidebar = with_a(self.surface.bg_sidebar, orbit_ui::lerp(0.18, 0.56, t));
-            self.surface.bg_panel = with_a(self.surface.bg_panel, orbit_ui::lerp(0.28, 0.68, t));
-            self.surface.bg_card = with_a(self.surface.bg_card, orbit_ui::lerp(0.34, 0.76, t));
-            self.surface.bg_hover = with_a(self.surface.bg_hover, orbit_ui::lerp(0.42, 0.78, t));
-            self.surface.bg_active = with_a(self.surface.bg_active, orbit_ui::lerp(0.50, 0.84, t));
-            self.surface.control_bg = with_a(self.surface.control_bg, orbit_ui::lerp(0.42, 0.78, t));
+            self.surface.bg_sidebar = with_a(self.surface.bg_sidebar, orbit_ui::lerp(0.26, 0.64, t));
+            self.surface.bg_panel = with_a(self.surface.bg_panel, orbit_ui::lerp(0.34, 0.74, t));
+            self.surface.bg_card = with_a(self.surface.bg_card, orbit_ui::lerp(0.42, 0.80, t));
+            self.surface.bg_hover = with_a(self.surface.bg_hover, orbit_ui::lerp(0.48, 0.82, t));
+            self.surface.bg_active = with_a(self.surface.bg_active, orbit_ui::lerp(0.54, 0.86, t));
+            self.surface.control_bg = with_a(self.surface.control_bg, orbit_ui::lerp(0.48, 0.82, t));
             self.surface.control_hover =
-                with_a(self.surface.control_hover, orbit_ui::lerp(0.52, 0.84, t));
-            self.surface.input_bg = with_a(self.surface.input_bg, orbit_ui::lerp(0.42, 0.78, t));
-            let overlay_a = orbit_ui::lerp(0.72, 0.94, t);
+                with_a(self.surface.control_hover, orbit_ui::lerp(0.56, 0.86, t));
+            self.surface.input_bg = with_a(self.surface.input_bg, orbit_ui::lerp(0.48, 0.82, t));
+            let overlay_a = orbit_ui::lerp(0.91, 0.98, t);
             self.surface.overlay_bg = with_a(self.surface.overlay_bg, overlay_a);
             self.surface.dialog_bg = with_a(self.surface.dialog_bg, overlay_a);
+            self.surface.mask_bg = rgba_u8(6, 9, 16, 0.62);
+
+            self.text.primary = mix_rgb(self.text.primary, rgb_hex(0xf8fafc), 0.45 * clarity);
+            self.text.secondary = mix_rgb(self.text.secondary, rgb_hex(0xe2e8f0), 0.55 * clarity);
+            self.text.muted = mix_rgb(self.text.muted, rgb_hex(0xcbd5e1), 0.58 * clarity);
+            self.text.disabled = mix_rgb(self.text.disabled, rgb_hex(0x94a3b8), 0.35 * clarity);
         } else {
             self.surface.bg_app = with_a(self.surface.bg_app, 0.0);
-            self.surface.bg_sidebar = with_a(self.surface.bg_sidebar, orbit_ui::lerp(0.30, 0.68, t));
-            self.surface.bg_panel = with_a(self.surface.bg_panel, orbit_ui::lerp(0.42, 0.78, t));
-            self.surface.bg_card = with_a(self.surface.bg_card, orbit_ui::lerp(0.50, 0.84, t));
-            self.surface.bg_hover = with_a(self.surface.bg_hover, orbit_ui::lerp(0.56, 0.86, t));
-            self.surface.bg_active = with_a(self.surface.bg_active, orbit_ui::lerp(0.64, 0.90, t));
-            self.surface.control_bg = with_a(self.surface.control_bg, orbit_ui::lerp(0.54, 0.86, t));
+            self.surface.bg_sidebar = with_a(self.surface.bg_sidebar, orbit_ui::lerp(0.36, 0.72, t));
+            self.surface.bg_panel = with_a(self.surface.bg_panel, orbit_ui::lerp(0.46, 0.80, t));
+            self.surface.bg_card = with_a(self.surface.bg_card, orbit_ui::lerp(0.54, 0.86, t));
+            self.surface.bg_hover = with_a(self.surface.bg_hover, orbit_ui::lerp(0.60, 0.88, t));
+            self.surface.bg_active = with_a(self.surface.bg_active, orbit_ui::lerp(0.66, 0.92, t));
+            self.surface.control_bg = with_a(self.surface.control_bg, orbit_ui::lerp(0.58, 0.88, t));
             self.surface.control_hover =
-                with_a(self.surface.control_hover, orbit_ui::lerp(0.62, 0.90, t));
-            self.surface.input_bg = with_a(self.surface.input_bg, orbit_ui::lerp(0.54, 0.86, t));
-            let overlay_a = orbit_ui::lerp(0.78, 0.96, t);
+                with_a(self.surface.control_hover, orbit_ui::lerp(0.66, 0.92, t));
+            self.surface.input_bg = with_a(self.surface.input_bg, orbit_ui::lerp(0.58, 0.88, t));
+            let overlay_a = orbit_ui::lerp(0.93, 0.99, t);
             self.surface.overlay_bg = with_a(self.surface.overlay_bg, overlay_a);
             self.surface.dialog_bg = with_a(self.surface.dialog_bg, overlay_a);
+            self.surface.mask_bg = rgba_u8(15, 23, 42, 0.36);
+
+            self.text.primary = mix_rgb(self.text.primary, rgb_hex(0x090d16), 0.45 * clarity);
+            self.text.secondary = mix_rgb(self.text.secondary, rgb_hex(0x1e293b), 0.50 * clarity);
+            self.text.muted = mix_rgb(self.text.muted, rgb_hex(0x334155), 0.52 * clarity);
+            self.text.disabled = mix_rgb(self.text.disabled, rgb_hex(0x64748b), 0.30 * clarity);
         }
 
         let rim_rgb = if self.is_dark { 0xffffff } else { 0x0f172a };
         let rim_scale: f32 = match cfg.border {
             GlassBorderStyle::Off => 0.0,
             GlassBorderStyle::Normal => 1.0,
-            GlassBorderStyle::Clearer => 2.0,
+            GlassBorderStyle::Clearer => 1.9,
         };
-        self.border.subtle = rgba_hex(rim_rgb, (0.07 * rim_scale).clamp(0.0, 0.50));
-        self.border.default = rgba_hex(rim_rgb, (0.12 * rim_scale).clamp(0.0, 0.65));
-        self.border.card = rgba_hex(rim_rgb, (0.14 * rim_scale).clamp(0.0, 0.70));
-        self.border.strong = rgba_hex(rim_rgb, (0.20 * rim_scale).clamp(0.0, 0.80));
-        self.border.input = rgba_hex(rim_rgb, (0.14 * rim_scale).clamp(0.0, 0.70));
+        self.border.subtle = rgba_hex(rim_rgb, (0.05 * rim_scale).clamp(0.0, 0.38));
+        self.border.default = rgba_hex(rim_rgb, (0.08 * rim_scale).clamp(0.0, 0.48));
+        self.border.card = rgba_hex(rim_rgb, (0.09 * rim_scale).clamp(0.0, 0.52));
+        self.border.strong = rgba_hex(rim_rgb, (0.14 * rim_scale).clamp(0.0, 0.62));
+        self.border.input = rgba_hex(rim_rgb, (0.09 * rim_scale).clamp(0.0, 0.52));
     }
 
     fn preserve_user_overrides(&self, mut updated: Self) -> Self {
@@ -513,7 +536,7 @@ mod tests {
             WindowBackgroundAppearance::Blurred
         );
         assert_eq!(dark_theme.surface.bg_app.a, 0.0);
-        assert!(dark_theme.surface.overlay_bg.a >= 0.72 && dark_theme.surface.overlay_bg.a < 0.85);
+        assert!(dark_theme.surface.overlay_bg.a >= 0.91 && dark_theme.surface.overlay_bg.a < 0.99);
         assert_eq!(dark_theme.accent_id, AccentColor::Blue);
         assert_eq!(dark_theme.semantic.success.solid, rgb_hex(0x14b8a6));
 
@@ -526,9 +549,18 @@ mod tests {
             light_theme.style.window_background,
             WindowBackgroundAppearance::Blurred
         );
-        assert!(light_theme.surface.overlay_bg.a >= 0.78 && light_theme.surface.overlay_bg.a < 0.88);
+        assert!(light_theme.surface.overlay_bg.a >= 0.93 && light_theme.surface.overlay_bg.a < 0.99);
         assert_eq!(light_theme.accent_id, AccentColor::Blue);
         assert_eq!(light_theme.semantic.success.solid, rgb_hex(0x0f766e));
+
+        // Translucent low-tint glass boosts muted/secondary text legibility vs solid mode.
+        let low_tint_dark = dark_theme.with_glass_config(GlassConfig {
+            tint: 0.15,
+            ..default_smooth_glass_config()
+        });
+        let solid_dark = dark_theme.with_glass_background(GlassBackgroundMode::Solid);
+        assert!(low_tint_dark.text.muted.r > solid_dark.text.muted.r);
+        assert!(low_tint_dark.text.secondary.r > solid_dark.text.secondary.r);
     }
 
     #[test]

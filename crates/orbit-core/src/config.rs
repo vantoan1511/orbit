@@ -68,11 +68,11 @@ fn default_glass_background() -> String {
 }
 
 fn default_glass_tint() -> f32 {
-    0.16
+    0.50
 }
 
 fn default_glass_shadows() -> f32 {
-    0.40
+    0.50
 }
 
 fn default_glass_round_corners() -> f32 {
@@ -80,7 +80,7 @@ fn default_glass_round_corners() -> f32 {
 }
 
 fn default_glass_border() -> String {
-    "normal".to_string()
+    "off".to_string()
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
