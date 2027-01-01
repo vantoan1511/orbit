@@ -1142,7 +1142,7 @@ mod tests {
         let copied_view = Rc::clone(&copied);
 
         let opened = cx.update(|cx| {
-            gpui::init(cx);
+            orbit_ui::init(cx);
             let theme = OrbitTheme::resolve(
                 ThemeMode::Dark,
                 UiStyle::Flat,
@@ -1151,7 +1151,7 @@ mod tests {
                 WindowAppearance::Dark,
             );
             crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
-            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+            crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| NotificationDrawerHarness {
                     state,
                     marked_read: marked_read_view,
@@ -1218,7 +1218,7 @@ mod tests {
             );
             cx.set_global(theme.clone());
             crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
-            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+            crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| EmptyNotificationsHarness {
                     state: NotificationCenterState::default(),
                 })
@@ -1283,7 +1283,7 @@ mod tests {
             );
             cx.set_global(theme.clone());
             crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
-            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+            crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| ProfileDrawerHarness {
                     profile: Some(UserProfileInfo {
                         user_name: Some("admin".to_string()),

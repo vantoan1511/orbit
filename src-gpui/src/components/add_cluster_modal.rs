@@ -1180,8 +1180,8 @@ users:
         }
 
         let opened = cx.update(|cx| {
-            gpui::init(cx);
-            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+            orbit_ui::init(cx);
+            crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| DummyView)
             })
         });
@@ -1282,7 +1282,7 @@ users:
         }
 
         let opened = cx.update(|cx| {
-            gpui::init(cx);
+            orbit_ui::init(cx);
             let theme = OrbitTheme::resolve(
                 crate::theme::ThemeMode::Dark,
                 crate::theme::UiStyle::Flat,
@@ -1290,8 +1290,8 @@ users:
                 crate::theme::SemanticColorsPreference::default(),
                 gpui::WindowAppearance::Dark,
             );
-            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
-            gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+            crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
+            crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |window, cx| {
                 let mut state = AddClusterModalState::default();
                 state.open(&[]);
                 state.set_tab(AddClusterTab::Manual);

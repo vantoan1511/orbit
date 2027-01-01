@@ -58,7 +58,7 @@ fn test_terminal_output_and_status_bar_updates_do_not_rerender_root_shell(
     cx: &mut TestAppContext,
 ) {
     cx.update(|cx| {
-        gpui::init(cx);
+        orbit_ui::init(cx);
     });
     let (view, cx) = cx.add_window_view(|window, cx| {
         let config = OrbitConfig::default();
@@ -118,7 +118,7 @@ fn test_terminal_output_and_status_bar_updates_do_not_rerender_root_shell(
 #[gpui::test]
 fn test_scoped_store_events_do_not_rerender_root_shell(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        gpui::init(cx);
+        orbit_ui::init(cx);
     });
     let (view, cx) = cx.add_window_view(|window, cx| {
         let config = OrbitConfig::default();
@@ -178,7 +178,7 @@ fn test_scoped_store_events_do_not_rerender_root_shell(cx: &mut TestAppContext) 
 #[gpui::test]
 fn test_frame_profiler_records_real_shell_renders(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        gpui::init(cx);
+        orbit_ui::init(cx);
     });
     let (view, cx) = cx.add_window_view(|window, cx| {
         let config = OrbitConfig::default();

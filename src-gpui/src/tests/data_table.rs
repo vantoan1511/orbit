@@ -1514,8 +1514,8 @@ fn test_render_columns_popover_button_closed_and_open(cx: &mut gpui::TestAppCont
     );
 
     cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
     });
 
     let mut closed_state = DataTableState::new();

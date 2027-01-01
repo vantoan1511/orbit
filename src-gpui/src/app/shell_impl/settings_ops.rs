@@ -13,7 +13,7 @@ use crate::state::{
     apply_orbit_keybindings, detect_shortcut_conflict, format_captured_keystroke,
     normalize_shortcut_binding,
 };
-use crate::theme::{DEFAULT_MONO_FONT_FAMILY, OrbitTheme, kit_bridge::sync_kit_theme};
+use crate::theme::{DEFAULT_MONO_FONT_FAMILY, OrbitTheme};
 
 fn canonical_mono_font_family(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -29,14 +29,12 @@ impl OrbitShell {
         let trimmed = font_family.trim();
         let updated =
             OrbitTheme::get(cx).with_mono_font_family((!trimmed.is_empty()).then_some(trimmed));
-        sync_kit_theme(&updated, cx);
         crate::theme::ui_bridge::sync_ui_theme(&updated, cx);
         cx.set_global(updated);
     }
 
     pub(crate) fn apply_motion_theme(prefs: &MotionPreferences, cx: &mut gpui::App) {
         let updated = OrbitTheme::get(cx).with_motion_preferences(prefs);
-        sync_kit_theme(&updated, cx);
         crate::theme::ui_bridge::sync_ui_theme(&updated, cx);
         cx.set_global(updated);
     }

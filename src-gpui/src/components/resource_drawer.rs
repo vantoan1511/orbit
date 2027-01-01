@@ -2401,7 +2401,7 @@ mod tests {
         }
 
         let opened = cx.update(|cx| {
-            gpui::init(cx);
+            orbit_ui::init(cx);
             let theme = OrbitTheme::resolve(
                 ThemeMode::Dark,
                 UiStyle::Flat,
@@ -2410,7 +2410,7 @@ mod tests {
                 WindowAppearance::Dark,
             );
             crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
-            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+            crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| DrawerHarness)
             })
         });
@@ -2489,7 +2489,7 @@ mod tests {
             );
             cx.set_global(theme.clone());
             crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
-            gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
+            crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| TabBarDrawerHarness {
                     active_tab: ResourceDrawerTabId::Overview,
                 })

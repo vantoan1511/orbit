@@ -190,12 +190,12 @@ pub enum StatusTone {
 }
 
 impl StatusTone {
-    pub fn kit_color(self, theme: &gpui::component::theme::Theme) -> gpui::Hsla {
+    pub fn color(self, theme: &OrbitTheme) -> Rgba {
         match self {
-            Self::Muted => theme.muted_foreground,
-            Self::Warning => theme.warning,
-            Self::Success => theme.success,
-            Self::Danger => theme.danger,
+            Self::Muted => theme.text.muted,
+            Self::Warning => theme.semantic.warning.solid,
+            Self::Success => theme.semantic.success.solid,
+            Self::Danger => theme.semantic.danger.solid,
         }
     }
 }
@@ -260,7 +260,6 @@ pub(crate) fn apply_theme_with_backdrop(
         has_wallpaper_backdrop,
     );
     sync_native_titlebar_appearance(window, &updated);
-    crate::theme::kit_bridge::sync_kit_theme(&updated, cx);
     crate::theme::ui_bridge::sync_ui_theme(&updated, cx);
     cx.set_global(updated);
     effective_bg.apply_to_window(window);

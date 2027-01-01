@@ -160,7 +160,6 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         cx.update(|cx| {
-            gpui::init(cx);
             orbit_ui::init(cx);
 
             let custom_glass = GlassConfig {

@@ -273,10 +273,10 @@ fn test_shell_dry_run_preview_allowed_under_safe_mode_and_apply_gated(
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
         })
@@ -405,10 +405,10 @@ fn test_shell_safe_mode_toggle_dispatch_guard_and_relock_lifecycle(cx: &mut gpui
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
         })
@@ -552,10 +552,10 @@ fn test_safe_mode_unlock_dialog_layout_and_keyboard_flow(cx: &mut gpui::TestAppC
     let (command_tx, _command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
         })
@@ -663,10 +663,10 @@ fn test_safe_mode_lock_closes_pod_exec_and_blocks_terminal_input(cx: &mut gpui::
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
         })
@@ -756,10 +756,10 @@ fn test_node_cordon_uncordon_and_drain_blocked_when_safe_mode_locked(
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
         })
@@ -829,10 +829,10 @@ fn test_node_cordon_uncordon_submit_dispatches_bridge_commands_when_unlocked(
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
         })
@@ -900,10 +900,10 @@ fn test_node_drain_modal_streams_progress_ignores_stale_drain_id_and_cancels(
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
 
     let opened = cx.update(|cx| {
-        gpui::init(cx);
-        crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+        orbit_ui::init(cx);
+        crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
         cx.set_global(theme.clone());
-        gpui::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+        crate::test_harness::open_test_window(gpui::WindowOptions::default(), cx, move |window, cx| {
             let config = OrbitConfig::default();
             cx.new(|cx| crate::OrbitShell::new_inner(&config, command_tx, None, window, cx))
         })
