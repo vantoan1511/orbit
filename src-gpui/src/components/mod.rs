@@ -24,6 +24,7 @@ pub mod text_input;
 pub mod titlebar;
 pub mod tooltip;
 pub mod workload_action_modal;
+pub mod yaml_highlighter;
 pub mod yaml_viewer;
 
 pub use action_toast::{ActionToast, ActionToastKind, ActionToastState, OrbitActionToast};
@@ -118,6 +119,7 @@ pub use rollout_history::{
     RolloutHistoryCallbacks, RolloutRevisionCallback, RolloutVoidCallback,
     render_rollout_history_tab,
 };
+pub use yaml_highlighter::YamlSyntaxHighlighter;
 pub use shell_drawers::{
     ActiveShellDrawer, MAX_NOTIFICATIONS, NotificationCenterState, NotificationDrawerCallbacks,
     NotificationFilterTab, NotificationItem, NotificationSeverity, ProfileDrawerCallbacks,

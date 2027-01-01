@@ -15,6 +15,9 @@ pub mod theme;
 pub mod tray;
 pub mod views;
 mod watch_state;
+#[cfg(test)]
+#[path = "tests/harness.rs"]
+pub mod test_harness;
 
 pub(crate) use crate::components::{
     PortForwardModalState, ResourceDrawerState, WorkloadActionModalState,

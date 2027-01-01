@@ -1,16 +1,11 @@
 use std::rc::Rc;
 
-use gpui::component::{
-    Sizable as _,
-    input::EditorState,
-    tab::{Tab, TabBar},
-};
 use gpui::{AnyElement, App, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::helm::{HelmReleaseDetail, HelmRevisionInfo};
 use orbit_ui::{
-    Badge, BadgeSize, Button, ButtonSize, ButtonVariant, CopyButton, EmptyState, Spinner,
-    SpinnerSize, StatusTone,
+    Badge, BadgeSize, Button, ButtonSize, ButtonVariant, CodeEditorState, CopyButton, EmptyState,
+    Spinner, SpinnerSize, StatusTone, TabItem, TabVariant, Tabs,
 };
 
 use crate::components::status_badge::{StatusBadgeVariant, render_status_badge_from_str};
@@ -277,7 +272,7 @@ pub fn render_helm_drawer_overview(
 pub fn render_helm_drawer_values(
     props: HelmDrawerCommonProps<'_>,
     values_mode: HelmValuesMode,
-    editor: Option<&Entity<EditorState>>,
+    editor: Option<&Entity<CodeEditorState>>,
     on_mode_change: HelmValuesModeCallback,
     on_copied: Option<HelmCopiedCallback>,
     theme: &OrbitTheme,
@@ -295,9 +290,9 @@ pub fn render_helm_drawer_values(
     };
 
     let banner = render_helm_drawer_revision_banner(detail, props.on_return_latest, theme);
-    let selected_idx = match values_mode {
-        HelmValuesMode::UserSupplied => 0,
-        HelmValuesMode::Computed => 1,
+    let active_mode_id = match values_mode {
+        HelmValuesMode::UserSupplied => "user-supplied",
+        HelmValuesMode::Computed => "computed",
     };
     let active_yaml = match values_mode {
         HelmValuesMode::UserSupplied => detail.user_values_yaml.as_str(),
@@ -312,20 +307,19 @@ pub fn render_helm_drawer_values(
         .justify_between()
         .gap_2()
         .child(
-            TabBar::new("helm-values-mode-tabs")
-                .segmented()
-                .small()
-                .selected_index(selected_idx)
-                .on_click(move |index, window, cx| {
-                    let next = if *index == 0 {
-                        HelmValuesMode::UserSupplied
-                    } else {
+            Tabs::new("helm-values-mode-tabs")
+                .variant(TabVariant::Segmented)
+                .active_id(active_mode_id)
+                .on_select(move |id, window, cx| {
+                    let next = if id.as_ref() == "computed" {
                         HelmValuesMode::Computed
+                    } else {
+                        HelmValuesMode::UserSupplied
                     };
                     on_mode_change(next, window, cx);
                 })
-                .child(Tab::new().label("User-Supplied"))
-                .child(Tab::new().label("Computed")),
+                .item(TabItem::new("user-supplied", "User-Supplied"))
+                .item(TabItem::new("computed", "Computed")),
         );
 
     let body = if active_yaml.trim().is_empty() {
@@ -386,7 +380,7 @@ pub fn render_helm_drawer_values(
 
 pub fn render_helm_drawer_manifests(
     props: HelmDrawerCommonProps<'_>,
-    editor: Option<&Entity<EditorState>>,
+    editor: Option<&Entity<CodeEditorState>>,
     on_copied: Option<HelmCopiedCallback>,
     theme: &OrbitTheme,
 ) -> AnyElement {

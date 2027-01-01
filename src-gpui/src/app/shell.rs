@@ -109,7 +109,7 @@ pub struct OrbitShell {
     pub(crate) mounted_dialog: Option<ActiveShellDialog>,
     pub(crate) dialog_mount_pending: bool,
     pub(crate) mounted_sheet: Option<crate::shell::sheet::ActiveShellSheet>,
-    pub(crate) yaml_viewer_editor: Option<gpui::Entity<gpui::component::input::EditorState>>,
+    pub(crate) yaml_viewer_editor: Option<gpui::Entity<orbit_ui::CodeEditorState>>,
     pub(crate) yaml_viewer_synced_text: Option<String>,
     pub(crate) dialog_focus_handle: FocusHandle,
     pub(crate) terminal: gpui::Entity<TerminalStore>,

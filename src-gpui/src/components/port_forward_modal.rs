@@ -1082,7 +1082,7 @@ mod tests {
 
     #[gpui::test]
     fn test_port_forward_local_input_updates_modal_state(cx: &mut gpui::TestAppContext) {
-        use gpui::test::TestWindowExt as _;
+        use crate::test_harness::TestWindowExt as _;
         use orbit_ui::InputEvent;
 
         struct ModalHarness {
@@ -1334,7 +1334,7 @@ mod tests {
     fn test_port_forward_modal_renders_unlimited_namespace_and_resource_selects_and_description_list(
         cx: &mut gpui::TestAppContext,
     ) {
-        use gpui::test::TestWindowExt as _;
+        use crate::test_harness::TestWindowExt as _;
 
         struct RenderHarness {
             state: PortForwardModalState,

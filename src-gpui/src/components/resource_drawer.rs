@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use gpui::component::tab::{Tab, TabBar};
 use gpui::{
     AnyElement, App, CursorStyle, FontWeight, MouseButton, SharedString, Styled,
     UniformListScrollHandle, Window, div, prelude::*, px,
@@ -11,7 +10,7 @@ use orbit_core::kubernetes::crds::DynamicResourceSpec;
 use orbit_core::kubernetes::diagnostics::{RelatedResourceRef, ResourceContextSnapshot};
 use orbit_core::kubernetes::models::EventInfo;
 use orbit_core::kubernetes::rollouts::RolloutHistorySnapshot;
-use orbit_ui::{Button, ButtonSize, ButtonVariant};
+use orbit_ui::{Button, ButtonSize, ButtonVariant, TabItem, TabVariant, Tabs};
 
 use crate::components::resource_kind::render_resource_kind_badge;
 use crate::components::status_badge::{StatusBadgeVariant, render_status_badge_from_str};
@@ -1557,20 +1556,22 @@ pub fn render_resource_drawer(
         .unwrap_or(0);
     let tab_ids: Vec<ResourceDrawerTabId> = props.tabs.iter().map(|t| t.id.clone()).collect();
     let on_select_tab = props.on_select_tab.clone();
-    let mut stock_tabs = TabBar::new("resource-drawer-tabs")
-        .underline()
-        .selected_index(active_idx)
-        .on_click(move |ix, window, cx| {
-            if let Some(tab_id) = tab_ids.get(*ix) {
+    let mut stock_tabs = Tabs::new("resource-drawer-tabs")
+        .variant(TabVariant::Underline)
+        .active_id(SharedString::from(active_idx.to_string()))
+        .on_select(move |id, window, cx| {
+            if let Ok(ix) = id.parse::<usize>()
+                && let Some(tab_id) = tab_ids.get(ix)
+            {
                 on_select_tab(tab_id.clone(), window, cx);
             }
         });
-    for tab in props.tabs {
-        let label = match tab.badge {
-            Some(badge) => SharedString::from(format!("{} ({})", tab.label, badge)),
-            None => tab.label,
-        };
-        stock_tabs = stock_tabs.child(Tab::new().label(label));
+    for (ix, tab) in props.tabs.into_iter().enumerate() {
+        let mut item = TabItem::new(SharedString::from(ix.to_string()), tab.label);
+        if let Some(badge) = tab.badge {
+            item = item.badge(badge);
+        }
+        stock_tabs = stock_tabs.item(item);
     }
 
     let tab_bar = div()
@@ -2351,7 +2352,7 @@ mod tests {
     fn test_render_resource_drawer_with_clipboard_title_action(cx: &mut gpui::TestAppContext) {
         use crate::theme::{AccentColor, SemanticColorsPreference, ThemeMode, UiStyle};
         use gpui::WindowAppearance;
-        use gpui::test::TestWindowExt as _;
+        use crate::test_harness::TestWindowExt as _;
 
         struct DrawerHarness;
 
@@ -2408,7 +2409,7 @@ mod tests {
                 SemanticColorsPreference::default(),
                 WindowAppearance::Dark,
             );
-            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
             gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| DrawerHarness)
             })
@@ -2428,7 +2429,7 @@ mod tests {
     fn test_resource_drawer_tabbar_renders_overview_events_yaml_and_switches(
         cx: &mut gpui::TestAppContext,
     ) {
-        use gpui::test::TestWindowExt as _;
+        use crate::test_harness::TestWindowExt as _;
 
         struct TabBarDrawerHarness {
             active_tab: ResourceDrawerTabId,
@@ -2481,13 +2482,13 @@ mod tests {
         }
 
         let opened = cx.update(|cx| {
-            gpui::component::init(cx);
+            orbit_ui::init(cx);
             let theme = OrbitTheme::from_config(
                 &orbit_core::config::OrbitConfig::default(),
                 gpui::WindowAppearance::Dark,
             );
             cx.set_global(theme.clone());
-            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
+            crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
             gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| TabBarDrawerHarness {
                     active_tab: ResourceDrawerTabId::Overview,

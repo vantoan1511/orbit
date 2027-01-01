@@ -46,7 +46,7 @@ fn test_checkbox_props_builders() {
 
 #[gpui::test]
 fn test_render_checkbox_handles_all_states(cx: &mut gpui::TestAppContext) {
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     struct CheckboxHarness;
 

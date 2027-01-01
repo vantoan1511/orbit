@@ -558,7 +558,7 @@ fn test_split_dock_pane_render_collapse_and_reorder(cx: &mut gpui::TestAppContex
     use crate::shell::dock::SplitDirection;
     use crate::theme::OrbitTheme;
     use crate::{OrbitShell, apply_theme};
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
     use gpui::{AppContext as _, px};
     use orbit_core::config::OrbitConfig;
 

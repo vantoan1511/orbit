@@ -17,7 +17,6 @@ impl OrbitShell {
     }
 
     pub(crate) fn init_add_cluster_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use gpui::component::input::InputEvent as KitInputEvent;
         use orbit_ui::InputEvent;
 
         let inputs = AddClusterInputs::new(window, cx);
@@ -27,16 +26,16 @@ impl OrbitShell {
             let sub = cx.subscribe_in(
                 entity,
                 window,
-                move |shell, input, event: &KitInputEvent, _window, cx| match event {
-                    KitInputEvent::Change => {
+                move |shell, input, event: &InputEvent, _window, cx| match event {
+                    InputEvent::Change => {
                         let value = input.read(cx).value().to_string();
                         shell.add_cluster.set_field_text(field, value);
                         cx.notify();
                     }
-                    KitInputEvent::Focus => {
+                    InputEvent::Focus => {
                         shell.add_cluster.focused_field = Some(field);
                     }
-                    KitInputEvent::PressEnter { .. } | KitInputEvent::Blur => {}
+                    InputEvent::PressEnter { .. } | InputEvent::Blur => {}
                 },
             );
             subscriptions.push(sub);

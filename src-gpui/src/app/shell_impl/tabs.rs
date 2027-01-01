@@ -711,7 +711,6 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use gpui::component::input::InputEvent as EditorInputEvent;
         use orbit_ui::{InputEvent, InputState, SelectEvent, SelectState};
 
         let namespaces_revision = self.resources.namespaces.data_revision;
@@ -734,8 +733,8 @@ impl OrbitShell {
             let sub = cx.subscribe_in(
                 &entities.yaml_editor,
                 window,
-                move |shell, editor, event: &EditorInputEvent, _window, cx| {
-                    if matches!(event, EditorInputEvent::Change) && !suppress.get() {
+                move |shell, editor, event: &InputEvent, _window, cx| {
+                    if matches!(event, InputEvent::Change) && !suppress.get() {
                         let next_yaml = editor.read(cx).value().to_string();
                         if let Some(entry) = shell.edit_tabs.get_mut(&target_clone) {
                             if let Some(ent) = entry.entities.as_mut() {

@@ -66,7 +66,7 @@ impl gpui::Render for AppearancePageHarness {
 fn test_appearance_page_renders_all_eight_theme_preset_cards_and_no_theme_mode_dropdown(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::{TestQueryExt as _, TestWindowExt as _};
+    use crate::test_harness::TestWindowExt as _;
 
     let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
     let opened = cx.update(|cx| {
@@ -109,7 +109,7 @@ fn test_appearance_theme_card_click_applies_preset_and_dispatches_save(
 ) {
     use crate::theme::ThemePreset;
     use gpui::component::theme::Theme as KitTheme;
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let theme = OrbitTheme::from_preset(ThemePreset::Midnight);
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -160,7 +160,7 @@ fn test_appearance_theme_card_click_applies_preset_and_dispatches_save(
 #[gpui::test]
 fn test_appearance_reset_restores_midnight_default(cx: &mut gpui::TestAppContext) {
     use crate::theme::ThemePreset;
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let theme = OrbitTheme::from_preset(ThemePreset::Nord);
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -213,7 +213,7 @@ fn test_appearance_reset_restores_midnight_default(cx: &mut gpui::TestAppContext
 fn test_settings_dialog_renders_all_seven_pages_and_excludes_ui_style_controls(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::{TestQueryExt as _, TestWindowExt as _};
+    use crate::test_harness::TestWindowExt as _;
 
     let theme = OrbitTheme::resolve(
         ThemeMode::Dark,
@@ -251,7 +251,7 @@ fn test_settings_dialog_renders_all_seven_pages_and_excludes_ui_style_controls(
 
 #[gpui::test]
 fn test_settings_general_controls_bind_and_dispatch_saves(cx: &mut gpui::TestAppContext) {
-    use gpui::test::{TestQueryExt as _, TestWindowExt as _};
+    use crate::test_harness::TestWindowExt as _;
 
     let theme = OrbitTheme::resolve(
         ThemeMode::Dark,
@@ -779,7 +779,7 @@ fn test_appearance_mono_font_virtual_list_picker_opens_and_selects_font(
     cx: &mut gpui::TestAppContext,
 ) {
     use gpui::component::theme::Theme as KitTheme;
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
     let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1078,7 +1078,7 @@ impl gpui::Render for ShortcutsPageHarness {
 fn test_settings_dialog_shortcut_capture_escape_cancels_recording_without_closing_dialog(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
 
     let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
     let opened = cx.update(|cx| {
@@ -1140,7 +1140,7 @@ fn test_settings_dialog_shortcut_capture_escape_cancels_recording_without_closin
 fn test_shortcuts_page_inline_capture_ui_replaces_free_text_editor(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::{TestQueryExt as _, TestWindowExt as _};
+    use crate::test_harness::TestWindowExt as _;
 
     let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);
     let opened = cx.update(|cx| {
@@ -1218,7 +1218,7 @@ fn test_shortcuts_page_inline_capture_ui_replaces_free_text_editor(
 fn test_store_managed_install_suppresses_update_checks_and_renders_store_settings_pages(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::test::TestWindowExt as _;
+    use crate::test_harness::TestWindowExt as _;
     use orbit_core::updater::InstallChannel;
 
     let theme = OrbitTheme::from_preset(crate::theme::ThemePreset::Midnight);

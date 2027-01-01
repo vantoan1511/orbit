@@ -3,9 +3,7 @@ use std::rc::Rc;
 use gpui::{
     Anchor, AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window,
-    component::tab::{Tab, TabBar},
-    div, prelude::*, px,
+    StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use lucide_icons::Icon;
 use orbit_ui::{
@@ -359,26 +357,22 @@ pub fn render_pane_tab_bar(
 
     let scroll_handle = opts.scroll_handle.clone();
     let on_strip_drag_leave = callbacks.on_drag_leave.clone();
-    let on_select_for_bar = callbacks.on_select.clone();
-    let tabs_for_select = opts.open_tabs.to_vec();
 
-    let mut bar = TabBar::new(SharedString::from(format!("{id_prefix}-tab-bar")))
-        .folder()
-        .track_scroll(&scroll_handle)
-        .on_click(move |ix, window, cx| {
-            if let Some(tab) = tabs_for_select.get(*ix) {
-                on_select_for_bar(tab.clone(), window, cx);
-            }
-        });
-
-    if let Some(idx) = active_idx {
-        bar = bar.selected_index(idx);
-    }
+    let mut strip = div()
+        .id(SharedString::from(format!("{id_prefix}-tab-bar")))
+        .flex_1()
+        .min_w_0()
+        .h(px(TAB_BAR_HEIGHT))
+        .flex()
+        .flex_row()
+        .items_center()
+        .overflow_x_scroll()
+        .track_scroll(&scroll_handle);
 
     for (index, tab) in opts.open_tabs.iter().cloned().enumerate() {
         let is_active = active_idx == Some(index);
         let is_dirty = opts.dirty_tabs.contains(&tab);
-        bar = bar.child(render_tab_item(
+        strip = strip.child(render_tab_item(
             id_prefix,
             target_pane_id,
             tab,
@@ -416,7 +410,7 @@ pub fn render_pane_tab_bar(
                 on_spacer_drop(dragged.index, last_idx, TabDropPosition::After, window, cx);
             });
     }
-    bar = bar.last_empty_space(trailing_spacer);
+    strip = strip.child(trailing_spacer);
 
     let new_tab_btn_id = SharedString::from(format!("{id_prefix}-new-tab-btn"));
     let new_tab_trigger = if let Some(picker) = picker_popover {
@@ -505,7 +499,17 @@ pub fn render_pane_tab_bar(
             );
     }
 
-    bar = bar.suffix(suffix);
+    let bar = div()
+        .w_full()
+        .h(px(TAB_BAR_HEIGHT))
+        .flex()
+        .flex_row()
+        .items_center()
+        .bg(theme.surface.bg_sidebar)
+        .border_b_1()
+        .border_color(theme.border.default)
+        .child(strip)
+        .child(suffix);
 
     div()
         .id(SharedString::from(format!("{id_prefix}-tab-bar-container")))
@@ -537,7 +541,7 @@ fn render_tab_item(
     drop_pos: Option<TabDropPosition>,
     theme: &OrbitTheme,
     callbacks: &TabBarCallbacks,
-) -> Tab {
+) -> AnyElement {
     let pres = tab_item_presentation_for_pane(
         tab.clone(),
         is_active,
@@ -548,8 +552,10 @@ fn render_tab_item(
     let id_slug = tab.tab_id();
     let label = tab.label();
     let group_name: SharedString = format!("{id_prefix}-tab-{id_slug}").into();
+    let tab_elem_id: SharedString = format!("{id_prefix}-tab-item-{id_slug}").into();
     let close_id: SharedString = format!("{id_prefix}-tab-close-{id_slug}").into();
 
+    let on_select = callbacks.on_select.clone();
     let on_close_middle = callbacks.on_close.clone();
     let on_close_btn = callbacks.on_close.clone();
     let on_context_menu = callbacks.on_context_menu.clone();
@@ -602,12 +608,36 @@ fn render_tab_item(
                 .child(render_icon(Icon::X, px(11.0), theme.text.muted)),
         );
 
+    let tab_for_select = tab.clone();
     let tab_for_middle = tab.clone();
-    let mut tab_el = Tab::new()
+    let hover_bg = theme.surface.bg_hover;
+    let mut tab_el = div()
+        .id(tab_elem_id)
         .group(group_name)
-        .prefix(render_icon(pres.icon, px(13.0), pres.icon_color))
+        .relative()
+        .h(px(TAB_BAR_HEIGHT))
+        .px_2p5()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1p5()
+        .flex_shrink_0()
+        .cursor_pointer()
+        .bg(pres.surface)
+        .border_r_1()
+        .border_color(theme.border.subtle)
+        .when(!is_active, |el| el.hover(move |s| s.bg(hover_bg)))
+        .when(is_active, |el| {
+            el.border_t_2().border_color(theme.accent.accent)
+        })
+        .child(render_icon(pres.icon, px(13.0), pres.icon_color))
         .child(
-            div()
+            apply_text_step(div(), theme.typography.size_xs)
+                .font_weight(if is_active {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
                 .flex()
                 .items_center()
                 .gap_1p5()
@@ -623,8 +653,11 @@ fn render_tab_item(
                     )
                 }),
         )
-        .suffix(close_btn)
+        .child(close_btn)
         .when(is_being_dragged, |el| el.opacity(0.45))
+        .on_click(move |_event, window, cx| {
+            on_select(tab_for_select.clone(), window, cx);
+        })
         .on_mouse_down(MouseButton::Middle, move |_event, window, cx| {
             cx.stop_propagation();
             on_close_middle(tab_for_middle.clone(), window, cx);
@@ -676,7 +709,7 @@ fn render_tab_item(
         });
     }
 
-    tab_el
+    tab_el.into_any_element()
 }
 
 pub const fn picker_popover_top_offset(top_offset: Pixels) -> Pixels {

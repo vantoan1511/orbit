@@ -1,12 +1,5 @@
 use std::rc::Rc;
 
-use gpui::component::{
-    Sizable as _,
-    collapsible::Collapsible,
-    input::{Textarea, TextareaState},
-    radio::{Radio, RadioGroup},
-    tab::{Tab, TabBar},
-};
 use gpui::{
     AnyElement, App, Entity, Focusable as _, FontWeight, MouseButton, Rgba, SharedString, Window,
     div, prelude::*, px,
@@ -14,8 +7,9 @@ use gpui::{
 use lucide_icons::Icon;
 use orbit_core::kubernetes::kubeconfig_import::ManualAuthType;
 use orbit_ui::{
-    Alert, AlertSize, Badge, BadgeSize, Button, ButtonSize, ButtonVariant, DialogFooter,
-    DialogHeader, DialogTitle, InputState, StatusTone,
+    Alert, AlertSize, Badge, BadgeSize, Button, ButtonSize, ButtonVariant, Collapsible,
+    DialogFooter, DialogHeader, DialogTitle, InputState, Radio, RadioGroup, StatusTone, TabItem,
+    TabVariant, Tabs, Textarea, TextareaState,
 };
 
 use crate::add_cluster_state::{
@@ -74,7 +68,7 @@ fn create_textarea_state(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<TextareaState> {
-    cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder))
+    cx.new(|cx| TextareaState::new_textarea(window, cx).placeholder(placeholder))
 }
 
 impl AddClusterInputs {
@@ -261,30 +255,27 @@ fn render_tab_switcher(
         .unwrap_or(0);
     let on_select = callbacks.on_select_tab.clone();
 
-    let mut bar = TabBar::new("add-cluster-tabs")
-        .underline()
-        .small()
-        .selected_index(selected_idx)
-        .on_click(move |ix, window, cx| {
-            if let Some(&(tab, _, _)) = tabs.get(*ix) {
+    let mut bar = Tabs::new("add-cluster-tabs")
+        .variant(TabVariant::Underline)
+        .active_id(SharedString::from(selected_idx.to_string()))
+        .on_select(move |id, window, cx| {
+            if let Ok(ix) = id.parse::<usize>()
+                && let Some(&(tab, _, _)) = tabs.get(ix)
+            {
                 on_select(tab, window, cx);
             }
         });
 
-    for (tab, label, icon) in tabs {
+    for (ix, (tab, label, icon)) in tabs.into_iter().enumerate() {
         let active = state.active_tab == tab;
-        bar = bar.child(
-            Tab::new()
-                .label(label)
-                .prefix(render_icon(
-                    icon,
-                    px(13.0),
-                    if active {
-                        theme.accent.accent
-                    } else {
-                        theme.text.muted
-                    },
-                )),
+        let icon_color = if active {
+            theme.accent.accent
+        } else {
+            theme.text.muted
+        };
+        bar = bar.item(
+            TabItem::new(SharedString::from(ix.to_string()), label)
+                .prefix(move || render_icon(icon, px(13.0), icon_color).into_any_element()),
         );
     }
 
@@ -534,7 +525,7 @@ fn render_manual_tab(
                         .unwrap_or(0);
                     let on_auth = callbacks.on_select_auth_type.clone();
                     RadioGroup::horizontal("add-cluster-auth-radio-group")
-                        .gap_3()
+                        .gap(px(12.0))
                         .selected_index(Some(selected_idx))
                         .disabled(disabled)
                         .children(auth_options.iter().map(|(_, label)| {
@@ -962,7 +953,7 @@ fn render_customization_section(
 
     Collapsible::new()
         .open(state.customization_expanded)
-        .gap_2p5()
+        .gap(px(10.0))
         .child(trigger)
         .content(body)
         .into_any_element()
@@ -1254,7 +1245,7 @@ users:
     fn test_add_cluster_modal_renders_auth_radio_group_and_customization_collapsible(
         cx: &mut gpui::TestAppContext,
     ) {
-        use gpui::test::TestWindowExt as _;
+        use crate::test_harness::TestWindowExt as _;
 
         struct ModalHarness {
             state: AddClusterModalState,

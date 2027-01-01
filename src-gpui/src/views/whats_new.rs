@@ -1,9 +1,8 @@
-use gpui::component::text::TextView;
 use gpui::{AnyElement, App, FontWeight, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_ui::{
     Alert, AlertSize, Badge, BadgeSize, Button, ButtonSize, ButtonVariant, Spinner, SpinnerSize,
-    StatusTone,
+    StatusTone, TextView,
 };
 
 use crate::icons::render_icon;

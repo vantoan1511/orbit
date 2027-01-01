@@ -97,7 +97,7 @@ pub(super) fn build_shortcuts_page(
                                             );
                                         #[cfg(test)]
                                         let edit_btn = {
-                                            use gpui::test::TestSupportExt as _;
+                                            use crate::test_harness::TestSupportExt as _;
                                             edit_btn.test_support()
                                         };
                                         el.child(kbd_el).child(edit_btn)
@@ -125,7 +125,7 @@ pub(super) fn build_shortcuts_page(
                                         .child("Press shortcut… (Esc)");
                                         #[cfg(test)]
                                         let recorder = {
-                                            use gpui::test::TestSupportExt as _;
+                                            use crate::test_harness::TestSupportExt as _;
                                             recorder.test_support()
                                         };
                                         let cancel_btn = div()
@@ -147,7 +147,7 @@ pub(super) fn build_shortcuts_page(
                                             );
                                         #[cfg(test)]
                                         let cancel_btn = {
-                                            use gpui::test::TestSupportExt as _;
+                                            use crate::test_harness::TestSupportExt as _;
                                             cancel_btn.test_support()
                                         };
                                         el.child(recorder).child(cancel_btn)

@@ -271,7 +271,7 @@ pub fn render_context_menu_overlay(
 
     #[cfg(test)]
     let backdrop = {
-        use gpui::test::TestSupportExt as _;
+        use crate::test_harness::TestSupportExt as _;
         backdrop.test_support()
     };
 

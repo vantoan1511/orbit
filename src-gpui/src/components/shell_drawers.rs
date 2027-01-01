@@ -1,13 +1,12 @@
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::component::tab::{Tab, TabBar};
 use gpui::{AnyElement, App, FontWeight, MouseButton, Styled, Window, div, prelude::*, px};
 use lucide_icons::Icon;
 use orbit_core::kubernetes::models::{ClusterInfo, UserProfileInfo};
 use orbit_ui::{
     Badge, BadgeSize, Button, ButtonSize, ButtonVariant, CopyButton, DescriptionItem,
-    DescriptionList, EmptyState, StatusTone, Tooltip,
+    DescriptionList, EmptyState, StatusTone, TabItem, TabVariant, Tabs, Tooltip,
 };
 
 use crate::icons::render_icon;
@@ -270,9 +269,9 @@ pub fn render_notification_drawer(
     let total = state.items.len();
     let now_secs = current_unix_secs();
 
-    let selected_idx = match state.filter {
-        NotificationFilterTab::All => 0,
-        NotificationFilterTab::Unread => 1,
+    let active_tab_id = match state.filter {
+        NotificationFilterTab::All => "all",
+        NotificationFilterTab::Unread => "unread",
     };
     let on_select_filter = callbacks.on_select_filter.clone();
     let filter_bar = div()
@@ -281,19 +280,19 @@ pub fn render_notification_drawer(
         .border_b_1()
         .border_color(theme.border.default)
         .child(
-            TabBar::new("notifications-filter-tabs")
-                .underline()
-                .selected_index(selected_idx)
-                .on_click(move |ix, window, cx| {
-                    let tab = if *ix == 1 {
+            Tabs::new("notifications-filter-tabs")
+                .variant(TabVariant::Underline)
+                .active_id(active_tab_id)
+                .on_select(move |id, window, cx| {
+                    let tab = if id.as_ref() == "unread" {
                         NotificationFilterTab::Unread
                     } else {
                         NotificationFilterTab::All
                     };
                     on_select_filter(tab, window, cx);
                 })
-                .child(Tab::new().label(format!("All ({total})")))
-                .child(Tab::new().label(format!("Unread ({unread})"))),
+                .item(TabItem::new("all", format!("All ({total})")))
+                .item(TabItem::new("unread", format!("Unread ({unread})"))),
         )
         .into_any_element();
 
@@ -1089,7 +1088,7 @@ mod tests {
     ) {
         use crate::theme::{AccentColor, SemanticColorsPreference, ThemeMode, UiStyle};
         use gpui::WindowAppearance;
-        use gpui::test::TestWindowExt as _;
+        use crate::test_harness::TestWindowExt as _;
         use std::cell::Cell;
 
         struct NotificationDrawerHarness {
@@ -1151,7 +1150,6 @@ mod tests {
                 SemanticColorsPreference::default(),
                 WindowAppearance::Dark,
             );
-            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
             crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
             gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| NotificationDrawerHarness {
@@ -1180,7 +1178,7 @@ mod tests {
     fn test_notification_drawer_uses_gpui_kit_tabbar_and_empty_state(
         cx: &mut gpui::TestAppContext,
     ) {
-        use gpui::test::TestWindowExt as _;
+        use crate::test_harness::TestWindowExt as _;
 
         struct EmptyNotificationsHarness {
             state: NotificationCenterState,
@@ -1213,13 +1211,12 @@ mod tests {
         }
 
         let opened = cx.update(|cx| {
-            gpui::component::init(cx);
+            orbit_ui::init(cx);
             let theme = OrbitTheme::from_config(
                 &orbit_core::config::OrbitConfig::default(),
                 gpui::WindowAppearance::Dark,
             );
             cx.set_global(theme.clone());
-            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
             crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
             gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| EmptyNotificationsHarness {
@@ -1248,7 +1245,7 @@ mod tests {
     fn test_profile_drawer_renders_identity_description_list_and_tags(
         cx: &mut gpui::TestAppContext,
     ) {
-        use gpui::test::TestWindowExt as _;
+        use crate::test_harness::TestWindowExt as _;
 
         struct ProfileDrawerHarness {
             profile: Option<UserProfileInfo>,
@@ -1279,13 +1276,12 @@ mod tests {
         }
 
         let opened = cx.update(|cx| {
-            gpui::component::init(cx);
+            orbit_ui::init(cx);
             let theme = OrbitTheme::from_config(
                 &orbit_core::config::OrbitConfig::default(),
                 gpui::WindowAppearance::Dark,
             );
             cx.set_global(theme.clone());
-            crate::theme::kit_bridge::sync_kit_theme(&theme, cx);
             crate::theme::ui_bridge::sync_ui_theme(&theme, cx);
             gpui::open_window(gpui::WindowOptions::default(), cx, |_window, cx| {
                 cx.new(|_| ProfileDrawerHarness {

@@ -1,11 +1,5 @@
 use std::rc::Rc;
 
-use gpui::component::{
-    Sizable as _,
-    input::{Textarea, TextareaState},
-    radio::{Radio, RadioGroup},
-    tab::{Tab, TabBar},
-};
 use gpui::{
     AnyElement, App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px,
 };
@@ -13,7 +7,8 @@ use lucide_icons::Icon;
 use orbit_core::kubernetes::kubeconfig_import::ManualAuthType;
 use orbit_ui::{
     Alert, AlertSize, Badge, BadgeSize, Button, ButtonSize, ButtonVariant, DialogFooter,
-    DialogHeader, DialogTitle, InputState, StatusTone, Switch,
+    DialogHeader, DialogTitle, InputState, Radio, RadioGroup, StatusTone, Switch, TabItem,
+    TabVariant, Tabs, Textarea, TextareaState,
 };
 
 use crate::add_cluster_state::CLUSTER_COLOR_PRESETS;
@@ -64,7 +59,7 @@ fn create_textarea(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<TextareaState> {
-    cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder))
+    cx.new(|cx| TextareaState::new_textarea(window, cx).placeholder(placeholder))
 }
 
 fn set_input_if_changed(
@@ -313,27 +308,28 @@ fn render_tab_switcher(
         .unwrap_or(0);
     let on_select = callbacks.on_select_tab.clone();
 
-    let mut bar = TabBar::new("edit-cluster-tabs")
-        .underline()
-        .small()
-        .selected_index(selected_idx)
-        .on_click(move |ix, window, cx| {
-            if let Some(&(tab, _, _)) = tabs.get(*ix) {
+    let mut bar = Tabs::new("edit-cluster-tabs")
+        .variant(TabVariant::Underline)
+        .active_id(SharedString::from(selected_idx.to_string()))
+        .on_select(move |id, window, cx| {
+            if let Ok(ix) = id.parse::<usize>()
+                && let Some(&(tab, _, _)) = tabs.get(ix)
+            {
                 on_select(tab, window, cx);
             }
         });
 
-    for (tab, label, icon) in tabs {
+    for (ix, (tab, label, icon)) in tabs.into_iter().enumerate() {
         let active = state.active_tab == tab;
-        bar = bar.child(Tab::new().label(label).prefix(render_icon(
-            icon,
-            px(13.0),
-            if active {
-                theme.accent.accent
-            } else {
-                theme.text.muted
-            },
-        )));
+        let icon_color = if active {
+            theme.accent.accent
+        } else {
+            theme.text.muted
+        };
+        bar = bar.item(
+            TabItem::new(SharedString::from(ix.to_string()), label)
+                .prefix(move || render_icon(icon, px(13.0), icon_color).into_any_element()),
+        );
     }
 
     div()

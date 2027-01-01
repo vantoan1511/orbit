@@ -1,4 +1,3 @@
-use gpui::assets::IconName;
 use lucide_icons::Icon;
 use orbit_core::kubernetes::crds::{CrdScope, DynamicResourceSpec};
 
@@ -70,19 +69,6 @@ impl SidebarCategory {
             Self::Config => Icon::Settings2,
             Self::Security => Icon::ShieldCheck,
             Self::Helm => Icon::Ship,
-        }
-    }
-
-    pub const fn kit_icon(self) -> IconName {
-        match self {
-            Self::Clusters => IconName::Server,
-            Self::Core => IconName::LayoutDashboard,
-            Self::Workloads => IconName::Boxes,
-            Self::Network => IconName::Network,
-            Self::Storage => IconName::HardDrive,
-            Self::Config => IconName::Settings2,
-            Self::Security => IconName::ShieldCheck,
-            Self::Helm => IconName::Ship,
         }
     }
 
@@ -743,45 +729,6 @@ impl WorkspaceView {
         }
     }
 
-    pub const fn kit_icon(self) -> IconName {
-        match self {
-            Self::Overview => IconName::LayoutDashboard,
-            Self::Nodes => IconName::Server,
-            Self::Namespaces => IconName::FolderOpen,
-            Self::Events => IconName::Activity,
-            Self::WorkloadsOverview => IconName::Boxes,
-            Self::Pods => IconName::Box,
-            Self::Deployments => IconName::Layers,
-            Self::StatefulSets => IconName::Database,
-            Self::DaemonSets => IconName::Ghost,
-            Self::ReplicaSets => IconName::Copy,
-            Self::Jobs => IconName::Hammer,
-            Self::CronJobs => IconName::Clock,
-            Self::Hpas => IconName::TrendingUp,
-            Self::Services => IconName::Network,
-            Self::Ingresses => IconName::Globe,
-            Self::PortForward => IconName::Cable,
-            Self::StorageOverview => IconName::HardDrive,
-            Self::PersistentVolumes => IconName::Archive,
-            Self::PersistentVolumeClaims => IconName::FileDown,
-            Self::StorageClasses => IconName::Settings2,
-            Self::ConfigMaps => IconName::FileBraces,
-            Self::Secrets => IconName::KeyRound,
-            Self::SecurityOverview => IconName::ShieldCheck,
-            Self::NetworkPolicies => IconName::Network,
-            Self::PodSecurity => IconName::ShieldAlert,
-            Self::ResourceQuotas => IconName::SlidersHorizontal,
-            Self::AdmissionWebhooks => IconName::Webhook,
-            Self::ServiceAccounts => IconName::UserCog,
-            Self::Roles => IconName::Shield,
-            Self::RoleBindings => IconName::Link2,
-            Self::ClusterRoles => IconName::ShieldPlus,
-            Self::ClusterRoleBindings => IconName::Link,
-            Self::HelmReleases => IconName::Package,
-            Self::CustomResourceDefinitions => IconName::Blocks,
-        }
-    }
-
     pub const fn resource_kind(self) -> Option<K8sResourceKind> {
         match self {
             Self::Nodes => Some(K8sResourceKind::Node),
@@ -855,6 +802,7 @@ pub struct SidebarLayoutState {
     pub panel_width: f32,
     pub last_valid_width: f32,
     pub is_resizing: bool,
+    pub group_open_overrides: std::collections::HashMap<String, bool>,
 }
 
 impl Default for SidebarLayoutState {
@@ -872,7 +820,20 @@ impl SidebarLayoutState {
             panel_width: DEFAULT_PANEL_WIDTH,
             last_valid_width: DEFAULT_PANEL_WIDTH,
             is_resizing: false,
+            group_open_overrides: std::collections::HashMap::new(),
         }
+    }
+
+    pub fn is_group_open(&self, key: &str, default_open: bool) -> bool {
+        self.group_open_overrides
+            .get(key)
+            .copied()
+            .unwrap_or(default_open)
+    }
+
+    pub fn toggle_group(&mut self, key: &str, default_open: bool) {
+        let next = !self.is_group_open(key, default_open);
+        self.group_open_overrides.insert(key.to_string(), next);
     }
 
     pub fn visible_panel_category(&self) -> Option<SidebarCategory> {
@@ -1128,47 +1089,6 @@ mod tests {
         assert_eq!(
             char::from(WorkspaceView::Secrets.icon()),
             char::from(Icon::KeyRound)
-        );
-    }
-
-    #[test]
-    fn test_sidebar_categories_and_workspace_views_map_kit_icons() {
-        use gpui::AssetSource as _;
-
-        let assets = gpui::assets::AllAssets;
-        for category in SidebarCategory::ALL {
-            let path = category.kit_icon().path();
-            assert!(!path.is_empty(), "{category:?} kit_icon path must not be empty");
-            assert!(
-                path.ends_with(".svg"),
-                "{category:?} kit_icon path must end with .svg, got {path}"
-            );
-            assert!(
-                assets.load(path.as_ref()).ok().flatten().is_some(),
-                "{category:?} kit_icon SVG {path} must exist in AllAssets"
-            );
-        }
-
-        for view in WorkspaceView::ALL {
-            let path = view.kit_icon().path();
-            assert!(!path.is_empty(), "{view:?} kit_icon path must not be empty");
-            assert!(
-                path.ends_with(".svg"),
-                "{view:?} kit_icon path must end with .svg, got {path}"
-            );
-            assert!(
-                assets.load(path.as_ref()).ok().flatten().is_some(),
-                "{view:?} kit_icon SVG {path} must exist in AllAssets"
-            );
-        }
-
-        assert_eq!(
-            WorkspaceView::ConfigMaps.kit_icon().path().as_ref(),
-            "icons/file-braces.svg"
-        );
-        assert_eq!(
-            WorkspaceView::ResourceQuotas.kit_icon().path().as_ref(),
-            "icons/sliders-horizontal.svg"
         );
     }
 
