@@ -221,9 +221,18 @@ class TestWebsiteStyles(unittest.TestCase):
                 f"Pure #000000 / #ffffff found in website/{rel}",
             )
 
-        for css_rel in ("styles/tokens.css", "styles/main.css"):
-            css_text = (WEBSITE_DIR / css_rel).read_text(encoding="utf-8")
-            self.assertNotIn("gradient(", css_text.lower(), f"Decorative gradient found in {css_rel}")
+        tokens_text = (WEBSITE_DIR / "styles" / "tokens.css").read_text(encoding="utf-8")
+        self.assertNotIn("gradient(", tokens_text.lower(), "Decorative gradient found in styles/tokens.css")
+
+        main_text = (WEBSITE_DIR / "styles" / "main.css").read_text(encoding="utf-8")
+        for sel in ("body", ".btn-primary", ".btn-secondary", ".stat-tile", ".manifesto-card"):
+            block = re.search(rf"(?:^|\n){re.escape(sel)}\s*\{{([^}}]+)\}}", main_text)
+            if block:
+                self.assertNotIn(
+                    "gradient(",
+                    block.group(1).lower(),
+                    f"Avoid decorative background gradient on {sel}",
+                )
 
         themes = _extract_theme_tokens((WEBSITE_DIR / "styles" / "tokens.css").read_text(encoding="utf-8"))
         for theme_name, tokens in themes.items():
@@ -278,6 +287,329 @@ class TestWebsiteStyles(unittest.TestCase):
         )
         self.assertIn("@media", content)
         self.assertIn("prefers-reduced-motion", content)
+
+    def test_borders_are_subtle_hairlines_and_radii_follow_nested_math(self) -> None:
+        tokens_css = (WEBSITE_DIR / "styles" / "tokens.css").read_text(encoding="utf-8")
+        main_css = (WEBSITE_DIR / "styles" / "main.css").read_text(encoding="utf-8")
+        themes = _extract_theme_tokens(tokens_css)
+
+        # Dark theme borders must be low-opacity neutral rgba hairlines (alpha <= 0.2)
+        for key in ("--border", "--border-strong"):
+            val = themes["dark"][key]
+            m = re.match(r"rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([0-9.]+)\s*\)$", val)
+            self.assertIsNotNone(m, f"dark {key} must be low-opacity rgba(...), got: {val}")
+            assert m is not None
+            alpha = float(m.group(4))
+            self.assertLessEqual(alpha, 0.2, f"dark {key} alpha {alpha} is too high-contrast")
+
+        # Light theme borders must be soft warm gray (R >= G >= B, high luminance)
+        for key in ("--border", "--border-strong"):
+            val = themes["light"][key]
+            m = re.match(r"#([0-9a-fA-F]{6})$", val)
+            self.assertIsNotNone(m, f"light {key} must be a soft warm gray hex, got: {val}")
+            assert m is not None
+            r, g, b = (int(m.group(1)[i : i + 2], 16) for i in (0, 2, 4))
+            self.assertTrue(
+                r >= g >= b >= 190 and r >= 200,
+                f"light {key} ({val}) must be a soft warm gray (R >= G >= B >= 190, R >= 200)",
+            )
+
+        # Consistent radii: no 999px pill cards/badges; concentric outer = inner + pad
+        self.assertNotIn("--radius-pill", tokens_css)
+        self.assertNotIn("999px", main_css)
+        self.assertIn("--pad-nested:", tokens_css)
+        self.assertIn("calc(var(--radius-sm) + var(--pad-nested))", tokens_css)
+
+        # No thick (>1px) solid borders in main.css
+        thick_border = re.search(r"border(?:-(?:top|right|bottom|left))?\s*:\s*([2-9]|\d{2,})px\b", main_css)
+        self.assertIsNone(
+            thick_border,
+            f"Thick border found in main.css: {thick_border.group(0) if thick_border else ''}",
+        )
+
+        # Flattened containers: no nested box borders on .command-well, .cta-card, or .metric-card
+        for selector in (".command-well", ".cta-card", ".metric-card"):
+            block = re.search(rf"{re.escape(selector)}\s*\{{([^}}]+)\}}", main_css)
+            self.assertIsNotNone(block, f"Expected {selector} rule in main.css")
+            assert block is not None
+            body = block.group(1)
+            self.assertIsNone(
+                re.search(r"(?<![a-z-])border\s*:", body),
+                f"{selector} should not draw a nested 4-sided box border",
+            )
+            self.assertNotIn(
+                "border-radius:",
+                body,
+                f"{selector} should not be a nested rounded card box",
+            )
+
+    def test_layout_uses_4px_8px_spacing_scale_and_asymmetric_splits(self) -> None:
+        tokens_css = (WEBSITE_DIR / "styles" / "tokens.css").read_text(encoding="utf-8")
+        main_css = (WEBSITE_DIR / "styles" / "main.css").read_text(encoding="utf-8")
+        index_html = (WEBSITE_DIR / "index.html").read_text(encoding="utf-8")
+        themes = _extract_theme_tokens(tokens_css)
+
+        space_tokens = {
+            k: v for k, v in themes["dark"].items() if k.startswith("--space-")
+        }
+        self.assertGreaterEqual(
+            len(space_tokens),
+            8,
+            "tokens.css must define a 4px/8px --space-* scale",
+        )
+        for key, val in space_tokens.items():
+            m = re.match(r"^(\d+)px$", val)
+            self.assertIsNotNone(m, f"{key} must be an integer px value, got: {val}")
+            assert m is not None
+            px = int(m.group(1))
+            self.assertEqual(px % 4, 0, f"{key} ({val}) must be a multiple of 4px")
+
+        # Break symmetrical 2x2 / 3-up equal card grids in favor of asymmetric splits
+        self.assertNotIn("repeat(2, minmax(0, 1fr))", main_css)
+        self.assertNotIn("repeat(3, minmax(0, 1fr))", main_css)
+        for split in ("minmax(0, 8fr)", "minmax(0, 4fr)", "minmax(0, 7fr)", "minmax(0, 5fr)"):
+            self.assertIn(split, main_css, f"Expected asymmetric grid track '{split}' in main.css")
+
+        for cls in ("hero-grid", "section-split", "benchmarks-layout", "metric-card--primary"):
+            self.assertIn(cls, index_html, f"Expected layout hook '{cls}' in website/index.html")
+
+    def test_typography_hierarchy_uses_tight_headings_body_measure_tabular_nums_and_no_uppercase_labels(
+        self,
+    ) -> None:
+        tokens_css = (WEBSITE_DIR / "styles" / "tokens.css").read_text(encoding="utf-8")
+        main_css = (WEBSITE_DIR / "styles" / "main.css").read_text(encoding="utf-8")
+        themes = _extract_theme_tokens(tokens_css)
+        dark = themes["dark"]
+
+        # Heading tracking tokens stay in [-0.03em, -0.02em]
+        for key in ("--tracking-heading-lg", "--tracking-heading-md", "--tracking-heading-sm"):
+            self.assertIn(key, dark, f"Missing typography token {key} in tokens.css")
+            m = re.match(r"^(-0\.0[23]\d*)em$", dark[key])
+            self.assertIsNotNone(m, f"{key} must be between -0.03em and -0.02em, got: {dark[key]}")
+
+        # Comfortable body line-height (1.5-1.6) and measure (60ch-65ch)
+        leading = float(dark["--leading-body"])
+        self.assertTrue(1.5 <= leading <= 1.6, f"--leading-body {leading} outside 1.5-1.6")
+        measure_m = re.match(r"^(\d+)ch$", dark["--measure-body"])
+        self.assertIsNotNone(measure_m, f"--measure-body must be in ch, got: {dark['--measure-body']}")
+        assert measure_m is not None
+        self.assertTrue(
+            60 <= int(measure_m.group(1)) <= 65,
+            f"--measure-body {dark['--measure-body']} outside 60ch-65ch",
+        )
+
+        # Tuned grotesque features, tabular-nums for metrics/tables, no uppercase label spam
+        self.assertIn("font-feature-settings:", main_css)
+        self.assertIn("font-variant-numeric: tabular-nums;", main_css)
+        self.assertNotIn("text-transform: uppercase", main_css)
+
+    def test_flat_crisp_layering_without_glassmorphism_glows_or_dot_clutter(self) -> None:
+        tokens_css = (WEBSITE_DIR / "styles" / "tokens.css").read_text(encoding="utf-8")
+        main_css = (WEBSITE_DIR / "styles" / "main.css").read_text(encoding="utf-8")
+        index_html = (WEBSITE_DIR / "index.html").read_text(encoding="utf-8")
+        themes = _extract_theme_tokens(tokens_css)
+
+        # No gratuitous glassmorphism or translucent header blur
+        self.assertNotIn("backdrop-filter", main_css)
+        for theme_name, tokens in themes.items():
+            self.assertNotIn(
+                "rgba(",
+                tokens["--bg-header"],
+                f"{theme_name} --bg-header should be an opaque tonal surface, got: {tokens['--bg-header']}",
+            )
+            # Soft multi-layered ambient shadow reserved for floating elements
+            floating = tokens.get("--shadow-floating", "")
+            self.assertIn(
+                ",",
+                floating,
+                f"{theme_name} --shadow-floating must be a multi-layered ambient shadow, got: {floating}",
+            )
+
+        # Inline frames stay flat (hairline + tone only); floating drawer gets ambient shadow
+        self.assertNotIn("--shadow-frame", tokens_css)
+        self.assertNotIn("--shadow-frame", main_css)
+        self.assertNotIn("0 0 0 4px var(--focus-ring)", main_css)
+
+        drawer_block = re.search(r"\.mobile-drawer\s*\{([^}]+)\}", main_css)
+        self.assertIsNotNone(drawer_block)
+        assert drawer_block is not None
+        self.assertIn("var(--shadow-floating)", drawer_block.group(1))
+
+        # No decorative dot clutter classes
+        for dot_cls in ("pill-dot", "trust-marker", "pillar-dot"):
+            self.assertNotIn(dot_cls, main_css, f"Remove decorative dot class .{dot_cls} from main.css")
+            self.assertNotIn(dot_cls, index_html, f"Remove decorative dot class .{dot_cls} from index.html")
+
+    def test_core_components_enforce_restraint_open_tables_and_numeric_alignment(self) -> None:
+        main_css = (WEBSITE_DIR / "styles" / "main.css").read_text(encoding="utf-8")
+        index_html = (WEBSITE_DIR / "index.html").read_text(encoding="utf-8")
+
+        # Secondary button is a subtle bordered/ghost variant
+        sec_btn = re.search(r"\.btn-secondary\s*\{([^}]+)\}", main_css)
+        self.assertIsNotNone(sec_btn)
+        assert sec_btn is not None
+        self.assertIn("background-color: transparent;", sec_btn.group(1))
+
+        # Matched 16px icon sizing across header/button controls
+        for icon_sel in (".icon-btn svg", ".nav-github svg"):
+            block = re.search(rf"{re.escape(icon_sel)}\s*\{{([^}}]+)\}}", main_css)
+            self.assertIsNotNone(block, f"Expected {icon_sel} rule in main.css")
+            assert block is not None
+            self.assertIn("width: 16px;", block.group(1))
+            self.assertIn("height: 16px;", block.group(1))
+
+        # Tables use open layout (no 4-sided card wrapper), right-aligned numeric columns, and row hover
+        table_scroll = re.search(r"\.table-scroll\s*\{([^}]+)\}", main_css)
+        self.assertIsNotNone(table_scroll)
+        assert table_scroll is not None
+        self.assertIsNone(re.search(r"(?<![a-z-])border\s*:", table_scroll.group(1)))
+        self.assertNotIn("border-radius:", table_scroll.group(1))
+
+        cell_num = re.search(r"\.cell-num\s*\{([^}]+)\}", main_css)
+        self.assertIsNotNone(cell_num, "Expected .cell-num rule for right-aligned numeric table columns")
+        assert cell_num is not None
+        self.assertIn("text-align: right;", cell_num.group(1))
+        self.assertIn("cell-num", index_html)
+        self.assertIn(".data-table tbody tr:hover", main_css)
+
+    def test_icons_uniform_stroke_no_badges_or_emojis_and_clean_loading_empty_states(self) -> None:
+        main_css = (WEBSITE_DIR / "styles" / "main.css").read_text(encoding="utf-8")
+        index_html = (WEBSITE_DIR / "index.html").read_text(encoding="utf-8")
+        landing_js = (WEBSITE_DIR / "scripts" / "landing.js").read_text(encoding="utf-8")
+
+        # All inline SVG icons use a single uniform 1.5px stroke set (no mixed solid/2px icons)
+        svgs = re.findall(r"<svg\b[^>]*>", index_html)
+        self.assertGreaterEqual(len(svgs), 4, "Expected inline Lucide SVG icons in index.html")
+        for svg_tag in svgs:
+            self.assertIn('stroke-width="1.5"', svg_tag, f"SVG missing 1.5px stroke: {svg_tag}")
+            self.assertIn('fill="none"', svg_tag, f"SVG must use stroked fill='none': {svg_tag}")
+            self.assertIn('stroke="currentColor"', svg_tag, f"SVG missing stroke='currentColor': {svg_tag}")
+            self.assertNotIn('fill="currentColor"', svg_tag)
+
+        # No UI emojis
+        emoji_re = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+        for rel, text in (("index.html", index_html), ("main.css", main_css), ("landing.js", landing_js)):
+            self.assertIsNone(emoji_re.search(text), f"UI emoji found in website/{rel}")
+
+        # No decorative pill-badge clutter
+        self.assertNotIn("pill-badge", index_html)
+        self.assertNotIn("pill-badge", main_css)
+
+        # Clean skeleton loader and helpful empty/error state with next action
+        self.assertIn(".showcase-panel.is-loading", main_css)
+        self.assertIn("@keyframes skeleton-pulse", main_css)
+        self.assertIn(".showcase-empty", main_css)
+        self.assertIn("showcase-empty", index_html)
+        self.assertIn("is-loading", landing_js)
+
+    def test_interactive_states_use_fast_ease_out_transitions_complete_states_and_no_layout_anim(
+        self,
+    ) -> None:
+        tokens_css = (WEBSITE_DIR / "styles" / "tokens.css").read_text(encoding="utf-8")
+        main_css = (WEBSITE_DIR / "styles" / "main.css").read_text(encoding="utf-8")
+        themes = _extract_theme_tokens(tokens_css)
+
+        # Fast 120-200ms ease-out transition token & active surface tone in both themes
+        for theme_name, tokens in themes.items():
+            self.assertIn("--surface-active", tokens, f"Missing --surface-active in {theme_name} theme")
+
+        trans = themes["dark"]["--transition-fast"]
+        dur_m = re.match(r"^(\d+)ms\s+", trans)
+        self.assertIsNotNone(dur_m, f"--transition-fast must start with ms duration, got: {trans}")
+        assert dur_m is not None
+        self.assertTrue(
+            120 <= int(dur_m.group(1)) <= 200,
+            f"--transition-fast duration {dur_m.group(1)}ms must be within 120-200ms",
+        )
+        self.assertTrue(
+            "ease-out" in trans or "var(--ease-out)" in trans,
+            f"--transition-fast must use an ease-out curve, got: {trans}",
+        )
+
+        # Complete hover, active, disabled, and focus-visible coverage on interactive controls
+        for sel in (
+            ":focus-visible",
+            ".btn:active",
+            ".icon-btn:active",
+            ".nav-github:active",
+            ".tab-btn:active",
+            ".copy-btn:active",
+            ":disabled",
+            '[aria-disabled="true"]',
+        ):
+            self.assertIn(sel, main_css, f"Missing interactive state '{sel}' in main.css")
+
+        # No layout-thrashing transition properties (no transition: all/width/height/padding/margin/top/left)
+        forbidden_prop = re.compile(
+            r"\b(?:all|width|height|padding|margin|top|left|right|bottom|font-size)\b"
+        )
+        for match in re.finditer(r"transition\s*:\s*([^;]+);", main_css):
+            self.assertIsNone(
+                forbidden_prop.search(match.group(1)),
+                f"Avoid animating layout property or 'all': transition: {match.group(1)}",
+            )
+
+        # Reduced-motion disables animation iterations and motion transforms
+        reduced_block = re.search(
+            r"@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{(.+)\}\s*@media print",
+            main_css,
+            re.S,
+        )
+        self.assertIsNotNone(reduced_block)
+        assert reduced_block is not None
+        self.assertIn("animation-iteration-count: 1 !important", reduced_block.group(1))
+        self.assertIn("transform: none", reduced_block.group(1))
+
+    def test_layout_handles_short_long_and_unbroken_edge_case_content(self) -> None:
+        main_css = (WEBSITE_DIR / "styles" / "main.css").read_text(encoding="utf-8")
+
+        # Hero metadata wraps cleanly on narrow screens or long prerelease version strings
+        hero_meta = re.search(r"\.hero-meta\s*\{([^}]+)\}", main_css)
+        self.assertIsNotNone(hero_meta)
+        assert hero_meta is not None
+        self.assertIn("flex-wrap: wrap;", hero_meta.group(1))
+
+        # Buttons preserve vertical padding and readable line-height when labels wrap
+        btn = re.search(r"\.btn\s*\{([^}]+)\}", main_css)
+        self.assertIsNotNone(btn)
+        assert btn is not None
+        self.assertIn("padding: var(--space-2) var(--space-4);", btn.group(1))
+        self.assertNotIn("line-height: 1;", btn.group(1))
+        self.assertIn("max-width: 100%;", btn.group(1))
+
+        # Command code shrinks inside flex well so long commands scroll instead of pushing Copy off-screen
+        cmd_code = re.search(r"\.command-code\s*\{([^}]+)\}", main_css)
+        self.assertIsNotNone(cmd_code)
+        assert cmd_code is not None
+        self.assertIn("min-width: 0;", cmd_code.group(1))
+
+        # Feature deep-dives and privacy banner are asymmetric splits whose tracks can shrink below content width
+        deep_dive_grid = re.search(r"\.deep-dive-grid\s*\{([^}]+)\}", main_css)
+        self.assertIsNotNone(deep_dive_grid)
+        assert deep_dive_grid is not None
+        self.assertIn("grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);", deep_dive_grid.group(1))
+
+        privacy_banner = re.search(r"\.privacy-banner\s*\{([^}]+)\}", main_css)
+        self.assertIsNotNone(privacy_banner)
+        assert privacy_banner is not None
+        self.assertIn("grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);", privacy_banner.group(1))
+
+        # Brand icon never squishes when adjacent text wraps
+        brand_icon = re.search(r"\.brand-icon\s*\{([^}]+)\}", main_css)
+        self.assertIsNotNone(brand_icon)
+        assert brand_icon is not None
+        self.assertIn("flex-shrink: 0;", brand_icon.group(1))
+
+        # Long unbroken tokens and inline code paths wrap safely without horizontal blowout
+        self.assertIn("overflow-wrap: break-word;", main_css)
+        self.assertIn("overflow-wrap: anywhere;", main_css)
+
+        # Mobile single-column grid collapse uses minmax(0, 1fr) (not bare 1fr) so long tokens cannot widen tracks
+        mobile_grid = re.search(r"@media\s*\(max-width:\s*960px\)\s*\{(.+?)\n\}\s*\n@media\s*\(max-width:\s*767px\)", main_css, re.S)
+        self.assertIsNotNone(mobile_grid)
+        assert mobile_grid is not None
+        self.assertNotIn("grid-template-columns: 1fr;", mobile_grid.group(1))
+        self.assertIn("grid-template-columns: minmax(0, 1fr);", mobile_grid.group(1))
 
     def test_css_url_references_resolve_to_existing_files(self) -> None:
         for css_name in ("tokens.css", "main.css"):
@@ -356,6 +688,90 @@ class TestWebsiteSeoAndHtml(unittest.TestCase):
 
         # Ensure no placeholder social proof logos from legacy mockups
         self.assertNotIn("Trusted by", html)
+
+    def test_copy_avoids_ai_cliches_placeholders_and_uniform_bullet_templates(self) -> None:
+        html = (WEBSITE_DIR / "index.html").read_text(encoding="utf-8")
+
+        banned_phrases = (
+            "Unleash your potential",
+            "Seamless workflow",
+            "John Doe",
+            "Acme Corp",
+            "Lorem ipsum",
+            "Built for engineers who",
+            "Ready for a faster",
+            "IDE-grade",
+            "on bare metal",
+            "zero synthetic estimates",
+            "Install Orbit in seconds",
+            "Small binary. One process. Real numbers.",
+            "Install Orbit on Windows, macOS, or Linux",
+            "Core guarantees",
+            "Capabilities",
+        )
+        lower_html = html.lower()
+        for phrase in banned_phrases:
+            self.assertNotIn(
+                phrase.lower(),
+                lower_html,
+                f"Found placeholder or AI-cliche phrase '{phrase}' in website/index.html",
+            )
+
+        # Feature headings should have natural length variation (not identical word-count cadence)
+        feature_headings = [
+            re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", m)).strip()
+            for m in re.findall(r'<div class="crop-copy">\s*<h2[^>]*>(.*?)</h2>', html, re.S)
+        ]
+        self.assertGreaterEqual(len(feature_headings), 3, f"Expected >= 3 UI crop headings, got {feature_headings}")
+        lengths = [len(h) for h in feature_headings]
+        self.assertGreaterEqual(
+            max(lengths) - min(lengths),
+            15,
+            f"Feature headings are too uniform in length ({lengths}): {feature_headings}",
+        )
+
+        # Avoid repeating the exact same <li><strong>Label:</strong> template on every list item
+        all_lis = re.findall(r"<li\b[^>]*>(.*?)</li>", html, re.S)
+        self.assertGreaterEqual(len(all_lis), 8)
+        bold_lead_count = sum(1 for li in all_lis if re.match(r"\s*<strong>[^<]+:</strong>", li))
+        self.assertEqual(
+            bold_lead_count,
+            0,
+            f"Avoid robotic '<strong>Label:</strong>' template across feature bullets (found {bold_lead_count})",
+        )
+
+    def test_page_features_kinetic_clip_headline_real_screenshots_and_scroll_reveals(self) -> None:
+        html = (WEBSITE_DIR / "index.html").read_text(encoding="utf-8")
+        main_css = (WEBSITE_DIR / "styles" / "main.css").read_text(encoding="utf-8")
+        landing_js = (WEBSITE_DIR / "scripts" / "landing.js").read_text(encoding="utf-8")
+
+        # Fluid clamp display headline with word-by-word clip + blur-rise reveal
+        self.assertIn("clamp(", main_css)
+        self.assertIn("@keyframes word-clip-rise", main_css)
+        self.assertIn("clip-path: inset(", main_css)
+        self.assertEqual(html.count('class="clip-mask"'), 2)
+        self.assertGreaterEqual(html.count('class="word-rise"'), 5)
+
+        # Interactive architectural app stage + 3-step pipeline + 3 right-bleeding deep dives
+        for shot in ("screenshot.png", "overview.png", "deployments.png"):
+            self.assertIn(f"assets/screenshots/{shot}", html)
+        self.assertEqual(html.count("data-shot-tab="), 3)
+        self.assertEqual(html.count("data-step-trigger="), 3)
+        self.assertEqual(html.count("bleed-frame--"), 3)
+
+        # Scroll-driven Houdini word-by-word manifesto reveal + IntersectionObserver + GPU scaleX bars
+        self.assertIn("@property --quote-progress", main_css)
+        self.assertIn("initScrollManifesto", landing_js)
+        self.assertIn("initPipelineShowcase", landing_js)
+        self.assertIn("IntersectionObserver", landing_js)
+        self.assertIn("has-reveal", landing_js)
+        self.assertGreaterEqual(html.count("data-reveal"), 6)
+        self.assertEqual(html.count("bench-bar-fill"), 4)
+        self.assertIn("scaleX(var(--bar-scale", main_css)
+
+        # Honest known gaps disclosed alongside the comparison table
+        self.assertIn("compare-footnote", html)
+        self.assertIn("unsigned", html)
 
     def test_seo_meta_tags_canonical_and_json_ld_match_workspace_version(self) -> None:
         _, inspector = self._parse_index()

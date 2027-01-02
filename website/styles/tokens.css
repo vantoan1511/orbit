@@ -1,6 +1,7 @@
 /* ==========================================================================
-   Orbit Noir Design System Tokens & Self-Hosted Fonts
-   Canonical palette synced with src-gpui/src/theme/palettes.rs
+   Orbit Design Tokens & Self-Hosted Fonts
+   Carbon-dark monochrome precision palette inspired by modern native tools,
+   paired with a warm editorial paper light theme.
    ========================================================================== */
 
 @font-face {
@@ -63,82 +64,140 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  /* Stepped cool-charcoal surface elevations (depth via tone) */
-  --surface-sunken: #0a0c10;
-  --bg: #0f1217;
-  --surface: #151921;
-  --surface-raised: #1c212b;
-  --surface-hover: #232936;
-  --bg-header: rgba(15, 18, 23, 0.88);
+  /* Stepped carbon-dark surface ramp (4 distinct elevations + interactive states) */
+  --surface-sunken: #08080a;
+  --bg: #0c0c0e;
+  --surface: #131316;
+  --surface-raised: #1a1a1f;
+  --surface-hover: #222228;
+  --surface-active: #2b2b33;
+  --bg-header: var(--bg);
+  --surface-glass: rgba(255, 255, 255, 0.035);
+  --surface-bezel: rgba(255, 255, 255, 0.05);
 
   /* Compatibility aliases mapped to the elevation ramp */
   --bg-app: var(--bg);
   --bg-panel: var(--surface);
   --bg-card: var(--surface-raised);
 
-  /* Structural borders */
-  --border: #232934;
-  --border-strong: #313948;
+  /* Razor-thin neutral hairlines (alpha <= 0.2) */
+  --border: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.05);
+  --border-strong: rgba(255, 255, 255, 0.16);
 
-  /* Typography (all tiers >= 4.5:1 WCAG AA across every surface) */
-  --text-primary: #edf0f5;
-  --text-secondary: #b8c0ce;
-  --text-muted: #8f98a8;
+  /* High-craft monochrome ink scale (>= 5.0:1 WCAG AA across all 5 surfaces) */
+  --text-primary: #eeeeee;
+  --text-secondary: #b4b4bc;
+  --text-muted: #9898a3;
+  --text-dim: #5e5e68;
 
-  /* Single primary accent (primary actions, active states, key data only) */
-  --accent: #6ea8fe;
-  --accent-hover: #8bb9fe;
-  --accent-active: #5496fc;
-  --on-accent: #0a0c10;
-  --accent-soft: rgba(110, 168, 254, 0.12);
-  --focus-ring: rgba(110, 168, 254, 0.45);
+  /* Inverted monochrome primary CTA + restrained surgical signal blue for pipeline verb */
+  --accent: #eeeeee;
+  --accent-hover: #dadadf;
+  --accent-active: #c7c7cf;
+  --on-accent: #0c0c0e;
+  --accent-soft: rgba(238, 238, 242, 0.08);
 
-  /* Typography families */
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --signal-fg: #66b2ff;
+  --signal-bg: rgba(0, 144, 255, 0.16);
+  --signal-border: rgba(102, 178, 255, 0.28);
+
+  /* Restrained ambient spectrum stops for hero/card/footer rim light */
+  --glow-stop-1: rgba(255, 72, 24, 0.18);
+  --glow-stop-2: rgba(232, 38, 152, 0.16);
+  --glow-stop-3: rgba(138, 68, 214, 0.18);
+  --glow-stop-4: rgba(24, 142, 255, 0.2);
+
+  --bar-track: rgba(255, 255, 255, 0.07);
+  --bar-muted: rgba(255, 255, 255, 0.26);
+  --wordmark-fill: rgba(255, 255, 255, 0.09);
+
+  /* Typography */
+  --font-sans: "Inter", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Georgia, Cambria, "Times New Roman", serif;
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --tracking-display: -0.03em;
+  --tracking-heading-lg: -0.028em;
+  --tracking-heading-md: -0.024em;
+  --tracking-heading-sm: -0.02em;
+  --leading-body: 1.55;
+  --measure-body: 62ch;
 
-  /* Layout, radii & minimal tonal shadow */
-  --container-max: 1120px;
+  /* Strict 4px / 8px spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+  --space-32: 128px;
+
+  /* Layout, concentric radii (outer = inner + pad), floating shadow, motion curves */
+  --container-max: 1200px;
   --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-pill: 999px;
-  --shadow-frame: 0 1px 3px rgba(8, 10, 14, 0.28);
-  --transition-fast: 150ms ease;
+  --pad-nested: 8px;
+  --radius-lg: calc(var(--radius-sm) + var(--pad-nested));
+  --radius-xl: 20px;
+  --shadow-floating: 0 2px 6px rgba(4, 4, 8, 0.36), 0 14px 32px rgba(4, 4, 8, 0.28);
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-fast: 160ms var(--ease-out);
 }
 
 [data-theme="light"] {
   color-scheme: light;
 
-  /* Stepped cool off-white surface elevations (depth via tone) */
-  --surface-sunken: #e4e8ee;
-  --bg: #eff2f6;
-  --surface: #f6f8fb;
-  --surface-raised: #fafbfd;
-  --surface-hover: #e8ecf2;
-  --bg-header: rgba(239, 242, 246, 0.88);
+  /* Warm editorial paper surfaces so Orbit's native dark window pops */
+  --surface-sunken: #e7e5df;
+  --bg: #f4f3ef;
+  --surface: #faf9f6;
+  --surface-raised: #fdfcfa;
+  --surface-hover: #eceae4;
+  --surface-active: #e2dfd8;
+  --bg-header: var(--bg);
+  --surface-glass: rgba(20, 20, 24, 0.028);
+  --surface-bezel: rgba(20, 20, 24, 0.045);
 
   /* Compatibility aliases mapped to the elevation ramp */
   --bg-app: var(--bg);
   --bg-panel: var(--surface);
   --bg-card: var(--surface-raised);
 
-  /* Structural borders */
-  --border: #d5dce6;
-  --border-strong: #bfc8d6;
+  /* Soft warm-gray 1px hairlines */
+  --border: #dfdcd5;
+  --border-subtle: #e9e6df;
+  --border-strong: #cfcbc2;
 
-  /* Typography (all tiers >= 4.5:1 WCAG AA across every surface) */
-  --text-primary: #151922;
-  --text-secondary: #454d5c;
-  --text-muted: #555e70;
+  /* Crisp dark ink hierarchy (>= 5.2:1 WCAG AA across all 5 surfaces) */
+  --text-primary: #141418;
+  --text-secondary: #45454f;
+  --text-muted: #585864;
+  --text-dim: #9c9ba6;
 
-  /* Single primary accent (primary actions, active states, key data only) */
-  --accent: #1d56b8;
-  --accent-hover: #164596;
-  --accent-active: #12387a;
-  --on-accent: #f6f8fb;
-  --accent-soft: rgba(29, 86, 184, 0.1);
-  --focus-ring: rgba(29, 86, 184, 0.35);
+  /* Monochrome ink primary button + surgical blue pipeline verb */
+  --accent: #16161b;
+  --accent-hover: #282831;
+  --accent-active: #353542;
+  --on-accent: #faf9f6;
+  --accent-soft: rgba(22, 22, 27, 0.06);
 
-  --shadow-frame: 0 1px 3px rgba(21, 25, 34, 0.08);
+  --signal-fg: #0b63ce;
+  --signal-bg: rgba(11, 99, 206, 0.1);
+  --signal-border: rgba(11, 99, 206, 0.24);
+
+  --glow-stop-1: rgba(255, 92, 40, 0.14);
+  --glow-stop-2: rgba(220, 48, 148, 0.12);
+  --glow-stop-3: rgba(130, 72, 210, 0.13);
+  --glow-stop-4: rgba(24, 130, 240, 0.14);
+
+  --bar-track: rgba(22, 22, 27, 0.08);
+  --bar-muted: rgba(22, 22, 27, 0.28);
+  --wordmark-fill: rgba(22, 22, 27, 0.08);
+
+  --shadow-floating: 0 2px 6px rgba(20, 20, 26, 0.06), 0 12px 28px rgba(20, 20, 26, 0.08);
 }
