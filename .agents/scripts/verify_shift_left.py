@@ -360,8 +360,12 @@ def check_design_tokens(file_path: Path, content: str) -> list[Violation]:
     violations = []
     norm_path = file_path.as_posix()
 
-    # Skip base.css because it defines the canonical tokens
-    if "src/assets/base.css" in norm_path or "node_modules" in norm_path:
+    # Skip canonical token definition files
+    if (
+        "src/assets/base.css" in norm_path
+        or "website/styles/tokens.css" in norm_path
+        or "node_modules" in norm_path
+    ):
         return violations
 
     blocks_to_check = []

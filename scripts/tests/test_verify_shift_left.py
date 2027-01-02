@@ -55,6 +55,19 @@ class TestVerifyShiftLeft(unittest.TestCase):
         violations = verify_shift_left.check_gpui_test_isolation(path, content)
         self.assertEqual(violations, [])
 
+    def test_allows_hex_tokens_in_website_tokens_css(self) -> None:
+        path = REPO_ROOT / "website" / "styles" / "tokens.css"
+        content = ":root { --bg-app: #0b0d0f; }\n"
+        violations = verify_shift_left.check_design_tokens(path, content)
+        self.assertEqual(violations, [])
+
+    def test_flags_hardcoded_hex_in_website_main_css(self) -> None:
+        path = REPO_ROOT / "website" / "styles" / "main.css"
+        content = "body { color: #ffffff; }\n"
+        violations = verify_shift_left.check_design_tokens(path, content)
+        self.assertEqual(len(violations), 1)
+        self.assertIn("#ffffff", violations[0].rule)
+
 
 if __name__ == "__main__":
     unittest.main()
