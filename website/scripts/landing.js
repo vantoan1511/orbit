@@ -377,17 +377,94 @@
     }
 
     var captionEl = document.getElementById("showcase-caption");
-    wireTablist("screenshot-tabs", function (tab, emitTrack) {
+    var showcaseEmpty = document.getElementById("showcase-empty");
+
+    function syncShowcaseEmptyState(activePanel) {
+      if (!showcaseEmpty) {
+        return;
+      }
+      var hasError = Boolean(activePanel && activePanel.classList.contains("is-error"));
+      showcaseEmpty.hidden = !hasError;
+    }
+
+    var showcasePanels = document.querySelectorAll("[data-shot-panel]");
+    for (var s = 0; s < showcasePanels.length; s += 1) {
+      (function (panel) {
+        var img = panel.querySelector("img");
+        if (!img) {
+          return;
+        }
+        if (!img.complete) {
+          panel.classList.add("is-loading");
+        } else if (img.naturalWidth === 0) {
+          panel.classList.add("is-error");
+          if (!panel.hidden) {
+            syncShowcaseEmptyState(panel);
+          }
+        }
+        img.addEventListener("load", function () {
+          panel.classList.remove("is-loading", "is-error");
+          if (!panel.hidden) {
+            syncShowcaseEmptyState(panel);
+          }
+        });
+        img.addEventListener("error", function () {
+          panel.classList.remove("is-loading");
+          panel.classList.add("is-error");
+          if (!panel.hidden) {
+            syncShowcaseEmptyState(panel);
+          }
+        });
+      })(showcasePanels[s]);
+    }
+
+    var screenshotTabs = wireTablist("screenshot-tabs", function (tab, emitTrack) {
       var shot = tab.getAttribute("data-shot-tab");
       var panelId = tab.getAttribute("aria-controls");
       var panel = panelId ? document.getElementById(panelId) : null;
       if (captionEl && panel) {
         captionEl.textContent = panel.getAttribute("data-caption") || "";
       }
+      syncShowcaseEmptyState(panel);
       if (emitTrack && shot) {
         window.orbitTrack("screenshot_tab_switch", { tab: shot });
       }
     });
+
+    if (screenshotTabs) {
+      var keyToShot = { "1": "logs", "2": "overview", "3": "deployments" };
+      document.addEventListener("keydown", function (event) {
+        if (event.ctrlKey || event.metaKey || event.altKey) {
+          return;
+        }
+        var active = document.activeElement;
+        if (
+          active &&
+          (active.tagName === "INPUT" ||
+            active.tagName === "TEXTAREA" ||
+            active.isContentEditable)
+        ) {
+          return;
+        }
+        var shotKey = keyToShot[event.key];
+        if (shotKey) {
+          screenshotTabs.activateByAttr("data-shot-tab", shotKey);
+          return;
+        }
+        var lower = typeof event.key === "string" ? event.key.toLowerCase() : "";
+        if (lower === "d") {
+          var installSection = document.getElementById("install");
+          if (installSection && typeof installSection.scrollIntoView === "function") {
+            installSection.scrollIntoView({ behavior: "smooth" });
+          }
+        } else if (lower === "g") {
+          var githubLink = document.querySelector(".nav-github");
+          if (githubLink && githubLink.href) {
+            window.open(githubLink.href, "_blank", "noopener,noreferrer");
+          }
+        }
+      });
+    }
 
     // Copy buttons with race-free timer cleanup and clipboard fallback
     var copyTimers = new WeakMap();
@@ -476,7 +553,7 @@
         );
       }
       if (themeColorMeta) {
-        themeColorMeta.setAttribute("content", theme === "light" ? "#eff2f6" : "#0f1217");
+        themeColorMeta.setAttribute("content", theme === "light" ? "#f4f3ef" : "#0c0c0e");
       }
     }
 
@@ -528,6 +605,173 @@
     }
 
     applyUtmToOutboundLinks();
+
+    // Progressive scroll-triggered clip reveals (zero scroll-jacking, respects reduced motion)
+    function initScrollReveals() {
+      var reducedMotion =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (reducedMotion || typeof window.IntersectionObserver !== "function") {
+        return;
+      }
+
+      var targets = document.querySelectorAll("[data-reveal]");
+      if (!targets.length) {
+        return;
+      }
+
+      document.documentElement.classList.add("has-reveal");
+
+      var observer = new IntersectionObserver(
+        function (entries) {
+          for (var idx = 0; idx < entries.length; idx += 1) {
+            if (entries[idx].isIntersecting) {
+              entries[idx].target.classList.add("is-visible");
+              observer.unobserve(entries[idx].target);
+            }
+          }
+        },
+        { rootMargin: "0px 0px -6% 0px", threshold: 0.06 }
+      );
+
+      for (var i = 0; i < targets.length; i += 1) {
+        var el = targets[i];
+        var rect = el.getBoundingClientRect();
+        if (rect.top < window.innerHeight * 0.94) {
+          el.classList.add("is-visible");
+        } else {
+          observer.observe(el);
+        }
+      }
+    }
+
+    initScrollReveals();
+
+    // Auto-cycling 3-step workflow pipeline (pauses on hover/focus, respects reduced motion)
+    function initPipelineShowcase() {
+      var root = document.getElementById("pipeline-showcase");
+      if (!root) {
+        return;
+      }
+      var clauses = root.querySelectorAll("[data-step-clause]");
+      var triggers = root.querySelectorAll("[data-step-trigger]");
+      var cards = root.querySelectorAll("[data-step-card]");
+      if (!clauses.length || !cards.length) {
+        return;
+      }
+
+      var activeStep = 0;
+      var paused = false;
+      var reducedMotion =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      function setStep(idx) {
+        activeStep = idx % cards.length;
+        root.setAttribute("data-active-step", String(activeStep));
+        for (var i = 0; i < clauses.length; i += 1) {
+          clauses[i].classList.toggle("is-active", i === activeStep);
+        }
+        for (var t = 0; t < triggers.length; t += 1) {
+          triggers[t].setAttribute("aria-pressed", t === activeStep ? "true" : "false");
+        }
+        for (var c = 0; c < cards.length; c += 1) {
+          cards[c].classList.toggle("is-active", c === activeStep);
+        }
+      }
+
+      for (var tIdx = 0; tIdx < triggers.length; tIdx += 1) {
+        (function (index) {
+          triggers[index].addEventListener("click", function () {
+            setStep(index);
+          });
+          triggers[index].addEventListener("mouseenter", function () {
+            setStep(index);
+          });
+        })(tIdx);
+      }
+
+      for (var cIdx = 0; cIdx < cards.length; cIdx += 1) {
+        (function (index) {
+          cards[index].addEventListener("click", function () {
+            setStep(index);
+          });
+          cards[index].addEventListener("mouseenter", function () {
+            setStep(index);
+          });
+          cards[index].addEventListener("keydown", function (event) {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              setStep(index);
+            }
+          });
+        })(cIdx);
+      }
+
+      root.addEventListener("mouseenter", function () {
+        paused = true;
+      });
+      root.addEventListener("mouseleave", function () {
+        paused = false;
+      });
+      root.addEventListener("focusin", function () {
+        paused = true;
+      });
+      root.addEventListener("focusout", function () {
+        paused = false;
+      });
+
+      if (!reducedMotion) {
+        window.setInterval(function () {
+          if (!paused && !document.hidden) {
+            setStep(activeStep + 1);
+          }
+        }, 4500);
+      }
+    }
+
+    initPipelineShowcase();
+
+    // Scroll-driven word-by-word blur-to-crisp manifesto reveal
+    function initScrollManifesto() {
+      var card = document.getElementById("scroll-manifesto");
+      if (!card) {
+        return;
+      }
+      var reducedMotion =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (reducedMotion) {
+        return;
+      }
+
+      document.documentElement.classList.add("has-scroll-quote");
+      var scheduled = false;
+
+      function updateProgress() {
+        scheduled = false;
+        var rect = card.getBoundingClientRect();
+        var vh = window.innerHeight || 900;
+        var startY = vh * 0.85;
+        var endY = vh * 0.22;
+        var raw = (startY - rect.top) / Math.max(1, startY - endY);
+        var clamped = Math.max(0, Math.min(1, raw));
+        card.style.setProperty("--quote-progress", clamped.toFixed(3));
+      }
+
+      function onScroll() {
+        if (!scheduled) {
+          scheduled = true;
+          window.requestAnimationFrame(updateProgress);
+        }
+      }
+
+      updateProgress();
+      window.addEventListener("scroll", onScroll, { passive: true });
+      window.addEventListener("resize", onScroll, { passive: true });
+    }
+
+    initScrollManifesto();
 
     // Optional non-blocking GitHub latest release hydration (3s timeout, 15m cache)
     function hydrateLatestRelease() {
