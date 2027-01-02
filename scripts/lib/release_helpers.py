@@ -15,9 +15,21 @@ SEMVER_REGEX = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
 NUMERIC_ID_REGEX = re.compile(r"^\d+$")
 SECTION_HEADER_REGEX = re.compile(r"^\[.+\]$")
 VERSION_LINE_REGEX = re.compile(r'^(\s*version\s*=\s*")([^"]+)(".*)$')
+JSONLD_SOFTWARE_VERSION_REGEX = re.compile(r'("softwareVersion"\s*:\s*")([^"]+)(")')
+HTML_RELEASE_VERSION_SPAN_REGEX = re.compile(r'(<span\b[^>]*\bdata-release-version\b[^>]*>)([^<]+)(</span>)')
+LANDING_JS_CURRENT_RELEASE_VERSION_REGEX = re.compile(
+    r'(var\s+currentRelease\s*=\s*\{\s*version\s*:\s*")([^"]+)(")'
+)
 COMMIT_PREFIX_REGEX = re.compile(r"^([a-zA-Z]+)(?:\([^)]*\))?!?:\s*")
 PR_SUFFIX_REGEX = re.compile(r"\s*\(#(\d+)\)\s*$")
 RELEASE_COMMIT_REGEX = re.compile(r"^chore(?:\([^)]*\))?:\s*release\s+v?\d+\.\d+\.\d+", re.IGNORECASE)
+
+RELEASE_STAGED_FILES: tuple[str, ...] = (
+    "Cargo.toml",
+    "Cargo.lock",
+    "website/index.html",
+    "website/scripts/landing.js",
+)
 
 RELEASE_CATEGORY_ORDER = (
     "🚀 Features",
@@ -185,6 +197,46 @@ def update_cargo_manifest_version(content: str, new_version: str) -> str:
     return "".join(lines)
 
 
+def _normalize_semver_version(new_version: str) -> str:
+    if not isinstance(new_version, str) or not parse_semver(new_version):
+        raise ValueError(f'Invalid semver version string: "{new_version}"')
+    return new_version.strip().removeprefix("v")
+
+
+def update_website_index_version(content: str, new_version: str) -> str:
+    bare_version = _normalize_semver_version(new_version)
+    updated, jsonld_count = JSONLD_SOFTWARE_VERSION_REGEX.subn(
+        rf"\g<1>{bare_version}\g<3>",
+        content,
+    )
+    if jsonld_count != 1:
+        raise ValueError(
+            f'Expected exactly 1 JSON-LD "softwareVersion" entry in website/index.html, found {jsonld_count}.'
+        )
+    updated, span_count = HTML_RELEASE_VERSION_SPAN_REGEX.subn(
+        rf"\g<1>v{bare_version}\g<3>",
+        updated,
+    )
+    if span_count < 1:
+        raise ValueError(
+            "Expected at least 1 <span data-release-version> element in website/index.html, found 0."
+        )
+    return updated
+
+
+def update_landing_js_version(content: str, new_version: str) -> str:
+    bare_version = _normalize_semver_version(new_version)
+    updated, count = LANDING_JS_CURRENT_RELEASE_VERSION_REGEX.subn(
+        rf"\g<1>v{bare_version}\g<3>",
+        content,
+    )
+    if count != 1:
+        raise ValueError(
+            f"Expected exactly 1 `var currentRelease = {{ version: ... }}` entry in website/scripts/landing.js, found {count}."
+        )
+    return updated
+
+
 def parse_release_args(args: list[str]) -> ReleaseArgs:
     help_flag = False
     dry_run = False
@@ -276,7 +328,7 @@ Release preparation for Orbit **v{target_version}**.
 
 ## Changes
 
-- Bumps version from `{current_version}` to `{target_version}` in `Cargo.toml`.
+- Bumps version from `{current_version}` to `{target_version}` in `Cargo.toml`, `website/index.html`, and `website/scripts/landing.js`.
 - Synchronizes `Cargo.lock` via `cargo update --workspace`.
 - Verified Rust workspace build and tests via `cargo check --workspace --tests`.
 

@@ -1,8 +1,19 @@
-"""Unit tests for Python release helpers and Cargo-only version management."""
+"""Unit tests for Python release helpers and release script version management."""
 
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
 import unittest
+from unittest import mock
 
+import scripts.release as release_script
 from scripts.lib.release_helpers import (
+    RELEASE_STAGED_FILES,
     build_fallback_release_notes,
     build_pr_body,
     build_pr_branch_name,
@@ -16,6 +27,8 @@ from scripts.lib.release_helpers import (
     resolve_previous_tag,
     select_release_notes,
     update_cargo_manifest_version,
+    update_landing_js_version,
+    update_website_index_version,
 )
 
 
@@ -26,6 +39,42 @@ resolver = "2"
 [workspace.package]
 version = "0.21.0"
 edition = "2024"
+"""
+
+SAMPLE_WEBSITE_INDEX_HTML = """<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Orbit",
+        "softwareVersion": "1.3.0"
+      }
+    </script>
+  </head>
+  <body>
+    <span data-release-version>v1.3.0</span>
+    <a href="#">Download (<span data-release-version>v1.3.0</span>)</a>
+    <footer><span data-release-version>v1.3.0</span></footer>
+  </body>
+</html>
+"""
+
+SAMPLE_LANDING_JS = """(function () {
+    function selectReleaseAssetUrls(release) {
+      var tag = release.tag_name;
+      return {
+        version: tag,
+        assets: {},
+      };
+    }
+
+    var currentRelease = {
+      version: "v1.3.0",
+      assets: {},
+    };
+})();
 """
 
 
@@ -128,6 +177,169 @@ class TestReleaseHelpers(unittest.TestCase):
         self.assertNotIn("package.json", body)
         self.assertNotIn("src-tauri", body)
         self.assertNotIn("npm ", body)
+
+    def test_update_website_index_version_updates_json_ld_and_release_spans(self) -> None:
+        updated = update_website_index_version(SAMPLE_WEBSITE_INDEX_HTML, "1.4.0")
+        self.assertIn('"softwareVersion": "1.4.0"', updated)
+        self.assertEqual(updated.count("<span data-release-version>v1.4.0</span>"), 3)
+        self.assertNotIn("1.3.0", updated)
+
+        updated_pre = update_website_index_version(SAMPLE_WEBSITE_INDEX_HTML, "v1.4.0-rc.1")
+        self.assertIn('"softwareVersion": "1.4.0-rc.1"', updated_pre)
+        self.assertEqual(updated_pre.count("<span data-release-version>v1.4.0-rc.1</span>"), 3)
+
+    def test_update_website_index_version_raises_on_missing_markers_or_invalid_semver(self) -> None:
+        no_json_ld = SAMPLE_WEBSITE_INDEX_HTML.replace('"softwareVersion": "1.3.0"', '"name": "Orbit"')
+        with self.assertRaises(ValueError):
+            update_website_index_version(no_json_ld, "1.4.0")
+
+        no_spans = SAMPLE_WEBSITE_INDEX_HTML.replace("data-release-version", "data-other")
+        with self.assertRaises(ValueError):
+            update_website_index_version(no_spans, "1.4.0")
+
+        duplicate_json_ld = SAMPLE_WEBSITE_INDEX_HTML.replace(
+            '"softwareVersion": "1.3.0"',
+            '"softwareVersion": "1.3.0",\n        "softwareVersion": "1.3.0"',
+        )
+        with self.assertRaises(ValueError):
+            update_website_index_version(duplicate_json_ld, "1.4.0")
+
+        with self.assertRaises(ValueError):
+            update_website_index_version(SAMPLE_WEBSITE_INDEX_HTML, "not-a-version")
+
+        with self.assertRaises(ValueError):
+            update_website_index_version(SAMPLE_WEBSITE_INDEX_HTML, "vv1.4.0")
+
+    def test_update_landing_js_version_updates_only_current_release_fallback(self) -> None:
+        updated = update_landing_js_version(SAMPLE_LANDING_JS, "1.4.0")
+        self.assertIn('version: "v1.4.0",', updated)
+        self.assertIn("version: tag,", updated)
+        self.assertNotIn("v1.3.0", updated)
+
+        updated_pre = update_landing_js_version(SAMPLE_LANDING_JS, "v1.4.0-rc.1")
+        self.assertIn('version: "v1.4.0-rc.1",', updated_pre)
+        self.assertIn("version: tag,", updated_pre)
+
+        with self.assertRaises(ValueError):
+            update_landing_js_version("var other = { version: 'v1.3.0' };", "1.4.0")
+
+        with self.assertRaises(ValueError):
+            update_landing_js_version(SAMPLE_LANDING_JS, "not-a-version")
+
+    def test_build_pr_body_mentions_website_files(self) -> None:
+        self.assertEqual(
+            RELEASE_STAGED_FILES,
+            ("Cargo.toml", "Cargo.lock", "website/index.html", "website/scripts/landing.js"),
+        )
+        body = build_pr_body("1.4.0", "1.3.0", "main")
+        for expected in RELEASE_STAGED_FILES:
+            self.assertIn(expected, body)
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class TestReleaseScript(unittest.TestCase):
+    def _copy_release_files(self, target_dir: Path) -> dict[str, Path]:
+        rel_paths = ("Cargo.toml", "website/index.html", "website/scripts/landing.js")
+        copied: dict[str, Path] = {}
+        for rel in rel_paths:
+            src = REPO_ROOT / rel
+            dst = target_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            copied[rel] = dst
+        return copied
+
+    def _run_in_temp_workspace(self, argv: list[str], files_setup=None) -> tuple[int, str, str, list[list[str]], dict[str, str], dict[str, str]]:
+        executed_cmds: list[list[str]] = []
+
+        def fake_run(cmd: list[str], *, capture: bool = False) -> str:
+            executed_cmds.append(list(cmd))
+            if cmd == ["git", "branch", "--show-current"]:
+                return "main"
+            if cmd == ["git", "status", "--porcelain"]:
+                return ""
+            return ""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            copied = self._copy_release_files(tmp_path)
+            if files_setup is not None:
+                files_setup(tmp_path, copied)
+            before = {rel: path.read_bytes() for rel, path in copied.items()}
+
+            stdout_buf = io.StringIO()
+            stderr_buf = io.StringIO()
+            prev_cwd = Path.cwd()
+            try:
+                os.chdir(tmp_path)
+                with (
+                    mock.patch.object(release_script, "_run", side_effect=fake_run),
+                    redirect_stdout(stdout_buf),
+                    redirect_stderr(stderr_buf),
+                ):
+                    exit_code = release_script.main(argv)
+            finally:
+                os.chdir(prev_cwd)
+
+            after = {rel: path.read_bytes() for rel, path in copied.items()}
+            return exit_code, stdout_buf.getvalue(), stderr_buf.getvalue(), executed_cmds, before, after
+
+    def test_release_dry_run_does_not_mutate_files_or_checkout_branch(self) -> None:
+        exit_code, stdout, stderr, cmds, before, after = self._run_in_temp_workspace(["9.9.9", "--dry-run"])
+        self.assertEqual(exit_code, 0, msg=stderr)
+        self.assertEqual(
+            cmds,
+            [
+                ["git", "branch", "--show-current"],
+                ["git", "status", "--porcelain"],
+            ],
+        )
+        self.assertEqual(after, before)
+        for rel in ("Cargo.toml", "website/index.html", "website/scripts/landing.js"):
+            self.assertIn(rel, stdout)
+        self.assertIn("git add Cargo.toml Cargo.lock website/index.html website/scripts/landing.js", stdout)
+
+    def test_release_non_dry_run_syncs_all_files_and_stages_them(self) -> None:
+        exit_code, _stdout, stderr, cmds, before, after = self._run_in_temp_workspace(["9.9.9", "--no-pr"])
+        self.assertEqual(exit_code, 0, msg=stderr)
+        self.assertEqual(read_cargo_workspace_version(after["Cargo.toml"].decode("utf-8")), "9.9.9")
+
+        # Preserve exact original line endings (LF website files must not turn into CRLF on Windows).
+        for rel in ("Cargo.toml", "website/index.html", "website/scripts/landing.js"):
+            self.assertEqual(b"\r\n" in after[rel], b"\r\n" in before[rel], msg=f"EOL changed for {rel}")
+
+        index_html = after["website/index.html"].decode("utf-8")
+        self.assertEqual(index_html.count("<span data-release-version>v9.9.9</span>"), 3)
+        jsonld_match = re.search(
+            r'<script\s+type="application/ld\+json"\s*>(.*?)</script>',
+            index_html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(jsonld_match)
+        assert jsonld_match is not None
+        jsonld_data = json.loads(jsonld_match.group(1))
+        self.assertEqual(jsonld_data["softwareVersion"], "9.9.9")
+
+        self.assertIn('version: "v9.9.9",', after["website/scripts/landing.js"].decode("utf-8"))
+        self.assertIn(
+            ["git", "add", "Cargo.toml", "Cargo.lock", "website/index.html", "website/scripts/landing.js"],
+            cmds,
+        )
+
+    def test_release_fails_before_writing_if_website_file_is_malformed(self) -> None:
+        def corrupt_index(_tmp_path: Path, copied: dict[str, Path]) -> None:
+            copied["website/index.html"].write_text("<html><body>broken</body></html>", encoding="utf-8")
+
+        exit_code, _stdout, stderr, cmds, before, after = self._run_in_temp_workspace(
+            ["9.9.9", "--no-pr"],
+            files_setup=corrupt_index,
+        )
+        self.assertNotEqual(exit_code, 0)
+        self.assertIn("softwareVersion", stderr)
+        self.assertEqual(after["Cargo.toml"], before["Cargo.toml"])
+        self.assertNotIn(["git", "checkout", "-b", "chore/release-v9.9.9"], cmds)
 
 
 if __name__ == "__main__":
