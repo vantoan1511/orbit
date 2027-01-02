@@ -63,102 +63,82 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  /* Core Noir surfaces */
-  --bg-app: #0b0d0f;
-  --bg-sidebar: #0f1216;
-  --bg-panel: #111419;
-  --bg-card: #13171d;
-  --bg-hover: #1e2228;
-  --bg-header: rgba(11, 13, 15, 0.86);
+  /* Stepped cool-charcoal surface elevations (depth via tone) */
+  --surface-sunken: #0a0c10;
+  --bg: #0f1217;
+  --surface: #151921;
+  --surface-raised: #1c212b;
+  --surface-hover: #232936;
+  --bg-header: rgba(15, 18, 23, 0.88);
+
+  /* Compatibility aliases mapped to the elevation ramp */
+  --bg-app: var(--bg);
+  --bg-panel: var(--surface);
+  --bg-card: var(--surface-raised);
 
   /* Structural borders */
-  --border: #1f2226;
-  --border-strong: #2a2d31;
+  --border: #232934;
+  --border-strong: #313948;
 
-  /* Typography */
-  --text-primary: #eceef2;
-  --text-secondary: #b5bbc7;
-  --text-muted: #878d98;
+  /* Typography (all tiers >= 4.5:1 WCAG AA across every surface) */
+  --text-primary: #edf0f5;
+  --text-secondary: #b8c0ce;
+  --text-muted: #8f98a8;
 
-  /* Brand & interactive accent */
-  --accent: #6aa8ff;
-  --accent-btn: #6aa8ff;
-  --accent-hover: #84b8ff;
-  --accent-active: #4e95ff;
-  --on-accent: #0b0d0f;
-  --accent-soft: rgba(106, 168, 255, 0.12);
-  --focus-ring: rgba(106, 168, 255, 0.55);
-
-  /* Semantic status */
-  --success: #46d16e;
-  --success-soft: rgba(70, 209, 110, 0.12);
-  --warning: #ffc54d;
-  --warning-soft: rgba(255, 197, 77, 0.12);
-  --danger: #ff6b6b;
-  --danger-soft: rgba(255, 107, 107, 0.12);
-
-  /* Kubernetes resource accents */
-  --k8s-deployment: #60a5fa;
-  --k8s-pod: #34d399;
-  --k8s-service: #2dd4bf;
-  --k8s-statefulset: #22d3ee;
+  /* Single primary accent (primary actions, active states, key data only) */
+  --accent: #6ea8fe;
+  --accent-hover: #8bb9fe;
+  --accent-active: #5496fc;
+  --on-accent: #0a0c10;
+  --accent-soft: rgba(110, 168, 254, 0.12);
+  --focus-ring: rgba(110, 168, 254, 0.45);
 
   /* Typography families */
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Layout, radii & elevation */
+  /* Layout, radii & minimal tonal shadow */
   --container-max: 1120px;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
   --radius-pill: 999px;
-  --shadow-frame: 0 20px 50px rgba(0, 0, 0, 0.45);
+  --shadow-frame: 0 1px 3px rgba(8, 10, 14, 0.28);
   --transition-fast: 150ms ease;
 }
 
 [data-theme="light"] {
   color-scheme: light;
 
-  /* Core Light Noir surfaces */
-  --bg-app: #ffffff;
-  --bg-sidebar: #f3f4f6;
-  --bg-panel: #f8f9fa;
-  --bg-card: #ffffff;
-  --bg-hover: #e9ecef;
-  --bg-header: rgba(255, 255, 255, 0.88);
+  /* Stepped cool off-white surface elevations (depth via tone) */
+  --surface-sunken: #e4e8ee;
+  --bg: #eff2f6;
+  --surface: #f6f8fb;
+  --surface-raised: #fafbfd;
+  --surface-hover: #e8ecf2;
+  --bg-header: rgba(239, 242, 246, 0.88);
+
+  /* Compatibility aliases mapped to the elevation ramp */
+  --bg-app: var(--bg);
+  --bg-panel: var(--surface);
+  --bg-card: var(--surface-raised);
 
   /* Structural borders */
-  --border: #e2e5ea;
-  --border-strong: #cfd5de;
+  --border: #d5dce6;
+  --border-strong: #bfc8d6;
 
-  /* Typography */
-  --text-primary: #181a1f;
-  --text-secondary: #525866;
-  --text-muted: #7b8191;
+  /* Typography (all tiers >= 4.5:1 WCAG AA across every surface) */
+  --text-primary: #151922;
+  --text-secondary: #454d5c;
+  --text-muted: #555e70;
 
-  /* Brand & interactive accent */
-  --accent: #4f8cff;
-  --accent-btn: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-active: #3c78e8;
-  --on-accent: #ffffff;
-  --accent-soft: rgba(79, 140, 255, 0.1);
-  --focus-ring: rgba(79, 140, 255, 0.45);
+  /* Single primary accent (primary actions, active states, key data only) */
+  --accent: #1d56b8;
+  --accent-hover: #164596;
+  --accent-active: #12387a;
+  --on-accent: #f6f8fb;
+  --accent-soft: rgba(29, 86, 184, 0.1);
+  --focus-ring: rgba(29, 86, 184, 0.35);
 
-  /* Semantic status */
-  --success: #28a745;
-  --success-soft: rgba(40, 167, 69, 0.1);
-  --warning: #f4a100;
-  --warning-soft: rgba(244, 161, 0, 0.12);
-  --danger: #d64545;
-  --danger-soft: rgba(214, 69, 69, 0.1);
-
-  /* Kubernetes resource accents */
-  --k8s-deployment: #3b82f6;
-  --k8s-pod: #10b981;
-  --k8s-service: #14b8a6;
-  --k8s-statefulset: #06b6d4;
-
-  --shadow-frame: 0 18px 40px rgba(24, 26, 31, 0.1);
+  --shadow-frame: 0 1px 3px rgba(21, 25, 34, 0.08);
 }

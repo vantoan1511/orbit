@@ -148,6 +148,38 @@ class TestWebsiteAssetBuilder(unittest.TestCase):
             self._assert_assets_complete(out_dir)
 
 
+def _relative_luminance(hex_color: str) -> float:
+    raw = hex_color.lstrip("#")
+    if len(raw) == 3:
+        raw = "".join(ch * 2 for ch in raw)
+    rgb = [int(raw[i : i + 2], 16) / 255.0 for i in (0, 2, 4)]
+    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _contrast_ratio(fg_hex: str, bg_hex: str) -> float:
+    l1 = _relative_luminance(fg_hex)
+    l2 = _relative_luminance(bg_hex)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _extract_theme_tokens(tokens_css: str) -> dict[str, dict[str, str]]:
+    blocks = {
+        "dark": re.search(r':root,\s*\[data-theme="dark"\]\s*\{([^}]+)\}', tokens_css, re.S),
+        "light": re.search(r'\[data-theme="light"\]\s*\{([^}]+)\}', tokens_css, re.S),
+    }
+    parsed: dict[str, dict[str, str]] = {}
+    for theme_name, match in blocks.items():
+        if not match:
+            raise AssertionError(f"Could not locate {theme_name} token block in tokens.css")
+        parsed[theme_name] = {
+            k: v.strip()
+            for k, v in re.findall(r"(--[a-z0-9-]+)\s*:\s*([^;]+);", match.group(1))
+        }
+    return parsed
+
+
 class TestWebsiteStyles(unittest.TestCase):
     def test_tokens_css_defines_noir_palettes_and_self_hosted_fonts(self) -> None:
         tokens_path = WEBSITE_DIR / "styles" / "tokens.css"
@@ -155,11 +187,16 @@ class TestWebsiteStyles(unittest.TestCase):
         content = tokens_path.read_text(encoding="utf-8")
 
         for expected in (
+            "--bg:",
+            "--surface:",
+            "--surface-raised:",
+            "--surface-sunken:",
             "--bg-app:",
             "--bg-panel:",
             "--bg-card:",
             "--border:",
             "--text-primary:",
+            "--text-muted:",
             "--accent:",
             '[data-theme="light"]',
             "@font-face",
@@ -168,6 +205,64 @@ class TestWebsiteStyles(unittest.TestCase):
             "font-display: swap",
         ):
             self.assertIn(expected, content, f"Missing '{expected}' in website/styles/tokens.css")
+
+    def test_palette_has_no_pure_black_white_or_gradients_and_uses_stepped_elevations(self) -> None:
+        pure_hex_re = re.compile(r"#(?:000000|ffffff|000|fff)\b", re.IGNORECASE)
+        for rel in (
+            "styles/tokens.css",
+            "styles/main.css",
+            "index.html",
+            "scripts/landing.js",
+            "site.webmanifest",
+        ):
+            text = (WEBSITE_DIR / rel).read_text(encoding="utf-8")
+            self.assertIsNone(
+                pure_hex_re.search(text),
+                f"Pure #000000 / #ffffff found in website/{rel}",
+            )
+
+        for css_rel in ("styles/tokens.css", "styles/main.css"):
+            css_text = (WEBSITE_DIR / css_rel).read_text(encoding="utf-8")
+            self.assertNotIn("gradient(", css_text.lower(), f"Decorative gradient found in {css_rel}")
+
+        themes = _extract_theme_tokens((WEBSITE_DIR / "styles" / "tokens.css").read_text(encoding="utf-8"))
+        for theme_name, tokens in themes.items():
+            elevations = [
+                tokens["--surface-sunken"],
+                tokens["--bg"],
+                tokens["--surface"],
+                tokens["--surface-raised"],
+            ]
+            self.assertEqual(
+                len(set(elevations)),
+                4,
+                f"{theme_name} theme must define 4 distinct surface elevations: {elevations}",
+            )
+
+    def test_text_and_accent_tokens_pass_wcag_aa_contrast(self) -> None:
+        themes = _extract_theme_tokens((WEBSITE_DIR / "styles" / "tokens.css").read_text(encoding="utf-8"))
+        surface_keys = ("--surface-sunken", "--bg", "--surface", "--surface-raised", "--surface-hover")
+        text_keys = ("--text-primary", "--text-secondary", "--text-muted", "--accent", "--accent-hover")
+
+        for theme_name, tokens in themes.items():
+            for fg_key in text_keys:
+                for bg_key in surface_keys:
+                    ratio = _contrast_ratio(tokens[fg_key], tokens[bg_key])
+                    self.assertGreaterEqual(
+                        ratio,
+                        4.5,
+                        f"{theme_name}: {fg_key} ({tokens[fg_key]}) on {bg_key} ({tokens[bg_key]}) "
+                        f"contrast {ratio:.2f}:1 is below WCAG AA 4.5:1",
+                    )
+
+            for accent_key in ("--accent", "--accent-hover", "--accent-active"):
+                ratio = _contrast_ratio(tokens["--on-accent"], tokens[accent_key])
+                self.assertGreaterEqual(
+                    ratio,
+                    4.5,
+                    f"{theme_name}: --on-accent ({tokens['--on-accent']}) on {accent_key} "
+                    f"({tokens[accent_key]}) contrast {ratio:.2f}:1 is below WCAG AA 4.5:1",
+                )
 
     def test_main_css_has_zero_hardcoded_hex_and_supports_responsive_and_reduced_motion(self) -> None:
         main_path = WEBSITE_DIR / "styles" / "main.css"
