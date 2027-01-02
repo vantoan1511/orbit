@@ -476,7 +476,7 @@
         );
       }
       if (themeColorMeta) {
-        themeColorMeta.setAttribute("content", theme === "light" ? "#ffffff" : "#0b0d0f");
+        themeColorMeta.setAttribute("content", theme === "light" ? "#eff2f6" : "#0f1217");
       }
     }
 
