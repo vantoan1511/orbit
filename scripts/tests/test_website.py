@@ -85,44 +85,67 @@ def _read_png_dimensions(path: Path) -> tuple[int, int]:
 
 
 class TestWebsiteAssetBuilder(unittest.TestCase):
+    EXPECTED_ASSET_FILES = (
+        "favicon.ico",
+        "icon-32.png",
+        "apple-touch-icon.png",
+        "icon-192.png",
+        "logo.png",
+        "og-card.png",
+        "screenshots/screenshot.png",
+        "screenshots/overview.png",
+        "screenshots/deployments.png",
+        "fonts/Inter-Regular.ttf",
+        "fonts/Inter-Medium.ttf",
+        "fonts/Inter-SemiBold.ttf",
+        "fonts/Inter-Bold.ttf",
+        "fonts/GeistMono-Regular.ttf",
+        "fonts/GeistMono-Medium.ttf",
+        "fonts/GeistMono-Bold.ttf",
+        "fonts/OFL-Inter.txt",
+        "fonts/OFL-GeistMono.txt",
+    )
+
+    def _assert_assets_complete(self, assets_dir: Path) -> None:
+        for rel in self.EXPECTED_ASSET_FILES:
+            target = assets_dir / rel
+            self.assertTrue(target.is_file(), f"Missing website asset: {rel}")
+            self.assertGreater(target.stat().st_size, 0, f"Empty website asset: {rel}")
+
+        self.assertEqual(_read_png_dimensions(assets_dir / "icon-32.png"), (32, 32))
+        self.assertEqual(_read_png_dimensions(assets_dir / "apple-touch-icon.png"), (180, 180))
+        self.assertEqual(_read_png_dimensions(assets_dir / "icon-192.png"), (192, 192))
+        self.assertEqual(_read_png_dimensions(assets_dir / "logo.png"), (256, 256))
+        self.assertEqual(_read_png_dimensions(assets_dir / "og-card.png"), (1200, 630))
+
+    def test_committed_website_assets_exist_with_expected_dimensions(self) -> None:
+        self._assert_assets_complete(WEBSITE_DIR / "assets")
+
     def test_build_website_assets_generates_expected_files_and_dimensions(self) -> None:
-        from scripts.build_website_assets import build_website_assets
+        from scripts.build_website_assets import SCREENSHOT_FILES, build_website_assets
+        from scripts.generate_msix_assets import encode_rgba_png_bytes
 
         with tempfile.TemporaryDirectory() as tmp:
-            out_dir = Path(tmp) / "assets"
-            generated = build_website_assets(out_dir=out_dir)
-            self.assertGreater(len(generated), 0)
-
-            expected_files = (
-                "favicon.ico",
-                "icon-32.png",
-                "apple-touch-icon.png",
-                "icon-192.png",
-                "logo.png",
-                "og-card.png",
-                "screenshots/screenshot.png",
-                "screenshots/overview.png",
-                "screenshots/deployments.png",
-                "fonts/Inter-Regular.ttf",
-                "fonts/Inter-Medium.ttf",
-                "fonts/Inter-SemiBold.ttf",
-                "fonts/Inter-Bold.ttf",
-                "fonts/GeistMono-Regular.ttf",
-                "fonts/GeistMono-Medium.ttf",
-                "fonts/GeistMono-Bold.ttf",
-                "fonts/OFL-Inter.txt",
-                "fonts/OFL-GeistMono.txt",
+            tmp_path = Path(tmp)
+            source_icon = tmp_path / "icon.png"
+            source_icon.write_bytes(
+                encode_rgba_png_bytes(16, 16, bytes((106, 168, 255, 255)) * (16 * 16))
             )
-            for rel in expected_files:
-                target = out_dir / rel
-                self.assertTrue(target.is_file(), f"Missing generated asset: {rel}")
-                self.assertGreater(target.stat().st_size, 0, f"Empty generated asset: {rel}")
 
-            self.assertEqual(_read_png_dimensions(out_dir / "icon-32.png"), (32, 32))
-            self.assertEqual(_read_png_dimensions(out_dir / "apple-touch-icon.png"), (180, 180))
-            self.assertEqual(_read_png_dimensions(out_dir / "icon-192.png"), (192, 192))
-            self.assertEqual(_read_png_dimensions(out_dir / "logo.png"), (256, 256))
-            self.assertEqual(_read_png_dimensions(out_dir / "og-card.png"), (1200, 630))
+            shots_dir = tmp_path / "screenshots"
+            shots_dir.mkdir()
+            shot_bytes = encode_rgba_png_bytes(32, 18, bytes((17, 20, 25, 255)) * (32 * 18))
+            for name in SCREENSHOT_FILES:
+                (shots_dir / name).write_bytes(shot_bytes)
+
+            out_dir = tmp_path / "assets"
+            generated = build_website_assets(
+                out_dir=out_dir,
+                source_icon=source_icon,
+                screenshots_dir=shots_dir,
+            )
+            self.assertGreater(len(generated), 0)
+            self._assert_assets_complete(out_dir)
 
 
 class TestWebsiteStyles(unittest.TestCase):

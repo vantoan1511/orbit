@@ -24,6 +24,9 @@ from scripts.generate_msix_assets import (  # noqa: E402
 
 DEFAULT_OUT_DIR = REPO_ROOT / "website" / "assets"
 DEFAULT_SOURCE_ICON = REPO_ROOT / "mockups" / "icon.png"
+FALLBACK_SOURCE_ICON = (
+    REPO_ROOT / "packaging" / "windows" / "msix" / "assets" / "Square310x310Logo.png"
+)
 DEFAULT_FAVICON_ICO = REPO_ROOT / "assets" / "icons" / "icon.ico"
 DEFAULT_FONTS_DIR = REPO_ROOT / "assets" / "fonts"
 DEFAULT_SCREENSHOTS_DIR = REPO_ROOT / "screenshots"
@@ -166,13 +169,19 @@ def _build_og_card_bytes(
 
 def build_website_assets(
     out_dir: Path = DEFAULT_OUT_DIR,
-    source_icon: Path = DEFAULT_SOURCE_ICON,
+    source_icon: Path | None = None,
     favicon_ico: Path = DEFAULT_FAVICON_ICO,
     fonts_dir: Path = DEFAULT_FONTS_DIR,
     screenshots_dir: Path = DEFAULT_SCREENSHOTS_DIR,
 ) -> list[Path]:
     """Sync static website assets and generate web icons + OG card."""
-    for required in (source_icon, favicon_ico):
+    resolved_icon = source_icon
+    if resolved_icon is None:
+        resolved_icon = (
+            DEFAULT_SOURCE_ICON if DEFAULT_SOURCE_ICON.is_file() else FALLBACK_SOURCE_ICON
+        )
+
+    for required in (resolved_icon, favicon_ico):
         if not required.is_file():
             raise FileNotFoundError(f"Required source asset not found: {required}")
 
@@ -204,8 +213,8 @@ def build_website_assets(
         shutil.copy2(src_shot, dest_shot)
         generated.append(dest_shot)
 
-    # 4. Crisp web icons from mockups/icon.png
-    icon_w, icon_h, icon_rgba = _read_rgba_png(source_icon)
+    # 4. Crisp web icons from source icon
+    icon_w, icon_h, icon_rgba = _read_rgba_png(resolved_icon)
     for filename, size in WEB_ICON_SPECS:
         pixels = _area_downsample_rgba(icon_w, icon_h, icon_rgba, size, size)
         dest_icon = out_dir / filename
