@@ -6,6 +6,9 @@ import unittest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+SRC_GPUI_CARGO_TOML = REPO_ROOT / "src-gpui" / "Cargo.toml"
+CARGO_LOCK = REPO_ROOT / "Cargo.lock"
+THIRD_PARTY_LICENSES = REPO_ROOT / "THIRD_PARTY_LICENSES.txt"
 UPDATE_MANIFEST = REPO_ROOT / "update-manifest.json"
 CI_YML = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 RELEASE_YML = REPO_ROOT / ".github" / "workflows" / "release.yml"
@@ -408,6 +411,49 @@ class TestReleaseWorkflows(unittest.TestCase):
         self.assertTrue(
             manifest["url"].startswith("https://github.com/vantoan1511/orbit/releases/download/"),
             "update-manifest.json url must satisfy frozen client is_trusted_update_url prefix",
+        )
+
+    def test_orbit_ui_uses_crates_io_version_not_git(self) -> None:
+        cargo_toml = SRC_GPUI_CARGO_TOML.read_text(encoding="utf-8")
+        self.assertIn(
+            'orbit-ui = "0.1.3"',
+            cargo_toml,
+            "src-gpui/Cargo.toml must depend on orbit-ui from crates.io",
+        )
+        self.assertNotIn(
+            "github.com/vantoan1511/orbit-ui",
+            cargo_toml,
+            "src-gpui/Cargo.toml must not reference orbit-ui via git URL",
+        )
+
+        cargo_lock = CARGO_LOCK.read_text(encoding="utf-8")
+        self.assertNotIn(
+            "git+https://github.com/vantoan1511/orbit-ui",
+            cargo_lock,
+            "Cargo.lock must not contain git source entries for orbit-ui",
+        )
+        orbit_ui_blocks = [
+            block
+            for block in cargo_lock.split("[[package]]")
+            if 'name = "orbit-ui"' in block
+        ]
+        self.assertEqual(
+            len(orbit_ui_blocks),
+            1,
+            f"Expected exactly 1 orbit-ui package entry in Cargo.lock, found {len(orbit_ui_blocks)}",
+        )
+        self.assertIn('version = "0.1.3"', orbit_ui_blocks[0])
+        self.assertIn(
+            'source = "registry+https://github.com/rust-lang/crates.io-index"',
+            orbit_ui_blocks[0],
+        )
+        self.assertIn("checksum = ", orbit_ui_blocks[0])
+
+        third_party = THIRD_PARTY_LICENSES.read_text(encoding="utf-8")
+        self.assertIn(
+            "- orbit-ui 0.1.3 (MIT OR Apache-2.0)",
+            third_party,
+            "THIRD_PARTY_LICENSES.txt must list orbit-ui 0.1.3 (MIT OR Apache-2.0)",
         )
 
 
