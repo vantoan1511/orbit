@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare an Orbit release by bumping Cargo.toml, syncing Cargo.lock, and opening a release PR."""
+"""Prepare an Orbit release by bumping Cargo.toml and website version files, syncing Cargo.lock, and opening a release PR."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from scripts.lib.release_helpers import (  # noqa: E402
+    RELEASE_STAGED_FILES,
     build_pr_body,
     build_pr_branch_name,
     parse_release_args,
@@ -20,6 +21,8 @@ from scripts.lib.release_helpers import (  # noqa: E402
     read_cargo_workspace_version,
     resolve_base_branch,
     update_cargo_manifest_version,
+    update_landing_js_version,
+    update_website_index_version,
 )
 
 
@@ -43,7 +46,7 @@ Options:
   --direct            Commit and push directly on the current release/* or hotfix/* branch (refuses main/master).
   --tag               Create and push git tag v<version> (requires --direct or --no-pr).
   --no-pr             Skip creating a GitHub Pull Request.
-  --dry-run           Preview changes and commands without committing, pushing, or creating PR.
+  --dry-run           Preview planned file updates and commands without modifying files, checking out branches, committing, pushing, or creating PR.
   -h, --help          Display this help message.
 """
     )
@@ -68,7 +71,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     cargo_toml = Path("Cargo.toml")
-    current_version = read_cargo_workspace_version(cargo_toml.read_text(encoding="utf-8"))
+    website_index = Path("website/index.html")
+    landing_js = Path("website/scripts/landing.js")
+
+    try:
+        cargo_content = cargo_toml.read_bytes().decode("utf-8")
+        current_version = read_cargo_workspace_version(cargo_content)
+    except (FileNotFoundError, ValueError) as err:
+        print(f"Error: {err}", file=sys.stderr)
+        return 1
     target_version = cli.target_version_arg
 
     if not target_version:
@@ -83,10 +94,10 @@ def main(argv: list[str] | None = None) -> int:
         target_version = f"{parsed.major}.{parsed.minor}.{parsed.patch + 1}"
         print(f"No version specified. Auto-bumping patch version from {current_version} to {target_version}")
 
-    target_version = target_version.lstrip("v")
     if not parse_semver(target_version):
         print(f'Error: Invalid semver version string: "{target_version}"', file=sys.stderr)
         return 1
+    target_version = target_version.strip().removeprefix("v")
 
     print(f"\n=== Preparing Orbit Release v{target_version}{' (DRY RUN)' if cli.dry_run else ''} ===\n")
 
@@ -102,36 +113,38 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    if cli.direct:
-        print(f"1. Using current branch {branch_name} (--direct mode)...")
-    else:
-        print(f"1. Checking out PR prep branch {branch_name} (base: {base_branch})...")
-        checkout_cmd = (
-            ["git", "checkout", "-b", branch_name, base_branch]
-            if cli.base_branch and base_branch != current_branch
-            else ["git", "checkout", "-b", branch_name]
+    try:
+        updated_cargo = update_cargo_manifest_version(cargo_content, target_version)
+        updated_index = update_website_index_version(
+            website_index.read_bytes().decode("utf-8"),
+            target_version,
         )
-        try:
-            _run(checkout_cmd)
-        except subprocess.CalledProcessError:
-            print(f"Branch {branch_name} might already exist, checking out...")
-            _run(["git", "checkout", branch_name])
+        updated_landing_js = update_landing_js_version(
+            landing_js.read_bytes().decode("utf-8"),
+            target_version,
+        )
+    except (FileNotFoundError, ValueError) as err:
+        print(f"Error: {err}", file=sys.stderr)
+        return 1
 
-    print(f"\n2. Updating version numbers to {target_version}...")
-    updated_cargo = update_cargo_manifest_version(cargo_toml.read_text(encoding="utf-8"), target_version)
-    cargo_toml.write_text(updated_cargo, encoding="utf-8")
-    print("Updated Cargo.toml")
-
-    print("\n3. Updating Cargo.lock...")
-    _run(["cargo", "update", "--workspace"])
-
-    print("\n4. Running workspace check...")
-    _run(["cargo", "check", "--workspace", "--tests", "--quiet"])
+    checkout_cmd = (
+        ["git", "checkout", "-b", branch_name, base_branch]
+        if cli.base_branch and base_branch != current_branch
+        else ["git", "checkout", "-b", branch_name]
+    )
 
     if cli.dry_run:
-        print("\n[DRY RUN] Skipping git commit, push, tag, and PR creation.")
+        print("[DRY RUN] Skipping branch checkout, file writes, cargo checks, git commit, push, tag, and PR creation.")
+        print(f"[DRY RUN] Planned file updates ({current_version} -> {target_version}):")
+        print("  Cargo.toml")
+        print("  website/index.html")
+        print("  website/scripts/landing.js")
         print("[DRY RUN] Would execute:")
-        print("  git add Cargo.toml Cargo.lock")
+        if not cli.direct:
+            print(f"  {' '.join(checkout_cmd)}")
+        print("  cargo update --workspace")
+        print("  cargo check --workspace --tests --quiet")
+        print(f"  git add {' '.join(RELEASE_STAGED_FILES)}")
         print(f'  git commit -m "{commit_msg}"')
         print(f"  git push origin {branch_name}")
         if cli.tag:
@@ -144,8 +157,30 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\nDry run completed for v{target_version}!")
         return 0
 
+    if cli.direct:
+        print(f"1. Using current branch {branch_name} (--direct mode)...")
+    else:
+        print(f"1. Checking out PR prep branch {branch_name} (base: {base_branch})...")
+        try:
+            _run(checkout_cmd)
+        except subprocess.CalledProcessError:
+            print(f"Branch {branch_name} might already exist, checking out...")
+            _run(["git", "checkout", branch_name])
+
+    print(f"\n2. Updating version numbers to {target_version}...")
+    cargo_toml.write_bytes(updated_cargo.encode("utf-8"))
+    website_index.write_bytes(updated_index.encode("utf-8"))
+    landing_js.write_bytes(updated_landing_js.encode("utf-8"))
+    print("Updated Cargo.toml, website/index.html, and website/scripts/landing.js")
+
+    print("\n3. Updating Cargo.lock...")
+    _run(["cargo", "update", "--workspace"])
+
+    print("\n4. Running workspace check...")
+    _run(["cargo", "check", "--workspace", "--tests", "--quiet"])
+
     print("\n5. Staging modified release files and committing...")
-    _run(["git", "add", "Cargo.toml", "Cargo.lock"])
+    _run(["git", "add", *RELEASE_STAGED_FILES])
     _run(["git", "commit", "-m", commit_msg])
 
     print(f"\n6. Pushing branch {branch_name} to origin...")

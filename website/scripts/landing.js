@@ -584,7 +584,7 @@
         })
         .catch(function () {
           window.clearTimeout(timeoutId);
-          // Graceful static fallback: keep default v1.3.0 & /releases/latest links
+          // Graceful static fallback: keep default fallback version & /releases/latest links
         });
     }
 
