@@ -8,6 +8,7 @@
 
 <p>
   <a href="https://github.com/vantoan1511/orbit/releases/latest"><img src="https://img.shields.io/github/v/release/vantoan1511/orbit?style=flat-square&color=4f8cff&label=Release" alt="Latest Release"></a>
+  <a href="https://apps.microsoft.com/detail/9N1WVRN2NW51"><img src="https://img.shields.io/badge/Microsoft%20Store-Available-0078D4?style=flat-square&logo=microsoft" alt="Microsoft Store"></a>
   <a href="https://github.com/vantoan1511/orbit/stargazers"><img src="https://img.shields.io/github/stars/vantoan1511/orbit?style=flat-square&label=Stars" alt="Stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-emerald?style=flat-square&logo=mit" alt="License"></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-1.85%2B-orange?style=flat-square&logo=rust" alt="Rust"></a>
@@ -138,7 +139,15 @@ kubeconfig / OS env ──► orbit-core (kube-rs + tokio) ──► coalesced b
 
 ### Windows (Microsoft Store)
 
-Microsoft Store (MSIX) builds provide automatic updates and Microsoft-signed packages with zero SmartScreen warnings. *(Store listing preparation and Partner Center setup live in [`packaging/windows/msix/STORE_LISTING.md`](packaging/windows/msix/STORE_LISTING.md).)*
+Recommended for Windows 10/11 — Microsoft-signed MSIX packages with automatic updates and zero SmartScreen warnings.
+
+<a href="https://apps.microsoft.com/detail/9N1WVRN2NW51"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="180" alt="Get it from Microsoft" /></a>
+
+Or install the Store package via WinGet:
+
+```powershell
+winget install 9N1WVRN2NW51
+```
 
 ### Windows (WinGet)
 
